@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { fileKind } from '@mokrew/contracts/file-format';
 import { errorText, optionalString, selectedModel, string } from '@mokrew/contracts/schema';
@@ -59,7 +59,7 @@ export function saveBlocks(owner: Sessions, scope: { workspaceId?: string; sessi
       }
       const info = identify(bytes, part.type);
       const filename = `${part.type}-${Date.now()}-${index + 1}.${extensions[info.mime]}`;
-      const asset = owner.resources.create(filename, bytes, scope, info.mime, undefined, { mediaOrigin: 'generated', duration: info.duration });
+      const asset = owner.resources.create(filename, bytes, scope, info.mime, undefined, { mediaOrigin: 'generated', ...optionalField('duration', info.duration) });
       return { type: part.type, resource: asset.id, name: asset.name, ...info, transcript: part.transcript };
     } catch (error) {
       return { type: 'text', text: `[${part.type === 'image' ? '图片' : '音频'}未保存 · ${errorText(error)}]` };
@@ -123,9 +123,9 @@ export function installGenerationTools(owner: Sessions, models: Pick<Models, 'pr
       return { canRetry: false, execute: async () => {
         const signal = AbortSignal.any([context.signal, AbortSignal.timeout(600000)]);
         try {
-          const reply = await target.request({ select: selected, signal, generate, system: '', tools: [], mediaJob,
+          const reply = await target.request({ select: selected, signal, generate, system: '', tools: [], ...(mediaJob !== undefined && { mediaJob }),
             onMediaJob: job => rememberJob(context, job),
-            messages: [{ role: 'user', text: prompt, images: inputs.length ? inputs : undefined }],
+            messages: [{ role: 'user', text: prompt, ...(inputs.length && { images: inputs }) }],
             onMedia: progress => update(context, progress) });
           signal.throwIfAborted();
           const blocks = saveBlocks(owner, scope, reply.content ?? []);

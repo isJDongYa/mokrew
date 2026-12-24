@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import type {
   PdfLogicalStructureSnapshot, PdfStructureValue, PdfPageModel, PdfPageOperationSnapshot, PdfParentTreeSnapshot,
   PdfStructureAttributeSnapshot, PdfStructureClassMapEntrySnapshot, PdfStructureElementSnapshot,
@@ -61,16 +61,16 @@ function structureKidSnapshot(document: PdfDocumentModel, value: PdfValue, fallb
         return { kind:'mcid', mcid:value, ...(fallbackPageRef ? { pageRef:fallbackPageRef } : {}) };
     }
     const dict = pdfStructureResolvedDict(document, value);
-    if (!dict) return isPdfRef(value) ? { kind:'unresolved', ref:refSnapshot(value) } : null;
+    if (!dict) return isPdfRef(value) ? { kind:'unresolved', ...optionalField('ref', refSnapshot(value)) } : null;
     const type = pdfNameValue(dict.entries.Type);
     if (type === 'StructElem' || (type === null && dict.entries.S !== undefined)) return {
-        kind:'element', ...(isPdfRef(value) ? { ref:refSnapshot(value) } : {}), type:structureElementType(document,value),
+        kind:'element', ...(isPdfRef(value) ? { ...optionalField('ref', refSnapshot(value)) } : {}), ...optionalField('type', structureElementType(document,value)),
     };
     const pageRef = isPdfRef(dict.entries.Pg) ? refSnapshot(dict.entries.Pg) : fallbackPageRef;
     if (type === 'MCR') {
         const mcid = pdfNumericValue(dict.entries.MCID);
         return mcid !== null && Number.isSafeInteger(mcid) ? { kind: 'marked-content', mcid: mcid, ...(pageRef ? { pageRef } : {}),
-            ...(isPdfRef(dict.entries.Stm) ? { streamRef:refSnapshot(dict.entries.Stm) } : {}) } : null;
+            ...(isPdfRef(dict.entries.Stm) ? { ...optionalField('streamRef', refSnapshot(dict.entries.Stm)) } : {}) } : null;
     }
     if (type === 'OBJR') {
         const objectRef = isPdfRef(dict.entries.Obj) ? refSnapshot(dict.entries.Obj) : undefined;
@@ -219,7 +219,7 @@ function structureAttributeSnapshot(document: PdfDocumentModel, value: PdfValue)
         keys,
         valueTypes: Object.fromEntries(keys.map((key) => [key, pdfStructureValueType(dict.entries[key])])),
         values: Object.fromEntries(keys.map(key => [key, structureAttributeValue(document,dict.entries[key])])),
-        ...(structureNamespace(document,dict.entries.NS) ? { namespace:structureNamespace(document,dict.entries.NS) } : {}),
+        ...(structureNamespace(document,dict.entries.NS) ? { ...optionalField('namespace', structureNamespace(document,dict.entries.NS)) } : {}),
     };
 }
 function structureAttributes(document: PdfDocumentModel, value: PdfValue | undefined): PdfStructureAttributeSnapshot[] | undefined {
@@ -266,15 +266,15 @@ function collectStructureElements(document: PdfDocumentModel, value: PdfValue | 
             id,
             ...(ref ? { ref } : {}),
             ...(type ? { type } : {}),
-            ...(pdfStructureStringValue(dict.entries.ID) ? { structureId: pdfStructureStringValue(dict.entries.ID) } : {}),
-            ...(pdfStructureStringValue(dict.entries.T) ? { title: pdfStructureStringValue(dict.entries.T) } : {}),
+            ...(pdfStructureStringValue(dict.entries.ID) ? { ...optionalField('structureId', pdfStructureStringValue(dict.entries.ID)) } : {}),
+            ...(pdfStructureStringValue(dict.entries.T) ? { ...optionalField('title', pdfStructureStringValue(dict.entries.T)) } : {}),
             ...(language ? { language } : {}),
-            ...(language || context.language ? { effectiveLanguage:language || context.language } : {}),
+            ...(language || context.language ? { ...optionalField('effectiveLanguage', language || context.language) } : {}),
             ...(context.parentRef && context.parentRef !== parentRef ? { mismatchedParent:true } : {}),
             ...(context.treeParentId ? { treeParentId:context.treeParentId } : {}),
-            ...(pdfStructureStringValue(dict.entries.Alt) ? { alternateDescription: pdfStructureStringValue(dict.entries.Alt) } : {}),
-            ...(pdfStructureStringValue(dict.entries.E) ? { expandedForm: pdfStructureStringValue(dict.entries.E) } : {}),
-            ...(pdfStructureStringValue(dict.entries.ActualText) ? { actualText: pdfStructureStringValue(dict.entries.ActualText) } : {}),
+            ...(pdfStructureStringValue(dict.entries.Alt) ? { ...optionalField('alternateDescription', pdfStructureStringValue(dict.entries.Alt)) } : {}),
+            ...(pdfStructureStringValue(dict.entries.E) ? { ...optionalField('expandedForm', pdfStructureStringValue(dict.entries.E)) } : {}),
+            ...(pdfStructureStringValue(dict.entries.ActualText) ? { ...optionalField('actualText', pdfStructureStringValue(dict.entries.ActualText)) } : {}),
             ...(parentRef ? { parentRef } : {}),
             ...(pageRef ? { pageRef } : {}),
             ...(classes.length > 0 ? { classes } : {}),
@@ -283,9 +283,9 @@ function collectStructureElements(document: PdfDocumentModel, value: PdfValue | 
             ...(revision != null && Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {}),
             kids: structureKids(document, dict, pageRef),
         });
-        if (dict.entries.K !== undefined) collectStructureElements(document,dict.entries.K,output,visited,{
+        if (dict.entries.K !== undefined) collectStructureElements(document,dict.entries.K,output,visited,omitUndefined({
             pageRef, language:language || context.language, parentRef:ref, treeParentId:id,
-        },depth + 1);
+        }),depth + 1);
     }
 }
 function parentTreeElementRefs(value: PdfValue): string[] {
@@ -345,7 +345,7 @@ function extractIdTree(document: PdfDocumentModel, root: PdfDictValue): PdfStruc
         entries: traversal.entries.map((entry) => ({
             key: entry.name,
             valueType: pdfStructureValueType(entry.value),
-            ...(isPdfRef(entry.value) ? { elementRef: refSnapshot(entry.value) } : {}),
+            ...(isPdfRef(entry.value) ? { ...optionalField('elementRef', refSnapshot(entry.value)) } : {}),
             ...(entry.sourceNodeRef ? { sourceNodeRef: entry.sourceNodeRef } : {}),
             ...(entry.sourceNodeLimits ? { sourceNodeLimits: entry.sourceNodeLimits } : {}),
             indexInNode: entry.indexInNode,
@@ -369,10 +369,10 @@ export function extractPdfLogicalStructure(document: PdfDocumentModel): PdfLogic
         topLevelKids: structureKids(document, root),
         elements: [],
     };
-    collectStructureElements(document, root.entries.K, snapshot.elements, new Set<string>(), {
+    collectStructureElements(document, root.entries.K, snapshot.elements, new Set<string>(), omitUndefined({
         parentRef:isPdfRef(document.catalog.entries.StructTreeRoot) ? refSnapshot(document.catalog.entries.StructTreeRoot) : undefined,
         language:pdfStructureStringValue(document.catalog.entries.Lang),
-    });
+    }));
     if (namespaces.length) snapshot.namespaces = namespaces;
     const suspects = resolvePdfValue(document.objects,markInfo?.entries.Suspects);
     if (typeof suspects==='boolean') snapshot.suspects = suspects;

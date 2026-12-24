@@ -103,7 +103,7 @@ export function searchHits(source: string, site?: string): SearchHit[] {
     if (hits.has(url.href)) return;
     const date = Date.parse(data.pubDate ?? '');
     hits.set(url.href, { title: text(parseFragment(data.title)), url: url.href,
-      summary: text(parseFragment(data.description ?? '')), date: Number.isFinite(date) ? new Date(date).toISOString() : undefined });
+      summary: text(parseFragment(data.description ?? '')), ...((Number.isFinite(date)) && { date: new Date(date).toISOString() }) });
   });
   parser.write(source).close();
   return [...hits.values()];

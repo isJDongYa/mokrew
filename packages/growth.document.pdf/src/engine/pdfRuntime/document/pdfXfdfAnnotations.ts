@@ -1,5 +1,5 @@
 import { isBox } from '@mokrew/contracts/pdf-values';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { getOoxmlAttribute, childOoxmlElements, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { deflateSync, inflateSync } from 'node:zlib';
@@ -216,7 +216,7 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
     if (bytes.length > 4_000_000) throw new RangeError('XFDF attachment exceeds the supported file size');
     const size = attr('size');
     if (size !== undefined && finite(size, 'attachment size') !== bytes.length) throw new RangeError('Incorrect XFDF attachment size');
-    data.attachment = { filename, contentType: attr('mimetype')?.replace(/#2f/giu, '/'), bytes };
+    data.attachment = { filename, ...optionalField('contentType', attr('mimetype')?.replace(/#2f/giu, '/')), bytes };
   }
   const popups = elements(node, 'popup');
   if (popups.length > 1 || popups.length && type === 'Popup') throw new TypeError('Invalid XFDF popup nesting');

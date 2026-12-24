@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -71,7 +71,7 @@ export function collectPdfNamedDestinationContexts(document: PdfDocumentModel) {
             name,
             rawName: entry.name,
             source: 'name-tree',
-            nameTreeValue,
+            ...(nameTreeValue !== undefined && { nameTreeValue }),
             entryValue: entry.value,
             ...destinationArraySnapshot(document, entry.value, pages),
         });
@@ -85,7 +85,7 @@ export function collectPdfNamedDestinationContexts(document: PdfDocumentModel) {
             id: `named-destination:${encodeURIComponent(name)}`,
             name,
             source: 'catalog-dests',
-            catalogDestsValue,
+            ...optionalField('catalogDestsValue', catalogDestsValue),
             entryValue: value,
             ...destinationArraySnapshot(document, value, pages),
         });

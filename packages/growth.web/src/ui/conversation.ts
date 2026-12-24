@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { readMessageReceipt, readReceipt } from '@mokrew/contracts/action-results';
 import { reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { Input, MediaBlock, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
@@ -33,7 +34,7 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
   root.append(list);
   const headerAction = button(app.tr('addWorkspace'), () => openPathPicker(app, {
     kind: 'directory', title: app.tr('pickerWorkspace'), accept: app.tr('pickerFolderAccept'),
-    workspace: app.state?.selectedWorkspaceId,
+    ...optionalField('workspace', app.state?.selectedWorkspaceId),
     async confirm([path]) {
       const workspace = readWorkspaceId(await app.api('workspace.add', { path }));
       await app.api('workspace.select', { id: workspace.id });
@@ -86,7 +87,7 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
       label.title = name;
       label.replaceChildren(icon(session ? 'message-square' : folded ? 'folder' : 'folder-open'), element('span', '', name));
       if (!session) label.setAttribute('aria-expanded', String(!folded));
-      const create = () => app.newSession({ workspace: workspace?.id });
+      const create = () => app.newSession({ ...optionalField('workspace', workspace?.id) });
       const commands = (anchor: Anchor) => {
         const actions: MenuAction[] = session ? [
           { label: app.tr('open'), icon: 'message-square', run: () => app.openSession(session.id) },
@@ -209,7 +210,7 @@ function createSessionHome(app: Workbench, host: HTMLElement): Panel {
   const workspace = element('select', 'session-workspace-select');
   const association = element('label', 'session-home-control session-workspace-control');
   workspace.setAttribute('aria-label', app.tr('associateWorkspace'));
-  workspace.addEventListener('change', () => app.newSession({ workspace: workspace.value || undefined }));
+  workspace.addEventListener('change', () => app.newSession({ ...optionalField('workspace', workspace.value || undefined) }));
   association.append(icon('folder'), workspace, icon('chevron-down'));
   const template = templateButton(app, () => {
     const draft = app.draft(key).value;

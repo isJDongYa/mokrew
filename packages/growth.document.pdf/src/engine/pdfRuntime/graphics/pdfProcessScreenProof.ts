@@ -1,5 +1,5 @@
 import { isBox, isMatrix, isPair } from '@mokrew/contracts/pdf-values';
-import { numbers as numericComponents, isList } from '@mokrew/contracts/field-values';
+import { optionalField, numbers as numericComponents, isList } from '@mokrew/contracts/field-values';
 import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
@@ -217,7 +217,7 @@ function readPlate(model: PdfDocumentModel, pageNumber: number, channel: Process
         case 'f': case 'F': case 'f*':
           if (!rect || rectangles.length >= 512) unsupported();
           rectangles.push({ x: rect[0], y: rect[1], width: rect[2], height: rect[3], ink: plateInk(current),
-            state: current.state, origin: current.origin });
+            ...optionalField('state', current.state), origin: current.origin });
           rect = undefined;
           break;
         default:

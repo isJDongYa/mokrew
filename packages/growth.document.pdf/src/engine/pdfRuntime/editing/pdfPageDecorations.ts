@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDictFromValue as dictionary, pdfNameValue as nameOf, pdfStreamFromValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -115,7 +115,7 @@ function authored(model:PdfDocumentModel,ref:PdfValue,page:PdfPageModel) {
     const grid=data.Grid;
     if(grid!==undefined&&!validGrid(grid))return;
     if(policy!==null&&policy!=='sequence'&&policy!=='fixed')return;
-    const g:Group={role,id,policy:policy??undefined,...(face?{face}:{}),...(grid?{grid}:{})};
+    const g:Group={role,id,...optionalField('policy', policy??undefined),...(face?{face}:{}),...(grid?{grid}:{})};
     if(policy==='sequence'){
         if(!finite(data.Start)||typeof data.Prefix!=='string')return;
         g.start=data.Start;

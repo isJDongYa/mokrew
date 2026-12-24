@@ -149,7 +149,7 @@ export class ExternalTerminals {
     terminal.exitWaiters.add(exited);
     try {
       const release = await this.bridge.launchExternalTerminal(grant.application, { ticket,
-        directory: this.store.directory, title: terminal.title ?? 'Mokrew', placement, windowId });
+        directory: this.store.directory, title: terminal.title ?? 'Mokrew', placement, ...(windowId !== undefined && { windowId }) });
       if (this.attachments.get(terminal.id) !== attachment) { release(); throw new Error('外部终端连接已断开') }
       attachment.release = release;
       await Promise.race([ready, delay(18_000, undefined, { signal, ref: false })]);

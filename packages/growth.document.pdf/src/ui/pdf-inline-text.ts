@@ -1,4 +1,4 @@
-import { itemAt, numbers, finite, isList, isObject } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numbers, finite, isList, isObject } from '@mokrew/contracts/field-values';
 import { isMatrix, isGlyphRun, isQuad } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { pdfRunCaption, placePdfTextTools, type PdfContext } from './pdf-context.js';
@@ -254,7 +254,7 @@ export function createPdfInlineTextEditor(options: {
     const text = edit.input.value;
     if (edit.addition) {
       const { x, y, fontSize, boxWidth, boxHeight, documentId, revision } = edit.addition;
-      return { operation: 'appendText', pageNumber: edit.pageNumber, x, y, fontSize, boxWidth, boxHeight, documentId, revision, text };
+      return { operation: 'appendText', pageNumber: edit.pageNumber, x, y, fontSize, ...(boxWidth !== undefined && { boxWidth }), ...(boxHeight !== undefined && { boxHeight }), documentId, revision, text };
     }
     if (edit.runs) {
       syncRuns(edit);
@@ -970,7 +970,7 @@ export function createPdfInlineTextEditor(options: {
     const listener = { signal: events.signal };
     const edit: ActiveEdit = { ...entry, frame, input, error, events, original, composing: false,
       flow:entry.block?.preserveGlyphPositions && entry.block.runs?.length ? 'preserve-position' : 'inline',
-      runs: entry.block?.runs?.map(source => ({ source, text: source.text })) };
+      ...optionalField('runs', entry.block?.runs?.map(source => ({ source, text: source.text }))) };
     active = edit;
     frame.append(input, error);
     if (entry.addition?.boxWidth) frame.dataset.pdfFixedWidth='';

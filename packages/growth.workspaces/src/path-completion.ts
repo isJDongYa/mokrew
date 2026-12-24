@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { homedir } from 'node:os';
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { setImmediate as yieldHost } from 'node:timers/promises';
@@ -97,7 +97,7 @@ export async function completePaths(files: FileEnvironment, data: string, state:
       }
       if (kind === 'file' ? !info.isFile() : !info.isDirectory()) continue;
       const item: PathSuggestion = { path, name: child.name, kind,
-        detail: scope ? relative(scope, path) : path, workspaceId: workspace?.id };
+        detail: scope ? relative(scope, path) : path, ...optionalField('workspaceId', workspace?.id) };
       const prior = results.get(path);
       if (!prior || prior.depth > depth) results.set(path, { item, depth, score });
     }

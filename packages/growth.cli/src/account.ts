@@ -48,5 +48,5 @@ export async function signIn(client: Client, browser: boolean, signal: AbortSign
 export async function signOut(client: Client, signal: AbortSignal): Promise<Result> {
   const state = await client.call('account.logout', {}, AbortSignal.any([signal, AbortSignal.timeout(12_000)])).then(readAccountStatus);
   return { data: state, text: '墨伴账号已退出',
-    notice: state.issue === 'revocation' ? '本机已退出。可在官网的「登录与安全」撤销这台设备的授权。' : undefined };
+    ...((state.issue === 'revocation') && { notice: '本机已退出。可在官网的「登录与安全」撤销这台设备的授权。' }) };
 }

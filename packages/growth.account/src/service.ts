@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { accountPage } from '@mokrew/contracts/account';
 import type { AccountAuthorization, AccountAvatar, AccountProfile } from '@mokrew/contracts/account';
@@ -145,7 +146,7 @@ export class AccountService {
         return prior?.profile.id === id ? prior.avatar : undefined;
       });
     }
-    const profile: AccountProfile = { id, name, avatar: avatar && createHash('sha256').update(avatar.mime).update(avatar.data).digest('hex') };
+    const profile: AccountProfile = { id, name, ...optionalField('avatar', avatar && createHash('sha256').update(avatar.mime).update(avatar.data).digest('hex')) };
     return { profile, avatar };
   }
 

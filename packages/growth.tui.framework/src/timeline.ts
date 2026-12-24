@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 export type TimelineRole = 'user' | 'assistant' | 'system' | 'tool' | string;
 
 export interface TimelineItem {
@@ -25,7 +26,7 @@ export function groupTimelineItems(items: TimelineItem[]): TimelineGroup[] {
     } else {
       groups.push({
         role: item.role,
-        actorName: item.actorName,
+        ...optionalField('actorName', item.actorName),
         items: [cloneItem(item)],
       });
     }

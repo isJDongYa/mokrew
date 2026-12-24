@@ -128,7 +128,7 @@ export function resolvePdfPaintingColorSpace(context: PdfColorContext, resources
     if (Array.isArray(resolved) && isPdfName(resolved[0]) && resolved[0].value === 'Separation') {
         return {
             kind: 'Separation',
-            colorantName: isPdfName(resolved[1]) ? resolved[1].value : undefined,
+            ...((isPdfName(resolved[1])) && { colorantName: resolved[1].value }),
             alternate: resolvePdfImageColorSpace(context, resolved[2]),
             tintTransform: resolved[3],
         };

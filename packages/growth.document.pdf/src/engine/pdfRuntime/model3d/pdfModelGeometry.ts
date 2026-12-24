@@ -61,7 +61,7 @@ function splitGlb(bytes: Buffer): { json: Buffer; binary?: Buffer } {
     at=end;
   }
   if (!json) throw new Error('Missing GLB JSON chunk');
-  return {json,binary};
+  return {json,...(binary !== undefined && { binary })};
 }
 function finiteVertex(point:Vector3): boolean { return point.every(value=>Number.isFinite(value) && Math.abs(value)<1e15); }
 

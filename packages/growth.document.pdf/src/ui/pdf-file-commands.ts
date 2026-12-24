@@ -8,7 +8,7 @@ import { openPdfPrintLayout } from './pdf-print-layout.js';
 import { openPdfConversion } from './pdf-page-output.js';
 import type { createPdfNavigation } from './pdf-navigation.js';
 import type { createPdfOutput } from './pdf-output.js';
-import { isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openPdfProtection } from './pdf-protection.js';
 import { showPdfSpecialAnnotations } from './office-pdf-catalog.js';
@@ -40,14 +40,11 @@ export function createPdfFileCommands(session: PdfSession, services:FileServices
     session.document?.mode==='edit' && session.snapshot.pdfCertifiedAnnotationsOnly!==true && session.snapshot.pdfLegacyPageReorderOnly!==true
       ? (annotationId,pageNumber,speed)=>session.apply({operation:'setModelAnimationSpeed',annotationId,pageNumber,speed})
       : undefined,{
-        read:canRead ? async (annotationId,page,viewRef,signal)=>
-          (await session.read({view:'rich-media-view',annotationId,page,viewRef},signal)).content : undefined,
-        setInitial:session.document?.mode==='edit' && session.snapshot.pdfCertifiedAnnotationsOnly!==true && session.snapshot.pdfLegacyPageReorderOnly!==true
-          ? (annotationId,pageNumber,viewRef)=>session.apply({operation:'setRichMediaInitialView',annotationId,pageNumber,viewRef}) : undefined,
-        setClassicPlacement:session.document?.mode==='edit' && session.snapshot.pdfCertifiedAnnotationsOnly!==true && session.snapshot.pdfLegacyPageReorderOnly!==true
-          ? (annotationId,pageNumber,style)=>session.apply({operation:'setClassic3dPlacement',annotationId,pageNumber,style}) : undefined,
-        setClassicNodeVisibility:session.document?.mode==='edit' && session.snapshot.pdfCertifiedAnnotationsOnly!==true && session.snapshot.pdfLegacyPageReorderOnly!==true
-          ? (annotationId,pageNumber,nodeName,visible)=>session.apply({operation:'setClassic3dNodeVisibility',annotationId,pageNumber,nodeName,visible}) : undefined,
+        ...(canRead ? { read: async (annotationId,page,viewRef,signal)=>
+          (await session.read({view:'rich-media-view',annotationId,page,viewRef},signal)).content } : {}),
+        ...(session.document?.mode==='edit' && session.snapshot.pdfCertifiedAnnotationsOnly!==true && session.snapshot.pdfLegacyPageReorderOnly!==true ? { setInitial: (annotationId,pageNumber,viewRef)=>session.apply({operation:'setRichMediaInitialView',annotationId,pageNumber,viewRef}) } : {}),
+        ...(session.document?.mode==='edit' && session.snapshot.pdfCertifiedAnnotationsOnly!==true && session.snapshot.pdfLegacyPageReorderOnly!==true ? { setClassicPlacement: (annotationId,pageNumber,style)=>session.apply({operation:'setClassic3dPlacement',annotationId,pageNumber,style}) } : {}),
+        ...(session.document?.mode==='edit' && session.snapshot.pdfCertifiedAnnotationsOnly!==true && session.snapshot.pdfLegacyPageReorderOnly!==true ? { setClassicNodeVisibility: (annotationId,pageNumber,nodeName,visible)=>session.apply({operation:'setClassic3dNodeVisibility',annotationId,pageNumber,nodeName,visible}) } : {}),
       },activatedAnnotation);
   }
   function generatePdfContents(anchor:HTMLElement) {
@@ -125,7 +122,7 @@ export function createPdfFileCommands(session: PdfSession, services:FileServices
   function compare() {
     let reference: {id:string; format:string} | undefined;
     openPathPicker(app, {
-      kind: 'file', title: local(['选择对照 PDF', 'Choose PDF to compare']), workspace: scope.workspace, accept: app.tr('confirm'),
+      kind: 'file', title: local(['选择对照 PDF', 'Choose PDF to compare']), ...optionalField('workspace', scope.workspace), accept: app.tr('confirm'),
       confirm: async ([path]) => {
         const invalid = local(['请选择 PDF 文档', 'Choose a PDF document']);
         if (!/\.pdf$/iu.test(path)) throw new Error(invalid);
@@ -171,8 +168,8 @@ export function createPdfFileCommands(session: PdfSession, services:FileServices
     const suffix=source.dirty?local(['（含未保存修改）',' including unsaved edits']):'';
     let created='';
     openPathPicker(app,{
-      kind:'save',title:label,accept:app.tr('save'),workspace:scope.workspace,
-      name:source.name.replace(/\.pdf$/iu,'')+'-copy.pdf',path:source.path,
+      kind:'save',title:label,accept:app.tr('save'),...optionalField('workspace', scope.workspace),
+      name:source.name.replace(/\.pdf$/iu,'')+'-copy.pdf',...optionalField('path', source.path),
       notice:local(['从 '+source.name+' 的当前修订 '+source.revision+suffix+' 新建副本。原标签及其修改保留。',
         'Copy '+source.name+' revision '+source.revision+suffix+'. The original tab keeps its edits.']),
       confirm:async([path])=>{

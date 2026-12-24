@@ -1,6 +1,6 @@
 import { pdfNativeEditNotice } from './pdf-inline-text.js';
 import type { PdfObjectPick } from './pdf-object-picks.js';
-import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 
 export type PdfSelectedWidget = { field: Fields; widget: Fields };
@@ -124,7 +124,7 @@ export function restorePdfSelection(prior: PdfSelection, projection: Fields, for
         const fresh=knownBlocks.find(item=>item.id===block.id || samePdfEditorNode(block.target,item.target));
         return fresh ? [fresh] : [];
       });
-      return {page,text:run,textBlocks,...(textRange ? {textRange,selectedText:true,nativeTextRange} : {})};
+      return {page,text:run,...(textBlocks !== undefined && { textBlocks }),...(textRange ? {textRange,selectedText:true,...optionalField('nativeTextRange', nativeTextRange)} : {})};
     }
   } else if (prior.field) {
     const fields=list(formFields);
@@ -137,7 +137,7 @@ export function restorePdfSelection(prior: PdfSelection, projection: Fields, for
       const liveWidget=widgets.find(item=>item.id===entry.widget.id);
       return liveField && liveWidget ? [{field:liveField,widget:liveWidget}] : [];
     });
-    if (field) return {page,fieldWidgets,field:{...field,...(widget ? {widget} : {})}};
+    if (field) return {page,...(fieldWidgets !== undefined && { fieldWidgets }),field:{...field,...(widget ? {widget} : {})}};
   } else if (prior.annotation) {
     const annotation = list(projection.annotations).find(item=>item.id===prior.annotation?.id);
     if (annotation) return {page,annotation};

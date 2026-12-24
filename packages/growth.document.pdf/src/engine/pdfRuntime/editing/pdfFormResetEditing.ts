@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { ExecuteAction, ResetFields } from './pdfFormEditingValues.js';
 import type { PdfFormFieldSnapshot } from '../pdfTypes.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -54,7 +55,7 @@ export function pdfResetFormActionFields(model: PdfDocumentModel, command: Execu
         throw new Error('PDF ResetForm action contains duplicate field references');
     }
     if (uniqueNames.length === 0) return action.exclude ? pdfResetFormFields(model, {}) : [];
-    return pdfResetFormFields(model, { fieldNames: uniqueNames, exclude: action.exclude });
+    return pdfResetFormFields(model, { fieldNames: uniqueNames, ...optionalField('exclude', action.exclude) });
 }
 
 function validateResettableField(model: PdfDocumentModel, field: PdfFormFieldSnapshot, explicitlyIncluded: boolean) {

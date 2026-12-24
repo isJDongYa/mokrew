@@ -37,7 +37,7 @@ export class PdfWorkQueue{
         }
         end();
       };
-      const job:Job={kind,page,start:()=>{
+      const job:Job={kind,...(page !== undefined && { page }),start:()=>{
         this.running.add(job);
         void Promise.resolve().then(()=>{
           signal?.throwIfAborted();

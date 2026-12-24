@@ -195,7 +195,7 @@ export function createPdfTextClipboard(context: ClipboardHost, output: Pick<Retu
       style('Increase size 1 pt','plus');
     }
     event.preventDefault();
-    app.popups.menu(keyboard?range.getBoundingClientRect():cursor(event),actions,{toolbar});
+    app.popups.menu(keyboard?range.getBoundingClientRect():cursor(event),actions,{...(toolbar !== undefined && { toolbar })});
     return true;
   }
 

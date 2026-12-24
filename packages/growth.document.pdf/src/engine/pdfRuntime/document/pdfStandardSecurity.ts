@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type {
   PdfCryptFilterSnapshot, PdfStandardAuthenticationResult, PdfStandardCryptMethod, PdfStandardDecryptor,
 } from '../pdfTypes.js';
@@ -287,7 +287,7 @@ export function decryptPdfStandardValue(value: PdfValue, objectNumber: number, g
             kind: 'stream' as const,
             dict: dict,
             data: shouldDecryptStream ? decryptBytes(value.data, key, method, decryptor.cryptography) : value.data,
-            source: value.source,
+            ...optionalField('source', value.source),
         };
     }
     if (isPdfDict(value)) {

@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isObject } from '@mokrew/contracts/field-values';
 import { checkingGoal, defaultPromptId, promptVariant, providerModels, selectedModel, selectedProviderId, sessionPermissionMode, turnRequestId } from '@mokrew/contracts/schema';
 import type { AssistantStep, ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Template, TemplateSummary, Turn, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticIsLive, diagnosticMessage, receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
@@ -224,7 +224,7 @@ export function goalCheckLabel(check: GoalCheck): Label {
 }
 
 export function composerPermission(value: DraftInput, session?: Session): PermissionMode {
-  return session ? sessionPermissionMode(session) : sessionPermissionMode({ permissionMode: value.permissionMode });
+  return session ? sessionPermissionMode(session) : sessionPermissionMode({ ...optionalField('permissionMode', value.permissionMode) });
 }
 
 export function composerModels(state?: Pick<Snapshot, 'providers' | 'activeProviderId' | 'defaultModel'>, session?: Session) {
@@ -288,8 +288,8 @@ export function prepareSubmission(value: DraftInput, mode: SendMode, createId: (
   if (value.directive) { mode = 'send'; turnId = undefined }
   if (saved?.mode === mode && saved.turnId === turnId) return saved;
   return { requestId: value.pendingRequestId ?? saved?.requestId ?? createId(), submissionId: createId(),
-    mode, turnId, directive: value.directive, ...home, language, template: home ? value.template : undefined,
-    permissionMode: home ? composerPermission(value) : undefined };
+    mode, ...(turnId !== undefined && { turnId }), ...optionalField('directive', value.directive), ...home, ...(language !== undefined && { language }), ...optionalField('template', home ? value.template : undefined),
+    ...(home && { permissionMode: composerPermission(value) }) };
 }
 
 export function withoutSubmission(value: DraftInput): DraftInput {
@@ -398,7 +398,7 @@ export class SessionDiagnosticView {
 
 export function resolveSessionHome(workspaces: readonly Workspace[], defaultWorkspace?: string, home?: SessionHome): SessionHome {
   const workspace = home?.workspace;
-  return { workspace: workspaces.some(project => project.id === workspace) ? workspace : defaultWorkspace };
+  return { ...optionalField('workspace', workspaces.some(project => project.id === workspace) ? workspace : defaultWorkspace) };
 }
 
 export function pendingApproval(session?: Session) {

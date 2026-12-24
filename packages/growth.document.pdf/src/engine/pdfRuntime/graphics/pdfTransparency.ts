@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfBlendMode, PdfRenderOpSnapshot, PdfSoftMaskSnapshot, PdfTransparencyGroupSnapshot } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -65,9 +66,9 @@ export function resolvePdfTransparencyGroup(objects: Map<string, PdfIndirectObje
     }
     const bbox = pdfNumberArray(group.entries.BBox) ?? fallbackBBox;
     return {
-        ...(sourceRef ? { ref: refSnapshot(sourceRef) } : {}),
+        ...(sourceRef ? { ...optionalField('ref', refSnapshot(sourceRef)) } : {}),
         ...(bbox && bbox.length >= 4 ? { bbox: [bbox[0] ?? 0, bbox[1] ?? 0, bbox[2] ?? 0, bbox[3] ?? 0] } : {}),
-        ...(colorSpaceName(group.entries.CS) ? { colorSpace: colorSpaceName(group.entries.CS) } : {}),
+        ...(colorSpaceName(group.entries.CS) ? { ...optionalField('colorSpace', colorSpaceName(group.entries.CS)) } : {}),
         isolated: group.entries.I === true,
         knockout: group.entries.K === true,
     };

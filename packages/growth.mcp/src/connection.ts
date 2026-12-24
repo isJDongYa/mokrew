@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { pathToFileURL } from 'node:url';
 import { basename, resolve } from 'node:path';
 import { homedir } from 'node:os';
@@ -69,7 +70,7 @@ export async function connect(config: McpServer, hooks: Hooks): Promise<Connecti
       lastStatus = response.status;
       if (response.status === 401 || response.status === 403) {
         const { resourceMetadataUrl, scope, error } = extractWWWAuthenticateParams(response);
-        if (response.status === 401 || error === 'insufficient_scope') hooks.challenged({ resourceMetadataUrl, scope });
+        if (response.status === 401 || error === 'insufficient_scope') hooks.challenged(omitUndefined({ resourceMetadataUrl, scope }));
       }
       return response;
     });

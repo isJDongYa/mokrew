@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import { menuRect } from '@mokrew/workbench/workbench';
 import type { Rect } from '@mokrew/workbench/workbench';
 import { button, icon, element, type Anchor, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -123,7 +124,7 @@ export class Popups {
   }
   open(anchor: Anchor, body: HTMLElement, replace = true, modal = false,
     side: 'bottom' | 'right' = 'bottom', onClose?: () => void, passive = false): () => void {
-    return this.present(anchor, body, { replace, modal, side, onClose, passive });
+    return this.present(anchor, body, { replace, modal, side, ...(onClose !== undefined && { onClose }), passive });
   }
   suggestions(anchor: HTMLElement, body: HTMLElement, onClose: () => void): void {
     this.present(anchor, body, {preserveFocus:true, owner:anchor, onClose});
@@ -137,7 +138,7 @@ export class Popups {
     constraints: HTMLElement | Pick<PopupOptions, 'consumeOwnerEscape'> = {}): () => void {
     const { boundary, consumeOwnerEscape } = constraints instanceof HTMLElement ? { boundary: constraints, consumeOwnerEscape:undefined }
       : { boundary:undefined, consumeOwnerEscape:constraints.consumeOwnerEscape };
-    return this.present(anchor, body, { side: 'top', preserveFocus: true, onClose, owner, boundary, consumeOwnerEscape });
+    return this.present(anchor, body, { side: 'top', preserveFocus: true, ...(onClose !== undefined && { onClose }), ...(owner !== undefined && { owner }), ...(boundary !== undefined && { boundary }), ...optionalField('consumeOwnerEscape', consumeOwnerEscape) });
   }
   listbox(anchor: HTMLElement, body: HTMLElement, onClose: () => void): () => void {
     return this.present(anchor, body, { replace: false, preserveFocus: true, onClose, owner: anchor, heightLimit: 210 });
@@ -239,7 +240,7 @@ export class Popups {
       if (event.target instanceof Node && !body.contains(event.target) && !owner?.contains(event.target)) this.remove(entry);
     };
     const entry: Layer = {
-      element: layer, passive, restore, owner, consumeOwnerEscape, busy, cleanup: () => {
+      element: layer, passive, ...(restore !== undefined && { restore }), ...(owner !== undefined && { owner }), ...optionalField('consumeOwnerEscape', consumeOwnerEscape), busy, cleanup: () => {
         observer.disconnect();
         if (resizeFrame !== undefined) window.cancelAnimationFrame(resizeFrame);
         window.removeEventListener('resize', update);
@@ -320,11 +321,11 @@ export class Popups {
           closeChildren();
           entry.setAttribute('aria-expanded', 'true');
         }
-        this.menu(entry, item.children, {
+        this.menu(entry, item.children, omitUndefined({
           nested: true, session: options.session, hoverMenu: options.hoverMenu,
           restoreFocus: options.hoverMenu ? entry : undefined,
           onClose: options.hoverMenu ? () => entry.setAttribute('aria-expanded', 'false') : undefined,
-        });
+        }));
       }, undefined, item.danger ? 'danger' : '');
       if (item.icon) entry.prepend(icon(item.icon));
       if (item.sample) entry.append(item.sample());
@@ -384,7 +385,7 @@ export class Popups {
         const choices=item.children;
         const more=button(item.splitLabel,()=>{
           more.setAttribute('aria-expanded','true');
-          this.menu(more,choices,{nested:true,session:options.session,
+          this.menu(more,choices,{nested:true,...optionalField('session', options.session),
             onClose:()=>more.setAttribute('aria-expanded','false')});
         },'chevron-down');
         more.setAttribute('role','menuitem');
@@ -470,9 +471,9 @@ export class Popups {
     if (options.toolbar) body.append(options.toolbar,panel);
     options.restoreFocus?.focus({ preventScroll: true });
     return this.present(anchor, body, { replace: !options.nested, side: options.nested ? 'right' : 'bottom',
-      initialFocus: options.initialFocus !== undefined ? panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')[options.initialFocus]
-        : options.toolbar ? panel.querySelector<HTMLElement>('button:not(:disabled)') ?? undefined : undefined,
-      hoverMenu: options.hoverMenu, preserveFocus: options.preserveFocus, onClose: () => {
+      ...optionalField('initialFocus', options.initialFocus !== undefined ? panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')[options.initialFocus]
+        : options.toolbar ? panel.querySelector<HTMLElement>('button:not(:disabled)') ?? undefined : undefined),
+      ...optionalField('hoverMenu', options.hoverMenu), ...optionalField('preserveFocus', options.preserveFocus), onClose: () => {
         window.clearTimeout(hoverTimer); window.clearTimeout(timer);
         previewing?.(false); options.onClose?.();
       } });

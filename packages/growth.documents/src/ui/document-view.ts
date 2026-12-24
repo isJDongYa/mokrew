@@ -8,7 +8,7 @@ import { downloadFile } from '@mokrew/workbench/ui/download';
 import type { documentImages } from '@mokrew/document/ui/office-images';
 
 import { encodeBase64, decodeBase64 } from '@mokrew/workbench/ui/values';
-import { isObject, object as obj, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isObject, object as obj, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 
 import type { WordFileAction, WordTextUpdate, WordHistorySelection, WordPositionChange, WordPaperChange, createWordEditor } from '@mokrew/growth.document.docx/ui';
 import type { createWorkbookSurface, WorkbookEdit } from '@mokrew/growth.document.xlsx/ui';
@@ -418,8 +418,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
       ...(word?.documents ?? []),
       { fileCommand: 'save' as const, label: app.tr('save'), icon: 'save', run: () => quickSave.click() },
       { fileCommand: 'saveAs' as const, label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs,
-        otherFormat:item.format==='docx'?{label:local(['其他可保存格式…','Other save formats…']),icon:'file-text',
-          run:()=>app.act(()=>chooseSaveDestination(true))}:undefined },
+        ...((item.format==='docx') && { otherFormat: {label:local(['其他可保存格式…','Other save formats…']),icon:'file-text',
+          run:()=>app.act(()=>chooseSaveDestination(true))} }) },
       ...(workbookSurface?.files.exports() ?? []),
       ...(item.format==='pdf' ? [] : [{
         label:local(['兼容性检查','Compatibility check']),icon:'file-check',
@@ -554,14 +554,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
       if (disposed || owner?.id !== document?.id || revision !== document?.revision || checked.sha256 !== asset.file)
         throw new Error(local(['文档或源文件已更改，请重新选择', 'Document or source changed. Choose the file again.']));
     };
-    return {...result,sourceSha256:asset.file,sourceAddress:address ? decodeURIComponent(address) : undefined,confirmSource};
+    return {...result,sourceSha256:asset.file,...(address && { sourceAddress: decodeURIComponent(address) }),confirmSource};
   }
 
   function chooseFile(caption: Caption, anchor: HTMLElement, extensions: readonly string[], run: (data: OfficeFile) => Promise<void>, purpose?:'word-field'): void {
     const target = deckEditor?.captureOverlay(anchor);
     const owner = document?.id, revision = document?.revision;
-    openPathPicker(app,{ kind:'file',extensions,title:local(caption),accept:app.tr('confirm'),workspace:scope.workspace,
-      initialDirectory:purpose ? document?.path?.replace(/[\\/][^\\/]+$/u,'') : undefined,
+    openPathPicker(app,{ kind:'file',extensions,title:local(caption),accept:app.tr('confirm'),...optionalField('workspace', scope.workspace),
+      ...optionalField('initialDirectory', purpose ? document?.path?.replace(/[\\/][^\\/]+$/u,'') : undefined),
       confirm:async ([path]) => {
         target?.check();
         if (purpose && (disposed || document?.id!==owner || document?.revision!==revision))
@@ -571,13 +571,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
         await data.confirmSource?.();
         await run(data);
       },
-      cancelled: target?.restoreFocus,
-      accepted: target && (() => { requestAnimationFrame(() => target.restoreFocus(true)); }),
+      ...optionalField('cancelled', target?.restoreFocus),
+      ...optionalField('accepted', target && (() => { requestAnimationFrame(() => target.restoreFocus(true)); })),
     });
   }
   function chooseFiles(caption: Caption, extensions: readonly string[], run: (data: OfficeFile[]) => Promise<void>, anchor?: HTMLElement): void {
     const target = deckEditor?.captureOverlay(anchor);
-    openPathPicker(app,{ kind:'file',extensions,multiple:true,title:local(caption),accept:app.tr('confirm'),workspace:scope.workspace,
+    openPathPicker(app,{ kind:'file',extensions,multiple:true,title:local(caption),accept:app.tr('confirm'),...optionalField('workspace', scope.workspace),
       confirm:async paths => {
         target?.check();
         if (paths.length > 16) throw new Error(local(['每次最多导入 16 张图片','Import up to 16 pictures at a time']));
@@ -592,8 +592,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
         target?.check();
         await run(data);
       },
-      cancelled: target?.restoreFocus,
-      accepted: target && (() => { requestAnimationFrame(() => target.restoreFocus(true)); }),
+      ...optionalField('cancelled', target?.restoreFocus),
+      ...optionalField('accepted', target && (() => { requestAnimationFrame(() => target.restoreFocus(true)); })),
     });
   }
 
@@ -871,12 +871,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
         referenceAction, switchDocumentMode, readOfficeFile, quickSave, shortcutPrefix, saveCurrentAs,
         fileCommands,
         panelReady: id => app.pendingOfficeEdits.get(id),
-        importPdf: app.localRuntime && hasDocumentEditor('pdf') ? render => {
+        ...((app.localRuntime && hasDocumentEditor('pdf')) && { importPdf: render => {
           if (document?.format !== 'docx' || !request) return;
           const path = document.path, signal = request.signal;
           app.act(() => editorUI.preview('pdf', signal, pdf =>
             pdf.wordPdfImport(app, tab.workspaceId, path, signal, render, wordEditor.files.openLocalWordDocument)));
-        } : undefined,
+        } }),
         fieldSource: (...args) => chooseFile(...args, 'word-field'),
         found: value => { lastFoundText = value },
         reload: movement => movement ? load(true, undefined, movement) : load(),
@@ -891,7 +891,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
           get signal() { return request?.signal },
           get workbook() { return obj(snapshot.workbook) },
           get pending() { return pendingMutation },
-          write: (command, selection, input, origin) => applyCommand({ command }, { workbook: { selection, input, sortOrigin: origin } }),
+          write: (command, selection, input, origin) => applyCommand({ command }, { workbook: omitUndefined({ selection, input, sortOrigin: origin }) }),
         },
         view, officeRibbon, workspace, syncRibbon, file: readOfficeFile, reference: referenceAction,
         center, mode, properties, navigation, inspector, renderInspector, status, sourceStatus, refresh: watch,
@@ -944,7 +944,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
         get signal() { return request?.signal },
         get pending() { return pendingMutation },
         found(query) { lastFoundText = query },
-        apply: (edit, destination) => applyCommand({ edit }, { pdf: destination }),
+        apply: (edit, destination) => applyCommand({ edit }, { ...optionalField('pdf', destination) }),
         syncRibbon, scheduleRibbon,
         refresh: renderInspector,
         officePages: (file, signal) => projectOfficePages(app, scope, file, Boolean(tab.localFile), editorUI, signal),

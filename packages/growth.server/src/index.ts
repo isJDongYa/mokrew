@@ -447,7 +447,7 @@ class RuntimeServer implements ServerEntry {
       }
       if (this.closing) throw new Error('服务端正在退出');
       atomicWrite(paths.address, JSON.stringify(address));
-      this.listening = { address, servers, temp };
+      this.listening = { address, servers, ...(temp !== undefined && { temp }) };
       return { address, token };
     } catch (error) {
       await Promise.all(servers.map(closeServer));

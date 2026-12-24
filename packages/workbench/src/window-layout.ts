@@ -79,7 +79,7 @@ export function validWindowLayout(value: unknown): value is WindowLayout {
 
 // Store only the normal split tree. Full-window and compact views are transient.
 export function captureWindowLayout({ partition, docks, assignments, focus }: WindowLayout): WindowLayout {
-  return { partition, docks, assignments, focus };
+  return { partition, docks, assignments, ...(focus !== undefined && { focus }) };
 }
 
 export function restoreWindowLayout(value: unknown, sideWidth: number): WindowLayout {

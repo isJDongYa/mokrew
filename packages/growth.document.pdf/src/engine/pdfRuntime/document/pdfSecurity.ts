@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfSecurityOptions, PdfStandardDecryptor } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -151,7 +152,7 @@ export function createPdfSecurityContext(objects: Map<string, PdfIndirectObject>
                 : !legacyRecipient && name === recipient.filter ? recipientMethod : 'Unsupported',
             resolve: value => resolvePdfValue(objects, value) };
         return {
-            snapshot, encryptObjectKey:pdfSecurityEncryptObjectKey(encryptValue),
+            snapshot, ...optionalField('encryptObjectKey', pdfSecurityEncryptObjectKey(encryptValue)),
             close() { key.fill(0); },
             decryptValue(value, objectNumber, generationNumber) {
                 return decryptPdfStandardValue(value, objectNumber, generationNumber, decryptor);
@@ -159,7 +160,7 @@ export function createPdfSecurityContext(objects: Map<string, PdfIndirectObject>
         };
     }
     if (typeof options.password === 'undefined' || filter !== 'Standard') {
-        return { snapshot, encryptObjectKey: pdfSecurityEncryptObjectKey(encryptValue) };
+        return { snapshot, ...optionalField('encryptObjectKey', pdfSecurityEncryptObjectKey(encryptValue)) };
     }
     const revision = pdfSecurityNumberOrUndefined(encryptDict.entries.R) ?? 0;
     const provider = options.environmentBonds?.requireById('mokrew.trait.environment.cryptography');
@@ -184,7 +185,7 @@ export function createPdfSecurityContext(objects: Map<string, PdfIndirectObject>
             if (integrity?.status !== 'declared' || !options.originalBytes || !integrity.location) {
                 snapshot.decryption = { status: 'unsupported', reason: 'Required document integrity MAC is unavailable or uses an unsupported location.' };
                 authentication.fileKey.fill(0);
-                return { snapshot, encryptObjectKey };
+                return { snapshot, ...optionalField('encryptObjectKey', encryptObjectKey) };
             }
             if (integrity.location === 'Standalone') {
                 verifyPdfStandaloneMac(options.originalBytes,encryptDict,trailer,authentication.fileKey,cryptography);
@@ -207,7 +208,7 @@ export function createPdfSecurityContext(objects: Map<string, PdfIndirectObject>
     if (stringMethod === 'Unsupported' || streamMethod === 'Unsupported' || embeddedFileMethod === 'Unsupported') {
         snapshot.decryption = { status: 'unsupported', reason: 'The selected PDF crypt filter is not implemented by the native PDF parser.' };
         authentication.fileKey.fill(0);
-        return { snapshot, encryptObjectKey };
+        return { snapshot, ...optionalField('encryptObjectKey', encryptObjectKey) };
     }
     const primaryMethod = [streamMethod, stringMethod, embeddedFileMethod].includes('AESV4') ? 'AESV4'
         : [streamMethod, stringMethod, embeddedFileMethod].includes('AESV3')
@@ -232,7 +233,7 @@ export function createPdfSecurityContext(objects: Map<string, PdfIndirectObject>
     };
     return {
         snapshot,
-        encryptObjectKey,
+        ...optionalField('encryptObjectKey', encryptObjectKey),
         close() { authentication.fileKey.fill(0); },
         decryptValue(value, objectNumber, generationNumber) {
             return decryptPdfStandardValue(value, objectNumber, generationNumber, decryptor);

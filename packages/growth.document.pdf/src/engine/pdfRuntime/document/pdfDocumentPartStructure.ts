@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { pdfIntegerValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { type PdfDictValue, type PdfValue, isPdfRef, isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import {
@@ -98,8 +98,8 @@ export function pdfDocumentPartIndex(document: PdfDocumentModel) {
     const data = pdfStructureResolvedDict(document,node.entries.DPM);
     const metadata = data ? readableDpm(document,data) : undefined;
     const snapshot: PartNode = {
-      ref, id: 'dpart:' + ref, parentRef, depth,
-      levelName: names[depth],
+      ref, id: 'dpart:' + ref, ...(parentRef !== undefined && { parentRef }), depth,
+      ...optionalField('levelName', names[depth]),
       ...(metadata !== undefined ? { metadata } : {}),
       ...(start && end ? { pageStart: start.pageNumber, pageEnd: end.pageNumber } : {}),
       childGroups: [],

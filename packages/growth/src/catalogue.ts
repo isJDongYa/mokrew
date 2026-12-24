@@ -109,8 +109,11 @@ function describePackage(declaration: Declaration, source: Source, access: reado
   if (typeof name !== 'undefined' && typeof name !== 'string' || typeof publisher !== 'undefined' && typeof publisher !== 'string') {
     throw new Error('Growth 名称或发布者无效');
   }
-  return { id, version, name: name || id, publisher, license: typeof license === 'string' ? license.slice(0,200) : undefined, isolation, evidence, activation, source, access,
-    permissions: declaration.permissions, format };
+  return { id, version, name: name || id, isolation, evidence, activation, source, access,
+    ...(publisher !== undefined && { publisher }),
+    ...(typeof license === 'string' && { license: license.slice(0, 200) }),
+    ...(declaration.permissions && { permissions: declaration.permissions }),
+    ...(format !== undefined && { format }) };
 }
 
 /** Inspect bytes only. Never import plugin code while discovering or displaying it. */
@@ -162,7 +165,7 @@ export function inspectPackage(directory: string, source: Source = 'installed', 
       throw new Error('同进程包不能声明未隔离的进程子项');
     }
   }
-  return { ...info, declaration, directory: path, files, location };
+  return { ...info, declaration, directory: path, files, ...(location !== undefined && { location }) };
 }
 
 function checkedFile(pack: GrowthPackage, file: string) {
@@ -379,10 +382,12 @@ export class GrowthCatalogue {
     this.state = next;
   }
   confirm() {
-    if (this.state.trial && this.state.pending) this.save({ ...this.state, selected: this.state.pending, pending: undefined, trial: false, failure: undefined });
+    const { pending, failure: _failure, ...state } = this.state;
+    if (state.trial && pending) this.save({ ...state, selected: pending, trial: false });
   }
   reject(failure: string) {
-    if (this.state.trial) this.save({ ...this.state, trial: false, pending: undefined, failure });
+    const { pending: _pending, ...state } = this.state;
+    if (state.trial) this.save({ ...state, trial: false, failure });
   }
   private packagePath(item: Saved) {
     checkName(item.id);
@@ -427,8 +432,9 @@ export class GrowthCatalogue {
       }
       signal.throwIfAborted();
       const saved: Saved = { id: pack.id, version: pack.version, evidence: pack.evidence, source: pack.source,
-        location, follow: !archive && !development && install.follow || undefined,
-        trusted: pack.isolation === 'local' || pack.declaration.environment.length ? pack.evidence : undefined };
+        ...(location !== undefined && { location }),
+        ...(!archive && !development && install.follow && { follow: true }),
+        ...((pack.isolation === 'local' || pack.declaration.environment.length) && { trusted: pack.evidence }) };
       const target = this.packagePath(saved);
       if (staging && !existsSync(target)) {
         for (const file of pack.declaration.executables ?? []) chmodSync(join(staging, file), 0o700);
@@ -494,7 +500,8 @@ export class GrowthCatalogue {
       else delete selected[id];
     }
     const pending = digest(plan.selection) === digest(selected) ? undefined : plan.selection;
-    this.save({ ...this.state, selected, pending, failure: undefined });
+    const { pending: _previous, failure: _failure, ...state } = this.state;
+    this.save({ ...state, selected, ...(pending && { pending }) });
     if (!plan.restart) {
       if (pack) this.live.set(id, pack); else this.live.delete(id);
     }

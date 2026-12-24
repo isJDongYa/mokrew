@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfContentAstNode, PdfContentStreamAst } from '../pdfTypes.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -225,7 +225,7 @@ function freezeOperation(node: OperationInput, nodeId: string, parentId: string,
   return Object.freeze({
     ...createPdfContentOperator(node.operator, Object.freeze(node.operands.map(immutableOperand)),
       node.ignoredInCompatibility ? 1 : 0),
-    ...(node.inlineImage === undefined ? {} : { inlineImage: immutableInlineImage(node.inlineImage) }),
+    ...(node.inlineImage === undefined ? {} : { ...optionalField('inlineImage', immutableInlineImage(node.inlineImage)) }),
     ...(node.operandError === 'inline-image-filter' ? { operandError: node.operandError } : {}),
     nodeId, meta, sourceSpan,
   });

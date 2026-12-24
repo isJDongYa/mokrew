@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { downloadFile } from '@mokrew/workbench/ui/download';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { zipSync } from 'fflate';
@@ -40,7 +40,7 @@ export function createPrintPreviews(app: Workbench) {
       button(app.tr('close'), () => { cancel(); dialog.close() }, 'x'));
     dialog.append(toolbar, sheets);
     const closed = new Promise<void>(resolve => own(dialog, {
-      detach: events.detach,
+      ...optionalField('detach', events.detach),
       close(active) {
         cancel();
         dialog.remove();

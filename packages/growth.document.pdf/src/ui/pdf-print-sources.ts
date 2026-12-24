@@ -3,7 +3,7 @@ import { finite, isObject, reader, shape, text as isText } from '@mokrew/contrac
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
-import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { renderPdfPrintPage } from './pdf-reader.js';
@@ -40,7 +40,7 @@ export function choosePdfPrintFiles(app: Workbench, { tab, key }: PrintBatch, re
   const local = (caption: Caption) => officeLabel(app, caption);
   const files: PdfPrintSource[] = [];
   openPathPicker(app, {
-    kind: 'file', multiple: true, title: local(['选择要打印的 PDF', 'Choose PDFs to print']), workspace: scope.workspace, accept: app.tr('confirm'),
+    kind: 'file', multiple: true, title: local(['选择要打印的 PDF', 'Choose PDFs to print']), ...optionalField('workspace', scope.workspace), accept: app.tr('confirm'),
     async confirm(paths) {
       const selected: PdfPrintSource[] = [];
       for (const path of paths) {

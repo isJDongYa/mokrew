@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { Geometry3D, Primitive3D, Vector3 } from './pdfModelGeometry.js';
 import { samplePdfModelTimeline } from './pdfModelTimeline.js';
 import type { PdfModelAnimation } from './pdfModelTimeline.js';
@@ -90,11 +90,11 @@ function readSceneNode(data: U3dReader, model: boolean): SceneNode {
   const matrix = count ? Array.from({ length: 16 }, () => data.float()) : undefined;
   requireU3d(!matrix || matrix[3] === 0 && matrix[7] === 0 && matrix[11] === 0 && matrix[15] === 1,
     'Unsupported U3D node transform');
-  if (!model) return {parent, matrix, visibility: 0};
+  if (!model) return {parent, ...(matrix !== undefined && { matrix }), visibility: 0};
   const mesh = data.string();
   const visibility = data.u32();
   requireU3d(visibility <= 3, 'Invalid U3D visibility');
-  return {parent, matrix, mesh, visibility};
+  return {parent, ...(matrix !== undefined && { matrix }), mesh, visibility};
 }
 
 function readMeshBase(data: U3dReader, mesh: Mesh): Primitive3D[] {
@@ -314,10 +314,10 @@ export function u3dPreviewGeometry(bytes: Buffer, signal: AbortSignal, views: U3
     for (const face of mesh) {
       const points = face.points.map(point => matrices.reduce(transformPoint, point));
       requireU3d(points.every(point => point.every(Number.isFinite)), 'Invalid transformed U3D mesh');
-      primitives.push({points, line:false, side:node.visibility===1 ? 'front' : node.visibility===2 ? 'back' : undefined,
-        node:name, opacity, renderMode:viewByName.get(name)?.renderMode});
+      primitives.push({points, line:false, ...optionalField('side', node.visibility===1 ? 'front' : node.visibility===2 ? 'back' : undefined),
+        node:name, ...(opacity !== undefined && { opacity }), ...optionalField('renderMode', viewByName.get(name)?.renderMode)});
     }
   }
   const camera=cameraPath && cameraForPath(viewNodes,cameraPath);
-  return {primitives,visibleNodes,camera,animation:frame,...(!primitives.length && hiddenByView ? {hiddenByView} : {})};
+  return {primitives,visibleNodes,...(camera !== undefined && { camera }),...optionalField('animation', frame),...(!primitives.length && hiddenByView ? {hiddenByView} : {})};
 }

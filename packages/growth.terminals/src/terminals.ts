@@ -1,4 +1,4 @@
-import { optionalField, itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { createHash, randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
@@ -66,7 +66,7 @@ function commandOutput(stdout: CapturedText, stderr: CapturedText, exit: Command
   }] : []);
   const text = stdout.text + (stderr.text ? '\n' + stderr.text : '');
   const refs = outputFiles.map(file => file.name + ' 使用 file_read 读取资源 ' + file.resource);
-  return { ok: exit?.code === 0, failure: exit?.code === 0 ? undefined : exit ? 'failed' : 'cancelled',
+  return { ok: exit?.code === 0, ...(!(exit?.code === 0) && { failure: exit ? 'failed' : 'cancelled' }),
     summary: { code: exit?.code ?? null, signal: exit?.signal ?? null },
     text: refs.length ? [text, ...refs].join('\n') : text,
     value: { stdout: stdout.text, stderr: stderr.text, code: exit?.code ?? null, signal: exit?.signal ?? null },
@@ -84,7 +84,7 @@ type Args = Record<string, unknown>;
 type Target = 'internal' | 'external';
 
 function ownerOf(context: ToolContext): TerminalOwner {
-  return { sessionId: sessionOwner(context), homeWorkspaceId: context.homeWorkspaceId };
+  return omitUndefined({ sessionId: sessionOwner(context), homeWorkspaceId: context.homeWorkspaceId });
 }
 function matches(terminal: TerminalSession, owner?: TerminalOwner): boolean {
   return !owner || terminal.owner.sessionId === owner.sessionId && terminal.owner.homeWorkspaceId === owner.homeWorkspaceId;
@@ -161,18 +161,18 @@ export class Terminals {
       : await this.environment.prepareShell(context.session.workspaceId, command, context.signal);
     const revision = terminal?.revision;
     const check = await checkTerminalCommand(this.files, this.processes, this.probe, context, prepared, command, path, workspace?.path ?? path,
-      { id: terminal?.id, connection: terminal?.location.connectionId,
-        label: terminal && this.label(terminal, context) });
+      omitUndefined({ id: terminal?.id, connection: terminal?.location.connectionId,
+        label: terminal && this.label(terminal, context) }));
     const plan = this.tools.plan(context, check.readOnly, async () => {
       if (!terminal) return this.runOnce(prepared, check.launch, path, timeout, context);
       if (this.terminals.get(terminal.id) !== terminal || terminal.closed || terminal.revision !== revision || !terminal.idle) {
         throw new Error('目标终端在检查后发生变化，请重新读取终端状态');
       }
       if (terminal.location.presentation === 'external') this.external.requireAttached(terminal);
-      const run = terminal.startRun(check.launch, path, command, this.tools.capture(context, 'terminal-' + terminal.id + '.txt'), {
+      const run = terminal.startRun(check.launch, path, command, this.tools.capture(context, 'terminal-' + terminal.id + '.txt'), omitUndefined({
         readOnly: check.readOnly, timeout,
         permission: context.callId && !check.readOnly ? sessionPermissionMode(context.session) : undefined,
-      });
+      }));
       try { return await terminal.runResult(run.id, wait, context.signal, context.onTerminalCompletion) }
       catch (error) {
         if (context.signal.aborted && terminal.active && terminal.describe().runId === run.id) terminal.interrupt(run.id);

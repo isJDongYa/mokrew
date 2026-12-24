@@ -127,7 +127,7 @@ export function parseRelationships(pkg: XmlSource & Pick<OfficePackage, 'partTyp
             id,
             type: getAttribute(relationshipNode, 'Type') ?? '',
             target: targetMode === 'External' ? resolved : pkg.resolvePartPath?.(resolved) ?? resolved,
-            targetMode,
+            ...(targetMode !== undefined && { targetMode }),
         });
     }
     return relationships;

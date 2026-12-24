@@ -1,4 +1,4 @@
-import { finite, isList, isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, finite, isList, isObject } from '@mokrew/contracts/field-values';
 type Fields = Record<string,unknown>;
 type Point = { paragraphId:string; offset:number; fragmentEnd?:boolean; repeatedOnPage?:number };
 type Range = {start:Point; end:Point; backward?:boolean};
@@ -47,7 +47,7 @@ export function docxSelection(command:Fields, beforeInput:unknown, afterInput:un
     const caret=last.kind==='split' ? {paragraphId:last.nextParagraphId,offset:0}
       : {paragraphId:last.paragraphId,offset:last.start+last.inserted};
     after??=range({start:caret,end:caret});
-    return {before,after};
+    return omitUndefined({before,after});
   }
   const {paragraphId,startOffset,endOffset,text,runs}=command;
   if (command.kind==='word.editTextSelection'||command.kind==='word.setRunFormat') {
@@ -59,7 +59,7 @@ export function docxSelection(command:Fields, beforeInput:unknown, afterInput:un
       after=range({start:pos,end:pos});
     }
   }
-  return {before,after};
+  return omitUndefined({before,after});
 }
 
 export function docxRevisionConflict(expectedRevision:unknown, revision:number) {

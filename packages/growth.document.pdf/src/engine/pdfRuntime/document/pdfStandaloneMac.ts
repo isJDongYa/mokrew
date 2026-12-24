@@ -193,7 +193,7 @@ function tokenEncoder(cryptography: typeof import('node:crypto'), fileKey: Buffe
     requirePdfMac(digestOid, 'invalid digest algorithm for incremental save');
     const key = cryptography.randomBytes(32);
     let kek: Buffer | undefined;
-    const oid = (value: string | undefined) => new ObjectIdentifier({ value });
+    const oid = (value: string | undefined) => new ObjectIdentifier({ ...(value !== undefined && { value }) });
     const zero = () => new Integer({value:0});
     const bytes = (value: Uint8Array) => new OctetString({valueHex:Uint8Array.from(value).buffer});
     const sequence = (...value: BaseBlock[]) => new Sequence({value});

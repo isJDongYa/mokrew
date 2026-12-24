@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { KeyEvent } from './key.js';
 import type { OperationMode } from './operation-mode.js';
 
@@ -107,7 +107,7 @@ export class ModeActionMap {
 function cloneLayer(layer: ModeActionLayer): ModeActionLayer {
   return {
     id: layer.id,
-    enabled: layer.enabled,
+    ...optionalField('enabled', layer.enabled),
     bindings: layer.bindings.map((binding) => ({ ...binding, key: normalizeActionKeyValue(binding.key) })),
   };
 }

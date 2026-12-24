@@ -357,7 +357,7 @@ export function bindPdfAnnotationDrawing(viewport: HTMLElement, signal: AbortSig
   function start(mode: PdfDrawingMode, onFinish: (drawing: PdfDrawing) => void, selection?: PdfDrawingSelection, ended?: (escaped:boolean) => void,
     preview?: PointerPreview, shape?:PdfShapePreview, calibration?:PdfDrawingCalibration) {
     cancel();
-    work = { mode, finish: onFinish, points: [], selection, ended, preview, shape,calibration };
+    work = { mode, finish: onFinish, points: [], ...(selection !== undefined && { selection }), ...(ended !== undefined && { ended }), ...(preview !== undefined && { preview }), ...(shape !== undefined && { shape }),...(calibration !== undefined && { calibration }) };
     viewport.dataset.pdfDrawing = mode;
     if (preview?.resizable) viewport.dataset.pdfImageResize='';
     window.getSelection()?.removeAllRanges();

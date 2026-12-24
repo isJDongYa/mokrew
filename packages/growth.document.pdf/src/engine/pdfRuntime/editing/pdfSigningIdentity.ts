@@ -140,7 +140,7 @@ export async function loadPdfSigningMaterial(input: Uint8Array, password: string
         };
         const privateKey = selected === undefined ? undefined : await crypto.subtle.importKey('pkcs8', der,
           rsa ? { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } : { name: 'ECDSA', namedCurve: curve }, false, ['sign']);
-        result.set(fingerprint, { identity, leaf, chain: issuingChain(leaf, all.values()), privateKey });
+        result.set(fingerprint, { identity, leaf, chain: issuingChain(leaf, all.values()), ...(privateKey !== undefined && { privateKey }) });
       } finally { new Uint8Array(der).fill(0) }
     }
     signal?.throwIfAborted();

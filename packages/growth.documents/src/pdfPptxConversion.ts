@@ -193,7 +193,7 @@ export async function convertPdfToPptx(source:DocumentEngine,id:string,target:Do
           if(!(rendered.bytes instanceof Uint8Array))throw new Error('无法读取转换后的幻灯片预览。');
           preview={bytes:rendered.bytes,mimeType:'image/png'};
         }
-        slides.push({page:itemAt(pages, i),bounds:{x,y,...size(extent)},image,preview,editableLabels});
+        slides.push({page:itemAt(pages, i),bounds:{x,y,...size(extent)},image,...(preview !== undefined && { preview }),editableLabels});
       }
       return {filename,dimensions:final.dimensions,slides,bytes,report};
     } finally { target.close(reopenedId); }

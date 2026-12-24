@@ -44,7 +44,7 @@ export function clonePdfPageForDuplication({ model, sourcePage, pageRef, pageTre
             throw new Error('PDF page duplication requires content streams or arrays of content streams');
         }
         const contentRef = nextRef();
-        const ast = readPdfDocumentContentStreamAst(model, source, { ref: isPdfRef(value) ? value : undefined });
+        const ast = readPdfDocumentContentStreamAst(model, source, { ...((isPdfRef(value)) && { ref: value }) });
         addObject(contentRef, {
             kind: 'stream' as const,
             dict: dict({ ...source.dict.entries }),

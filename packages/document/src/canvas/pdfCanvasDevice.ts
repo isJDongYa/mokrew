@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { PdfCanvasImage, PdfPaintContext } from './canvasSurface.js';
 import type { PdfCanvasCommandEnvironment, PdfCanvasGraphicsStackEntry, PdfTransparencyGroupEntry, PdfCanvasGraphicsSnapshot, PdfCanvasMatrix, PdfCanvasRenderRequest, PdfSoftMaskSurface } from './canvasTypes.js';
 import type { PdfRenderOp, PdfShading, PdfSoftMask } from './renderTypes.js';
@@ -34,8 +34,8 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
             const scratchContext = scratch?.getContext('2d');
             if (!scratch || !scratchContext) throw new PdfCanvasRenderError('pdf-render-canvas.invalid-tile','Missing tile canvas context');
             try {
-                await paintPdfRegion({canvas:scratch,page,renderResources,scale,devicePixelRatio,signal,
-                    browserRuntime,rasterTile:clip,sharedImageCache},scratchContext,pageBitmap);
+                await paintPdfRegion(omitUndefined({canvas:scratch,page,renderResources,scale,devicePixelRatio,signal,
+                    browserRuntime,rasterTile:clip,sharedImageCache}),scratchContext,pageBitmap);
                 signal?.throwIfAborted?.();
                 canvas.width=rasterTile.width;
                 canvas.height=rasterTile.height;
@@ -46,8 +46,8 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
             return;
         }
     }
-    return paintPdfRegion({canvas,page,renderResources,scale,devicePixelRatio,signal,browserRuntime,rasterTile,
-        sharedImageCache},rootContext,pageBitmap);
+    return paintPdfRegion(omitUndefined({canvas,page,renderResources,scale,devicePixelRatio,signal,browserRuntime,rasterTile,
+        sharedImageCache}),rootContext,pageBitmap);
 }
 
 async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRatio,signal,browserRuntime,rasterTile,
@@ -335,7 +335,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
             page,
             bitmapSize,
             initialMatrix,
-            browserRuntime,
+            ...optionalField('browserRuntime', browserRuntime),
             ...(signal ? { signal } : {}),
             get fillAlpha() { return fillAlpha; },
             set fillAlpha(value) { fillAlpha = value; },

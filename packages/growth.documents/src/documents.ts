@@ -1,4 +1,4 @@
-import { hasKey, object, evictOldest, itemAt, isList, isObject, numbers, strings } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, hasKey, object, evictOldest, itemAt, isList, isObject, numbers, strings } from '@mokrew/contracts/field-values';
 import { labelPrintedPdf } from '@mokrew/document/pdf/printed-pages';
 import { projectDocument, reviewDocument } from './read-projection.js';
 import type { DocumentReviews } from './compatibility/index.js';
@@ -414,9 +414,9 @@ export class Documents {
     const bytes = this.bytes(entry);
     if (entry.pdfXrefCompanions?.length && !entry.recoveryBase && !this.originals.has(entry.id) && versionOf(bytes) !== entry.version)
       throw new Error('PDF 来源已更改，请重新打开并授权此版本的交叉引用文件。');
-    return { id: entry.id, name: entry.name, path: entry.path, bytes,
+    return { id: entry.id, name: entry.name, ...optionalField('path', entry.path), bytes,
       ...(entry.pdfInstance ? {pdfInstance:entry.pdfInstance} : {}),
-      password: suppliedPassword ?? (entry.password ? this.credentials.get(entry.password) : undefined),
+      ...optionalField('password', suppliedPassword ?? (entry.password ? this.credentials.get(entry.password) : undefined)),
       ...(entry.modifyPasswordCredential ? {
         modifyPassword: storedDocumentPassword(this.credentials.get(entry.modifyPasswordCredential)),
       } : {}),
@@ -678,7 +678,7 @@ export class Documents {
         }
         if (entry.password && entry.password !== credential) this.credentials.remove(entry.password);
       });
-      active = { ready, provider, format: entry.format, path: entry.path };
+      active = { ready, provider, format: entry.format, ...optionalField('path', entry.path) };
       this.engines.set(entry.id, active);
       this.trackPdfAccess(entry.id,source.password,recipient);
     }
@@ -818,9 +818,9 @@ export class Documents {
         history: [], cleanCursor: 0, cursor: 0 } satisfies OpenDocument;
       const companions = await this.openWithPdfXrefCompanions(provider, input, format, data.pdfExternalXrefPaths, context, client);
       const entry: DocumentEntry = {
-        id, schema: 1, shared, name, path, resourceId, sessionId, homeWorkspaceId,
+        id, schema: 1, ...(shared !== undefined && { shared }), name, ...(path !== undefined && { path }), ...(resourceId !== undefined && { resourceId }), ...(sessionId !== undefined && { sessionId }), ...optionalField('homeWorkspaceId', homeWorkspaceId),
         ...(shared && format==='pdf'?{pdfEditorOwner:this.pdfEditorOwner(context)}:{}),
-        workspaceId: shared ? undefined : context.session.workspaceId, format,
+        ...optionalField('workspaceId', shared ? undefined : context.session.workspaceId), format,
         version: versionOf(bytes), history: [], cursor: 0, cleanCursor: 0, revision: 0, mode: 'read',
         ...(format==='pdf' && recipient ? {pdfCertificateSession:true as const} : {}),
         ...(companions.length ? { pdfXrefCompanions: companions.map(item => item.info) } : {}),
@@ -833,7 +833,7 @@ export class Documents {
             if (!parts.every((part): part is NonNullable<DocumentEntry['docxRecovery']>['parts'][number] =>
               isObject(part) && (part.part === undefined || typeof part.part === 'string') &&
               typeof part.detail === 'string' && part.retained === true)) throw new Error('文档恢复信息无效');
-            entry.docxRecovery = {source:path,parts};
+            entry.docxRecovery = {...optionalField('source', path),parts};
           }
         }
         const concurrent = this.store.read().documents?.find(sameDocument);
@@ -856,7 +856,7 @@ export class Documents {
         if (entry.password) this.credentials.remove(entry.password);
         throw error;
       }
-      this.engines.set(id, { ready: Promise.resolve(), provider, format, path });
+      this.engines.set(id, { ready: Promise.resolve(), provider, format, ...(path !== undefined && { path }) });
       this.trackPdfAccess(id,password,recipient);
       this.originals.set(id, bytes);
       if (initialStamp) this.sourceStamps.set(id, initialStamp);
@@ -1006,10 +1006,10 @@ export class Documents {
     if (entry.format === 'docx') wordReadSource(latest,'reference',materialize?'excerpt':'validate');
     return { ...item, ...(entry.format === 'docx' && !materialize ? {excerpt:undefined} : {}),
       name: latest.name, revision: latest.revision, version: latest.version, selectionVersion, ...(materialize ? {
-      path: latest.path, workspaceId: latest.workspaceId, resourceId: latest.resourceId, excerpt,
+      ...optionalField('path', latest.path), ...optionalField('workspaceId', latest.workspaceId), ...optionalField('resourceId', latest.resourceId), ...(excerpt !== undefined && { excerpt }),
       ...(latest.format==='pdf' && (latest.password || latest.pdfCertificateSession ||
           this.engines.get(latest.id)?.pdfAccess?.protectedSource) ? {transientPdf:true as const} : {}),
-      savedSelection: latest.path && latest.cursor === latest.cleanCursor ? true : undefined,
+      ...((latest.path && latest.cursor === latest.cleanCursor) && { savedSelection: true }),
     } : {}) };
   }
   movePathsIn(state: State, project: (path?: string) => string | undefined): void {
@@ -1198,7 +1198,7 @@ export class Documents {
       try {
         signal?.throwIfAborted();
         await engine.open({id:backupId,name:entry.name,bytes:backup.bytes,history:[],cursor:0,cleanCursor:0,
-          password:entry.password?this.credentials.get(entry.password):undefined});
+          ...(entry.password && { password: this.credentials.get(entry.password) })});
         const overview=record(await engine.project(backupId,{view:'pptx-agent-ast',selector:{scope:'overview',limit:1}},signal));
         const count=record(record(overview.pptx).slides).total;
         if (typeof count!=='number'||page>count) throw new Error('备份中没有这一页');
@@ -2106,10 +2106,10 @@ export class Documents {
       const typingGroup=!fromAgent && !replaceWordPaste && typeof args.typingGroup==='string' ? args.typingGroup : undefined;
       if (args.dryRun && !native.preflight) throw new Error('当前引擎不支持命令预检。');
       verify(this.get(id));
-      try { result = args.dryRun && native.preflight ? native.preflight(id, change, signal, args.checkQuality === true) : entry.format === 'docx' ? native.apply(id, change, {
+      try { result = args.dryRun && native.preflight ? native.preflight(id, change, signal, args.checkQuality === true) : entry.format === 'docx' ? native.apply(id, change, omitUndefined({
         signal, typingGroup, typingCount:typingGroup && typeof args.typingCount === 'number' ? args.typingCount : undefined,
         wordParagraphUpdate: !fromAgent && args.wordParagraphUpdate === true, mergeTyping: cursor>0 && cursor===pendingHistory?.length && clean!==cursor,
-      }) : native.apply(id, change) }
+      })) : native.apply(id, change) }
       catch (error) {
         if (replaceWordPaste) native.redo(id);
         throw error;
@@ -2235,7 +2235,7 @@ export class Documents {
         }
         item.recoveryBase = recoveryBase;
         if (entry.format==='xlsx') {
-          item.xlsxJournal={version:1,baseline:recoveryBase,digest:this.xlsxDigest(id,recoveryBase,cursor,history)};
+          item.xlsxJournal={version:1,...optionalField('baseline', recoveryBase),digest:this.xlsxDigest(id,recoveryBase,cursor,history)};
           const { nodeCount, partCount } = xlsxChange ?? {};
           const action=verb==='undo'||verb==='redo'?verb:String(applied?.kind ?? 'edit');
           const audit= item.xlsxAudit ??= [];
@@ -3116,7 +3116,7 @@ export class Documents {
       acquired=true;
     }
     const output = unchanged ? undefined : relocated?.bytes ?? await engine.serialize(id, this.historyLength(entry) === 0, {
-      saveId, newFile: path !== entry.path && !replace, ...(entry.format!=='pdf' && {signal}),
+      saveId, newFile: path !== entry.path && !replace, ...(entry.format!=='pdf' && {...(signal !== undefined && { signal })}),
     });
     const bytes = output && Buffer.from(output);
     const latest = this.get(id);
@@ -3452,7 +3452,7 @@ export class Documents {
     const entry = this.get(id);
     const publish=(bytes:Buffer)=>{
       const asset = this.resources.create(entry.name, bytes,
-        context ? this.tools.scope(context) : { workspaceId: entry.workspaceId, sessionId: entry.sessionId });
+        context ? this.tools.scope(context) : omitUndefined({ workspaceId: entry.workspaceId, sessionId: entry.sessionId }));
       return this.resources.describe(asset.id);
     };
     if (entry.format==='pdf')return this.publishPdfRevision(entry,request,publish);

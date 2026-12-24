@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment, PdfFileSystem as FontFileSystem } from '../pdfTypes.js';
 import type { PdfCffFont, PdfSystemFontCandidate, PdfSystemFontMatch, PdfSystemFontSource, PdfTrueTypeFont } from '../pdfTypes.js';
 import { createHash } from 'node:crypto';
@@ -319,7 +320,7 @@ export function resolvePdfSystemFont(fontName: string, environmentBonds: PdfEnvi
             return {
                 requestedName: fontName,
                 substituteName: candidate.packaged ? font.cffFont?.postScriptName ?? candidate.name : candidate.name,
-                packaged: candidate.packaged,
+                ...optionalField('packaged', candidate.packaged),
                 source: candidate.source,
                 path: candidate.path,
                 sha256: font.sha256,

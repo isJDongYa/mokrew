@@ -104,7 +104,7 @@ export function inspectPdfFormConstraints(model:PdfDocumentModel) {
             const path='Reference/'+index+'/';
             const origin=model.objectSources.get(reference(ref)??owner);
             const source=origin && 'objectSpan' in origin ? origin.objectSpan : undefined;
-            const detail=inspectPdfSignatureReference({version,resolve,bytes:model.originalBytes,extendedDigests,source},item);
+            const detail=inspectPdfSignatureReference({version,resolve,bytes:model.originalBytes,extendedDigests,...(source !== undefined && { source })},item);
             for (const issue of detail.issues) fail(owner,path+issue.field,issue.reason);
             references.push(detail);
             if (detail.method==='FieldMDP') {

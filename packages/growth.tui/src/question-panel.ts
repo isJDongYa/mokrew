@@ -61,7 +61,7 @@ export class QuestionPanel {
     const lines: Line[] = [];
     const add = (text: string, tone: Tone, choice?: Choice) => {
       for (const part of surface.wrap(clean(text), inner)) {
-        lines.push({ text: part, tone, choice });
+        lines.push({ text: part, tone, ...(choice !== undefined && { choice }) });
       }
     };
     const option = (id: string, text: string, checked: boolean, label?: string) => {

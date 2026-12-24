@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { Session, Workspace } from '@mokrew/contracts/schema';
 
 export { followEvents } from './follow-events.js';
@@ -10,7 +11,7 @@ export function toolOwnerKey(owner: ToolOwner): string | undefined {
   return owner.sessionId ?? (owner.homeWorkspaceId ? 'home:' + owner.homeWorkspaceId : undefined);
 }
 export function toolOwnerArgs(owner: ToolOwner): { session?: string; homeWorkspace?: string } {
-  return { session: owner.sessionId, homeWorkspace: owner.homeWorkspaceId };
+  return omitUndefined({ session: owner.sessionId, homeWorkspace: owner.homeWorkspaceId });
 }
 export interface Tab extends ToolOwner {
   type: string;
@@ -136,7 +137,7 @@ function groupedSessionRows(workspaces: readonly Workspace[], sessions: readonly
   };
   for (const workspace of showEmptyUnassigned || unassigned.length ? [...workspaces, undefined] : workspaces) {
     const key = 'workspace:' + (workspace?.id ?? '');
-    rows.push({ kind: 'workspace', key, depth: 0, workspace, expandable: true });
+    rows.push({ kind: 'workspace', key, depth: 0, ...(workspace !== undefined && { workspace }), expandable: true });
     if (!folds.has(key)) for (const session of groups.get(workspace?.id) ?? unassigned) append(session, 1);
   }
   return rows;

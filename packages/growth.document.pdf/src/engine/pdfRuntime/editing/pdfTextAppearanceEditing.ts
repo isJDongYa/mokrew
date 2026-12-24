@@ -178,7 +178,7 @@ function replaceVariableText(model: PdfDocumentModel,source: PdfValue,program: s
     const entries=stream.dict.entries;
     const box=model.resolve(entries.BBox);
     if(!isList(box)||box.length!==4||box[0]!==0||box[1]!==0||box[2]!==width||box[3]!==height) return;
-    const {nodes}=readPdfDocumentContentStreamAst(model,stream,{ref:isPdfRef(source)?source:undefined});
+    const {nodes}=readPdfDocumentContentStreamAst(model,stream,{...((isPdfRef(source)) && { ref: source })});
     const markers=nodes.flatMap((n,i)=>['BMC','BDC'].includes(n.operator) &&
         isPdfName(n.operands[0]) && n.operands[0].value==='Tx'?[i]:[]);
     if(markers.length!==1) return;

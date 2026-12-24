@@ -74,7 +74,7 @@ export function createPdfContextMenu(actions: MenuActions) {
       },{
         label:local(['属性窗格','Properties pane']),icon:'sliders-horizontal',separated:true,
         run:()=>{ if (current()) properties(false) },
-      }],{caption:permitted ? undefined : local(['此图片的绘制方式或文档权限限制了编辑。','The image drawing or document permissions restrict editing.'])});
+      }],{...(!(permitted) && { caption: local(['此图片的绘制方式或文档权限限制了编辑。','The image drawing or document permissions restrict editing.']) })});
       return;
     }
     const page = Number(target.closest<HTMLElement>('.pdf-stage')?.dataset.page);

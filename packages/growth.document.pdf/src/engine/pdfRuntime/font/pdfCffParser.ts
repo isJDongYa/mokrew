@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type { ParsedPdfCffFont, PdfCffDictEntry, PdfCffPrivateData } from '../pdfTypes.js';
 import { parsePdfCffCharset } from './pdfCffCharset.js';
 import { pdfCffDictEntry, pdfCffDictOperand, parsePdfCffDictNumbers, readPdfCffIndex, } from './pdfCffData.js';
@@ -100,9 +100,9 @@ export function parsePdfCffData(data: Buffer): ParsedPdfCffFont | null {
         return parsePrivateFromDict(data, fdEntries).localSubrs;
     });
     const fdSelect = parseFdSelect(data, pdfCffDictOperand(topDict, '12 37', 0), glyphCount);
-    return {
+    return omitUndefined({
         postScriptName: nameIndex.objects[0]?.toString('latin1'),
-        collection: ros && { registry:strings[itemAt(ros, 0)-391], ordering:strings[itemAt(ros, 1)-391], supplement:ros[2] },
+        collection: ros && omitUndefined({ registry:strings[itemAt(ros, 0)-391], ordering:strings[itemAt(ros, 1)-391], supplement:ros[2] }),
         glyphNames: charset.glyphNames,
         cidToGlyph: charset.cidToGlyph,
         charStrings: charStrings.objects,
@@ -110,5 +110,5 @@ export function parsePdfCffData(data: Buffer): ParsedPdfCffFont | null {
         privateData,
         fdLocalSubrs,
         fdSelect,
-    };
+    });
 }

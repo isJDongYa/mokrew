@@ -1,4 +1,4 @@
-import { isList, strings } from '@mokrew/contracts/field-values';
+import { optionalField, isList, strings } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import type { CredentialEnvironment } from '@mokrew/contracts/environment';
 import { decodeJson, obj, str, type Obj } from '@mokrew/contracts/json-values';
@@ -126,15 +126,15 @@ export function configuration(data: Obj, id: string, credentials: CredentialEnvi
   const environment = transport === 'stdio' ? values(data.env, credentials, true) ?? (sameTarget ? prior?.environment : undefined) : undefined;
   const keepOAuth = sameTarget && url !== undefined && oauth !== false && oauthClientId === prior?.oauthClientId
     && secret === prior?.secret && headers === prior?.headers && data.clearCredential !== true;
-  return { id, revision: randomUUID(), transport, url, command, args, cwd, environment, headers, secret,
-    title: optionalValue(data.title, prior?.title, 'MCP 服务名称'), version: versionOf(data.version ?? prior?.version),
-    enabled: typeof data.enabled === 'boolean' ? data.enabled : prior?.enabled ?? true, timeout, oauth, oauthClientId,
+  return { id, revision: randomUUID(), transport, ...(url !== undefined && { url }), ...(command !== undefined && { command }), ...(args !== undefined && { args }), ...(cwd !== undefined && { cwd }), ...(environment !== undefined && { environment }), ...(headers !== undefined && { headers }), ...(secret !== undefined && { secret }),
+    ...optionalField('title', optionalValue(data.title, prior?.title, 'MCP 服务名称')), version: versionOf(data.version ?? prior?.version),
+    enabled: typeof data.enabled === 'boolean' ? data.enabled : prior?.enabled ?? true, ...(timeout !== undefined && { timeout }), ...(oauth !== undefined && { oauth }), ...(oauthClientId !== undefined && { oauthClientId }),
     startApproved: transport === 'stdio' && (data.confirmStart === true || sameTarget && environment === prior?.environment && prior?.startApproved === true),
-    oauthRef: keepOAuth ? prior?.oauthRef : undefined,
-    includeTools: data.includeTools === null ? undefined : names(data.includeTools, '允许的工具') ?? prior?.includeTools,
-    excludeTools: names(data.excludeTools, '停用的工具') ?? prior?.excludeTools,
-    readOnlyTools: sameTarget && secret === prior?.secret && headers === prior?.headers && environment === prior?.environment && (keepOAuth || !prior?.oauthRef)
-      ? names(data.readOnlyTools, '认可的只读工具') ?? prior?.readOnlyTools : names(data.readOnlyTools, '认可的只读工具'),
+    ...optionalField('oauthRef', keepOAuth ? prior?.oauthRef : undefined),
+    ...optionalField('includeTools', data.includeTools === null ? undefined : names(data.includeTools, '允许的工具') ?? prior?.includeTools),
+    ...optionalField('excludeTools', names(data.excludeTools, '停用的工具') ?? prior?.excludeTools),
+    ...optionalField('readOnlyTools', sameTarget && secret === prior?.secret && headers === prior?.headers && environment === prior?.environment && (keepOAuth || !prior?.oauthRef)
+      ? names(data.readOnlyTools, '认可的只读工具') ?? prior?.readOnlyTools : names(data.readOnlyTools, '认可的只读工具')),
   };
 }
 

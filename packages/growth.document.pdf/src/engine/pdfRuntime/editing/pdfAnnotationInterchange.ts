@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import { finiteArray, isRectangle } from './pdfAnnotationCommands.js';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { ParsedPdfDocument } from '../pdfTypes.js';
@@ -158,12 +158,12 @@ function appearanceFor(data: XfdfAnnotation, entries: Entries, source: Entries) 
     return unboundAppearance(appearance, pdfTextMarkupRect(data.quadPoints), rect);
   }
   if (PDF_SHAPE_ANNOTATION_TYPES.includes(type)) {
-    const style = pdfShapeAnnotationStyle({ shapeType: type, width, color: rgb(source.C),
-      fillColor: rgb(source.IC), opacity }, source);
+    const style = pdfShapeAnnotationStyle(omitUndefined({ shapeType: type, width, color: rgb(source.C),
+      fillColor: rgb(source.IC), opacity }), source);
     return createPdfShapeAnnotationAppearanceStream({ ...style, rect });
   }
   if (type === 'Ink') {
-    return createPdfInkAppearanceStream({ rect, inkList: data.inkList, color: rgb(source.C) ?? [.15, .35, .8],
+    return createPdfInkAppearanceStream({ rect, ...optionalField('inkList', data.inkList), color: rgb(source.C) ?? [.15, .35, .8],
       opacity, width: width ?? 1 });
   }
   if (type === 'Text') {
@@ -171,23 +171,23 @@ function appearanceFor(data: XfdfAnnotation, entries: Entries, source: Entries) 
     return createPdfNoteAppearance(rect, rgb(source.C, [1, .82, 0]), opacity, Boolean(data.inReplyTo));
   }
   if (type === 'FreeText') {
-    const style = pdfFreeTextStyle({ text: decodePdfTextString(source.Contents) ?? '', color: rgb(source.C), fillColor: rgb(source.IC), opacity }, source);
+    const style = pdfFreeTextStyle(omitUndefined({ text: decodePdfTextString(source.Contents) ?? '', color: rgb(source.C), fillColor: rgb(source.IC), opacity }), source);
     entries.DA ??= pdfFreeTextDefaultAppearance(style);
     return createPdfFreeTextAppearanceStream(style);
   }
   if (type === 'Stamp') {
-    const style = pdfStampAnnotationStyle({ color: rgb(source.C), opacity }, source);
+    const style = pdfStampAnnotationStyle({ ...optionalField('color', rgb(source.C)), opacity }, source);
     entries.Name ??= name(style.stampName);
     return createPdfStampAnnotationAppearanceStream(style);
   }
   if (type === 'Caret') {
     if (data.symbol && !PDF_CARET_SYMBOLS.includes(data.symbol)) throw new TypeError('Unsupported XFDF caret symbol: ' + data.symbol);
-    const style = pdfCaretAnnotationStyle({ color: rgb(source.C), opacity }, source);
+    const style = pdfCaretAnnotationStyle({ ...optionalField('color', rgb(source.C)), opacity }, source);
     entries.Sy ??= name(style.symbol);
     return createPdfCaretAnnotationAppearanceStream(style);
   }
   if (type === 'Redact') {
-    return createPdfRedactAnnotationAppearanceStream(pdfRedactAnnotationStyle({ color: rgb(source.C), opacity }, source));
+    return createPdfRedactAnnotationAppearanceStream(pdfRedactAnnotationStyle({ ...optionalField('color', rgb(source.C)), opacity }, source));
   }
   if (type === 'FileAttachment') {
     const style = pdfFileAttachmentAnnotationStyle({}, source);
@@ -288,7 +288,7 @@ export function buildPdfAnnotationImport(model: PdfDocumentModel, command: Annot
       throw new TypeError('XFDF popup belongs to a different annotation');
     const target = current?.ref ?? next();
     if(planned.has(refId(target)))throw new TypeError('Duplicate XFDF annotation target');
-    const entry: ImportedAnnotation = { item, parent, target, current, page };
+    const entry: ImportedAnnotation = omitUndefined({ item, parent, target, current, page });
     planned.set(refId(target), entry);
     if (key) byName.set(key, entry);
     if (!current) {
@@ -347,7 +347,7 @@ export function buildPdfAnnotationImport(model: PdfDocumentModel, command: Annot
       const stored = current && readPdfFileAttachmentBytes(model, entries.FS);
       if (!stored || stored.filename !== filename || stored.contentType !== contentType
         || !Buffer.from(bytes).equals(stored.bytes)) {
-        entries.FS = createPdfFileAttachmentFileSpec({ filename, contentType, dataBase64: Buffer.from(bytes).toString('base64') }, { nextRef: next, addObject: add });
+        entries.FS = createPdfFileAttachmentFileSpec({ filename, ...(contentType !== undefined && { contentType }), dataBase64: Buffer.from(bytes).toString('base64') }, { nextRef: next, addObject: add });
       }
     }
     const rebuild = !entries.AP || ['Rect', 'C', 'IC', 'CA', 'BS', 'L', 'LE', 'Vertices', 'InkList', 'QuadPoints', 'DA', 'Name', 'Sy']

@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute } from '../opc/ooxml/xmlAst.js';
 import { OOXML_NAMESPACE } from '../opc/ooxml/namespaces.js';
 import { resolveDrawingShapeGeometry } from './shape-geometry-core.js';
@@ -59,10 +60,10 @@ export function readDrawingShapeGeometry(properties: Xml | undefined, width: num
   if (!custom && !preset && !defaultPreset) return;
   const name = custom ? undefined : attr(preset, 'prst') ?? defaultPreset;
   const overrides = guides(child(preset,'avLst'));
-  return resolveDrawingShapeGeometry({
+  return resolveDrawingShapeGeometry(omitUndefined({
     kind: custom ? 'custom' : 'preset', preset: name,
     source: custom ? customGeometry(custom) : undefined, adjustments: overrides,
-  }, width, height);
+  }), width, height);
 }
 
 

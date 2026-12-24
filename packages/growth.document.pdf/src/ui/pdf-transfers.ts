@@ -41,7 +41,7 @@ export function createPdfTransfers(host: TransferHost) {
   function controls(): Transfers {
     const access = object(host.snapshot.pdfAccess);
     return {
-      sourcePages: access.assemble === false ? undefined : (files, after, preview, batch) => {
+      ...(!(access.assemble === false) && { sourcePages: (files, after, preview, batch) => {
         const source = editing(['PDF 已变化，请重新开始。','The PDF has changed. Start again.']);
         if (!source) return;
         showPdfPageSources(app, {
@@ -59,7 +59,7 @@ export function createPdfTransfers(host: TransferHost) {
               dataBase64: stringValue(result.content.dataBase64), details: office?.details };
           },
         });
-      },
+      } }),
       previewPageImport(sources, add) {
         const source = editing(['PDF 已修改，请重新预览插页。', 'The PDF changed. Preview the page insertion again.']);
         if (!source || !sources.length) return;
@@ -89,7 +89,7 @@ export function createPdfTransfers(host: TransferHost) {
         }, add ? { items: sources, add } : undefined);
       },
 
-      importFormData: access.form === false ? undefined : async (file, retry) => {
+      ...(!(access.form === false) && { importFormData: async (file, retry) => {
         const source = editing(['表单已修改，请重新预览导入。', 'The form changed. Preview the import again.']);
         if (!source) return;
         const preview = { view: 'form-data-import-preview', dataBase64: file.base64 };
@@ -105,9 +105,9 @@ export function createPdfTransfers(host: TransferHost) {
           }
           await host.apply({ operation: 'importFormData', dataBase64: file.base64, fieldNames });
         }, retry);
-      },
+      } }),
 
-      importAnnotations: access.annotate === false ? undefined : async file => {
+      ...(!(access.annotate === false) && { importAnnotations: async file => {
         const source = editing(['PDF 已修改，请重新检查批注导入。', 'The PDF changed. Review the annotation import again.']);
         if (!source) return;
         showPdfAnnotationImport(app, file.name, source.signal, async (pageNumbers, cancel) => {
@@ -120,10 +120,9 @@ export function createPdfTransfers(host: TransferHost) {
           source.check();
           await host.apply({ operation: 'importAnnotations', dataBase64: file.base64, pageNumbers });
         });
-      },
+      } }),
 
-      flattenFormCopy: object(host.snapshot.metadata).encrypted === true || access.form === false ? undefined :
-        async (fieldIds, pageNumber, includeLinkBorder) => {
+      ...(!(object(host.snapshot.metadata).encrypted === true || access.form === false) && { flattenFormCopy: async (fieldIds, pageNumber, includeLinkBorder) => {
           const doc = host.document;
           if (!host.signal || !doc) return;
           const source = captureDocumentRevision(host,
@@ -136,7 +135,7 @@ export function createPdfTransfers(host: TransferHost) {
           source.check(result.document);
           const filename = safeFilename(doc.name.replace(/\.pdf$/iu, ''), 'document') + '-flattened.pdf';
           downloadFile(new Blob([decodeBase64(stringValue(result.content.base64))], { type: 'application/pdf' }), filename);
-        },
+        } }),
     };
   }
   return controls;

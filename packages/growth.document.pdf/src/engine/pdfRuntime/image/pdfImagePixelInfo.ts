@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type {
   PdfImageColorSpace, PdfImageEncodingContext, PdfImagePixelInfo, PdfResolvedImagePixels,
 } from '../pdfTypes.js';
@@ -44,7 +45,7 @@ export function resolvePdfImagePixels(context: PdfImageEncodingContext, stream: 
     const alphaChannel=jpxImage.alphaChannel;
     if (jpxImage.components-Number(alphaChannel!==undefined)!==colorComponents) return null;
     const colorChannels=jpxImage.channelDefinition?.colors;
-    return {...info,data:jpxImage.data,jpx:{components:jpxImage.components,alphaChannel,maskMode:jpxImage.maskMode,colorChannels}};
+    return {...info,data:jpxImage.data,jpx:omitUndefined({components:jpxImage.components,alphaChannel,maskMode:jpxImage.maskMode,colorChannels})};
 }
 function resolvePdfImagePixelInfoFromMetadata(context: PdfImageEncodingContext, stream: PdfStreamValue, decodedJpx?: ReturnType<typeof decodeJpxImageStream>): PdfImagePixelInfo | null {
     const dimensions = pdfImageDimensions(context, stream);

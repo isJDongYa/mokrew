@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfCffFont, PdfCffPathCommand } from '../pdfTypes.js';
 import { appendPdfCffGlyphPath } from './pdfCffCharstring.js';
 import { pdfCffGlyphNameAliases } from './pdfCffData.js';
@@ -23,8 +24,8 @@ export function parsePdfCffFont(data: Buffer): PdfCffFont | null {
     const pathCache = new Map<number, PdfCffPathCommand[] | null>();
     return {
         unitsPerEm: 1000,
-        postScriptName: parsed.postScriptName,
-        collection: parsed.collection,
+        ...optionalField('postScriptName', parsed.postScriptName),
+        ...optionalField('collection', parsed.collection),
         lookupCollectionCid(cid: number) { return parsed.cidToGlyph.get(cid) ?? null; },
         glyphIndexForGlyphName(glyphName: string) {
             return pdfCffGlyphNameAliases(glyphName)

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { byteChunks } from '@mokrew/contracts/streams';
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -80,7 +81,7 @@ export class FileTools {
       const target = origin
         ? resolve(dirname(origin), referencePath(string(args.path, '资源链接')))
         : args.path;
-      const path = tools.path(context, target, { mode: 'read', source: origin, workspaceOnly: args.workspaceOnly === true });
+      const path = tools.path(context, target, { mode: 'read', ...optionalField('source', origin), workspaceOnly: args.workspaceOnly === true });
       const preview = context.callId === undefined && args.preview === true;
       return tools.plan(context, true, async () => {
         const stat = files.statSync(path);

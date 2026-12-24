@@ -1,4 +1,4 @@
-import { object, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, object, isList } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -133,7 +133,7 @@ export function startPdfPresentation(app: Workbench, options: PresentationOption
         }
       }
     }
-    return { destination, transition };
+    return omitUndefined({ destination, transition });
   }
 
   function enter(page: number, direction: Direction): Position {
@@ -143,8 +143,8 @@ export function startPdfPresentation(app: Workbench, options: PresentationOption
       const settings = options.settings(page);
       const root = adjacent(page, fields(settings.steps).entry);
       const { destination, transition } = applyActions(actions(root, direction));
-      position = { page, node: neighbor(page, root, direction) ?? root,
-        transition: settings.transition ? fields(settings.transition) : transition };
+      position = omitUndefined({ page, node: neighbor(page, root, direction) ?? root,
+        transition: settings.transition ? fields(settings.transition) : transition });
       visited.add(page);
       if (!destination || visited.has(destination)) break;
       page = destination;

@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 // This projection never manufactures an edit target spanning two physical paragraphs.
 type Part = { rect: readonly number[]; selection?: Record<string, unknown> };
 type Block = { id: string; text: string; role: string; confidence: string; parts: Part[]; listItem?: boolean };
@@ -10,7 +10,7 @@ export function outlineHeadings(items: Bookmark[]) {
     for (const b of entries) {
       if (b.pageNumber && b.title && b.title.length<=256) {
         const titles=headings.get(b.pageNumber)??new Map<string, { level: number; bookmark?: string; }>();
-        titles.set(b.title.trim().normalize('NFC'),{level,bookmark:b.id});
+        titles.set(b.title.trim().normalize('NFC'),{level,...optionalField('bookmark', b.id)});
         headings.set(b.pageNumber,titles);
       }
       if (b.items.length) walk(b.items,level+1);
@@ -56,7 +56,7 @@ function role(block:Block, height:number, heading?: {level:number;bookmark?:stri
   if (list?.[1]) return {kind:'list-item',reason:'numbered',level:list[1].split('.').length,marker:list[1]};
   if (block.listItem) return {kind:'list-item',reason:'list-marker'};
   const note=/^\s*\[(\d{1,4})\]\s/u.exec(text);
-  if (note && itemAt(itemAt(block.parts,0).rect,3)<height*.2) return {kind:'note',reason:'footnote-marker',marker:note[1]};
+  if (note && itemAt(itemAt(block.parts,0).rect,3)<height*.2) return {kind:'note',reason:'footnote-marker',...optionalField('marker', note[1])};
   if (/^\s*(?:Figure|Fig\.|Table|图|表)\s*\d+[.:：\s]/iu.test(text)) return {kind:'caption',reason:'caption-marker'};
   if (/(?:\s|\()(?:continued|续表|续)\)?$/iu.test(text) && itemAt(itemAt(block.parts,0).rect,1)>height*.7) {
     return {kind:'continued-title',reason:'continued-marker'};

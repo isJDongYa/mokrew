@@ -1,5 +1,5 @@
 import type { OfficeAnchor } from '@mokrew/contracts/references';
-import { object as obj, records as list, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, type Fields } from '@mokrew/contracts/field-values';
 import { pdfNativeTextSelection, type PdfSelection } from './pdf-selection.js';
 import type { mountPdfReader } from './pdf-reader.js';
 
@@ -34,8 +34,8 @@ export function pdfConversationAnchor(target: Element, pdfTarget: PdfSelection, 
     if (typeof address.nodeId === 'string') targets.push({ type: 'page', address });
   }
   const box = pdfTarget.objects?.[0]?.bounds;
-  return { format: 'pdf', page: pdfTarget.page, targets, text: selected?.range, rect: pdfTarget.box ?? (box ?
-    { x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1] } : undefined) };
+  return { format: 'pdf', page: pdfTarget.page, targets, ...optionalField('text', selected?.range), ...optionalField('rect', pdfTarget.box ?? (box ?
+    { x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1] } : undefined)) };
 }
 
 export function revealPdfAnchor(anchor: Anchor, reader?: Pick<NonNullable<ReturnType<typeof mountPdfReader>>, 'jump' | 'showOcrRegion'>): boolean {

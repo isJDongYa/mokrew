@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfFontDefinition } from '../pdfTypes.js';
@@ -93,8 +94,8 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
     return {
         resourceName,
         ...(subtype==='Type0' && fontDict?.entries.MokrewShaped===1 ? {shaped:true} : {}),
-        program:slot ? {slot,sourceRef,format:embeddedTrueTypeFont?'TrueType':embeddedCffFont?'CFF':type1Font?'Type1':undefined,
-            ...(damaged?{issue:unreadable?'unreadable-program':'invalid-or-unsupported-program'}:{})}:undefined,
+        ...(slot && { program: {slot,sourceRef,format:embeddedTrueTypeFont?'TrueType':embeddedCffFont?'CFF':type1Font?'Type1':undefined,
+            ...(damaged?{issue:unreadable?'unreadable-program':'invalid-or-unsupported-program'}:{})} }),
         resourceId: embeddedFont?.resourceId ?? pdfFontResourceId(resourceName, fontRef),
         displayName: baseFont,
         renderFontName: embeddedFont?.fontFamily ?? baseFont,
@@ -120,8 +121,8 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
         hasEncoding: fontDict?.entries.Encoding !== undefined,
         symbolic: (descriptorFlags & 4) !== 0,
         cidFontSubtype,
-        cidCollection: collection ? {registry,ordering} : undefined,
-        cidUnicode,
+        ...(collection && { cidCollection: {registry,ordering} }),
+        ...(cidUnicode !== undefined && { cidUnicode }),
         type3FontMatrix: subtype === 'Type3' ? type3FontMatrixForDefinition(fontDict) : [0.001, 0, 0, 0.001, 0, 0],
         type3Resources: subtype === 'Type3' ? dictFromValue(dictValue(objects, fontDict, 'Resources')) : null,
         type3CharProcs: subtype === 'Type3' ? type3CharProcsForDefinition(objects, fontDict) : new Map<string, { stream: PdfStreamValue; reference?: PdfRefValue; }>(),
@@ -132,7 +133,7 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
         fallbackCffFont: hasEmbeddedOutlineFont ? systemFont?.cffFont ?? null : null,
         fingerprint,
         standardOutline: !!systemFont?.packaged && !hasEmbeddedOutlineFont,
-        matchedFamily: hasEmbeddedOutlineFont ? baseFont : systemFont?.substituteName,
+        ...optionalField('matchedFamily', hasEmbeddedOutlineFont ? baseFont : systemFont?.substituteName),
         fontSource: hasEmbeddedOutlineFont ? 'embedded' : systemFont?.source ?? null,
         fontSubstitution: !hasEmbeddedOutlineFont && systemFont?.source === 'system-substitute'
             ? { requestedName: systemFont.requestedName, substituteName: systemFont.substituteName }

@@ -82,7 +82,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
       branch.target.closest('.file-tree[hidden]') ? [] : [{ kind: 'directory', path }]));
   }
   const create = (anchor: Anchor, workspace: Workspace, folder: boolean, at?: string, format?: 'docx' | 'xlsx' | 'pptx' | 'pdf') =>
-    app.form(anchor, [{ id: 'path', label: app.tr('path'), value: at ? at + '/' : undefined }], async values => {
+    app.form(anchor, [{ id: 'path', label: app.tr('path'), ...(at && { value: at + '/' }) }], async values => {
       const owner = app.toolOwner;
       const name = values.path?.trim();
       if (!name) throw new Error(app.tr('path'));
@@ -404,7 +404,7 @@ export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       const item = element('li');
       const position = app.tr('editorPosition', { line: hit.line, column: hit.column });
       item.append(searchHitRow(hit, workspacePathLabel(hit.path, workspace?.path), position, matcher,
-        () => app.act(() => app.openPath(hit.path, workspace?.id, hit)), { preview }));
+        () => app.act(() => app.openPath(hit.path, workspace?.id, hit)), { ...(preview !== undefined && { preview }) }));
       resultList.append(item);
     }
     results.scrollTop = scroll;

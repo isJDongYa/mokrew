@@ -52,7 +52,7 @@ function selected(args: Args, kind: 'frame' | 'sample', max: number) {
   return positions(many ?? [single], max);
 }
 function result(text: string, value: Record<string, unknown>, resources?: string[]): ToolResult {
-  return { ok: true, text, value, resources };
+  return { ok: true, text, value, ...(resources !== undefined && { resources }) };
 }
 function atTime(frames: Frame[], time: number) {
   let lo = 0, hi = frames.length;
@@ -103,7 +103,7 @@ export function installMediaTools(tools: Pick<ToolKit, 'register' | 'scope' | 'p
         const filename = asset?.name ?? basename(path);
         const save = (suffix: string, bytes: Buffer, mime: string, duration?: number) => {
           context.signal.throwIfAborted();
-          return resources.create(filename + suffix, bytes, scope, mime, undefined, { mediaOrigin: 'observation', duration }).id;
+          return resources.create(filename + suffix, bytes, scope, mime, undefined, { mediaOrigin: 'observation', ...(duration !== undefined && { duration }) }).id;
         };
         const indexFrames = async (videoTrack = track) => {
           const video = videos[videoTrack];

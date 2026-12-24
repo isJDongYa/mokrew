@@ -1,4 +1,4 @@
-import { omitUndefined, evictOldest } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, evictOldest } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -104,7 +104,7 @@ export class TerminalSession {
     if (!this.idle) throw new Error('终端不在空闲提示符，命令未执行');
     const id = randomUUID();
     const { promise: done, resolve: complete } = Promise.withResolvers<void>();
-    const run: Run = { id, cwd, status: 'starting', capture, tail: '', bytes: 0, done, complete, permission: options.permission };
+    const run: Run = { id, cwd, status: 'starting', capture, tail: '', bytes: 0, done, complete, ...optionalField('permission', options.permission) };
     this.runs.set(id, run);
     if (this.runs.size > 128) evictOldest(this.runs);
     this.job = run;
@@ -155,7 +155,7 @@ export class TerminalSession {
     const ok = !run.captureError && (pending || run.status === 'exited' && run.exit?.code === 0);
     const text = output?.text ?? run.tail;
     return { ok, summary, value: summary,
-      failure: ok ? undefined : run.status === 'interrupted' ? run.interruption ?? 'cancelled' : 'failed',
+      ...(!(ok) && { failure: run.status === 'interrupted' ? run.interruption ?? 'cancelled' : 'failed' }),
       text: [text, run.captureError, pending ? '命令正在执行，可按 runId 继续读取。' : undefined,
         run.status === 'uncertain' ? '无法确认终端命令是否完成，请先检查终端。' : undefined,
         resource ? '完整输出使用 file_read 读取资源 ' + resource.id : undefined].filter(Boolean).join('\n'),

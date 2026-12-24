@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import type { PathEntry, PathListing, PathLocation } from '@mokrew/contracts/paths';
 import type { Workspace } from '@mokrew/contracts/schema';
@@ -68,7 +69,7 @@ export function browsePaths(files: FileEnvironment, data: string, workspaces: Wo
   }
   children.sort((a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || order.compare(a.name, b.name));
   const up = dirname(path);
-  const result: PathListing = { path, parent: up === path ? undefined : up, separator: sep, entries: children, file };
+  const result: PathListing = omitUndefined({ path, parent: up === path ? undefined : up, separator: sep, entries: children, file });
   if (args.locations !== true) return result;
 
   const locations = userLocations(home);
@@ -77,7 +78,7 @@ export function browsePaths(files: FileEnvironment, data: string, workspaces: Wo
     if (locations[kind] !== home) places.push({ kind, path: locations[kind] });
   }
   const drives = sep === '\\' ? [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(letter => letter + ':\\') : [parse(home).root];
-  for (const root of drives) places.push({ path: root, kind: 'drive', name: sep === '\\' ? root.slice(0, 2) : undefined });
+  for (const root of drives) places.push({ path: root, kind: 'drive', ...((sep === '\\') && { name: root.slice(0, 2) }) });
   for (const item of workspaces.toReversed()) if (item.path) places.push({ kind: 'workspace', path: item.path, name: item.name });
   result.locations = places.flatMap(place => {
     try {

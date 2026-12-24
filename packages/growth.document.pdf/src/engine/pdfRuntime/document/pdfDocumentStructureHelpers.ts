@@ -108,7 +108,7 @@ function collectPdfNameTreeInto(document: PdfDocumentModel, value: PdfValue | un
     const ref = pdfStructureRefSnapshot(rawRef);
     const issue=(reason: string,detail={})=>{
         if (!traversal.diagnostics) traversal.diagnostics=[];
-        if (traversal.diagnostics.length<256) traversal.diagnostics.push({code:'pdf-name-tree.'+reason,ref,depth,...detail});
+        if (traversal.diagnostics.length<256) traversal.diagnostics.push({code:'pdf-name-tree.'+reason,...(ref !== undefined && { ref }),depth,...detail});
     };
     if (depth>40) return issue('depth');
     if (value===undefined && depth===0) return;

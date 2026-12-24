@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDictValue as Dict, PdfStreamValue as Stream, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
@@ -52,7 +52,7 @@ function iccInfo(document:PdfDocumentModel,value:Stream,ref?:string):Icc {
         names.push(ink);
       }
     }
-    return {ref,color,components,deviceClass,valid:!!components && components===document.resolve(value.dict.entries.N),
+    return {...(ref !== undefined && { ref }),color,components,deviceClass,valid:!!components && components===document.resolve(value.dict.entries.N),
       hash:createHash('sha256').update(data.subarray(0,end)).digest('hex'),...(names&&{names})};
   } catch { return invalid }
 }
@@ -126,8 +126,8 @@ export function inspectPdfSourceProfiles(document:PdfDocumentModel,signal?:Abort
       const entries=profile.ref&&streams.get(profile.ref)?.dict.entries;
       const count=entries?resolve(entries.N):undefined;
       const alternate=entries?asName(resolve(entries.Alternate)):undefined;
-      sources.push({page:page.pageNumber,stream:refs.get(event.stream),index:event.index,operator,nodeId,object,
-        kind:event.kind,resource,profile,declaredChannels:typeof count==='number'?count:undefined,alternate});
+      sources.push(omitUndefined({page:page.pageNumber,stream:refs.get(event.stream),index:event.index,operator,nodeId,object,
+        kind:event.kind,resource,profile,declaredChannels:typeof count==='number'?count:undefined,alternate}));
     });
     if(scan.unresolved)incomplete.push(page.pageNumber);
   }
@@ -190,7 +190,7 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
         const file=typeof path==='string'?path.slice(0,256):undefined;
         const embedded=fields(spec.EF);
         const available=isPdfStream(resolve(embedded.UF??embedded.F));
-        references.push({...source,file,embedded:available,targetPage:resolve(reference.Page)});
+        references.push({...source,...(file !== undefined && { file }),embedded:available,...optionalField('targetPage', resolve(reference.Page))});
         if (!available) dependencies.push(location+' · '+(file??'Ref'));
         return;
       }
@@ -215,9 +215,9 @@ export function inspectPdfPrintContent(document:PdfDocumentModel,edition:string,
     }
     const transparency=inspectPdfPageTransparency(document,page,signal,undefined,observe);
     if (transparency.unresolved) incomplete=true;
-    pageReports.push({page:n,target:target?.id,paints,references,incomplete,transparency,
+    pageReports.push(omitUndefined({page:n,target:target?.id,paints,references,incomplete,transparency,
       mediaBox:page.mediaBox,cropBox:page.cropBox,trimBox:trim?page.trimBox:undefined,
-      artBox:art?page.artBox:undefined,bleedBox:bleed,marks});
+      artBox:art?page.artBox:undefined,bleedBox:bleed,marks}));
   }
   const report=(code:string,objects:string[],uncertain=false):Issue=>({
     code,passed:objects.length?false:uncertain?null:true,objects:objects.slice(0,80),

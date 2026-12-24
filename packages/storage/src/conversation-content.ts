@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { userPrompt } from '@mokrew/contracts/references';
 import type { AssistantStep, Input, Session, ToolCall, ToolResult, Turn, UncertainEffect } from '@mokrew/contracts/schema';
@@ -74,8 +75,8 @@ function packInput(input: Input, store: StoreText): StoredInput {
   const { prompt, referenceText, references, ...attributes } = input;
   return {
     ...attributes,
-    prompt: referenceText || references.some(ref=>ref.kind==='document' && ref.transientPdf) || prompt === userPrompt(input) ? undefined : prompt,
-    referenceText: referenceText?.map(item => ({ ...item, text: store(item.text) })),
+    ...(!(referenceText || references.some(ref=>ref.kind==='document' && ref.transientPdf) || prompt === userPrompt(input)) && { prompt }),
+    ...optionalField('referenceText', referenceText?.map(item => ({ ...item, text: store(item.text) }))),
     references: references.map(reference => {
       if (reference.kind === 'skill') {
         return { ...reference, content: reference.content === undefined ? undefined : store(reference.content) };
@@ -104,7 +105,7 @@ function unpackInput(input: StoredInput, load: LoadText): Input {
 
 function packPayload(name: string, { input, result }: Pick<ToolCall, 'input' | 'result'>, store: StoreText, protectedIds?:ReadonlySet<string>): StoredPayload {
   if (name.startsWith('document_') && (result?.transientPdf || typeof input.id==='string' && protectedIds?.has(input.id))) {
-    return {input:{id:input.id},result:result && {ok:result.ok,transientPdf:true,text:'受保护 PDF 内容仅在当前会话可用，请重新授权后读取。'}};
+    return {input:{id:input.id},...optionalField('result', result && {ok:result.ok,transientPdf:true,text:'受保护 PDF 内容仅在当前会话可用，请重新授权后读取。'})};
   }
   let writtenContent: ContentRef | undefined;
   let savedInput = input;
@@ -116,9 +117,9 @@ function packPayload(name: string, { input, result }: Pick<ToolCall, 'input' | '
   let savedResult: StoredResult | undefined = result;
   if (result && (result.page || /^(file|document|skill|prompt)_/u.test(name))) {
     const jsonValue = result.value !== undefined && JSON.stringify(result.value) === result.text;
-    savedResult = { ...result, text: store(result.text), value: jsonValue ? undefined : result.value, jsonValue: jsonValue || undefined };
+    savedResult = { ...result, text: store(result.text), value: jsonValue ? undefined : result.value, ...optionalField('jsonValue', jsonValue || undefined) };
   }
-  return { input: savedInput, result: savedResult, writtenContent };
+  return omitUndefined({ input: savedInput, result: savedResult, writtenContent });
 }
 
 function unpackPayload({ writtenContent, input, result }: StoredPayload, load: LoadText): Pick<ToolCall, 'input' | 'result'> {
@@ -128,11 +129,11 @@ function unpackPayload({ writtenContent, input, result }: StoredPayload, load: L
     const text = load(storedText);
     restored = { ...output, text, value: jsonValue ? parseJson(text) : output.value };
   }
-  return { input: writtenContent ? { ...input, content: load(writtenContent) } : input, result: restored };
+  return { input: writtenContent ? { ...input, content: load(writtenContent) } : input, ...optionalField('result', restored) };
 }
 
 function unpackCall({ input, result, writtenContent, ...call }: StoredCall, load: LoadText): ToolCall {
-  return { ...call, ...unpackPayload({ input, result, writtenContent }, load) };
+  return { ...call, ...unpackPayload(omitUndefined({ input, result, writtenContent }), load) };
 }
 
 export function packEffect(effect: UncertainEffect, store: StoreText, protectedIds?:ReadonlySet<string>): StoredEffect {
@@ -140,7 +141,7 @@ export function packEffect(effect: UncertainEffect, store: StoreText, protectedI
 }
 
 export function unpackEffect({ input, result, writtenContent, ...effect }: StoredEffect, load: LoadText): UncertainEffect {
-  return { ...effect, ...unpackPayload({ input, result, writtenContent }, load) };
+  return { ...effect, ...unpackPayload(omitUndefined({ input, result, writtenContent }), load) };
 }
 
 export function packTurn(turn: Turn, store: StoreText, protectedIds?:ReadonlySet<string>): StoredTurn {

@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { PdfImageEncodingContext, PdfImageResourceSnapshot, PdfPathState, PdfXObjectContext } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
@@ -35,7 +36,7 @@ function appendPdfImage(context: PdfXObjectContext,name: string,stream: PdfStrea
         ...nested.formPath.calls.map((call)=>call.nodeId),nested.formPath.leaf.nodeId].join('/')
         : edit ? imageOccurrenceId(context.pageNumber, edit.target)
         : `pdf-image-occurrence:${context.pageNumber}:render:${context.images.size}`;
-    const image = createPdfImageResourceSnapshot({
+    const image = createPdfImageResourceSnapshot(omitUndefined({
         filePath: context.filePath,
         pageNumber: context.pageNumber,
         name,
@@ -48,7 +49,7 @@ function appendPdfImage(context: PdfXObjectContext,name: string,stream: PdfStrea
         opacity: context.graphicsState.fillAlpha,
         edit,
         occurrenceId,
-    });
+    }));
     if (nested) Object.assign(image,nested);
     if (!alternate && ref && context.astSelection && Number.isInteger(context.streamIndex)) {
         const path = nested?.formPath.calls.map((edge)=>edge.nodeId) ?? [];
@@ -240,8 +241,8 @@ export function appendPdfInlineImage(context: PdfXObjectContext, dict: PdfDictVa
         editablePlacement: edit.placement,
         editableCrop: edit.crop,
         editTarget: edit.target,
-        astSelection: context.astSelection,
-        paintOrder: context.currentPaintOrder?.(),
+        ...optionalField('astSelection', context.astSelection),
+        ...optionalField('paintOrder', context.currentPaintOrder?.()),
         inPageResources: true,
         readImage: { pdfFilePath: context.filePath, resourceId },
     });

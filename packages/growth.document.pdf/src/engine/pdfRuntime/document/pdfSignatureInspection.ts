@@ -277,7 +277,7 @@ export async function openPdfSignedRevision(document: PdfDocumentModel, referenc
       typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) {
     throw new TypeError('Select a signed PDF revision.');
   }
-  const report = await inspectPdfSignatures(document, {signal,includeValidationEvidence:false,includeChangeScope:false});
+  const report = await inspectPdfSignatures(document, {...(signal !== undefined && { signal }),includeValidationEvidence:false,includeChangeScope:false});
   const signature = report.entries.find(entry => entry.reference === reference && entry.revision === revision &&
     entry.rangeStatus === 'covered' && entry.integrity === 'valid');
   if (signature?.byteRange?.length !== 4) throw new Error('The selected PDF revision could not be verified.');

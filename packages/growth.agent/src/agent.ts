@@ -43,9 +43,9 @@ export class Agent {
       const mode = sessionPermissionMode(session);
       const turn = session.turns.find(turn => turn.id === session.activeTurnId);
       const entry = turn && turnEntry(turn);
-      const { inputBudget } = target.budget({ outputTokens });
+      const { inputBudget } = target.budget({ ...(outputTokens !== undefined && { outputTokens }) });
       const { tools, bindings } = target.model.media?.tools === false ? { tools: [], bindings: new Map<string, string>() }
-        : await this.catalogue.requestCatalogue({ mode, session, entry, inputBudget }, signal);
+        : await this.catalogue.requestCatalogue({ mode, session, ...(entry !== undefined && { entry }), inputBudget }, signal);
       const context = await this.context.build(session, selection, target, tools, signal, async options => {
         // All batches, including any refinement, share one deadline. A stalled
         // compressor must not abort the user's request or replay a large payload.
@@ -76,7 +76,7 @@ export class Agent {
           allowImageTool: !session.goalChecker && mode === 'full' && target.model.media?.tools !== false &&
             !tools.some(tool => tool.name === 'image_generate'),
           onMedia: output.onMedia && (progress => { receivingMedia = true; output.onMedia?.(progress) }),
-          onUsage: onUsage && (attempt => onUsage({ ...attempt, kind: session.goalChecker ? 'goal-check' : 'conversation' })),
+          ...(onUsage && { onUsage: attempt => onUsage({ ...attempt, kind: session.goalChecker ? 'goal-check' : 'conversation' }) }),
         }, onRetry);
         if (target.model.media?.tools === false && reply.calls.length) throw new DiagnosticError('model-configuration', '所选模型已关闭工具调用');
         estimates.conversation = calibrate(estimates.conversation, size, reply.usage?.input);

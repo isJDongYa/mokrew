@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type {
   PdfColorContext, PdfFunctionContext, PdfFunctionStream, PdfGradientStopSnapshot, PdfPaintingColorSpace,
@@ -28,9 +29,9 @@ export function createPdfShadingColorContext(objects: Map<string, PdfIndirectObj
     const functionContext = createPdfShadingFunctionContext(objects);
     return {
         ...functionContext,
-        environmentBonds,
-        proofSpace:environmentBonds?.pdfProofSpace,
-        renderingIntent,
+        ...optionalField('environmentBonds', environmentBonds),
+        ...optionalField('proofSpace', environmentBonds?.pdfProofSpace),
+        ...optionalField('renderingIntent', renderingIntent),
         evaluateFunction(value: PdfValue | undefined, inputs: number[]) {
             return evaluatePdfShadingFunctions(functionContext, value, inputs);
         },

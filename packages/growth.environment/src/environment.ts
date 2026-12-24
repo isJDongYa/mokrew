@@ -113,7 +113,7 @@ export class Environment {
       return { kind, preference, programs: entries.map(program => ({ ...program, active: active.get(keyOf(program.path)) ?? 0 })) };
     }));
     signal.throwIfAborted();
-    return { host: this.programs.programHost(), workspaceId, revision: prefs.revision, generation, groups };
+    return { host: this.programs.programHost(), ...(workspaceId !== undefined && { workspaceId }), revision: prefs.revision, generation, groups };
   }
   async list(args: Record<string, unknown>, signal: AbortSignal, refresh = false): Promise<EnvironmentReport> {
     const workspace = this.scope(args);

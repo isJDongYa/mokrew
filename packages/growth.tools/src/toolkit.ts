@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isObject } from '@mokrew/contracts/field-values';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Catalog } from '@mokrew/contracts/catalog';
@@ -57,7 +57,7 @@ export class ToolKit {
     return planned.execute();
   }
   scope(context: ToolContext): { workspaceId?: string; sessionId: string } {
-    return { workspaceId: context.session.workspaceId, sessionId: context.session.id };
+    return { ...optionalField('workspaceId', context.session.workspaceId), sessionId: context.session.id };
   }
   path(context: ToolContext, input: unknown, access?: EditorAccess): string {
     const value = string(input, '路径');
@@ -85,7 +85,7 @@ export class ToolKit {
     return {
       canRetry: readOnly,
       readOnly,
-      approvalTargets,
+      ...optionalField('approvalTargets', approvalTargets),
       execute: () => { context.signal.throwIfAborted(); return execute() },
     };
   }
@@ -120,7 +120,7 @@ export class ToolKit {
     };
   }
   available(mode: PermissionMode = 'full', session?: ToolAvailability['session'], entry?: EntryName): ToolDescription[] {
-    return this.visibleTools({ session, entry, mode })
+    return this.visibleTools(omitUndefined({ session, entry, mode }))
       .map(({ name, description, parameters }) => ({ name, description, parameters }));
   }
   private visibleTools(context: ToolAvailability): Tool[] {
@@ -211,7 +211,7 @@ export class ToolKit {
       // Use that string once as JSON text and once as its value. Preserve
       // field order and the byte threshold of JSON.stringify(ToolResult).
       const { text, views } = result;
-      result = { ok:true, text, value, views };
+      result = { ok:true, text, value, ...(views !== undefined && { views }) };
       // A UTF-16 unit takes at most 3 UTF-8 bytes in the raw value and
       // 6 in the quoted text (including \uXXXX escapes). The envelope,
       // including the text quotes, adds 39 ASCII bytes. If that upper
@@ -232,13 +232,13 @@ export class ToolKit {
       toolResultMime, undefined, repeatable ? 'pptx-ast-detail' : undefined);
     const preview = utf8Prefix(Buffer.from(result.text.slice(0, toolResultPreviewBytes)).subarray(0, toolResultPreviewBytes));
     return {
-      ok: result.ok, failure: result.failure,
-      summary: result.summary,
+      ok: result.ok, ...optionalField('failure', result.failure),
+      ...optionalField('summary', result.summary),
       text: preview + '\n完整结果资源 ' + asset.id + '，可用 file_read 的 resource 参数分页读取。',
       resources: [asset.id, ...(result.resources ?? [])],
-      views: result.views,
+      ...optionalField('views', result.views),
       detailResource: asset.id,
-      outputFiles: result.outputFiles,
+      ...optionalField('outputFiles', result.outputFiles),
     };
   }
 

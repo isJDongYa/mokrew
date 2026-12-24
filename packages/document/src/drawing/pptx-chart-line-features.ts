@@ -51,7 +51,7 @@ function fitTrend(data:Datum[], trend:Fields):Trend {
   const show=(n:number)=>String(Number(n.toPrecision(5)));
   const formula = exp?'y = '+show(Math.exp(intercept))+' e^('+show(slope)+'x)'
     :'y = '+show(slope)+'x '+(intercept<0?'−':'+')+' '+show(Math.abs(intercept));
-  return {points,formula:trend.equation?formula:undefined};
+  return {points,...(trend.equation ? { formula } : {})};
 }
 
 export function chartStatistics(series:Series[], appearance:Fields) {

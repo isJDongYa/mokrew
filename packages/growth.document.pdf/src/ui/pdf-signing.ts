@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { choice, finite, flag, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import type { PdfSigningCertificate, PdfSigningTargets } from '@mokrew/contracts/document-engine';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
@@ -312,7 +313,7 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
     const unlock = secret(prompt);
     const extra = field(prompt, unlock);
     openPathPicker(app, {
-      kind: 'file', workspace: typeof scope.workspace === 'string' ? scope.workspace : undefined,
+      kind: 'file', ...((typeof scope.workspace === 'string') && { workspace: scope.workspace }),
       title: local('选择 PKCS #12 证书文件', 'Choose a PKCS #12 certificate file'),
       accept: local('导入证书', 'Import certificate'), extra,
       async confirm([path]) {
@@ -338,8 +339,8 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
     const signingReason = reasonField.hidden ? requiredReason.value : reason.value.trim();
     let saved: Saved | undefined;
     openPathPicker(app, {
-      kind: 'save', path: source.path, name: source.name.replace(/\.pdf$/iu, '') + '-signed.pdf',
-      workspace: typeof scope.workspace === 'string' ? scope.workspace : undefined,
+      kind: 'save', ...optionalField('path', source.path), name: source.name.replace(/\.pdf$/iu, '') + '-signed.pdf',
+      ...((typeof scope.workspace === 'string') && { workspace: scope.workspace }),
       title: local('保存签名 PDF 副本', 'Save signed PDF copy'), accept: local('保存签名副本', 'Save signed copy'),
       async confirm([path]) {
         saved = readSaved(await app.api('document.pdfSign', {
@@ -365,8 +366,8 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
     const timestampAuthority = archiveAuthority.value.trim();
     let saved: Saved | undefined;
     openPathPicker(app, {
-      kind: 'save', path: source.path, name: source.name.replace(/\.pdf$/iu, '') + '-timestamped.pdf',
-      workspace: typeof scope.workspace === 'string' ? scope.workspace : undefined,
+      kind: 'save', ...optionalField('path', source.path), name: source.name.replace(/\.pdf$/iu, '') + '-timestamped.pdf',
+      ...((typeof scope.workspace === 'string') && { workspace: scope.workspace }),
       title: local('保存带文档时间戳的副本', 'Save document timestamp copy'),
       accept: local('保存时间戳副本', 'Save timestamped copy'),
       async confirm([path]) {

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { basename } from 'node:path';
 import { documentFormat } from '@mokrew/contracts/file-format';
 import { decoded, versionOf } from '@mokrew/contracts/file-text';
@@ -85,7 +86,7 @@ export async function resolveInputReferences(owner: Sessions, next: State, targe
       const documents = owner.documentSelection();
       if (!documents) throw new Error('当前运行端不支持文档选区引用');
       resolved = await documents.readReferenceSelection(item, {
-        session: sender ?? home?.session ?? target, homeWorkspaceId: sender ? undefined : home?.homeWorkspaceId,
+        session: sender ?? home?.session ?? target, ...optionalField('homeWorkspaceId', sender ? undefined : home?.homeWorkspaceId),
         turnId: 'reference', signal,
       }, materialize, Boolean(sender));
     } else {

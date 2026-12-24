@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type { PdfDecodedGlyph, PdfFontDefinition } from '../pdfTypes.js';
 import type { PdfValue, PdfDictValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -72,9 +72,9 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                 for(const glyph of glyphs) {
                     if(!glyph.unicodeMapped || /[\u0000\uFFFE\uFFFF]/u.test(glyph.text)) {
                         if(unmapped.length>=2048) {mapping.unresolved=true;return;}
-                        unmapped.push({page:page.pageNumber,stream:streams.get(stream),operatorIndex,glyphIndex,
-                            font:isPdfRef(state.font)?pdfStructureRefSnapshot(state.font):state.fontName,
-                            code:glyph.sourceHex,source:glyph.mapping});
+                        unmapped.push({page:page.pageNumber,...optionalField('stream', streams.get(stream)),operatorIndex,glyphIndex,
+                            ...optionalField('font', isPdfRef(state.font)?pdfStructureRefSnapshot(state.font):state.fontName),
+                            ...optionalField('code', glyph.sourceHex),source:glyph.mapping});
                     }
                     mapping.inspected++;
                     glyphIndex++;

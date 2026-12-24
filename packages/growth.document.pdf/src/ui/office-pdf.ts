@@ -1,5 +1,5 @@
 import { isBox, isMatrix } from '@mokrew/contracts/pdf-values';
-import { itemAt, numbers, isList, isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, numbers, isList, isObject } from '@mokrew/contracts/field-values';
 import { pdfOfficeTargets } from './pdf-batch-output.js';
 import {markPdfHelp} from './pdf-local-help.js';
 import type { PdfSelection } from './pdf-selection.js';
@@ -376,7 +376,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
     'Align editable images and shapes. Grouping and stacking require independent vector shapes on the same page.',
   ]);
   const vectorEdit=tools.action(['编辑路径节点','Edit path points'],'spline',()=>review?.vectorEdit?.toggle(),{
-    disabled:!review?.vectorEdit?.available,pressed:review?.vectorEdit?.active,
+    disabled:!review?.vectorEdit?.available,...optionalField('pressed', review?.vectorEdit?.active),
   });
   if (vectorTarget && vectorEdit.disabled) vectorEdit.title=tools.label([
     '节点编辑需要无附加裁切的独立矢量路径。','Point editing requires an isolated vector path with no additional clipping.',
@@ -421,12 +421,12 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
       field('offsetY',['垂直偏移（pt）','Vertical offset (pt)'],'0','number'),
       field('angle',['旋转角度','Rotation (degrees)'],kind==='watermark'?'28':'0','number'),
       field('opacity',['不透明度（%）','Opacity (%)'],'100','number'),
-    ], values => pdfDecorationCommands(snapshot, kind, { first: Number(values.first), last: Number(values.last),
+    ], values => pdfDecorationCommands(snapshot, kind, omitUndefined({ first: Number(values.first), last: Number(values.last),
       face:values.face,pattern:values.pattern,spacing:Number(values.spacing),
       group:values.group,parity:values.parity,numbering:values.numbering,alignment:values.alignment,
       text: values.text ?? '', number: Number(values.number), digits: Number(values.digits), fontSize: Number(values.size),
       color: rgb(values.color ?? '#222222'),offsetX:Number(values.offsetX),offsetY:Number(values.offsetY),
-      angle:Number(values.angle),opacity:Number(values.opacity)/100 }));
+      angle:Number(values.angle),opacity:Number(values.opacity)/100 })));
   };
   const removeDecoration=(role:PdfDecoration,caption:Caption)=>tools.action(caption,'eraser',anchor=>{
     const watermark=role==='watermark';
@@ -514,7 +514,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         const source=itemAt(marks, 0),style=object(source.style);
         if(!numbers(style.color))throw new Error(tools.label(['无效的水印颜色。','Invalid watermark color.']));
         const first=Number(values.first),last=Number(values.last);
-        const plan=pdfDecorationCommands(snapshot,'watermark',{first,last,number:0,digits:0,group:values.group,
+        const plan=pdfDecorationCommands(snapshot,'watermark',{first,last,number:0,digits:0,...optionalField('group', values.group),
           text:stringValue(source.text),angle:Number(values.angle),color:style.color,
           face:stringValue(style.face),opacity:numeric(style.opacity),fontSize:numeric(style.fontSize),
           ...(isList(style.spacing)?{pattern:'tile',spacing:numeric(style.spacing[0])}:{})});
@@ -811,7 +811,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         : tools.label(['请输入 1 至 300 pt 的字号。','Enter a font size from 1 through 300 pt.']);
       const style=(value:string)=>({[key]:key==='size' ? Number(value) : value});
       openPdfTextStyleMenu(tools.app,anchor,{label:tools.label(caption),current,choices,invalid,size:key==='size',
-        preserve:review?.preserveTextSelection?.(),
+        ...optionalField('preserve', review?.preserveTextSelection?.()),
         parse(value) {
           const typed=value.trim();
           if (key==='family') return choices.find(choice=>choice.toLowerCase()===typed.toLowerCase());
@@ -1224,7 +1224,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         ()=>review?.eraseArea?.(),{disabled:!review?.eraseArea})]),tools.rows([vectorOutline, vectorOrder], [removeGraphic,vectorEdit])),
       tools.group(['复用图形', 'Reusable graphics'], tools.primary(addForm), tools.rows([placeForm, detachForm], [formFill])),
       tools.group(['链接', 'Links'], split(tools.action(['链接编辑模式','Link editing mode'],'link-2',()=>review?.linkTool?.(),
-        {disabled:!review?.linkTool,pressed:review?.linkToolActive}),['更多链接操作','More link actions'],[
+        {disabled:!review?.linkTool,...optionalField('pressed', review?.linkToolActive)}),['更多链接操作','More link actions'],[
           runItem(['在页上创建链接','Create link on page'],'link','edit','Create link on page',!review?.placeLink),
           runItem(['编辑选中链接','Edit selected link'],'link-2','edit','Edit selected link',!selectedLink),
         ]),

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { JsonValue } from '@mokrew/contracts/json-values';
 import { readProvider, readProviderCatalog } from '@mokrew/contracts/action-results';
 import { reader, shape, text } from '@mokrew/contracts/response-checks';
@@ -107,10 +108,10 @@ export class SettingsPage {
         ...(!preset.models.length ? [{ id: 'model', label: tr('modelId') }] : []),
       ];
     } else fields = [
-      { id: 'name', label: tr('name'), value: initial?.name },
-      { id: 'protocol', label: tr('protocol'), value: initial?.protocol ?? catalog.protocols[0]?.id,
+      { id: 'name', label: tr('name'), ...optionalField('value', initial?.name) },
+      { id: 'protocol', label: tr('protocol'), ...optionalField('value', initial?.protocol ?? catalog.protocols[0]?.id),
         options: catalog.protocols.map(item => ({ value: item.id, label: item.name })) },
-      { id: 'url', label: tr('apiUrl'), value: initial?.url },
+      { id: 'url', label: tr('apiUrl'), ...optionalField('value', initial?.url) },
       { id: 'key', label: tr('apiKey'), secret: true },
       ...(!initial ? [{ id: 'models', label: tr('providerModels') + ' · ID / effort', multiline: true }] : []),
     ];

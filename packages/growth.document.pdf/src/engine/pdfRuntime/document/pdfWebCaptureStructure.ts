@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import {
     collectPdfNameTree, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue,
 } from './pdfDocumentStructureHelpers.js';
@@ -36,7 +37,7 @@ export function extractPdfWebCapture(document: import('./pdfDocumentModel.js').P
             if (subtype!=='SPS' && subtype!=='SIS') continue;
             const source = get(set.entries.SI);
             sets.set(set,{
-                subtype,title:text(set.entries.T),contentType:text(set.entries.CT),captured:text(set.entries.TS),
+                subtype,...optionalField('title', text(set.entries.T)),...optionalField('contentType', text(set.entries.CT)),...optionalField('captured', text(set.entries.TS)),
                 objectCount:pdfStructureResolvedArray(document,set.entries.O).length,
                 sources:(Array.isArray(source) ? source : [set.entries.SI]).flatMap(recordSource),
             });

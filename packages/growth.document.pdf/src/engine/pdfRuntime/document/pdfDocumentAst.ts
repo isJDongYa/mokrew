@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfValue, ParsedPdfPage, PdfDocumentMutation, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -73,7 +73,7 @@ export function parsePdfDocumentAst(input: Uint8Array, options: NonNullable<Para
   const model = parsePdfDocumentModel(Buffer.from(input), { ...parserOptions, parseBudget });
   parseBudget.check('page-tree','Root');
   if (strictPageTree) model.pageTree = recoverPdfPageTree(model.objects, model.catalog, true);
-  const ast = createPdfDocumentAst(model, { documentId, repairPageTree, fieldRules, strictPageFields, strictFormFields, fontChecks, imageChecks, printChecks });
+  const ast = createPdfDocumentAst(model, omitUndefined({ documentId, repairPageTree, fieldRules, strictPageFields, strictFormFields, fontChecks, imageChecks, printChecks }));
   if (strictContainers && ast.source.containerIssues?.length) {
     const detail=itemAt(ast.source.containerIssues,0);
     throw Object.assign(new Error('Invalid PDF container '+JSON.stringify(detail)),{code:detail.code,detail});

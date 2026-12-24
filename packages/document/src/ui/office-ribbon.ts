@@ -3,7 +3,7 @@ import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { itemAt, isList, solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, solidColor, type Fields } from '@mokrew/contracts/field-values';
 
 export type QuickAction = {
   id:string; control:HTMLButtonElement; label?:string; standard?:boolean; unavailable?:boolean;
@@ -159,7 +159,7 @@ export class OfficeTools {
   }
 
   item(caption: Caption, command: Fields | undefined, glyph?: string): MenuAction {
-    return { label: this.label(caption), icon: glyph, disabled: !command, run: () => { if (command) this.app.act(() => this.dispatch(command)) } };
+    return { label: this.label(caption), ...optionalField('icon', glyph), disabled: !command, run: () => { if (command) this.app.act(() => this.dispatch(command)) } };
   }
 
   select(caption: Caption, value: string, options: readonly OfficeOption[], change?: (value: string) => void): HTMLSelectElement {
@@ -429,7 +429,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const menu = commands.filter(({id})=> !seen.has(id) && seen.add(id))
       .sort((a,b)=>Number(pinned.includes(b.id))-Number(pinned.includes(a.id)));
     const check = (label: string, checked: boolean, run: () => void): MenuAction =>
-      ({label, checked, toggle: true, icon: checked ? 'check' : undefined, run});
+      ({label, checked, toggle: true, ...(checked && { icon: 'check' }), run});
     const other: MenuAction[] = menu.map(({id,label,group}) => check(label + ' · ' + group, pinned.includes(id), () => changePin(id)));
     const builtins = sheetQuick.map(([id, control]) => check(quickLabel(id, control), quickIds.has(id), () => changeQuick(id)));
     const defaults = defaultIds.length === quickIds.size && defaultIds.every(id => quickIds.has(id));

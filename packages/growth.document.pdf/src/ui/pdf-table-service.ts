@@ -32,11 +32,11 @@ export function pdfTableReview(host: TableHost): TableReviewService | undefined 
       check(version, true);
       await host.apply(object(content.edit));
     },
-    exportTable: hasDocumentEditor('xlsx') ? async (page, tableId, version, signal) => {
+    ...((hasDocumentEditor('xlsx')) && { exportTable: async (page, tableId, version, signal) => {
       check(version, false);
       const content = await source.read({ view: 'pdf-xlsx-conversion', pages: [page], pdfLayout: { tableId } }, signal);
       showPdfXlsxConversion(host.app, content, signal);
-    } : undefined,
+    } }),
     async commit(edit, version, signal) {
       check(version, true);
       const live = AbortSignal.any([source.signal, signal]);

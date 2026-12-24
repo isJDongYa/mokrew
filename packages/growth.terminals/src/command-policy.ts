@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { ShellLaunch } from '@mokrew/contracts/programs';
@@ -60,7 +61,7 @@ export async function checkTerminalCommand(files: FileEnvironment, processes: Pi
     const input = [cwd, command, kind, prepared.shell.path];
     const value = createHash('sha256').update(JSON.stringify(destination.id
       ? [destination.id, destination.connection ?? null, ...input] : input)).digest('hex');
-    approvals = [{ kind: 'operation', value, diagnostic: reason, label: [destination.label,
+    approvals = [{ kind: 'operation', value, ...optionalField('diagnostic', reason), label: [destination.label,
       kind === 'posix' ? undefined : prepared.shell.path, cwd, command].filter(text => text !== undefined).join('\n') }];
   }
   return { launch: verified ?? prepared.launch, readOnly: Boolean(verified), approvals, confirmOnce };

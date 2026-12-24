@@ -140,7 +140,7 @@ export function pdfCommentPopups(app:Workbench,viewport:HTMLElement,signal:Abort
       connector.style.display='none';
       const line=document.createElementNS(svg,'line');
       connector.append(line);
-      const entry:Entry={id,parent:stringValue(parent.id),page,anchor,box,note,connector,line,open:item.open===true};
+      const entry:Entry={id,parent:stringValue(parent.id),page,anchor,...(box !== undefined && { box }),note,connector,line,open:item.open===true};
       heading.append(element('strong','',label),button(local('关闭批注','Close comment'),()=>setOpen(entry,false,true),'x'));
       note.append(heading,content);
       note.addEventListener('keydown',event=>{

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { setTimeout as delay } from 'node:timers/promises';
 import { accountSiteOrigin, canonicalAccountOrigin } from '@mokrew/contracts/account';
 import type { AccountEvents, AccountIssue, AccountStatus, SavedAccount } from '@mokrew/contracts/account';
@@ -44,8 +45,8 @@ export class Account implements AccountEvents {
     const saved = this.saved();
     return {
       state: this.attempt ? 'authorizing' : saved ? this.offline ? 'offline' : 'signed-in' : 'signed-out',
-      website: this.service?.origin ?? canonicalAccountOrigin, profile: saved?.profile,
-      authorization: this.attempt?.grant?.authorization, issue: this.issue,
+      website: this.service?.origin ?? canonicalAccountOrigin, ...optionalField('profile', saved?.profile),
+      ...optionalField('authorization', this.attempt?.grant?.authorization), ...optionalField('issue', this.issue),
     };
   }
 

@@ -1,4 +1,4 @@
-import { finite, itemAt, isList, isObject, strings } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, finite, itemAt, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import type { Pdf2DocumentEditCommand } from './engine/pdfRuntime/pdfTypes.js';
 import { displayGeometry,displayRequest,PdfDisplayCache,pdfDisplayProfiles,type PdfDisplayProfile,type Tile } from './pdf-display.js';
@@ -126,7 +126,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       const model = signedModels.get(source) ?? protectedModels.get(source);
       const options = { documentId:source.pdfInstance ?? source.id, repairPageTree:false };
       tree = model ? createPdfDocumentAst(model,options)
-        : parsePdfDocumentAst(source.bytes,{ ...options, externalXrefFiles:source.pdfExternalXrefFiles });
+        : parsePdfDocumentAst(source.bytes,{ ...options, ...optionalField('externalXrefFiles', source.pdfExternalXrefFiles) });
       readOnlyTrees.set(source,tree);
     }
     return tree;
@@ -152,7 +152,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
     await renderPdfPageToCanvas({
       canvas,
         page: prepared,
-        renderResources: readPdfRenderResources(content.renderResources), scale, signal, rasterTile,
+        renderResources: readPdfRenderResources(content.renderResources), scale, signal, ...(rasterTile !== undefined && { rasterTile }),
       browserRuntime: { window: { Image, DOMException }, document: { createElement: () => createCanvas(1, 1) } },
     });
     if (whitePaper) {
@@ -183,8 +183,8 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         return;
       }
       try {
-        return engine.createPdf2DocumentSession(name, bytes, {...engineOptions, documentId:source.pdfInstance ?? source.id, password,
-          externalXrefFiles: pdfExternalXrefFiles});
+        return engine.createPdf2DocumentSession(name, bytes, {...engineOptions, documentId:source.pdfInstance ?? source.id, ...(password !== undefined && { password }),
+          ...optionalField('externalXrefFiles', pdfExternalXrefFiles)});
       }
       catch (error) {
         if (!Buffer.from(bytes).includes(Buffer.from('%PDF-'))) throw error;
@@ -237,13 +237,13 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (native && !ast) throw new Error('当前 PDF AST 不可用，请重新打开');
         const snapshot = ast ?? await readOnlyTree(source);
         if (scope==='signatures')
-          return readPdfAgentSignatures(snapshot,request.selector,{access,signal});
+          return readPdfAgentSignatures(snapshot,request.selector,omitUndefined({access,signal}));
         const hitContext=scope==='objects' && selector.point!==undefined
           ? (await drawing.context()).createCanvas(1,1).getContext('2d') : undefined;
         const options: Parameters<typeof readPdfAgentAst>[2] = {
-          hitContext,
+          ...(hitContext !== undefined && { hitContext }),
           bindAttachment:resource=>attachmentResources.bind(snapshot,resource),
-          filePath:source.name, ...engineOptions, signal, access, readOnly:!native || request.readOnly === true
+          filePath:source.name, ...engineOptions, ...(signal !== undefined && { signal }), ...(access !== undefined && { access }), readOnly:!native || request.readOnly === true
             || Boolean(certification) || legacyPageReorderOnly || access?.modify === false,
         };
         if (reference) {
@@ -267,7 +267,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (native && !ast) throw new Error('当前 PDF AST 不可用，请重新打开');
         const { extractPdfImage }=await import('./image-extraction.js');
         return extractPdfImage(ast ?? await readOnlyTree(source),source.name,{
-          filePath:source.name,...engineOptions,signal:cancel,access,readOnly:!native || request.readOnly===true ||
+          filePath:source.name,...engineOptions,signal:cancel,...(access !== undefined && { access }),readOnly:!native || request.readOnly===true ||
             Boolean(certification) || legacyPageReorderOnly || access?.modify===false,
         },request,drawing,cancel);
       }
@@ -314,7 +314,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if(access?.copy===false)throw new Error('当前 PDF 的用户权限不允许导出内容。');
         const frozen=ast??await readOnlyTree(source);
         const {exportPdfText}=await import('./engine/pdfRuntime/document/pdfTextExport.js');
-        return exportPdfText(frozen,request.pageNumbers,request.textFormat,{filePath:source.name,...engineOptions,signal},request.textOrder,request.nativeTextOnly);
+        return exportPdfText(frozen,request.pageNumbers,request.textFormat,{filePath:source.name,...engineOptions,...(signal !== undefined && { signal })},request.textOrder,request.nativeTextOnly);
       }
       if (request.view==='pdf-output-tables') {
         if(access?.copy===false) throw new Error('当前 PDF 的用户权限不允许导出内容。');
@@ -323,7 +323,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if(request.lastPage!==undefined && (typeof request.lastPage!=='number'||typeof request.page!=='number'
           ||request.lastPage<request.page||request.lastPage-request.page>=80))throw new RangeError('表格输出支持连续的 1 至 80 页。');
         const report=readPdfSemanticAst(frozen,{scope:'tables',page:request.page,lastPage:request.lastPage},
-          {filePath:source.name,...engineOptions,readOnly:true,tableExport:true,signal});
+          {filePath:source.name,...engineOptions,readOnly:true,tableExport:true,...(signal !== undefined && { signal })});
         if (!('items' in report) || !report.complete) throw new Error('第 '+request.page+' 页表格未读完，请重新选择页面。');
         const warnings=(report.tableWarnings??[]).map(tableNotice);
         const conflict=warnings.find(issue=>issue.code!=='no-reliable-grid');
@@ -439,7 +439,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const documentModel = certification && native ? parsePdfDocumentModel(Buffer.from(native.serialize()))
           : model instanceof PdfDocumentModel ? model : (await readOnlyTree(source)).model;
         if (request.view === 'signatures') {
-          const report = await inspectPdfSignatures(documentModel,{signal});
+          const report = await inspectPdfSignatures(documentModel,{...(signal !== undefined && { signal })});
           return { ...report, encrypted:documentModel.security.encrypted };
         }
         const revision = await openPdfSignedRevision(documentModel,request.reference,request.signedRevision,signal);
@@ -521,7 +521,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if(!ast||!native||certification||legacyPageReorderOnly||access?.modify===false||access?.copy===false)
           throw new Error('当前 PDF 不允许复核表格编辑。');
         const {pdfTableBoundaryReview,planPdfTableColumns}=await import('./engine/pdfRuntime/document/pdfTableBoundaryReview.js');
-        const review=pdfTableBoundaryReview(ast,request.page,{...engineOptions,signal});
+        const review=pdfTableBoundaryReview(ast,request.page,{...engineOptions,...(signal !== undefined && { signal })});
         if(request.columnEdges!==undefined)return {edit:pdfEditorIntent(planPdfTableColumns(review,request))};
         const reader=pdf.createPdfPreviewDocumentSourceFromAst(source.name,ast,optionsForRead,true);
         const preview=await reader.createPreviewSnapshot(resourceUrl,{pageOffset:review.page-1,pageLimit:1},0);
@@ -831,7 +831,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           const links=numbers.reduce((sum,page)=>sum+(structure.pageAnnotations.get(page) ?? []).filter((item:{subtype?:string;destination?:unknown})=>
             item.subtype==='Link' && item.destination).length,0);
           for (const [index,page] of numbers.entries()) positions.push({source:page,label:labels.get(page) ?? String(page),destination:at+index,file:item.name});
-          summaries.push({file:item.name,links,bookmarks:structure.outline.length,tagged:Boolean(structure.logicalStructure?.elements?.length),renamed,replacement});
+          summaries.push({file:item.name,links,bookmarks:structure.outline.length,tagged:Boolean(structure.logicalStructure?.elements?.length),renamed,...(replacement !== undefined && { replacement })});
         }
         const staged=pdf.createPdfPreviewDocumentSourceFromAst(source.name,candidate,engineOptions);
         const {pageSizes}=await staged.createPreviewSnapshot(resourceUrl,{pageLimit:0},0);
@@ -922,7 +922,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           };
         };
         const {pdfComparisonPlan,alignPdfPages,comparePdfNodes,comparisonPlan}=await import('./compare-ast.js');
-        const plan=()=>pdfComparisonPlan(readingTree,{...optionsForRead,filePath:source.name,access,readOnly:true},cancel);
+        const plan=()=>pdfComparisonPlan(readingTree,{...optionsForRead,filePath:source.name,...(access !== undefined && { access }),readOnly:true},cancel);
         if (request.view === 'compare-pdf-page') return request.plan===true ? plan() : capture(request.page);
         if (!isReference(request.reference)) throw new Error('Choose a second PDF to compare');
         const reference=request.reference;
@@ -962,7 +962,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (typeof dataBase64 !== 'string') throw new TypeError('A supported FDF or XFDF form-data file is required');
         if (fieldNames !== undefined && (!isList(fieldNames) || !fieldNames.every(name => typeof name === 'string')))
           throw new Error('待导入字段为空、重复或已从交换文件中移除。');
-        return previewPdfFormImport(ast.model,{dataBase64,fieldNames});
+        return previewPdfFormImport(ast.model,{dataBase64,...(fieldNames !== undefined && { fieldNames })});
       }
       if (request.view==='form-fields-copy' || request.view==='annotation-flatten-copy') {
         const annotations=request.view==='annotation-flatten-copy';
@@ -1365,7 +1365,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (annotationIds !== undefined && (!isList(annotationIds) || !annotationIds.every((id):id is string => typeof id === 'string')))
           throw new RangeError('PDF annotation export selection no longer exists');
         const data=document.readAnnotationData({
-          pageNumbers,annotationIds,includeThreads:request.includeThreads===true,preview:request.preview===true,
+          pageNumbers,...(annotationIds !== undefined && { annotationIds }),includeThreads:request.includeThreads===true,preview:request.preview===true,
         });
         return typeof data==='string'?{xfdf:data}:data;
       }
@@ -1377,7 +1377,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (typeof dataBase64 !== 'string') throw new TypeError('A supported XFDF annotation file is required');
         if (pageNumbers !== undefined && (!isList(pageNumbers) || !pageNumbers.every((n):n is number => typeof n==='number')))
           throw new RangeError('Choose the XFDF annotation pages to import');
-        return previewPdfAnnotationImport(ast.model,{dataBase64,pageNumbers});
+        return previewPdfAnnotationImport(ast.model,{dataBase64,...(pageNumbers !== undefined && { pageNumbers })});
       }
       const page = request.page;
       const options = typeof page === 'number' ? {
@@ -1427,7 +1427,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
             return { mimeType: image.mimeType, bytes: image.buffer };
           }, cancel, 1700, 2, true);
           const image = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
-          pages.push({ pageNumber, region, ...(candidateId?{candidateId}:{}), runs: runs.map(run => ({ ...run, ...editableOcrColors(image, run.rect, width, height,region,runs) })) });
+          pages.push({ pageNumber, ...(region !== undefined && { region }), ...(candidateId?{candidateId}:{}), runs: runs.map(run => ({ ...run, ...editableOcrColors(image, run.rect, width, height,region,runs) })) });
         }
         const prepared: Pdf2DocumentEditCommand = { kind: 'pdf.writeOcrEditableBlocks', pages, glyphs };
         return { command: prepared, edit: pdfEditorIntent(prepared) };

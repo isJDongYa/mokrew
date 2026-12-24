@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { ParsedPdfPage, PdfPageInheritedAttributeSource, PdfDictValue, PdfIndirectObject, PdfRefValue, PdfValue } from '../syntax/valueTypes.js';
 import { pdfDictFromValue, pdfDictValue, pdfNumberArray, pdfNumericValue, pdfStreamFromValue, resolvePdfValue, } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfName, isPdfRef, objectKey, } from '../syntax/pdfValues.js';
@@ -225,7 +226,7 @@ export function collectPdfPages(objects: Map<string, PdfIndirectObject>, catalog
             }
             const kidDict = referencedDict(objects, kidRef);
             if (!kidDict) throw new Error('PDF Page Tree Kid reference does not resolve to a dictionary');
-            count += walk(kidDict, kidRef, nodeRef, { ancestors, resources, mediaBox, cropBox, rotation }, depth + 1);
+            count += walk(kidDict, kidRef, nodeRef, omitUndefined({ ancestors, resources, mediaBox, cropBox, rotation }), depth + 1);
             includedKids.push(kidRef);
         }
         const declaredCount = pdfNumericValue(pdfDictValue(objects, node, 'Count'));

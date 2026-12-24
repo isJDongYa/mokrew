@@ -134,7 +134,7 @@ export function openPdfStampGallery(tools: OfficeTools, anchor: HTMLElement, pla
     sample.setAttribute('aria-hidden', 'true');
     sample.dataset.pdfStamp = stamp.id;
     tools.app.popups.close();
-    place({name:png?'Custom':stamp.id, caption, png, width, height, sample, author:author.value.trim(),
+    place({name:png?'Custom':stamp.id, caption, ...(png !== undefined && { png }), width, height, sample, author:author.value.trim(),
       description:description.value || (png ? local(caption) : ''), createdAt});
   }, 'stamp', 'primary-button');
   const empty = element('div', 'muted pdf-stamp-empty', local(['没有符合条件的图章', 'No matching stamps']));

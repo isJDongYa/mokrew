@@ -120,7 +120,7 @@ export class McpOAuth {
     this.pending.delete(state);
     if (!login || login.expires <= Date.now() || !stillCurrent(login.registration)) throw new Error('MCP 登录请求已经失效');
     if (!code) throw new Error('MCP 登录已取消');
-    const result = await auth(login, { ...this.options(login, signal), authorizationCode: code, iss });
+    const result = await auth(login, { ...this.options(login, signal), authorizationCode: code, ...(iss !== undefined && { iss }) });
     if (result !== 'AUTHORIZED' || !login.data.tokens || !stillCurrent(login.registration)) throw new Error('MCP 登录无法保存');
     return { registration: login.registration, credential: this.credentials.put(JSON.stringify(login.data)) };
   }

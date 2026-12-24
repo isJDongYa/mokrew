@@ -64,17 +64,17 @@ export function tableKeys<T extends object>(table: T) {
 }
 
 /** Emit an optional property without losing null, false, zero or an empty string. */
-export function optionalField<K extends string, T>(key: K, value: T | undefined): Partial<Record<K, T>> {
+export function optionalField<K extends string, const T>(key: K, value: T | undefined): Partial<Record<K, T>> {
   const fields: Partial<Record<K, T>> = {};
   if (value !== undefined) fields[key] = value;
   return fields;
 }
 
-type DefinedFields<T> = {
+export type DefinedFields<T> = T extends object ? {
   [K in keyof T as undefined extends T[K] ? never : K]: T[K]
 } & {
   [K in keyof T as undefined extends T[K] ? K : never]?: Exclude<T[K], undefined>
-};
+} : never;
 
 /** Build a plain record from a projection. Only absent values are omitted. */
 export function omitUndefined<T extends Record<string, unknown>>(fields: T): DefinedFields<T>;

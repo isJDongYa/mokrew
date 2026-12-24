@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { readProvider, readProviderCatalog } from '@mokrew/contracts/action-results';
 import { contextWindowLimit, readContextWindowLimit } from '@mokrew/contracts/context-window';
 import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
@@ -214,7 +214,7 @@ export async function showOnboarding(app: Workbench, state: Snapshot, preview: (
     card.append(icon('folder-open'), info);
     const choose = textButton(app.tr('setupFolder'), () => openPathPicker(app, {
       kind: 'directory', title: app.tr('pickerWorkspace'), accept: app.tr('pickerFolderAccept'),
-      workspace: home?.id, initialDirectory: folder,
+      ...optionalField('workspace', home?.id), ...optionalField('initialDirectory', folder),
       async confirm([value]) { folder = value; update() },
     }), 'folder', 'flat-button');
     choose.setAttribute('aria-haspopup', 'dialog');

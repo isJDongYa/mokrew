@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import {pdfTableGrids} from './pdfTableGeometry.js';
 
 type Element=import('../pdfTypes.js').PdfStructureElementSnapshot;
@@ -138,7 +138,7 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
           const text=element.actualText??group?.text??'';
           const parts=group?.parts??[];
           cells.push({...group,...link,...nesting,id:element.id,row:row.id,section,attributes:attrs,
-            text,parts,rect:extent(parts.map(p=>p.rect)),dataType:describe(text),readOnly:true,
+            text,parts,...optionalField('rect', extent(parts.map(p=>p.rect))),dataType:describe(text),readOnly:true,
             evidence:'structure',confidence:'authored',headerSource:direct.length?'Headers':'position'});
         }
         c+=columnSpan;

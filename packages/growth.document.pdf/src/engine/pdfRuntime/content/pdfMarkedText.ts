@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { PdfMatrix, PdfPageOperationSnapshot, PdfTextItemSnapshot } from '../pdfTypes.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { privateValue } from '../privateEntries.js';
@@ -81,7 +82,7 @@ export function substitutePdfTextItems(items: PdfTextItemSnapshot[], actualText:
         transform:source?.transform ?? [1,0,0,1,x,y],
         glyphOutlineStatus:source?.glyphOutlineStatus ?? 'not-painted',
         ...(source?.fontSource ? {fontSource: source.fontSource} : {}),
-        ...(provenance ?? source?.semanticTag ? {semanticTag:provenance ?? source?.semanticTag} : {}),
+        ...(provenance ?? source?.semanticTag ? {...optionalField('semanticTag', provenance ?? source?.semanticTag)} : {}),
         actualText,
         ...(source?.language !== undefined ? {language:source.language} : {}),
         ...(items.length && items.every(item=>item.paintsVisibleInk===false) ? {paintsVisibleInk:false} : {}),
@@ -108,16 +109,16 @@ export function createPdfMarkedTextState(){
             const nested=scope?.resources?.at(-1);
             stack.push({
                 point:items.length,items,visible,
-                actualText:mark?.actualText,
+                ...optionalField('actualText', mark?.actualText),
                 shape:mark?.tag==='Span' && mark?.properties?.MokrewShape===1 ? mark.properties : undefined,
-                language,
+                ...(language !== undefined && { language }),
                 segments:0,
                 artifact:mark?.tag==='Artifact',
-                editorStyle:props && Array.isArray(privateValue(props, 'MokrewTypography')) ? {
+                ...((props && Array.isArray(privateValue(props, 'MokrewTypography'))) && { editorStyle: {
                     underline:props.Underline===true, strike:props.Strike===true,
-                } : undefined,
-                mcid:typeof props?.MCID==='number' && Number.isSafeInteger(props.MCID) ? props.MCID : undefined,
-                streamRef:source ?? (owner!==undefined ? [owner,nested?.generationNumber].join(':') : undefined),
+                } }),
+                ...((typeof props?.MCID==='number' && Number.isSafeInteger(props.MCID)) && { mcid: props.MCID }),
+                ...optionalField('streamRef', source ?? (owner!==undefined ? [owner,nested?.generationNumber].join(':') : undefined)),
                 local:!scope?.resources?.length,
                 bounds:null,
             });
@@ -136,7 +137,7 @@ export function createPdfMarkedTextState(){
                 const language=frame.language ?? stack.findLast(entry=>entry.language!==undefined)?.language;
                 if (language!==undefined) item.language=language;
                 if (!runs.length && frame.pathPaint) {
-                    item.vectorAlternative={nodeId:frame.paintNode,streamRef:frame.streamRef,segments:frame.segments,operatorIndex:frame.paintIndex};
+                    item.vectorAlternative=omitUndefined({nodeId:frame.paintNode,streamRef:frame.streamRef,segments:frame.segments,operatorIndex:frame.paintIndex});
                 }
             }
             frame.items.splice(frame.point,runs.length,...replacements);

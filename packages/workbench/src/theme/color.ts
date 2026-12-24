@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 // Theme definitions from mokrew Work.
 import type { CORE_THEME_PALETTES } from './palettes.js';
 
@@ -148,13 +149,13 @@ function rotateHexHue(hex: string, options: HueAdjustment = {}) {
 }
 export function deriveAccentVariant(palette: ThemePalette, options: AccentOptions = {}) {
     const darkPalette = isDarkPalette(palette);
-    let color = rotateHexHue(palette.accent, {
+    let color = rotateHexHue(palette.accent, omitUndefined({
         targetHue: options.targetHue,
         hueShift: options.hueShift,
         saturationShift: (options.saturationShift ?? 0) + (darkPalette ? 0.02 : -0.02),
         lightnessShift: (options.lightnessShift ?? 0) + (darkPalette ? 0.08 : -0.08),
         minimumSaturation: options.minimumSaturation ?? 0.42,
-    });
+    }));
     if (options.textMix)
         color = mixHexColors(color, palette.text, options.textMix);
     if (options.hoverMix)

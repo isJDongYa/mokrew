@@ -1,5 +1,5 @@
 import type { ChartCanvas } from './slide-chart-scene.js';
-import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { addChartSeriesRegion } from './slide-chart-scene.js';
 import type { ChartBox, ChartScene } from './slide-chart-scene.js';
 
@@ -159,7 +159,7 @@ export function paintRadarChart(context: ChartCanvas, width: number, height: num
       if (scene) {
         const box = { x: x - 3.5, y: y - 3.5, width: 7, height: 7 };
         boxes.push(box);
-        scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex }, box, label: item.labels[pointIndex] });
+        scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex }, box, ...optionalField('label', item.labels[pointIndex]) });
       }
     }
     if (scene) addChartSeriesRegion(scene, item.index, item.label, boxes);
@@ -208,7 +208,7 @@ export function paintStockChart(context: ChartCanvas, width: number, height: num
     if (scene) for (const [position, item] of rows.entries()) {
       const box = { x:x - 3, y:y(itemAt(item.values, index)) - 3, width:position === 2 ? 12 : 6, height:6 };
       itemAt(boxes, position).push(box);
-      scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, label: item.labels[index] });
+      scene.push({ target: { kind: 'point', seriesIndex: item.index, pointIndex: index }, box, ...optionalField('label', item.labels[index]) });
     }
   }
   if (scene) for (const [position, item] of rows.entries()) addChartSeriesRegion(scene, item.index, item.label, itemAt(boxes, position));

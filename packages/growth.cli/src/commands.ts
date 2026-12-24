@@ -38,7 +38,7 @@ export interface Input {
   json: boolean;
 }
 
-export const option = (name: string, description: string, value?: string): Option => ({ name, description, value });
+export const option = (name: string, description: string, value?: string): Option => ({ name, description, ...(value !== undefined && { value }) });
 export const value = (input: Input, option: string) => {
   const selected = input.flags.get(option);
   return typeof selected === 'string' ? selected : undefined;
@@ -55,7 +55,7 @@ interface Command {
 
 function command(path: string, usage: string, description: string, arity: Command['arity'] = [0, 0],
   run?: Command['run'], options: Command['options'] = []): Command {
-  return { path: path.split(' '), usage, description, arity, run, options };
+  return { path: path.split(' '), usage, description, arity, ...(run !== undefined && { run }), options };
 }
 
 const noArgs = [0, 0] as const;
@@ -729,7 +729,7 @@ export const commands = [
       const prior = next.choices[page];
       const thinking = prior?.providerId === provider.id && prior.modelId === model.id ? prior.thinking
         : selection?.modelId === model.id ? selection.thinking : null;
-      next.choices[page] = { providerId: provider.id, modelId: model.id, thinking };
+      next.choices[page] = { providerId: provider.id, modelId: model.id, ...(thinking !== undefined && { thinking }) };
     });
     return show({ providerId: provider.id, modelId: model.id }, '当前模型  ' + model.id);
   }),

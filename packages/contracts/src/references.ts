@@ -1,4 +1,4 @@
-import { isList } from './field-values.js';
+import { optionalField, isList } from './field-values.js';
 import { record, string, strings } from './schema.js';
 import type { Input } from './schema.js';
 
@@ -69,7 +69,7 @@ export function officeAnchor(value: unknown): OfficeAnchor {
       if (item.start === undefined && item.end === undefined && !nodes.length) throw new Error('需要 Word 选区');
       const bounds = item.start === undefined && item.end === undefined ? {} : { start: wordPoint(item.start), end: wordPoint(item.end) };
       const reviewMode = item.reviewMode === 'final' || item.reviewMode === 'original' ? item.reviewMode : undefined;
-      return { format: 'docx', ...bounds, nodes: nodes.length ? nodes : undefined, tableId: optional(item.tableId), reviewMode };
+      return { format: 'docx', ...bounds, ...(nodes.length && { nodes }), ...optionalField('tableId', optional(item.tableId)), ...(reviewMode !== undefined && { reviewMode }) };
     }
     case 'xlsx': {
       const ranges = strings(item.ranges, '工作表范围');
@@ -82,7 +82,7 @@ export function officeAnchor(value: unknown): OfficeAnchor {
       const shapes = strings(item.shapes, '幻灯片对象');
       const textRange = item.range === undefined ? undefined : { ...range(item.range), shapeId: short(record(item.range).shapeId, '对象 ID') };
       if (textRange && !shapes.includes(textRange.shapeId)) throw new Error('文字选区不属于所选对象');
-      return { format: 'pptx', slideId: short(item.slideId, '幻灯片 ID'), shapes, cell: optional(item.cell), range: textRange };
+      return { format: 'pptx', slideId: short(item.slideId, '幻灯片 ID'), shapes, ...optionalField('cell', optional(item.cell)), ...optionalField('range', textRange) };
     }
     case 'pdf': {
       if (item.targets !== undefined && !isList(item.targets)) throw new Error('PDF 对象定位无效');
@@ -94,8 +94,8 @@ export function officeAnchor(value: unknown): OfficeAnchor {
       const box = item.rect === undefined ? undefined : record(item.rect);
       const coordinates = box ? [box.x, box.y, box.width, box.height] : [];
       if (coordinates.some(point => typeof point !== 'number' || !Number.isFinite(point))) throw new Error('PDF 区域坐标无效');
-      return { format: 'pdf', page: integer(item.page, 1), targets, text: item.text === undefined ? undefined : range(item.text),
-        rect: box ? { x: Number(box.x), y: Number(box.y), width: Number(box.width), height: Number(box.height) } : undefined };
+      return { format: 'pdf', page: integer(item.page, 1), ...(targets !== undefined && { targets }), ...(!(item.text === undefined) && { text: range(item.text) }),
+        ...(box && { rect: { x: Number(box.x), y: Number(box.y), width: Number(box.width), height: Number(box.height) } }) };
     }
     default: throw new Error('文档选区格式无效');
   }

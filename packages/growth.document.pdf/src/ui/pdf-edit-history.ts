@@ -1,4 +1,4 @@
-import { records as list, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, records as list, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { SelectionHistory } from '@mokrew/document/ui/selection-history';
 import type { createPdfNavigation } from './pdf-navigation.js';
 import type { PdfPageDestination } from './pdf-page-organization.js';
@@ -36,7 +36,7 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
   let focus: { page: number; revision: number; caret: number; owner: Element | null } | undefined;
 
   function capture(): ReturnType<Pages['capture']> & {target:PdfSelection;location?:PdfViewLocation;caret?:number} {
-    return { target: session.selection, location: session.reader?.location(), ...pages.capture(),
+    return { target: session.selection, ...optionalField('location', session.reader?.location()), ...pages.capture(),
       caret: undefined };
   }
 
@@ -74,7 +74,7 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
             // A click can select another image while the old numeric field commits on blur.
             pending.target = selection.page === page && selection.image && selection !== before.target ? selection : before.target;
           }
-          session.restorePosition({ page, annotation: selection.annotation });
+          session.restorePosition({ page, ...optionalField('annotation', selection.annotation) });
         }
         if (!moved || !before) return;
         return () => {

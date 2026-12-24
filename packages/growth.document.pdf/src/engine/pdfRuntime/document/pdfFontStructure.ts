@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, isList } from '@mokrew/contracts/field-values';
 import type { PdfCidSetSnapshot, PdfEmbeddedFontSnapshot, PdfFontStructureSnapshot, PdfResolvedFontDict } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -152,7 +152,7 @@ function parseFontResource(document: PdfDocumentModel, pageNumber: number, resou
     if (baseFont) {
         snapshot.baseFont = baseFont;
         const subset=baseFont.match(/^([A-Z]{6})\+(.+)$/u);
-        if(subset) snapshot.subset={prefix:subset[1],baseName:subset[2]};
+        if(subset) snapshot.subset=omitUndefined({prefix:subset[1],baseName:subset[2]});
     }
     if (encodingCMap) snapshot.encodingCMap=encodingCMap;
     const simpleEncoding=simpleFontEncoding(document,font);

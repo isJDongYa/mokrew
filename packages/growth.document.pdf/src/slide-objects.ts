@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   PdfMatrix as Matrix, PdfPreviewPageSnapshot, PdfRenderOpSnapshot, PdfTextItemSnapshot,
 } from './engine/pdfRuntime/pdfTypes.js';
@@ -78,7 +78,7 @@ export async function slideObjects(
     if(!state.effect){
       if(kind==='showGlyphRun'&&op.renderingMode===0&&run&&run.text.trim()&&isMatrix(run.transform)&&axis(run.transform)&&run.width>0&&run.height>0){
         item={index,kind:'text',bounds:{x:run.x,y:height-run.y-run.height,width:run.width,height:run.height},
-          text:run.text,color:state.fill,font:run.fontName,fontSize:run.height,selection:run.astSelection};
+          text:run.text,color:state.fill,...optionalField('font', run.fontName),fontSize:run.height,selection:run.astSelection};
       }else if(kind==='drawImage'&&axis(state.matrix)&&op.resourceId){
         item={index,kind:'picture',bounds:rect(0,0,1,1),resourceId:op.resourceId};
       }else if(['fill','stroke','fillStroke'].includes(kind)&&axis(state.matrix)&&!state.dash){

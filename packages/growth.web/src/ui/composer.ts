@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { readMessageReceipt, readReceipt, readRestoredQueue } from '@mokrew/contracts/action-results';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { createQueueBar } from './composer-queue.js';
@@ -167,7 +167,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   function showFeedback(text: string, level: 'error' | 'info' = 'error'): void {
     if (app.isCurrentComposer(key)) draft.feedback = { text, level };
   }
-  const completion = composerReferenceMenu(app, editorText, () => id ? { session: id } : { workspace: attachmentWorkspace() },
+  const completion = composerReferenceMenu(app, editorText, () => id ? { session: id } : { ...optionalField('workspace', attachmentWorkspace()) },
     () => !awaitingApproval() && !draft.pending, async (reference, text) => {
       if (reference.kind !== 'directive') return appendReferences([reference], text);
       if (draft.value.queueEdit) { showFeedback(app.tr('queueConflict')); draft.update?.(); return false }
@@ -576,7 +576,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
         const node = referenceChip(item, name, asset?.mime);
         label?.node.replaceWith(node);
         if (label?.node === next) next = node;
-        label = { name, mime: asset?.mime, node };
+        label = { name, ...optionalField('mime', asset?.mime), node };
         labels.set(key, label);
       }
       label.node.toggleAttribute('data-invalid', invalid.has(key));
@@ -615,7 +615,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     const references = [...transfer.files].map((file, index): ConversationReference => {
       const path = app.localRuntime ? window.mokrew?.localFilePath?.(file) : undefined;
       if (!path) throw new Error(app.tr('referenceSelectOnRuntime'));
-      return { kind: items[index]?.webkitGetAsEntry()?.isDirectory ? 'directory' : 'file', path, workspaceId: attachmentWorkspace() };
+      return { kind: items[index]?.webkitGetAsEntry()?.isDirectory ? 'directory' : 'file', path, ...optionalField('workspaceId', attachmentWorkspace()) };
     });
     await appendReferences(references);
   }
@@ -623,7 +623,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     if (awaitingApproval() || draft.pending) return;
     const workspace = attachmentWorkspace();
     openPathPicker(app, { kind, title: app.tr(kind === 'file' ? 'pickerAttachments' : 'referenceDirectory'),
-      accept: app.tr('pickerAddAttachments'), multiple: kind === 'file', workspace,
+      accept: app.tr('pickerAddAttachments'), multiple: kind === 'file', ...(workspace !== undefined && { workspace }),
       confirm: async paths => { await appendReferences(paths.map(path => ({ kind, path, workspaceId: workspace }))) },
     });
   }

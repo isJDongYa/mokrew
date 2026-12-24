@@ -93,7 +93,7 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
   }
   async function open(kind:Frame['kind'],tab:TabInfo,position?:WordTabPosition) {
     const child=create();
-    children.set(child,{slot:++serial,tab,kind,position});
+    children.set(child,{slot:++serial,tab,kind,...(position !== undefined && { position })});
     child.on('close',event=>{
       if(finished())return;
       event.preventDefault();
@@ -137,7 +137,7 @@ export function installOfficeWindows(primary:BrowserWindow,authorize:(event:IpcM
       const {active,tabs}=arg;
       if(!isList(tabs)||!tabs.every(wordTab)||active&&!tabs.some(t=>t.resource===active))
         throw Error('无效的文稿窗口。');
-      documents.set(owner,{active,tabs});
+      documents.set(owner,{...(active !== undefined && { active }),tabs});
       if(active&&children.get(owner)?.tab.resource===active)opening.get(owner)?.ready();
       updateDocuments();
     }else if(action==='move'){

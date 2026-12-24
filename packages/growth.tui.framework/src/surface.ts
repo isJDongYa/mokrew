@@ -26,7 +26,7 @@ export class Surface implements TuiSurface {
   columns = textColumnWindow;
   page = pageWindow;
   navigation() { return new FocusManager() }
-  editor(value: string, cursor?: number) { return new TextareaModel({ value, cursor }) }
+  editor(value: string, cursor?: number) { return new TextareaModel({ value, ...(cursor !== undefined && { cursor }) }) }
   overlay(...[viewport, anchor, width, preferredHeight, minHeight]: Parameters<TuiSurface['overlay']>) {
     return resolveAnchoredOverlayRect(viewport, anchor, { width, preferredHeight, minHeight, placement: 'auto' }).rect;
   }

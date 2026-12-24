@@ -1,5 +1,5 @@
 import { isMatrix, isBox } from '@mokrew/contracts/pdf-values';
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
 import { isDeepStrictEqual } from 'node:util';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
@@ -265,7 +265,7 @@ function signingTransition(previous: PdfDocumentModel, next: PdfDocumentModel, r
 }
 
 async function inspectHistory(model: PdfDocumentModel, signal?: AbortSignal) {
-  const report = await inspectPdfSignatures(model, { signal, includeValidationEvidence: false });
+  const report = await inspectPdfSignatures(model, { ...(signal !== undefined && { signal }), includeValidationEvidence: false });
   const signed = report.entries.filter(row => row.integrity !== 'unsigned');
   const known = new Set(signed.map(row => row.reference));
   for (const [key, object] of model.objects) {
@@ -355,8 +355,8 @@ export async function pdfSigningPlan(source: Uint8Array, signal?: AbortSignal): 
     return [{ id: field.id, label: field.alternateName || field.name || field.id, ref: key, dictionary: native, lock, seed }];
   });
   if (!fields.length) return unavailable(unsupportedSeed ?? 'No writable unsigned signature field is available under the PDF signing policy.');
-  return { model, catalogRef, formRef, form, perms, fields, signingExtensions:signingExtensions(model,history.signed),
-    canCertify: !history.signed && fields.some(field=>field.seed?.policy!==0) };
+  return omitUndefined({ model, catalogRef, formRef, form, perms, fields, signingExtensions:signingExtensions(model,history.signed),
+    canCertify: !history.signed && fields.some(field=>field.seed?.policy!==0) });
 }
 
 export function signingPolicyReason(error: unknown): string {

@@ -54,7 +54,7 @@ export function applyPdfPathOperator(renderOps: PdfRenderOpSnapshot[], state: Pd
         if (values && state.pathOpen) {
             renderOps.push({
                 type: 'curveTo',
-                start: state.currentPathPoint ? [...state.currentPathPoint] : undefined,
+                ...(state.currentPathPoint && { start: [...state.currentPathPoint] }),
                 x1: values[0],
                 y1: values[1],
                 x2: values[2],

@@ -1,5 +1,5 @@
 import type { ChartCanvas } from './slide-chart-scene.js';
-import { itemAt, isList, numeric, object, records, solidColor } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, numeric, object, records, solidColor } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { ChartSeries } from './office-chart-special.js';
 import { addChartSeriesRegion } from './slide-chart-scene.js';
@@ -74,7 +74,7 @@ function rings(ctx: ChartCanvas, rows: ChartSeries[], palette: string[], options
       ctx.closePath(); ctx.fillStyle = itemAt(palette, pointIndex % palette.length); ctx.fill();
       ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.stroke();
       scene?.push({ target: { kind: 'point', seriesIndex: series.index, pointIndex }, box,
-        label: series.labels[pointIndex], shape: { center, start, end, innerRadius, radius } });
+        ...optionalField('label', series.labels[pointIndex]), shape: { center, start, end, innerRadius, radius } });
       if (options.showLabels && (end - start) * radius > 31 && band >= 13) {
         const angle = (start + end) / 2, distance = innerRadius + band * .58;
         const x = center.x + Math.cos(angle) * distance, y = center.y + Math.sin(angle) * distance;
@@ -201,7 +201,7 @@ function stacked(ctx: ChartCanvas, chart: Fields, rows: ChartSeries[], palette: 
           : { x: category(i) - thickness / 2, y: scale.y(b), width: thickness, height: scale.y(a) - scale.y(b) };
       if (chart.chartType === 'bar') ctx.fillRect(box.x, box.y, box.width, box.height);
       boxes.push(box);
-      scene?.push({ target: { kind: 'point', seriesIndex: row.index, pointIndex: i }, box, label: row.labels[i] });
+      scene?.push({ target: { kind: 'point', seriesIndex: row.index, pointIndex: i }, box, ...optionalField('label', row.labels[i]) });
     }
     if (scene) addChartSeriesRegion(scene, row.index, row.label, boxes);
   }

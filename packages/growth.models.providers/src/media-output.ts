@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { UncertainToolError } from '@mokrew/contracts/tool';
@@ -72,7 +72,7 @@ export class MediaOutputCollector {
     if (id && this.seen.has(id)) return;
     if (id) this.seen.add(id);
     const part: Pending = { type: 'image', mime: uri && inline > 0 ? uri.slice(5, inline) : fallback,
-      data: [], url: !data ? uri : undefined, file: str(item.file_id) };
+      data: [], ...optionalField('url', !data ? uri : undefined), ...optionalField('file', str(item.file_id)) };
     if (data) this.addData(part, data);
     this.blocks.push(part);
     this.progress('image');
@@ -82,7 +82,7 @@ export class MediaOutputCollector {
     const data = str(item.data);
     const transcript = str(item.transcript);
     if (!this.audio || this.audio.mime !== mime || this.blocks.at(-1) !== this.audio) {
-      this.audio = { type: 'audio', data: [], mime, url: str(item.url), file: str(item.file_id) };
+      this.audio = { type: 'audio', data: [], mime, ...optionalField('url', str(item.url)), ...optionalField('file', str(item.file_id)) };
       this.blocks.push(this.audio);
     }
     if (data) this.addData(this.audio, data);
@@ -127,7 +127,7 @@ export class MediaOutputCollector {
     const signal = this.options.signal;
     for (let i = 0; ; i++) {
       try {
-        const response = await this.request(url, { signal, redirect: 'error', headers: file ? headersFor(this.provider, this.key, url) : undefined });
+        const response = await this.request(url, { signal, redirect: 'error', ...(file && { headers: headersFor(this.provider, this.key, url) }) });
         if (!response.ok) throw new Error('下载失败 HTTP ' + response.status);
         const mime = response.headers.get('content-type')?.split(';')[0];
         if (mime?.startsWith(part.type + '/')) part.mime = mime;
@@ -157,7 +157,7 @@ export class MediaOutputCollector {
             Number(/channels=(\d+)/u.exec(part.mime)?.[1] ?? 1));
           mime = 'audio/wav';
         }
-        const block: MediaOutput = { type: part.type, mime, data: data.toString('base64'), transcript: part.transcript };
+        const block: MediaOutput = { type: part.type, mime, data: data.toString('base64'), ...optionalField('transcript', part.transcript) };
         content.push(block);
       } catch (error) {
         this.options.signal.throwIfAborted();
@@ -195,7 +195,7 @@ async function generateOrResume(provider: ProviderEndpoint, key: string | undefi
     let response: Response;
     try {
       response = await request(dest, { method: poll ? 'GET' : 'POST', headers, redirect: 'error',
-        body: poll ? undefined : JSON.stringify(body), signal });
+        ...(!(poll) && { body: JSON.stringify(body) }), signal });
     } catch (error) {
       signal.throwIfAborted();
       if (!poll || ++failures > 2) throw error;
@@ -245,5 +245,5 @@ export async function dedicatedMedia(provider: ProviderEndpoint, key: string | u
   }
   else output.sound({ data: bytes.toString('base64') }, contentType?.startsWith('audio/')
     ? contentType : 'audio/mpeg');
-  return { text: '', calls: [], content: await output.finish() };
+  return { text: '', calls: [], ...optionalField('content', await output.finish()) };
 }

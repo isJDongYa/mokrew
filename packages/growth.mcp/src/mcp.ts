@@ -1,4 +1,4 @@
-import { omitUndefined, strings, stringFields, isObject, isList } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, strings, stringFields, isObject, isList } from '@mokrew/contracts/field-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { randomUUID } from 'node:crypto';
 import { ProtocolError, SdkErrorCode, SdkHttpError, type ElicitResult } from '@modelcontextprotocol/client';
@@ -578,7 +578,7 @@ export class Mcp {
     const url = kind === 'url' ? checkedUrl(data.url).href : undefined;
     const schema = kind === 'form' ? record(data.requestedSchema, 'MCP 输入定义') : undefined;
     const view: Interaction = { id, server: instance.registration.id, sessionId: context.session.id,
-      callId: context.callId, kind, message: this.redact(instance.registration, String(data.message ?? '')).slice(0, 4000), schema, url };
+      ...optionalField('callId', context.callId), kind, message: this.redact(instance.registration, String(data.message ?? '')).slice(0, 4000), ...(schema !== undefined && { schema }), ...(url !== undefined && { url }) };
     const signal = AbortSignal.any([requestSignal, context.signal, instance.lifetime.signal]);
     return new Promise(resolve => {
       const abort = () => finish({ action: 'cancel' });

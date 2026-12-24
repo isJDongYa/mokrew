@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -42,7 +43,7 @@ export function collectPdfNumberTree(document: PdfDocumentModel, root: PdfValue 
         const numbers = pdfStructureResolvedArray(document, node.entries.Nums);
         const kids = pdfStructureResolvedArray(document, node.entries.Kids);
         const limits = pdfStructureResolvedArray(document, node.entries.Limits);
-        nodes.push({ ref, depth, entryCount:Math.floor(numbers.length / 2), kidCount:kids.length,
+        nodes.push({ ...(ref !== undefined && { ref }), depth, entryCount:Math.floor(numbers.length / 2), kidCount:kids.length,
             ...(limits.length === 2 && limits.every((item):item is number=>typeof item==="number" && Number.isSafeInteger(item)) ? { limits } : {}), });
         if (Object.hasOwn(node.entries,'Nums')===Object.hasOwn(node.entries,'Kids')) issue('node-kind',ref,depth);
         if (numbers.length%2) issue('incomplete-pair',ref,depth,{index:numbers.length-1});
@@ -55,8 +56,8 @@ export function collectPdfNumberTree(document: PdfDocumentModel, root: PdfValue 
             }
             const previous=entries.at(-1);
             if (previous && key<=previous.key) issue('order',ref,depth,
-                {index,key,previous:previous.key,previousRef:previous.sourceNodeRef});
-            entries.push({ key, value:entryValue, sourceNodeRef:ref, depth });
+                {index,key,previous:previous.key,...optionalField('previousRef', previous.sourceNodeRef)});
+            entries.push({ key, value:entryValue, ...optionalField('sourceNodeRef', ref), depth });
         }
         for (const kid of kids) visit(kid, depth + 1);
         const first=entries[start], last=entries.at(-1);
@@ -191,9 +192,9 @@ function articleThreads(document: PdfDocumentModel, pages: import('@mokrew/docum
             const page = byRef.get(pageRef);
             const siblings = page && pdfStructureResolvedArray(document,page.dict.entries.B);
             const readingOrder = Array.isArray(siblings) ? siblings.findIndex(value => reference(value) === ref) : -1;
-            beads.push({ ref, pageRef, pageNumber:page?.pageNumber, readingOrder:readingOrder < 0 ? undefined : readingOrder + 1,
+            beads.push({ ...(ref !== undefined && { ref }), ...(pageRef !== undefined && { pageRef }), ...optionalField('pageNumber', page?.pageNumber), ...(!(readingOrder < 0) && { readingOrder: readingOrder + 1 }),
                 rect:pdfStructureNormalizedRect(pdfStructureResolvedValue(document,dict.entries.R)),
-                previousRef:reference(dict.entries.V), nextRef:reference(dict.entries.N) });
+                ...optionalField('previousRef', reference(dict.entries.V)), ...optionalField('nextRef', reference(dict.entries.N)) });
             bead = dict.entries.N;
         }
         const closed = Boolean(firstRef && reference(bead) === firstRef && beads.every((entry,index) =>

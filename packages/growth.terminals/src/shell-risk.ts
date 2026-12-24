@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { basename } from 'node:path';
 import type { ShellKind } from '@mokrew/contracts/programs';
 import { errorText, type CommandDiagnostic } from '@mokrew/contracts/schema';
@@ -289,10 +290,10 @@ export function inspectShellCommand(source: string, depth = 0, shell?: string): 
     if (fallback && fallback.action !== 'unparsed') return { risk: fallback };
     const pos = error instanceof Error && 'pos' in error ? error.pos : undefined;
     const line = pos && typeof pos === 'object' && 'line' in pos && typeof pos.line === 'number' ? pos.line : undefined;
-    const diagnostic: CommandDiagnostic = { kind: 'syntax', line, message: '无法完整解析命令语法。' + errorText(error) };
-    return { risk: strongest(inspectUnparsed(source, depth), { action: 'unparsed', diagnostic }) };
+    const diagnostic: CommandDiagnostic = { kind: 'syntax', ...(line !== undefined && { line }), message: '无法完整解析命令语法。' + errorText(error) };
+    return { ...optionalField('risk', strongest(inspectUnparsed(source, depth), { action: 'unparsed', diagnostic })) };
   }
   if (!parsed.tree.stmts.length) return { risk: block('命令中没有可执行的语句') };
   const risk = inspectTree(parsed, depth);
-  return { parsed, risk };
+  return { parsed, ...(risk !== undefined && { risk }) };
 }

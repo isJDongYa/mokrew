@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from './types.js';
 import CFB from 'cfb';
 import { readOoxmlArchive } from '../opc/package.js';
@@ -106,7 +106,7 @@ export function decryptOfficeOpenXmlPackage(input: Uint8Array, options: OfficeEn
         ? decryptStandardPackage(container, password, maxDecryptedBytes, runtime.cryptography)
         : decryptAgilePackage(container, password, options, maxDecryptedBytes, runtime.cryptography);
     try {
-        readOoxmlArchive(output, { packIri: options.packIri });
+        readOoxmlArchive(output, { ...optionalField('packIri', options.packIri) });
     }
     catch (cause) {
         throw encryptionError('CORRUPT_OFFICE_ENCRYPTED_PACKAGE', 'Decrypted Office payload is not a valid OOXML package', cause);
@@ -171,7 +171,7 @@ export function encryptOfficeOpenXmlPackage(input: Uint8Array, options: OfficeEn
     const runtime = requireEncryptionRuntime(options, { entropy: true });
     const spinCount = boundedSpinCount(options.spinCount ?? 100_000, options.maxSpinCount);
     const plaintext = Buffer.from(input);
-    readOoxmlArchive(plaintext, { packIri: options.packIri });
+    readOoxmlArchive(plaintext, { ...optionalField('packIri', options.packIri) });
     const packageParameters = encryptionParameters(entropyBytes(runtime.entropy, 16), 0);
     const keyParameters = encryptionParameters(entropyBytes(runtime.entropy, 16), spinCount);
     const packageKey = entropyBytes(runtime.entropy, 32);

@@ -1,5 +1,5 @@
 import { readScanPreview, readScanPrepared, readScanExport, readOcrLanguages, readOcrResult, readOcrDrop } from './pdf-responses.js';
-import { isList, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { optionalField, isList, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountPdfFormFields, orderPdfFormFields } from './pdf-form-controls.js';
 import { mountPdfObjectPanel } from './pdf-object-panel.js';
@@ -70,7 +70,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
     if (section === 'objects' && document.mode==='edit' && reader) {
       const focused = active instanceof HTMLElement ? active.dataset.pdfObjectKey : undefined;
       mountPdfObjectPanel(app,inspector,{
-        page,total:number(snapshot.pageCount),objects:reader.objects(page),current:reader.objectKey(),clips,
+        page,total:number(snapshot.pageCount),objects:reader.objects(page),...optionalField('current', reader.objectKey()),clips,
         jump:page=>session.reader?.jump(page),select:key=>{
           session.activate('edit');
           if (tools.mode.linkEditing) tools.linkEditing(false);

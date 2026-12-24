@@ -164,8 +164,8 @@ export function decodeAndMeasurePdfText(value: string, font: PdfFontDefinition, 
         advance+=glyphAdvance;
         text+=decoded;
         glyphs.push({
-            text:decoded,code,codeBytes,cid,sourceHex,unicodeMapped:reliable,mapping,conflict,
-            ...(font.type1Font ? {type1Index,missingGlyph:glyphName==='.notdef' || type1Index==null} : {}),
+            text:decoded,code,codeBytes,...(cid !== undefined && { cid }),sourceHex,unicodeMapped:reliable,mapping,conflict,
+            ...(font.type1Font ? {...(type1Index !== undefined && { type1Index }),missingGlyph:glyphName==='.notdef' || type1Index==null} : {}),
             glyphName,glyphIndex:trueTypeGlyphIndexForText(font,decoded,glyphCode),
             cffGlyphIndex:cffGlyphIndexCandidatesForText(font,glyphName,decoded,glyphCode),
             advance:glyphAdvance,width:glyphWidth,

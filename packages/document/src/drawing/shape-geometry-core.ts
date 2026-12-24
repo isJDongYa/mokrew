@@ -125,7 +125,7 @@ const geometryDefinition = ({ preset, source }: DrawingGeometrySource) => source
 export function resolveDrawingShapeGeometry(geometry: DrawingGeometrySource, width: number, height: number) {
   const { preset, source, adjustments: overrides } = geometry;
   const definition = geometryDefinition(geometry);
-  if (!definition) return Object.freeze({ kind: 'preset', preset, adjustments: overrides });
+  if (!definition) return Object.freeze({ kind: 'preset', ...(preset !== undefined && { preset }), adjustments: overrides });
   const coordinate = coordinateResolver(width,height,definition,overrides);
   const textRectangle = definition.textRectangle;
   return Object.freeze({

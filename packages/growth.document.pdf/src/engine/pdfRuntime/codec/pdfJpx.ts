@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { JpxTile, PdfJpxImageData } from '../pdfTypes.js';
 import { JpxImage } from 'jpeg2000';
 function* jpxBoxes(data: Buffer) {
@@ -124,7 +125,7 @@ export function decodePdfJpxImage(bytes: Buffer | Uint8Array, maxOutputBytes = 2
         components,
         componentDepths,
         bitsPerComponent: 8,
-        channelDefinition:layout,
+        ...optionalField('channelDefinition', layout),
         data: output,
     };
 }

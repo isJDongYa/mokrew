@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfContentSourceSpan, PdfGraphicsState, PdfGlyphPathCommand, PdfMatrix, PdfHitClip, PdfPathHit, PdfContentOwner, PdfHitSource, PdfRenderOpSnapshot } from '../pdfTypes.js';
 import { IDENTITY_PDF_MATRIX } from '../geometry/pdfGeometry.js';
 import { appendPdfHitPath } from './pdfGlyphHitGeometry.js';
@@ -71,7 +72,7 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
         observe(commands: PdfRenderOpSnapshot[],state: PdfGraphicsState,reference: PdfContentOwner | undefined,operatorIndex: number,span: PdfContentSourceSpan,vectorLayer: boolean,paintOrder: number,astSelection: Selection | undefined,operator: string) {
             for (const command of commands) {
                 if (command.type==='beginPath') {
-                    draft={reference,first:operatorIndex,span,matrix:[...state.ctm],points:[],free:false,astSelection,vertices:true};
+                    draft={...(reference !== undefined && { reference }),first:operatorIndex,span,matrix:[...state.ctm],points:[],free:false,...(astSelection !== undefined && { astSelection }),vertices:true};
                     continue;
                 }
                 if (!draft) continue;
@@ -97,11 +98,11 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
                     if (reference && supported && items.length<4000 && (fill || stroke)) {
                         const usedClips = reserveHit(draft.points.length);
                         if (usedClips) {
-                            items.push({points:draft.points,matrix:draft.matrix,fill,stroke,clips:usedClips,
+                            items.push({points:draft.points,matrix:draft.matrix,...(fill !== undefined && { fill }),...(stroke !== undefined && { stroke }),clips:usedClips,
                                 source:{streamObjectNumber:reference.objectNumber,streamGenerationNumber:reference.generationNumber,
                                     startOperatorIndex:draft.first,operatorIndex,start:draft.span.start,end:span.end,paintOrder,
                                     ...astSelection,
-                                    ...(draft.astSelection ? { startNodeId:draft.astSelection.nodeId } : {}),
+                                    ...(draft.astSelection ? { ...optionalField('startNodeId', draft.astSelection.nodeId) } : {}),
                                     ...(draft.vertices && draft.points.length<=576 && !commands.some(op=>op.type==='clip')
                                         && !astSelection?.formPath ? {vertices:true}:{}),
                                     ...(vectorLayer ? { vectorLayer:true } : {})},
@@ -115,7 +116,7 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
                             ...(reference && draft.reference===reference && astSelection?.nodeId && !astSelection.formPath ? {
                                 source:{streamObjectNumber:reference.objectNumber,streamGenerationNumber:reference.generationNumber,
                                     startOperatorIndex:draft.first,operatorIndex,start:draft.span.start,end:span.end,
-                                    ...astSelection,startNodeId:draft.astSelection?.nodeId,clip:true}
+                                    ...astSelection,...optionalField('startNodeId', draft.astSelection?.nodeId),clip:true}
                             }:{})}];
                 }
             }

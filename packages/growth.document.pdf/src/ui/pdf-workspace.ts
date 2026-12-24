@@ -9,7 +9,7 @@ import { createPdfProjection, type ProjectionPane } from './pdf-projection.js';
 import type { mountPdfReader } from './pdf-reader.js';
 import { createPdfEditHistory } from './pdf-edit-history.js';
 import type { PdfSelection } from './pdf-selection.js';
-import { itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { OutputHost } from '@mokrew/document/ui/document-output';
@@ -186,23 +186,23 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
 
   function tabs() {
     return pdfRibbon(view, session.snapshot, session.selection, pdfOutput.exportData, session.reader?.annotations(session.page), session.reader?.openView, {
-      draw: session.reader && obj(session.snapshot.pdfAccess).annotate!==false ? (mode,finish,selection,calibration)=>app.act(async()=>{
+      ...((session.reader && obj(session.snapshot.pdfAccess).annotate!==false) && { draw: (mode,finish,selection,calibration)=>app.act(async()=>{
         await session.reader?.commitTextEdit();
         await session.pending;
         session.reader?.drawAnnotation(mode,finish,selection,undefined,undefined,undefined,undefined,calibration);
-      }) : undefined,
-      placeText: session.reader && (() => app.act(() => session.reader?.beginTextPlacement())),
-      eraseArea: session.reader && obj(session.snapshot.pdfAccess).copy!==false && obj(session.snapshot.pdfAccess).modify!==false
-        && !session.snapshot.pdfCertifiedAnnotationsOnly && !session.snapshot.pdfLegacyPageReorderOnly ? () => app.act(pdfOutput.eraseArea) : undefined,
-      cropPage: session.reader && obj(session.snapshot.pdfAccess).assemble !== false ? () => app.act(() => session.reader?.beginPageCrop(pdfNavigation.pages.selected(),
-        tools.applyEdits)) : undefined,
-      markupText: session.reader && obj(session.snapshot.pdfAccess).annotate !== false ? tools.startMarkup : undefined,
+      }) }),
+      ...optionalField('placeText', session.reader && (() => app.act(() => session.reader?.beginTextPlacement()))),
+      ...((session.reader && obj(session.snapshot.pdfAccess).copy!==false && obj(session.snapshot.pdfAccess).modify!==false
+        && !session.snapshot.pdfCertifiedAnnotationsOnly && !session.snapshot.pdfLegacyPageReorderOnly) && { eraseArea: () => app.act(pdfOutput.eraseArea) }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).assemble !== false) && { cropPage: () => app.act(() => session.reader?.beginPageCrop(pdfNavigation.pages.selected(),
+        tools.applyEdits)) }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).annotate !== false) && { markupText: tools.startMarkup }),
       continuous:tools.continuous,
       setContinuous:tools.repeat,
       repeatAction:tools.repeatAction,
-      markupMode: session.reader?.markupMode,
-      drawingMode:session.reader?.drawingMode,
-      drawingPlacement:session.reader?.drawingPlacement,
+      ...optionalField('markupMode', session.reader?.markupMode),
+      ...optionalField('drawingMode', session.reader?.drawingMode),
+      ...optionalField('drawingPlacement', session.reader?.drawingPlacement),
       preserveTextSelection: () => {
         const owner=session.document?.id, page=session.selection.page;
         const release=session.reader?.holdNativeTextSelection();
@@ -228,15 +228,14 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
         }
       },
       previewReplacementFont:content.measure,
-      placeField: session.reader && obj(session.snapshot.pdfAccess).form !== false ? (label,setup)=>app.act(async()=>{
+      ...((session.reader && obj(session.snapshot.pdfAccess).form !== false) && { placeField: (label,setup)=>app.act(async()=>{
         await session.reader?.commitTextEdit();
         await session.pending;
         mode.filling=false;
         session.reader?.refreshTool();
         session.reader?.beginPagePlacement('widget-area',label,setup);
-      }) : undefined,
-      deletePage: obj(session.snapshot.pdfAccess).assemble!==false && session.snapshot.pdfLegacyPageReorderOnly!==true
-        ? (anchor,page)=>pdfNavigation.pages.confirmDeletion(anchor,[page]) : undefined,
+      }) }),
+      ...((obj(session.snapshot.pdfAccess).assemble!==false && session.snapshot.pdfLegacyPageReorderOnly!==true) && { deletePage: (anchor,page)=>pdfNavigation.pages.confirmDeletion(anchor,[page]) }),
       duplicatePage:page=>session.apply({operation:'duplicatePage',pageNumber:page,position:page+1},page+1),
       runCommand:session.runCommand,
       insertAnnotation:launch=>{
@@ -257,12 +256,12 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
       }),
       selectedPages:()=>pdfNavigation.pages.organizing ? pdfNavigation.pages.selected():[],
       pageSample:(page,signal)=>session.reader?.pageSample(page,signal),
-      reversePages:obj(session.snapshot.pdfAccess).assemble!==false ? pdfNavigation.pages.reverse : undefined,
+      ...((obj(session.snapshot.pdfAccess).assemble!==false) && { reversePages: pdfNavigation.pages.reverse }),
       ...pdfTransfers(),
       pageViewRotation:()=>session.reader?.location().rotation ?? 0,
       linkToolActive:mode.linkEditing,filling:mode.filling,
       textOnly:mode.textOnly,
-      selectTextOnly:session.reader && obj(session.snapshot.pdfAccess).modify!==false ? enabled=>app.act(async()=>{
+      ...((session.reader && obj(session.snapshot.pdfAccess).modify!==false) && { selectTextOnly: enabled=>app.act(async()=>{
         const selected=session.document;
         await session.reader?.commitTextEdit();
         await session.pending;
@@ -272,45 +271,44 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
         session.select({page: session.page});
         session.reader?.refreshTool();
         tools.syncStatus();
-      }):undefined,
-      linkTool:session.reader && obj(session.snapshot.pdfAccess).annotate!==false ? ()=>app.act(async()=>{
+      }) }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).annotate!==false) && { linkTool: ()=>app.act(async()=>{
         await session.reader?.commitTextEdit();
         await session.pending;
         tools.linkEditing(!mode.linkEditing);
-      }) : undefined,
-      placeLink:session.reader && obj(session.snapshot.pdfAccess).annotate!==false ? setup=>app.act(async()=>{
+      }) }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).annotate!==false) && { placeLink: setup=>app.act(async()=>{
         await session.reader?.commitTextEdit();
         await session.pending;
         tools.linkEditing(true);
         session.reader?.beginPagePlacement('link-area',['新链接','New link'],setup);
-      }) : undefined,
-      placeAnnotation:session.reader && obj(session.snapshot.pdfAccess).annotate!==false ? (area,label,setup,preview,shape)=>app.act(async()=>{
+      }) }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).annotate!==false) && { placeAnnotation: (area,label,setup,preview,shape)=>app.act(async()=>{
         await session.reader?.commitTextEdit();
         await session.pending;
         session.reader?.beginPagePlacement(area==='caret'?'caret-point':area?'annotation-area':'annotation-point',label,setup,preview,shape);
-      }) : undefined,
-      placeFreeText:session.reader && obj(session.snapshot.pdfAccess).annotate!==false ? ()=>app.act(async()=>{
+      }) }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).annotate!==false) && { placeFreeText: ()=>app.act(async()=>{
         await session.reader?.commitTextEdit();
         await session.pending;
         session.reader?.beginPagePlacement('annotation-area',['文本框批注','Text box annotation'],placement=>session.reader?.openNewFreeText(placement));
-      }) : undefined,
-      placeImage:session.reader && obj(session.snapshot.pdfAccess).modify!==false ? file=>content.placeImage(file) : undefined,
+      }) }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).modify!==false) && { placeImage: file=>content.placeImage(file) }),
       holdRibbonMenu: tools.holdMenu,
-      placeSignatureAppearance:session.reader && obj(session.snapshot.pdfAccess).modify!==false ? async appearance=>{
+      ...((session.reader && obj(session.snapshot.pdfAccess).modify!==false) && { placeSignatureAppearance: async appearance=>{
         if (typeof appearance!=='string') return content.placeImage(appearance,true);
         const signal=session.signal;
         if (signal) showPdfSignatureAppearance(app,appearance,signal,file=>content.placeImage(file,true));
-      } : undefined,
-      replaceImage:session.reader && obj(session.snapshot.pdfAccess).modify!==false ? pdfObjects.replaceImage : undefined,
-      vectorEdit:session.reader && obj(session.snapshot.pdfAccess).modify!==false ? {...session.reader.vectorEdit(),toggle:()=>
-        session.reader?.toggleVectorEdit((pageNumber,target,points)=>session.apply({operation:'setVectorVertices',pageNumber,target,points}))} : undefined,
-      cropImage:session.reader && obj(session.snapshot.pdfAccess).modify!==false ? pdfObjects.cropImage : undefined,
-      eraseInkPath:session.reader && obj(session.snapshot.pdfAccess).annotate!==false ? strategy=>session.reader?.startInkEraser(strategy,edits=>
-        app.act(()=>tools.applyEdits(edits))) : undefined,
-      pasteImage:session.reader && obj(session.snapshot.pdfAccess).modify!==false && typeof navigator.clipboard?.read==='function'
-        ? content.pasteImage : undefined,
+      } }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).modify!==false) && { replaceImage: pdfObjects.replaceImage }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).modify!==false) && { vectorEdit: {...session.reader.vectorEdit(),toggle:()=>
+        session.reader?.toggleVectorEdit((pageNumber,target,points)=>session.apply({operation:'setVectorVertices',pageNumber,target,points}))} }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).modify!==false) && { cropImage: pdfObjects.cropImage }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).annotate!==false) && { eraseInkPath: strategy=>session.reader?.startInkEraser(strategy,edits=>
+        app.act(()=>tools.applyEdits(edits))) }),
+      ...((session.reader && obj(session.snapshot.pdfAccess).modify!==false && typeof navigator.clipboard?.read==='function') && { pasteImage: content.pasteImage }),
       addPlacedAnnotation:tools.addAnnotation,
-      previewDecoration: session.signal && {
+      ...optionalField('previewDecoration', session.signal && {
         signal:session.signal,
         async inspect(edit,page,signal) {
           const revision=session.document?.revision;
@@ -340,17 +338,17 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
           // apply captures this revision synchronously. The session checks it again at dispatch.
           await session.apply(edit);
         },
-      },
-      textBlockActions:(session.selection.textBlocks?.length ?? 0)>1 ? {
+      }),
+      ...(((session.selection.textBlocks?.length ?? 0)>1) && { textBlockActions: {
         style: (selection,style)=>content.editBlocks(selection,style),
         remove:content.confirmDelete,
-      } : undefined,
-      openObjects:session.reader && (() => inspector.open('objects')),
-      translateSelection: session.selection.selectedText ? content.translate : undefined,
+      } }),
+      ...optionalField('openObjects', session.reader && (() => inspector.open('objects'))),
+      ...(session.selection.selectedText && { translateSelection: content.translate }),
       ...pdfClipboard.commands(),
       findReplace:pdfFind.replace,
-      textBrush:tools.brush,
-      brushSource:tools.brushLabel(),
+      ...optionalField('textBrush', tools.brush),
+      ...optionalField('brushSource', tools.brushLabel()),
       cancelBrush:tools.stopBrush,
       copyTextStyle:async(target,continuous)=>{
         const sourceText=text(session.selection.text?.text).slice(number(target.start),number(target.end)).trim().slice(0,32);
@@ -372,16 +370,16 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
         }),
       openMedia: () => files.media(),
       generateContents: files.contents,
-      tableReview: pdfOutput.tableReview(),
+      ...optionalField('tableReview', pdfOutput.tableReview()),
       ...pdfOutput.production.tools(),
       ...pdfOutput.copies,
-      previewOffice: obj(session.snapshot.pdfAccess).copy === false ? undefined : files.convert,
+      ...(!(obj(session.snapshot.pdfAccess).copy === false) && { previewOffice: files.convert }),
       open: () => inspector.open('review'),
       hideReview:inspector.hidden,toggleReview:inspector.toggleReview,
-      selectAnnotations:session.reader && session.snapshot.pdfCertifiedAnnotationsOnly!==true && obj(session.snapshot.pdfAccess).annotate!==false ? ()=>app.act(async()=>{
+      ...((session.reader && session.snapshot.pdfCertifiedAnnotationsOnly!==true && obj(session.snapshot.pdfAccess).annotate!==false) && { selectAnnotations: ()=>app.act(async()=>{
         await session.reader?.commitTextEdit();await session.pending;
         inspector.open('review');session.reader?.beginAnnotationBatch();
-      }) : undefined,
+      }) }),
       openForm: () => app.act(async () => {
         await session.reader?.commitTextEdit();
         const selected=session.selection.page===session.page ? text(session.selection.fieldWidgets?.at(-1)?.widget.id ?? obj(session.selection.field?.widget).id) : '';
@@ -394,7 +392,7 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
       }),
       fieldProperties:pdfObjects.fieldProperties,
       beforeFormData:pdfOutput.commit,
-      extractPicture: obj(session.snapshot.pdfAccess).copy === false ? undefined : pdfOutput.extractPicture,
+      ...(!(obj(session.snapshot.pdfAccess).copy === false) && { extractPicture: pdfOutput.extractPicture }),
       placeFill:date=>app.act(async()=>{
         await pdfOutput.commit();
         mode.filling=true;mode.returnToFill=false;session.select({page: session.page});
@@ -420,8 +418,8 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
       signatures: files.signatures,
       protection: files.protection,
       openOcr: () => inspector.open('ocr'),
-      capturePage:obj(session.snapshot.pdfAccess).copy===false?undefined:pdfOutput.capturePage,
-      regionText:obj(session.snapshot.pdfAccess).copy===false?undefined:anchor=>{
+      ...(!(obj(session.snapshot.pdfAccess).copy===false) && { capturePage: pdfOutput.capturePage }),
+      ...(!(obj(session.snapshot.pdfAccess).copy===false) && { regionText: anchor=>{
         const reader=session.reader,signal=session.signal,revision=session.document?.revision;
         if(!reader||!signal||revision===undefined)return;
         const label=anchor.getAttribute('aria-label');
@@ -441,13 +439,13 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
               recognized:list(result.content.recognized).map(row=>({text:text(row.text),confidence:number(row.confidence)}))};
           },async live=>revision===(await session.status(live)).revision);
         },restore);
-      },
+      } }),
       editOcr: (page, blockRef, value) => content.prepareOcr({ page, blockRef, text: value }, session.document?.revision ?? -1),
       openScan: () => inspector.open('scan'),
       compare: files.compare,
       composeScan: () => openPdfScanComposer(app, session.scope.workspace, tab),
-      scanCopy:obj(session.snapshot.pdfAccess).copy===false ? undefined : () => app.act(pdfOutput.scanCopy),
-      extractText:obj(session.snapshot.pdfAccess).copy===false ? undefined : () => pdfOutput.extractText(pdfNavigation.pages.selected()),
+      ...(!(obj(session.snapshot.pdfAccess).copy===false) && { scanCopy: () => app.act(pdfOutput.scanCopy) }),
+      ...(!(obj(session.snapshot.pdfAccess).copy===false) && { extractText: () => pdfOutput.extractText(pdfNavigation.pages.selected()) }),
       exportPageText: () => {
         const pages = pdfNavigation.pages.selected();
         return pdfOutput.exportData('text', { pageNumbers: pages.length ? pages : [session.page] });
@@ -459,7 +457,7 @@ export function createPdfWorkspace<T extends PdfDocument>(context: WorkspaceHost
         showReviewAnnotation(itemAt(items, (index + 1) % items.length));
       },
       hasNext: pdfReviewAnnotations(list(session.snapshot.annotationIndex),inspector.author,inspector.display).length>0,
-      filteredAuthor:inspector.reviewing?inspector.author:undefined,
+      ...(inspector.reviewing && { filteredAuthor: inspector.author }),
       export: onlySelected => {
         if(onlySelected==='filtered'){
           const items=inspector.reviewing&&inspector.author

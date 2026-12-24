@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { decodeJson, type JsonValue } from '@mokrew/contracts/json-values';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -65,14 +66,14 @@ export class Host {
     try {
       const listener = options && { host: options.host, port: options.port, cert: options.cert, key: options.key,
         desktopHostToken: options.browserHost && !options.activeDesktopHostToken ? options.desktopHostToken ?? randomUUID() : undefined };
-      const { address, token } = await runtime.listen(listener, {
+      const { address, token } = await runtime.listen(listener, omitUndefined({
         listen,
         material: runtime.browserMaterial,
         runtimeInfo: options?.runtimeInfo,
         desktopHostToken: options?.activeDesktopHostToken,
         trackConnection: options?.trackConnection,
         connections: options?.connections,
-      });
+      }));
       return new Host(runtime, address, token);
     } catch (error) {
       await runtime.close().catch(() => undefined);
@@ -136,7 +137,7 @@ export async function connect(directory = dataDirectory(), entry: EntryName = 'c
     if (!token) throw new Error('远程运行端需要 MOKREW_RUNTIME_TOKEN');
     const client: Client = {
       async call(action: string, args = {}, signal?: AbortSignal) {
-        const response = await fetch(url, { method: 'POST', redirect: 'error', signal,
+        const response = await fetch(url, { method: 'POST', redirect: 'error', ...(signal !== undefined && { signal }),
           headers: { authorization: 'Bearer ' + token, 'x-mokrew-entry': entry, 'content-type': 'application/json' },
           body: JSON.stringify({ action, args }) });
         const data = decodeJson(await response.text(), readActionReply);

@@ -410,7 +410,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
       { label: app.tr('upload'), icon: 'upload', run: () => {
         const workspace = tab.workspaceId;
         const selector = input(app.tr('selector'), 'input[type=file]');
-        openPathPicker(app, { kind: 'file', title: app.tr('pickerFile'), accept: app.tr('upload'), workspace,
+        openPathPicker(app, { kind: 'file', title: app.tr('pickerFile'), accept: app.tr('upload'), ...(workspace !== undefined && { workspace }),
           extra: field(app.tr('selector'), selector),
           confirm: ([path]) => api('browser.upload', { id, workspace, path, selector: selector.value }),
           accepted: update });

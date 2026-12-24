@@ -115,7 +115,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
 
   const markdown = (text: string, path?: string) => {
     const rendered = renderMarkdown(app, text, {
-      variant: 'chat', file: path ? { resource: path, workspaceId: session.workspaceId, sessionId: session.id } : undefined,
+      variant: 'chat', ...(path && { file: { resource: path, workspaceId: session.workspaceId, sessionId: session.id } }),
     });
     disposeMarkdown.push(rendered.dispose);
     return rendered.element;

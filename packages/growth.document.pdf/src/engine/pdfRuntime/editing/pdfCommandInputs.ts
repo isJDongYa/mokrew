@@ -1,3 +1,4 @@
+import type { DefinedFields } from '@mokrew/contracts/field-values';
 import { isList } from '@mokrew/contracts/field-values';
 import type { Pdf2DocumentEditCommand as Command } from '../pdfTypes.js';
 
@@ -7,7 +8,7 @@ import type { Pdf2DocumentEditCommand as Command } from '../pdfTypes.js';
 type Check<T> = (value: unknown) => value is T;
 type Checked<F> = F extends Check<infer T> ? T : never;
 type Schema = Record<string, Check<unknown>>;
-type Fields<S extends Schema> = { [K in keyof S]: Checked<S[K]> };
+type Fields<S extends Schema> = DefinedFields<{ [K in keyof S]: Checked<S[K]> }>;
 
 export function isCommandObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !isList(value);
@@ -66,7 +67,7 @@ function glyphSegment(value: unknown): value is [Checked<typeof glyphOperation>,
   return glyphOperation(parts[0]) && numberList(parts.slice(1));
 }
 
-type Payload<T> = T extends Command ? { [K in Exclude<keyof T, 'kind'>]: T[K] } : never;
+type Payload<T> = T extends Command ? Omit<T, 'kind'> : never;
 type CommandChecks = { [K in Command['kind']]: Check<Payload<Extract<Command, { kind: K }>>> };
 
 const page = fields({ pageNumber: numeric });

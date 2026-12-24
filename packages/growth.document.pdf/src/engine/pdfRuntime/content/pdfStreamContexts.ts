@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfColorContext, PdfFunctionContext, PdfFunctionStream, PdfImageEncodingContext } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -23,9 +24,9 @@ export function createPdfColorContext(objects: Map<string, PdfIndirectObject>, e
     const functionContext = createPdfFunctionContext(objects);
     return {
         ...functionContext,
-        environmentBonds,
-        renderingIntent,
-        proofSpace:environmentBonds?.pdfProofSpace,
+        ...optionalField('environmentBonds', environmentBonds),
+        ...optionalField('renderingIntent', renderingIntent),
+        ...optionalField('proofSpace', environmentBonds?.pdfProofSpace),
         decodeStream(stream: PdfFunctionStream) {
             return decodePdfStream(stream, objects);
         },
@@ -50,7 +51,7 @@ export function createPdfImageEncodingContext(objects: Map<string, PdfIndirectOb
                 const resolvedFilter = resolveValues(globals.dict.entries.Filter);
                 const resolvedDict = { kind:'dict' as const, entries:{...globals.dict.entries,Filter:resolvedFilter,
                     DecodeParms:resolveValues(globals.dict.entries.DecodeParms ?? globals.dict.entries.DP)} };
-                entries.JBIG2Globals = { ...globals, data:decodePdfStreamData(globals.data,resolvedDict,{environmentBonds}) };
+                entries.JBIG2Globals = { ...globals, data:decodePdfStreamData(globals.data,resolvedDict,{...optionalField('environmentBonds', environmentBonds)}) };
             }
             return { kind:'dict' as const, entries };
         };
@@ -62,7 +63,7 @@ export function createPdfImageEncodingContext(objects: Map<string, PdfIndirectOb
     };
     const imageFilters = (dict: PdfDictValue) => resolveValues(pdfStreamStorageDictionary(dict).entries.Filter);
     const decodeStream = (stream: PdfFunctionStream, options: {withoutLastFilter?: boolean} = {}) => {
-        const source = resolvePdfStreamStorage(objects, stream, { environmentBonds });
+        const source = resolvePdfStreamStorage(objects, stream, { ...optionalField('environmentBonds', environmentBonds) });
         const dict = filterDictionary(source.dict);
         if (options.withoutLastFilter) {
             const rawFilters = dict.entries.Filter;
@@ -72,5 +73,5 @@ export function createPdfImageEncodingContext(objects: Map<string, PdfIndirectOb
         }
         return decodePdfStreamData(source.data,dict,source.options);
     };
-    return { objects, resources, resolve, resolveValues, imageFilters, decodeStream, colorContext: createPdfColorContext(objects,environmentBonds) };
+    return { objects, ...(resources !== undefined && { resources }), resolve, resolveValues, imageFilters, decodeStream, colorContext: createPdfColorContext(objects,environmentBonds) };
 }

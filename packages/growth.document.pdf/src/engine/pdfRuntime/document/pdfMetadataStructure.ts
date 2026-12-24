@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { type PdfValue, isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -70,7 +71,7 @@ export function extractPdfObjectMetadata(document: PdfDocumentModel) {
         const metadata = cache.get(stream);
         if (!metadata) continue;
         const pageNumber = pages.get(ownerRef);
-        output.push({ ownerRef, ownerType: pdfNameValue(owner.entries.Type) ?? undefined,
+        output.push({ ownerRef, ...optionalField('ownerType', pdfNameValue(owner.entries.Type) ?? undefined),
             ...(pageNumber === undefined ? {} : { pageNumber }), ...metadata });
     }
     return output;

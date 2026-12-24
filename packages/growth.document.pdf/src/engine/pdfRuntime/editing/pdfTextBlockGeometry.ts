@@ -1,5 +1,5 @@
 import { isMatrix } from '@mokrew/contracts/pdf-values';
-import { itemAt, strings } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, strings } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { privateValue } from '../privateEntries.js';
 import { objectMatrix } from '../geometry/pdfObjectMatrix.js';
@@ -316,8 +316,8 @@ function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sourc
                 if (reflow) bounds[1] -= reflow.trailingBlanks * reflow.lineHeight * reflow.first.sourceMatrix[3];
                 if (storedHeight !== undefined) bounds[1] = bounds[3] - storedHeight;
             }
-            blocks.push({ source, stream, first: begin, last: index, runs, bounds, reflow, storedWidth, storedHeight, minimumHeight, mixedInline,
-                text: reflow?.text ?? mixedText ?? runs.map(run => run.decoded.text).join(mixedInline ? '' : ' ') });
+            blocks.push(omitUndefined({ source, stream, first: begin, last: index, runs, bounds, reflow, storedWidth, storedHeight, minimumHeight, mixedInline,
+                text: reflow?.text ?? mixedText ?? runs.map(run => run.decoded.text).join(mixedInline ? '' : ' ') }));
         }
     }
     return blocks;

@@ -1,4 +1,4 @@
-import { isObject, isList } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, isList } from '@mokrew/contracts/field-values';
 import type { ContextOptions, HistorySummary, ImagePart, MediaCapabilities, MediaInput, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
 import { defaultPromptId, sessionPermissionMode } from '@mokrew/contracts/schema';
 import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
@@ -30,7 +30,7 @@ export class ContextBuilder {
       if (!asset.mediaOrigin && images.has(asset.mime)) parts.push({ mime: asset.mime, data: this.resources.bytes(id, scope).toString('base64') });
     }
     const text = mode ? `${input.prompt}\n\n[CURRENT PERMISSION MODE]\n${mode}\n[/CURRENT PERMISSION MODE]` : input.prompt;
-    return { role: 'user', text, images: parts.length ? parts : undefined };
+    return { role: 'user', text, ...(parts.length && { images: parts }) };
   }
 
   private history(session: Session, select: ModelSelection,
@@ -77,7 +77,7 @@ export class ContextBuilder {
         messages.push({
           role: 'assistant', text: item.content?.map(part => part.type === 'text' ? part.text :
             `[${part.type} resource=${part.resource} ${part.name}]${part.transcript ?? ''}`).join('\n') || item.text, calls: item.tools.map(({ id, name, input }) => ({ id, name, input })),
-          continuation,
+          ...(continuation !== undefined && { continuation }),
         });
         const previews = new Map<string, boolean>();
         const media: MediaInput[] = [];
@@ -115,7 +115,7 @@ export class ContextBuilder {
                 continue;
               }
               inputBytes += bytes.length;
-              media.push({ type, mime: asset.mime, data: bytes.toString('base64'), duration: asset.duration });
+              media.push({ type, mime: asset.mime, data: bytes.toString('base64'), ...optionalField('duration', asset.duration) });
             }
             if (note) {
               for (const skipped of media.splice(previous)) inputBytes -= Buffer.byteLength(skipped.data, 'base64');
@@ -149,7 +149,7 @@ export class ContextBuilder {
             const bytes = this.resources.bytes(id, scope);
             const dimensions = desktop && image.mime === 'image/png' && bytes.length >= 24
               ? { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) } : undefined;
-            return [{ mime: image.mime, data: bytes.toString('base64'), dimensions }];
+            return [{ mime: image.mime, data: bytes.toString('base64'), ...(dimensions !== undefined && { dimensions }) }];
           });
           if (visuals.length) messages.push({ role: 'user', text: '本轮工具生成的图像预览。', images: visuals });
         }
@@ -180,7 +180,7 @@ export class ContextBuilder {
     const sizeOf = (messages: ModelMessage[]) => Math.ceil(estimate(system, messages, tools) * estimates.conversation);
     const requestBudget = (messages: ModelMessage[], outputTokens?: number) => {
       const inputTokens = sizeOf(messages);
-      return { estimate: inputTokens, ...target.budget({ inputTokens, outputTokens }) };
+      return { estimate: inputTokens, ...target.budget({ inputTokens, ...(outputTokens !== undefined && { outputTokens }) }) };
     };
     if (session.goalChecker && active) {
       const messages = this.history({ ...session, turns: [active] }, select, { ...current, input: undefined }, false, () => {})

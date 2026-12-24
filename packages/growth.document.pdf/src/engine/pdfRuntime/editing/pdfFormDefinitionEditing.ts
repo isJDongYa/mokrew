@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { ObjectWriter, Entries } from './pdfCatalogWriter.js';
 import type { FormInput } from './pdfFormEditingValues.js';
@@ -285,7 +286,7 @@ function updateFieldSettings(model: PdfDocumentModel, field: PdfFormFieldSnapsho
             if(!Number.isSafeInteger(precision)||precision<0||precision>12||[min,max].some(n=>n!==undefined&&!literal(n))||min!==undefined && max!==undefined && min>max)
                 throw new Error('数值精度或上下界无效。');
             const format={separators:1,currency:'',prefix:true,parentheses:false,...field.numberRule?.format,precision};
-            updated.numberRule={format,range:{min,max}};
+            updated.numberRule={format,range:omitUndefined({min,max})};
             for(const value of stored)pdfNumberAppearance(value,updated.numberRule);
             // Fixed Acrobat declarations only. No embedded source is executed.
             const action=(text: string)=>pdfDict({S:pdfName('JavaScript'),JS:encodeFormValue(text)});

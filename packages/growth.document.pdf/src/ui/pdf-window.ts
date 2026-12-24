@@ -1,5 +1,5 @@
 import type { OfficeDisplay } from '@mokrew/document/ui/office-workbench';
-import { numeric, object, records } from '@mokrew/contracts/field-values';
+import { optionalField, numeric, object, records } from '@mokrew/contracts/field-values';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { updateIconButton } from '@mokrew/workbench/ui/elements';
@@ -49,7 +49,7 @@ export function createPdfWindow(session: PdfSession, controls: WindowControls, e
     if (!document || !reader) return;
     views.set(tab, {
       id:document.id, revision:document.revision, mode:document.mode, ribbon:officeRibbon.selectedTab,
-      target:selection, location:reader.location(), section:navigation.section,
+      target:selection, location:reader.location(), ...optionalField('section', navigation.section),
       filling:tools.mode.filling, search:editing.find.capture(),
     });
   }

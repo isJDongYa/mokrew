@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { ShellIssue } from './shell-diagnostic.js';
 
 export interface ShellArgument {
@@ -356,7 +356,7 @@ export function checkedGit(args: ShellArgument[]): { global: ShellArgument[]; in
       break;
     case 'rev-list':
       options(operands, { flags: logOptions.flags + ' --count --objects --no-object-names --parents --children',
-        values: logOptions.values, attached: logOptions.attached, writeOptions: '--output' });
+        ...optionalField('values', logOptions.values), ...optionalField('attached', logOptions.attached), writeOptions: '--output' });
       break;
     case 'ls-tree':
       options(operands, { flags: '-r -t -d -l -z --long --full-name --full-tree --name-only --name-status --object-only',
@@ -386,7 +386,7 @@ export function checkedGit(args: ShellArgument[]): { global: ShellArgument[]; in
     }
     case 'for-each-ref':
       options(operands, { flags: '--ignore-case --omit-empty --no-color --color',
-        optionalValues: listOptions.optionalValues, literalValues: '--sort',
+        ...optionalField('optionalValues', listOptions.optionalValues), literalValues: '--sort',
         values: '--count --sort --format --points-at --exclude', attached: /^--color=(?:auto|always|never)$/u });
       break;
     case 'ls-files': {

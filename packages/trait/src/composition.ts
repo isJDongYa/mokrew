@@ -73,7 +73,7 @@ export function composition(root: Declaration, limits = { depth: 32, count: 4096
         || new Set(ids).size !== ids.length) throw new Error('Growth 依赖声明无效 ' + position);
     }
     const declaration: Declaration = structuredClone({
-      ...own, evidence: root.evidence ?? own.evidence,
+      ...own, ...(root.evidence !== undefined && { evidence: root.evidence }),
       needs: own.needs.map(need => need.provider ? { ...need, provider: resolve(need.provider) } : need),
       dependencies: own.dependencies.map(resolve), optionalDependencies: own.optionalDependencies.map(resolve),
     });
@@ -82,7 +82,7 @@ export function composition(root: Declaration, limits = { depth: 32, count: 4096
     const previous = entries.get(identity);
     if (previous && previous !== source.entry) throw new Error('Growth 同一声明指向不同入口 ' + identity);
     entries.set(identity, source.entry);
-    result.push({ name, position, parent: edge?.parent, boundaries, declaration });
+    result.push({ name, position, ...(edge && { parent: edge.parent }), boundaries, declaration });
     const offered = [...own.provides];
     for (const child of children) {
       const expose = structuredClone(child.expose ?? []);

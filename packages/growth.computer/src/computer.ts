@@ -1,4 +1,4 @@
-import { evictOldest, isList, isObject, strings } from '@mokrew/contracts/field-values';
+import { omitUndefined, evictOldest, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import type { Operations } from '@mokrew/contracts/operations';
 import type { ApprovalTarget, ToolResult } from '@mokrew/contracts/schema';
@@ -147,7 +147,7 @@ export class ComputerUse implements ToolSource {
     for (const item of isList(data.windows) ? data.windows : []) {
       if (!isObject(item) || typeof item.id !== 'string') continue;
       const label = [item.app, item.title].filter(value => typeof value === 'string' && value.trim()).join(' · ').slice(0, 250);
-      windows.set(item.id, { id: item.id, label: label || item.id, owner: typeof item.owner === 'string' ? item.owner : undefined });
+      windows.set(item.id, { id: item.id, label: label || item.id, ...((typeof item.owner === 'string') && { owner: item.owner }) });
     }
     this.windowLists.delete(context.session.id);
     this.windowLists.set(context.session.id, { turn: context.turnId, windows });
@@ -168,7 +168,7 @@ export class ComputerUse implements ToolSource {
     }
     if (g.coordinateSpace === 'window') throw new Error('驱动返回了窗口坐标，请重新获取显示器截图。');
     const controlTarget = typeof g.controlTarget === 'string' ? name(g.controlTarget, '共享显示器 ID') : undefined;
-    const frame: Frame = {
+    const frame: Frame = omitUndefined({
       id: randomUUID(), turn: context.turnId, expires: Date.now() + 180_000,
       display: typeof g.display === 'string' ? name(g.display, '显示器 ID') : display,
       activeWindow: typeof g.activeWindow === 'string' ? name(g.activeWindow, '窗口 ID') : undefined,
@@ -176,7 +176,7 @@ export class ComputerUse implements ToolSource {
       x: number(g.x, '显示器 x', -100_000, 100_000, false), y: number(g.y, '显示器 y', -100_000, 100_000, false),
       width: number(g.width, '显示器宽度', 1, 100_000, false), height: number(g.height, '显示器高度', 1, 100_000, false),
       pixelWidth, pixelHeight,
-    };
+    });
     if (controlTarget) frame.windowTarget = { id: controlTarget, label: 'Wayland 已共享的显示器' };
     else if (frame.activeWindow && sessionPermissionMode(context.session) === 'approval') {
       if (!this.seenWindows(context)?.has(frame.activeWindow)) await this.windows(context);

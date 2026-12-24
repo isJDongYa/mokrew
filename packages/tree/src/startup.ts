@@ -1,6 +1,6 @@
 import { server } from '@mokrew/contracts/server';
 import { client, entry, resources, session, toolkit } from '@mokrew/contracts/domain';
-import { isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, isObject } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -107,7 +107,7 @@ export class RunningTree {
       const material = (part: typeof release.root): GrowthMaterial => ({
         declaration: part.declaration, load: entry => checkedModule(part.entry(entry), isGrowthModule), readResource: part.readResource, readScript: part.readScript,
       });
-      const bundled = release.components.filter(part => part.kind === 'growth').map(part => ({
+      const bundled = release.components.filter(part => part.kind === 'growth').map(part => omitUndefined({
         ...part, directory: join(release.directory, 'node_modules', part.package), material: material(part),
       }));
       const catalogue = trial = this.catalogue = new GrowthCatalogue(this.store.paths.growths, bundled, release.bootstrap, atomicWrite);
@@ -209,7 +209,7 @@ export async function withTuiFramework<T>(use: (framework: TuiFrontend) => Promi
     && part.declaration.provides.some(trait => trait.id === tty.id
       || frontend.declaration.environment.some(need => need.trait.id === trait.id))).map(part => {
       const implementation = checkedModule(part.entry(), standaloneSand);
-      return { declaration: part.declaration, open: implementation.open, close: implementation.close };
+      return { declaration: part.declaration, open: implementation.open, ...(implementation.close && { close: implementation.close }) };
     });
   const issuer = receiptIssuer();
   const seed = new Authority(randomUUID(), release.evidence, issuer, undefined, release.version, frontend.declaration.id);

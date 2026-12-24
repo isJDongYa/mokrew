@@ -39,7 +39,7 @@ export async function verifiedPdfEditPolicy(model: PdfDocumentModel, trustAnchor
         || (permission!==2 && permission!==3) || pdfNameValue(model.resolve(parameters.V)) !== '1.2') return false;
     const field = model.objects.get(certification.field.key)?.value;
     if (isPdfDict(field) && field.entries.Lock!==undefined) return false;
-    const inspected = await inspectPdfSignatures(model,{trustAnchors,includeValidationEvidence:false});
+    const inspected = await inspectPdfSignatures(model,{...(trustAnchors !== undefined && { trustAnchors }),includeValidationEvidence:false});
     const signed = inspected.entries.filter(row=>row.integrity!=='unsigned');
     if (signed.length!==1) return false;
     const [row]=signed;

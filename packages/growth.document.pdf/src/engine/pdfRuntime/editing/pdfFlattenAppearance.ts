@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfAnnotationSnapshot, PdfFormFieldSnapshot } from '../pdfTypes.js';
 import type { ContentAst } from '../document/pdfDocumentContentAst.js';
 import type { ObjectWriter, Entries } from './pdfCatalogWriter.js';
@@ -72,7 +73,7 @@ export function planPdfFlattenAppearance(model: PdfDocumentModel, annotation: Pd
         } else if (subtype === 'Square' && rect.length === 4) {
             const alpha = read('CA');
             stream = createPdfShapeAnnotationAppearanceStream(pdfShapeAnnotationStyle({ shapeType: 'Square', geometry: rect,
-                color: rgbColor(read('C')) ?? [0, 0, 0], fillColor: rgbColor(read('IC')) ?? undefined,
+                color: rgbColor(read('C')) ?? [0, 0, 0], ...optionalField('fillColor', rgbColor(read('IC')) ?? undefined),
                 width: pdfAnnotationBorderWidth(model, annotation), opacity: typeof alpha === 'number' ? alpha : 1 }));
         } else if (!pdfAnnotationRequiresPaintedAppearance(model, annotation)) {
             return tagged ? { stream: emptyAppearance(), fit: [1, 0, 0, 1, 0, 0], structParent } : undefined;
@@ -82,8 +83,8 @@ export function planPdfFlattenAppearance(model: PdfDocumentModel, annotation: Pd
     const matrix = pdfNumberArray(model.resolve(stream.dict.entries.Matrix));
     const placement = bbox && pdfAppearancePlacement(rect, bbox, matrix ?? undefined);
     if (!placement) throw new Error(`PDF ${subtype} has invalid appearance bounds`);
-    return { stream, frame, ref: isPdfRef(reference) ? reference : undefined, fit: placement.fit,
-        optionalContent: annotation.entries.OC, ...(tagged ? { structParent } : {}) };
+    return { stream, frame, ...((isPdfRef(reference)) && { ref: reference }), fit: placement.fit,
+        ...optionalField('optionalContent', annotation.entries.OC), ...(tagged ? { structParent } : {}) };
 }
 
 export function flattenAppearanceObject(model: PdfDocumentModel, placement: Placement, addObject: ObjectWriter['addObject'], addContentStream: AddContentStream, nextRef: ObjectWriter['nextRef']) {

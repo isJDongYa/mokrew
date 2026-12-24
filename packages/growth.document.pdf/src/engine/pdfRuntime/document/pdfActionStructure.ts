@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfIntegerValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -275,7 +275,7 @@ export function pdfStructureActionSnapshot(document: PdfDocumentModel, value: Pd
       const id = identify(value);
       return id ? [id] : [];
     });
-    nodes.push(key === id ? { id, next } : { id: key, action: dictionary ? describeAction(document, dictionary, destinations) : undefined, next });
+    nodes.push(key === id ? { id, next } : { id: key, ...optionalField('action', dictionary ? describeAction(document, dictionary, destinations) : undefined), next });
   }
   return { ...action, id, next: itemAt(nodes, 0).next, linkedActions: nodes.slice(1), ...(limited ? {limited:true} : {}) };
 }

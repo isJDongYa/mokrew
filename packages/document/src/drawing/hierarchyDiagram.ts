@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { type OoxmlElementSource, isOoxmlElement, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '../opc/ooxml/index.js';
 
@@ -104,12 +104,12 @@ export function insertDiagramHierarchyNode(model: XmlNode, cache: XmlNode, size:
     const insertedId = names.get(template.id);
     if (!insertedId) throw new Error('Missing SmartArt template identifier');
     const inserted: HierarchyNode = {
-        id: insertedId, title: template.title, children: [], parent, depth: (parent?.depth ?? 0) + 1,
+        id: insertedId, title: template.title, children: [], ...(parent !== undefined && { parent }), depth: (parent?.depth ?? 0) + 1,
         input: copy(template.input), presentation: copy(template.presentation),
         layers: { root: copy(layers.root), composite: copy(layers.composite), background: copy(layers.background),
             text: copy(layers.text), branch: copy(layers.branch),
             backgroundShape: copy(layers.backgroundShape), textShape: copy(layers.textShape) },
-        connectors: connector && { point: copy(connector.point), shape: copy(connector.shape), presentation: copy(connector.presentation) },
+        ...optionalField('connectors', connector && { point: copy(connector.point), shape: copy(connector.shape), presentation: copy(connector.presentation) }),
     };
     points.children.push(...newPoints.map(copy));
     links.children.push(...newLinks.map(copy));
@@ -279,7 +279,7 @@ function inspectHierarchy(model: Element, cache: Element, size: Size): Hierarchy
             if (!linkPoint || extraPoint || !shape || !link || !geometry(frameOf(shape)) || !connectorPath(shape)) return;
             connectors = { point: linkPoint, shape, presentation: link };
         }
-        models.set(pointId, { id: pointId, title: titleOf(point), children: [], input, presentation, connectors, depth: 0,
+        models.set(pointId, { id: pointId, title: titleOf(point), children: [], input, presentation, ...(connectors !== undefined && { connectors }), depth: 0,
             layers: { root, composite, background, text: textPoint, branch, backgroundShape, textShape } });
     }
     const roots: HierarchyNode[] = [];

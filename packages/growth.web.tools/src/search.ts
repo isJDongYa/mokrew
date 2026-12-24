@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { browserSearchUrl, type BrowserSearchEngine } from '@mokrew/contracts/browser-search';
 import { decodeJson, obj } from '@mokrew/contracts/json-values';
 import { parse, type DefaultTreeAdapterTypes as HTML } from 'parse5';
@@ -67,13 +68,13 @@ function google(title: Element): Candidate | undefined {
   const card = closest(link, node => hasClass(node, 'tF2Cxc') || hasClass(node, 'MjjYud') || hasClass(node, 'Gx5Zad'));
   const snippet = card && find(card, node => hasClass(node, 'VwiC3b') || hasClass(node, 's3v9rd'));
   const date = card && find(card, node => node.tagName === 'time' && attribute(node, 'datetime') !== undefined);
-  return { title, href: attribute(link, 'href'), snippet, date: date && attribute(date, 'datetime') };
+  return omitUndefined({ title, href: attribute(link, 'href'), snippet, date: date && attribute(date, 'datetime') });
 }
 
 function duckDuckGo(title: Element): Candidate | undefined {
   if (title.tagName !== 'a' || !hasClass(title, 'result__a')) return;
   const card = closest(title, node => hasClass(node, 'result'));
-  return { title, href: attribute(title, 'href'), snippet: card && find(card, node => hasClass(node, 'result__snippet')) };
+  return omitUndefined({ title, href: attribute(title, 'href'), snippet: card && find(card, node => hasClass(node, 'result__snippet')) });
 }
 
 function baiduSource(card: Element): string | undefined {
@@ -95,7 +96,7 @@ function baidu(title: Element): Candidate | undefined {
   const card = closest(title, node => node.tagName === 'article' && attribute(node, 'rl-link-href') !== undefined);
   if (!card) return;
   const snippet = find(card, node => attribute(node, 'data-module') === 'abstract');
-  return { title, href: baiduSource(card) ?? attribute(card, 'rl-link-href'), snippet };
+  return omitUndefined({ title, href: baiduSource(card) ?? attribute(card, 'rl-link-href'), snippet });
 }
 
 function sourceLink(engine: BrowserSearchEngine, href: string, base: URL): URL | undefined {
@@ -130,7 +131,7 @@ function htmlSearchHits(engine: Exclude<BrowserSearchEngine, 'bing'>, source: st
     if (!url || !title || results.has(url.href)) continue;
     const date = Date.parse(candidate.date ?? '');
     results.set(url.href, { title, url: url.href, summary: candidate.snippet ? text(candidate.snippet) : '',
-      date: Number.isFinite(date) ? new Date(date).toISOString() : undefined });
+      ...((Number.isFinite(date)) && { date: new Date(date).toISOString() }) });
   }
   if (!results.size && !hasResultsPage) {
     if (engine === 'google' && source.includes('/httpservice/retry/enablejs')) throw new Error('该结果页要求 JavaScript');

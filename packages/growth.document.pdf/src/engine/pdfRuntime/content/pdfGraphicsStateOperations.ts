@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfGraphicsState, PdfGraphicsStateSnapshot, PdfMatrix, PdfRenderOpSnapshot } from '../pdfTypes.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validPdfDashPattern } from './pdfContentOperands.js';
@@ -53,10 +54,10 @@ export function snapshotPdfGraphicsState(state: PdfGraphicsState): PdfGraphicsSt
         strokeColorSpace: state.strokeColorSpace,
         fillColorSpace: state.fillColorSpace,
         strokeColor: [...state.strokeColor],
-        strokeColorIssue:state.strokeColorIssue,
-        fillColorIssue:state.fillColorIssue,
-        strokeManagedColor: state.strokeManagedColor,
-        fillManagedColor: state.fillManagedColor,
+        ...optionalField('strokeColorIssue', state.strokeColorIssue),
+        ...optionalField('fillColorIssue', state.fillColorIssue),
+        ...optionalField('strokeManagedColor', state.strokeManagedColor),
+        ...optionalField('fillManagedColor', state.fillManagedColor),
         fillColor: [...state.fillColor],
         strokeAlpha: state.strokeAlpha,
         fillAlpha: state.fillAlpha,

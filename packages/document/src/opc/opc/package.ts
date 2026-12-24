@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OfficePackage } from '../ooxml/officeTypes.js';
 import type { OoxmlArchiveReadLimits, OoxmlEntrySource, ResolvedOoxmlArchiveReadLimits } from '../ooxml/types.js';
 import { strFromU8, strToU8, unzipSync, inflateSync, Zip, ZipDeflate, zipSync } from 'fflate';
@@ -284,7 +284,7 @@ function* readArchive(input: Uint8Array, limits: OoxmlArchiveReadLimits, onPhysi
         const deferred = lazy && !piece && info.originalSize > 0 && info.compression === 8
             && physical?.compression === 8 && physical.compressedSize === info.size && lazy.accepts(normalized)
             ? zipCompressedPayload(input, physical) : undefined;
-        canonicalParts.set(comparisonKey, { entryPath: info.name, normalized, checksum, physical, deferred, piece, length: info.originalSize,
+        canonicalParts.set(comparisonKey, { entryPath: info.name, normalized, checksum, physical, ...(deferred !== undefined && { deferred }), piece, length: info.originalSize,
             compression: info.compression, compressedBytes: info.size });
         if (deferred) return false;
         if (deferPart && (info.compression===0 || info.compression===8) &&
@@ -606,7 +606,7 @@ export function writeOoxmlArchive(entries: OoxmlEntrySource, {adaptive=false,lev
 }
 export function writeOoxmlArchiveReusingParts(entries: ReadonlyMap<string, Uint8Array>, previous: Uint8Array, options: {packIri?: boolean} = {}) {
     const reusable = new Map<string, CompressedPart>();
-    const prior = readOoxmlArchive(previous, {packIri:options.packIri}, undefined, (part, record) => reusable.set(part, record));
+    const prior = readOoxmlArchive(previous, {...optionalField('packIri', options.packIri)}, undefined, (part, record) => reusable.set(part, record));
     return writeOoxmlArchiveFromParts(entries, prior, reusable);
 }
 

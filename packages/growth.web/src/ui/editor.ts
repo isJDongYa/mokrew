@@ -1,4 +1,4 @@
-import { tableKeys, itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, tableKeys, itemAt } from '@mokrew/contracts/field-values';
 import { list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { editor as Monaco, languages as MonacoLanguages } from 'monaco-editor';
 import { textEncodings } from '@mokrew/contracts/file-encodings';
@@ -322,8 +322,8 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       if (!saved || disposed) return;
       draftVersion = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
     }
-    await app.addConversationReferences([{ kind: 'text', path, workspaceId: tab.workspaceId,
-      version, encoding: encodingOverride, draftVersion, start, end }]);
+    await app.addConversationReferences([{ kind: 'text', path, ...optionalField('workspaceId', tab.workspaceId),
+      version, ...optionalField('encoding', encodingOverride), ...(draftVersion !== undefined && { draftVersion }), start, end }]);
   }
   function textOffset(text: string, line: number, column: number): number {
     const rows = text.split('\n');
@@ -339,7 +339,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       const before = textOffset(content, line, column);
       const after = textOffset(content, location.endLine, location.endColumn);
       if (location.version !== buffer?.version || content.slice(before, after) !== location.excerpt) {
-        const reference: ConversationReference = { kind: 'text', path, workspaceId: tab.workspaceId, version: location.version,
+        const reference: ConversationReference = { kind: 'text', path, ...optionalField('workspaceId', tab.workspaceId), version: location.version,
           start: { line, column }, end: { line: location.endLine, column: location.endColumn }, excerpt: location.excerpt };
         app.showReferenceExcerpt(reference, true);
         return;
@@ -462,7 +462,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     else remember();
   }
   async function read(choice?: TextEncoding) {
-    const result = await app.fileText({ path, encoding: choice }, { workspace: tab.workspaceId });
+    const result = await app.fileText({ path, encoding: choice }, { ...optionalField('workspace', tab.workspaceId) });
     return { ...result, text: result.text.replace(/\r\n|\r/g, '\n') };
   }
   function applyRead(result: ToolResult, choice?: TextEncoding): void {
@@ -499,7 +499,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     });
     const current = buffer?.encodingOverride;
     app.popups.menu(encoding, [
-      { label: app.tr('autoEncoding'), icon: current ? undefined : 'check', run: () => reopen() },
+      { label: app.tr('autoEncoding'), ...(!(current) && { icon: 'check' }), run: () => reopen() },
       ...tableKeys(textEncodings).map(id => ({
         label: textEncodings[id], icon: id === current ? 'check' : undefined, run: () => reopen(id),
       })),

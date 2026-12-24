@@ -118,9 +118,9 @@ export class CompatibilitySession {
       const decisions=resolved.decisions;
       const key=createHash('sha256').update(JSON.stringify([format,origin,stage,object,viewId,target,rulesVersion,access,
         environment,decisions,conflicts])).digest('hex');
-      results.push({target,decisions,checked,unchecked,issues,local,recipient,environment,key});
+      results.push({...(target !== undefined && { target }),decisions,checked,unchecked,issues,local,recipient,environment,key});
     }
-    return {protocol:compatibilityProtocol, origin, stage, object, viewId, rulesVersion, results,
+    return {protocol:compatibilityProtocol, origin, stage, ...(object !== undefined && { object }), ...(viewId !== undefined && { viewId }), rulesVersion, results,
       ...(targets?.length && {targets})};
   }
 }

@@ -48,7 +48,7 @@ export function inspectPdfAnnotationAppearances(model:PdfDocumentModel,signal?:A
         const direct=model.resolve(variant ? appearance?.entries[phase] : appearance?.entries.N);
         const matched=isPdfDict(direct) ? Object.entries(direct.entries).find(([,value])=>model.resolve(value)===stream)?.[0] : undefined;
         return {source:phase==='N' || variant ? 'authored' : 'normal-fallback',
-          reference:isPdfRef(raw) ? pdfStructureRefKey(raw) ?? undefined : undefined,
+          ...((isPdfRef(raw)) && { reference: pdfStructureRefKey(raw) ?? undefined }),
           ...(matched ? {state:state ?? matched} : {}),
         };
       };
@@ -65,7 +65,7 @@ export function inspectPdfAnnotationAppearances(model:PdfDocumentModel,signal?:A
         .every(layer=>printLayers.isOptionalContentVisible(layer,page.resources));
       const use=appearances.N ? 'authored' : isPdfStream(pdfAnnotationEmbeddedPoster(model,value,subtype)) ? 'embedded-poster'
         : pdfAnnotationSupportsGeneratedAppearance(model,annotation) ? 'generated' : subtype==='Popup' && source.Parent ? 'interactive-popup' : 'none';
-      entries.push({id,subtype,standard:isStandardPdfAnnotationSubtype(subtype),page:page.pageNumber,ref,name,view,print,use,appearances,
+      entries.push({id,subtype,standard:isStandardPdfAnnotationSubtype(subtype),page:page.pageNumber,...(ref !== undefined && { ref }),...(name !== undefined && { name }),view,print,use,appearances,
         ...(state ? {state} : {}),...(visibleRect ? {rect:visibleRect} : {})});
     }
   }

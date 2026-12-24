@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { TuiFocusTarget, TuiFrame, TuiMarkdownRow, TuiNavigation, TuiPage, TuiRect, TuiStyle, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
 
 export interface Marker { text: string; tone: Tone; open?: boolean }
@@ -140,10 +140,10 @@ export class View {
     const caret = row >= visible.start && row < visible.end ? {
       x: body.x + Math.min(body.width - 1, cursorColumn - left), y: body.y + row - visible.start, width: 1, height: 1,
     } : undefined;
-    this.fields.set(choice.id, { caret, width,
+    this.fields.set(choice.id, { ...(caret !== undefined && { caret }), width,
       offset: (x, y) => model.offsetAt(itemAt(lines, Math.max(visible.start, Math.min(visible.end - 1, visible.start + y - body.y))),
         Math.max(0, x - body.x + left)) });
-    this.controls.set(choice.id, { target: { ...area, id: choice.id, disabled: choice.disabled }, choice,
+    this.controls.set(choice.id, { target: { ...area, id: choice.id, ...optionalField('disabled', choice.disabled) }, choice,
       draw: focused => {
         const tone = editing || focused ? 'accent' : 'muted';
         const style = bar ? this.styles.input : this.styles.normal;
@@ -178,7 +178,7 @@ export class View {
     if (width < 1 || y < 0 || y >= this.frame.rows) return;
     const visible = this.surface.columns(text, 0, width);
     const inset = align === 'right' ? Math.max(0, width - this.surface.textWidth(visible)) : 0;
-    this.controls.set(choice.id, { target: { id: choice.id, x: x + inset, y, width: width - inset, height: 1, disabled: choice.disabled },
+    this.controls.set(choice.id, { target: { id: choice.id, x: x + inset, y, width: width - inset, height: 1, ...optionalField('disabled', choice.disabled) },
       choice, text: visible });
   }
 
@@ -257,7 +257,7 @@ export class View {
       const mark = current === undefined ? '' : choice.id === current ? '✓ ' : '  ';
       const prefix = (focused ? '› ' : '  ') + mark;
       const label = prefix + this.fit(choice.label, labelWidth - marks - Number(hasDetails));
-      this.controls.set(choice.id, { choice, target: { ...row, id: choice.id, disabled: choice.disabled }, draw: () => {
+      this.controls.set(choice.id, { choice, target: { ...row, id: choice.id, ...optionalField('disabled', choice.disabled) }, draw: () => {
         this.put(row.x, row.y, ' '.repeat(row.width), row.width, style);
         this.put(row.x, row.y, label, labelWidth, style);
         if (choice.detail && hasDetails) this.put(row.x + labelWidth, row.y, this.fit(choice.detail, row.width - labelWidth),

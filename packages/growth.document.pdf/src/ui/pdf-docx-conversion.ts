@@ -1,5 +1,5 @@
 import { finite, flag, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
-import { isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isObject } from '@mokrew/contracts/field-values';
 import { downloadFile } from '@mokrew/workbench/ui/download';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -140,8 +140,8 @@ export function wordPdfImport(app:Workbench,workspace:string|undefined,path:stri
   const history=saved.get(scope);
   const select=textButton(t('选择本地 PDF','Choose local PDF'),()=>{
     let next='';
-    openPathPicker(app,{kind:'file',extensions:['pdf'],workspace,title:t('选择本地 PDF','Choose local PDF'),accept:app.tr('confirm'),
-      initialDirectory:parent(source?.path??path),confirm:async([p])=>{next=p},accepted:()=>load(next)});
+    openPathPicker(app,{kind:'file',extensions:['pdf'],...(workspace !== undefined && { workspace }),title:t('选择本地 PDF','Choose local PDF'),accept:app.tr('confirm'),
+      ...optionalField('initialDirectory', parent(source?.path??path)),confirm:async([p])=>{next=p},accepted:()=>load(next)});
   },'folder-open');
   const useRecent=button(t('最近选择','Recent selection'),()=>{if(history)void load(history.path)});
   useRecent.hidden=!history;
@@ -226,8 +226,8 @@ export function wordPdfImport(app:Workbench,workspace:string|undefined,path:stri
       check(result.document);
       showPdfDocxConversion(app,result.content,signal,render,preview=>{
         let savedPath='';
-        openPathPicker(app,{kind:'save',workspace,title:t('保存转换后的 DOCX','Save converted DOCX'),accept:t('保存并打开','Save and open'),
-          initialDirectory:parent(pdf.path),name:pdf.name.replace(/\.pdf$/iu,'')+t('-转换.docx','-converted.docx'),
+        openPathPicker(app,{kind:'save',...(workspace !== undefined && { workspace }),title:t('保存转换后的 DOCX','Save converted DOCX'),accept:t('保存并打开','Save and open'),
+          ...optionalField('initialDirectory', parent(pdf.path)),name:pdf.name.replace(/\.pdf$/iu,'')+t('-转换.docx','-converted.docx'),
           confirm:async([target])=>{
             local();
             if (!/\.docx$/iu.test(target))throw new Error(t('文件扩展名应为 .docx。','Use a .docx filename.'));

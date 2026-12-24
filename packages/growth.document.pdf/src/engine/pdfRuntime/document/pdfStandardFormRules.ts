@@ -136,7 +136,7 @@ export function describePdfCalculations(fields:PdfFormFieldSnapshot[],order:stri
         const {name,additionalActions:actions}=field;
         if(field.calculation.order!==undefined){blocked.add(name);continue;}
         const rule=pdfStandardCalculation(actions);
-        field.calculation={order:i,rule,status:'unsupported'};
+        field.calculation={order:i,...(rule !== undefined && { rule }),status:'unsupported'};
         if(!rule || field.type!=='Tx' || field.dateFormat || named.get(name)!==field ||
             !field.numberRule && actions?.some(a=>['F','K','V'].includes(a.event)))continue;
         const inputs=new Set<string>();

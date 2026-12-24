@@ -1,4 +1,4 @@
-import { optionalField, evictOldest, itemAt, isList, isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, evictOldest, itemAt, isList, isObject } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +31,7 @@ type BrowserGrant = Owner & {
 const chromeId = 'chrome';
 const extensionId = 'oklnffmgillgaccondcfglnnjilblpgh';
 const sameOwner = (a: Owner, b: Owner) => a.sessionId === b.sessionId && a.homeWorkspaceId === b.homeWorkspaceId;
-const browserOwner = (context: ToolContext): Owner => ({ sessionId: sessionOwner(context), homeWorkspaceId: context.homeWorkspaceId });
+const browserOwner = (context: ToolContext): Owner => (omitUndefined({ sessionId: sessionOwner(context), homeWorkspaceId: context.homeWorkspaceId }));
 const bounded = (signal?: AbortSignal) => AbortSignal.any([AbortSignal.timeout(12_000), ...(signal ? [signal] : [])]);
 
 function externalTab(value: unknown): ExternalTab | undefined {
@@ -329,7 +329,7 @@ export class Browser {
         void grant.wire.send('Target.detachFromTarget', { sessionId: cdpSession }).catch(() => {});
         throw new Error('外部窗口授权已失效');
       }
-      return this.remember({ ...tab, sessionId: grant.sessionId, homeWorkspaceId: grant.homeWorkspaceId, id: randomUUID(),
+      return this.remember({ ...tab, ...optionalField('sessionId', grant.sessionId), ...optionalField('homeWorkspaceId', grant.homeWorkspaceId), id: randomUUID(),
         driver: { kind: 'external', wire: grant.wire, targetId, cdpSession, grant: grant.id } });
     })().finally(() => this.attachJobs.delete(key));
     this.attachJobs.set(key, active);
@@ -469,7 +469,7 @@ export class Browser {
     if (active !== extension) throw new Error('Chrome 扩展连接已改变');
     const id = randomUUID();
     const grant: BrowserGrant = { ...browserOwner(context), id, kind, wire, extension, selector: selected.id,
-      nativeWindow: kind === 'window' ? selected.id : undefined };
+      ...((kind === 'window') && { nativeWindow: selected.id }) };
     const tabs = await this.scopedTabs(grant, state, bounded(context.signal));
     if (!tabs.length) throw new Error('所选的 Chrome 资源已不可用');
     this.grants.set(id, grant);

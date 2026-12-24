@@ -23,7 +23,7 @@ export function scanFilter(value: unknown): ScanFilter {
   if (ink !== 'none' && ink !== 'blue' && ink !== 'red' && ink !== 'green' && ink !== 'dark') throw new TypeError('Invalid scan ink color');
   if (data.clearPaper !== undefined && typeof data.clearPaper !== 'boolean') throw new TypeError('Invalid paper correction');
   const quality = data.quality === undefined ? undefined : number('quality', 25, 95);
-  return { turn, deskew: number('deskew', -15, 15), ink, clearPaper: data.clearPaper===true, quality };
+  return { turn, deskew: number('deskew', -15, 15), ink, clearPaper: data.clearPaper===true, ...(quality !== undefined && { quality }) };
 }
 export const editsScanPixels = (filter: ScanFilter) => filter.clearPaper || filter.deskew !== 0 || filter.ink !== 'none' || filter.quality !== undefined;
 const luma = (r: number, g: number, b: number) => .2126*r + .7152*g + .0722*b;

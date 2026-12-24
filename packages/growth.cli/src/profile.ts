@@ -1,4 +1,4 @@
-import { finite, isObject, strings } from '@mokrew/contracts/field-values';
+import { optionalField, finite, isObject, strings } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -61,7 +61,7 @@ function profileState(value:unknown):value is ProfileState {
 }
 
 const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
-const empty = (tree?: string): ProfileState => ({ tree, choices: {}, permissions: {}, numbers: {}, submissions: {} });
+const empty = (tree?: string): ProfileState => ({ ...(tree !== undefined && { tree }), choices: {}, permissions: {}, numbers: {}, submissions: {} });
 export const pageKey = (workspaceId: string, sessionId?: string) => sessionId ? 'session:' + sessionId : 'home:' + workspaceId;
 
 export class Profile {
@@ -114,7 +114,7 @@ export class Profile {
   focus(tree: string, expected: Focus | undefined, workspace: Workspace, session?: Focus['session']) {
     this.update(tree, next => {
       if (next.focus?.version !== expected?.version) throw new Error('当前工作区或会话已切换，请重试');
-      next.focus = { version: randomUUID(), workspace, session: session && { id: session.id, name: session.name } };
+      next.focus = { version: randomUUID(), workspace, ...optionalField('session', session && { id: session.id, name: session.name }) };
     });
   }
 
@@ -130,7 +130,7 @@ export class Profile {
       if (next.focus?.version !== focus?.version) throw new Error('当前工作区或会话已切换，请重试');
       const previous = next.submissions[page];
       const id = requestId ?? (previous?.draftVersion === version ? previous.requestId : randomUUID());
-      next.submissions[page] = { requestId: id, draftVersion: version, focusVersion: focus?.version };
+      next.submissions[page] = { requestId: id, draftVersion: version, ...optionalField('focusVersion', focus?.version) };
       return id;
     });
   }

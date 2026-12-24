@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfDocumentSnapshot, PdfPreviewSnapshot, PdfRenderResourcesSnapshot } from '../pdfTypes.js';
 import { analyzePdfDisplayConformance } from './pdfDisplayConformance.js';
 import { mergePdfPreviewTextItems } from './pdfPreviewTextLayer.js';
@@ -24,7 +25,7 @@ export function createPdfPreviewSnapshotFromDocumentSnapshot(snapshot: PdfDocume
         outline: snapshot.outline,
         formFields: snapshot.formFields,
         pageLinks: snapshot.pageLinks,
-        annotationIndex: snapshot.annotationIndex,
+        ...optionalField('annotationIndex', snapshot.annotationIndex),
         annotationTabOrders: snapshot.annotationTabOrders,
         acroForm: snapshot.acroForm,
         documentInfo: snapshot.documentInfo,
@@ -88,7 +89,7 @@ export function createPdfPreviewSnapshotFromDocumentSnapshot(snapshot: PdfDocume
                 ...(image.mask ? { mask: image.mask } : {}),
                 ...(image.softMask ? { softMask: image.softMask } : {}),
                 ...(image.jbig2Globals ? { jbig2Globals: image.jbig2Globals } : {}),
-                ...(image.definition ? {definition:image.definition,instanceKey:image.instanceKey} : {}),
+                ...(image.definition ? {definition:image.definition,...optionalField('instanceKey', image.instanceKey)} : {}),
                 ...(image.formPath ? {formPath:image.formPath} : {}),
                 ...(image.replacementTarget ? {replacementTarget:image.replacementTarget} : {}),
                 ...(image.editTarget ? { editTarget: image.editTarget } : {}),

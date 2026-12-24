@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isList } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { readProvider } from '@mokrew/contracts/action-results';
 import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/context-window';
@@ -99,8 +99,8 @@ export class Models {
       const media = provider.mediaOverrides?.[model.id] ?? model.media;
       return media ? { ...model, media, vision: media.imageInput ?? model.vision } : model;
     };
-    return { id, name, url, protocol, presetId, modelSource, secret, mediaOverrides: provider.mediaOverrides,
-      models: models.map(configure), manualModels: manualModels.map(configure) };
+    return omitUndefined({ id, name, url, protocol, presetId, modelSource, secret, mediaOverrides: provider.mediaOverrides,
+      models: models.map(configure), manualModels: manualModels.map(configure) });
   }
   publicProvider(provider: Provider): Omit<Provider, 'secret'> & { hasKey: boolean } {
     const { secret, ...publicFields } = this.withCatalog(provider);
@@ -125,9 +125,9 @@ export class Models {
     const key = typeof data.key === 'string' ? data.key.trim() : undefined;
     const keepKey = key === undefined && previous && new URL(previous.url).origin === new URL(url).origin;
     const provider: Provider = {
-      id, name, url, protocol, presetId,
-      modelSource: customModels ? 'custom' : defaults?.modelSource,
-      secret: keepKey ? previous.secret : undefined,
+      id, name, url, protocol, ...(presetId !== undefined && { presetId }),
+      ...optionalField('modelSource', customModels ? 'custom' : defaults?.modelSource),
+      ...optionalField('secret', keepKey ? previous.secret : undefined),
       models: [],
       manualModels: defaults ? this.withCatalog(defaults).manualModels : [],
     };
@@ -214,7 +214,7 @@ export class Models {
   }
 
   private async checkCandidate({ provider, key, modelId }: ReturnType<Models['providerDraft']>, signal: AbortSignal) {
-    const preferred = selectedModel({ activeProviderId: provider.id, defaultModel: this.store.read().defaultModel, providers: [provider] });
+    const preferred = selectedModel({ activeProviderId: provider.id, ...optionalField('defaultModel', this.store.read().defaultModel), providers: [provider] });
     const selected = modelId ?? preferred?.modelId
       ?? providerModels(this.withCatalog(provider))[0]?.id;
     if (!selected) throw new Error('请先填写用于测试的模型 ID');
@@ -382,7 +382,7 @@ export class Models {
     const windowLimit = contextWindowLimits[readContextWindowLimit(this.store.read().settings)];
     return {
       model,
-      budget: (request?: ModelBudgetRequest) => this.adapters.requestBudget(provider, model, selection.thinking, { ...request, windowLimit }),
+      budget: (request?: ModelBudgetRequest) => this.adapters.requestBudget(provider, model, selection.thinking, { ...request, ...(windowLimit !== undefined && { windowLimit }) }),
       request: (options: ContextOptions) => this.adapters.request(provider, key === undefined ? this.keyFor(provider) : key || undefined,
         model, { ...options, select: selection }),
     };

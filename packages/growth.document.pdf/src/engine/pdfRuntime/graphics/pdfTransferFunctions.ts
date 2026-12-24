@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfFunctionStream, PdfScalarTransferFunctionSnapshot, PdfTransferFunctionSnapshot } from '../pdfTypes.js';
 import type { PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
@@ -30,7 +31,7 @@ function sampledPdfTransferFunction(objects: Map<string, PdfIndirectObject>, val
     return {
         kind: 'lookup',
         samples,
-        ...(sourceSnapshot(value) ? { source: sourceSnapshot(value) } : {}),
+        ...(sourceSnapshot(value) ? { ...optionalField('source', sourceSnapshot(value)) } : {}),
     };
 }
 function transferCurve(objects: Map<string, PdfIndirectObject>, value: PdfValue, resolved: PdfValue | undefined, options: { allowDefault?: boolean; minimum?: number; }) {

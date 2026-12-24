@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { requiredElement } from '@mokrew/workbench/ui/elements';
 import { readActionReply, readRuntimeConnection } from '@mokrew/contracts/action-results';
 import { readSnapshot } from '@mokrew/workbench/action-results';
@@ -72,8 +73,8 @@ export async function showTerminalWindow(id: string): Promise<void> {
   await present();
   systemDark.addEventListener('change', () => app.act(present), { signal: life.signal });
   document.title = app.tr('terminalWindow') + ' · Mokrew';
-  panel = createTerminalView(app, { name: app.tr('terminal'), type: 'terminal', sessionId: terminal.sessionId,
-    homeWorkspaceId: terminal.homeWorkspaceId }, host, id);
+  panel = createTerminalView(app, { name: app.tr('terminal'), type: 'terminal', ...optionalField('sessionId', terminal.sessionId),
+    ...optionalField('homeWorkspaceId', terminal.homeWorkspaceId) }, host, id);
   if (panel.header) host.prepend(panel.header);
   let pending: number | undefined;
   const trigger = () => {

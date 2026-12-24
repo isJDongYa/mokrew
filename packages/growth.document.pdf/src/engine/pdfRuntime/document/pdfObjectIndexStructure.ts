@@ -33,7 +33,7 @@ function sourceSnapshot(ref: string, source: PdfDocumentModel['objectSources'] e
 function referenceSnapshot(reference: PdfDocumentModel['objectReferences']['edges'][number]): PdfObjectReferenceSnapshot {
     return {
         source: reference.source,
-        fromRef: reference.from ? pdfStructureRefKey(reference.from) ?? undefined : undefined,
+        ...(reference.from && { fromRef: pdfStructureRefKey(reference.from) ?? undefined }),
         toRef: pdfStructureRefKey(reference.to) ?? `${reference.to.objectNumber}:${reference.to.generationNumber}`,
         path: reference.path,
         resolved: reference.resolved,

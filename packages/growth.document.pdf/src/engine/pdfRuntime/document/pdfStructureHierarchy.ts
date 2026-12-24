@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { pdfStructureInclusionRules } from './pdfStructureInclusionRules.js';
 import { isStandardPdfStructureRole } from './pdfStructureRoles.js';
 
@@ -70,7 +71,7 @@ export function inspectPdfStructureHierarchy(tree: { elements: StructureElement[
   const top = childrenOf(root, tree?.topLevelKids ?? []);
   const topDocument = elements.find(element => element.id === top[0]?.id);
   if (top.length !== 1 || top[0]?.role !== 'Document' || topDocument?.effectiveRole?.namespace?.standard !== 'PDF2.0') {
-    issues.push({ parent:root, child:top[0]?.role, childId:top[0]?.id, reason:'quantity' });
+    issues.push({ parent:root, ...optionalField('child', top[0]?.role), ...optionalField('childId', top[0]?.id), reason:'quantity' });
   }
 
   function inheritedChildren(kids: Child[], remainingDepth: number, visited: Set<string>): Child[] {
@@ -101,12 +102,12 @@ export function inspectPdfStructureHierarchy(tree: { elements: StructureElement[
     const actualKids = children.get(parentId) ?? [];
     for (const child of actualKids) {
       if (child.role === unknown) {
-        manual.push({ parent, parentId, childId:child.id, reason:'namespace' });
+        manual.push({ parent, parentId, ...optionalField('childId', child.id), reason:'namespace' });
         continue;
       }
       if (child.role === 'MathML' && parent === 'Formula') continue;
       if (!declaredRules?.has(child.role)) {
-        issues.push({ parent, child:child.role, parentId, childId:child.id, reason:'parent' });
+        issues.push({ parent, child:child.role, parentId, ...optionalField('childId', child.id), reason:'parent' });
       }
     }
     if (transparent.has(parent)) continue;

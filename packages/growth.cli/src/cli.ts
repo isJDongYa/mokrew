@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readAccountStatus, readRuntimeConnection } from '@mokrew/contracts/action-results';
-import { itemAt, isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, isObject } from '@mokrew/contracts/field-values';
 import { choice, finite, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
@@ -157,9 +157,9 @@ async function start(input: Input, signal: AbortSignal) {
   const requested = value(input, 'port');
   const port = requested === undefined ? undefined : Number(requested);
   if (port !== undefined && (!Number.isSafeInteger(port) || port < 0 || port > 65535)) throw new Error('端口号无效');
-  const service = await startService({
+  const service = await startService(omitUndefined({
     host: value(input, 'host'), port, cert: value(input, 'cert'), key: value(input, 'tls-key'),
-  }, signal);
+  }), signal);
   return emit({ data: service, text: '运行端已就绪 · 常驻\n访问地址  ' + service.url }, input.json);
 }
 

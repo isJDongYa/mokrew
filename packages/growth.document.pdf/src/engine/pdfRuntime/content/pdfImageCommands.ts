@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type {
   PdfImagePixelInfo, PdfImageEncodingContext, PdfImageMaskResourceSnapshot, PdfImageResourceSnapshot,
   PdfImageResourceSnapshotInput, PdfImageSoftMaskResourceSnapshot, PdfRenderOpSnapshot,
@@ -52,7 +53,7 @@ function streamImageMaskSnapshot(objects: Map<string, PdfIndirectObject>, value:
         ?? colorSpaceNameFromImageSpace(pixelInfo?.colorSpace);
     return {
         kind: 'image',
-        ...(ref ? { ref: refSnapshot(ref) } : {}),
+        ...(ref ? { ...optionalField('ref', refSnapshot(ref)) } : {}),
         width: numericValue(stream.dict.entries.Width) ?? pixelInfo?.width ?? 0,
         height: numericValue(stream.dict.entries.Height) ?? pixelInfo?.height ?? 0,
         ...(typeof bitsPerComponent === 'number' ? { bitsPerComponent } : {}),
@@ -81,7 +82,7 @@ function imageSoftMaskSnapshot(objects: Map<string, PdfIndirectObject>, value: P
     const colorSpace = resolvedColorSpaceName(imageEncodingContext.colorContext, stream.dict.entries.ColorSpace)
         ?? colorSpaceNameFromImageSpace(pixelInfo?.colorSpace);
     return {
-        ...(ref ? { ref: refSnapshot(ref) } : {}),
+        ...(ref ? { ...optionalField('ref', refSnapshot(ref)) } : {}),
         width: numericValue(stream.dict.entries.Width) ?? pixelInfo?.width ?? 0,
         height: numericValue(stream.dict.entries.Height) ?? pixelInfo?.height ?? 0,
         ...(typeof bitsPerComponent === 'number' ? { bitsPerComponent } : {}),
@@ -102,7 +103,7 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
     const mimeType = pdfImageMimeType(imageEncodingContext, stream);
     const resourceId = pdfImageResourceId(name, pageNumber, ref);
     const byteLengthSource = mimeType.startsWith('image/')
-        ? resolvePdfStreamStorage(objects,stream,{environmentBonds}).data : imageEncodingContext.decodeStream(stream);
+        ? resolvePdfStreamStorage(objects,stream,{...optionalField('environmentBonds', environmentBonds)}).data : imageEncodingContext.decodeStream(stream);
     const decode = numberArray(resolveValues(stream.dict.entries.Decode)) ?? undefined;
     const interpolate = resolve(stream.dict.entries.Interpolate);
     const jbigIndex = filters.findIndex(filter => canonicalPdfStreamFilterName(filter)==='JBIG2Decode');
@@ -128,7 +129,7 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
             ...(icc.profile ? {space:icc.profile.colorSpace,version:icc.profile.version} : {}),
             ...(icc.fallbackReason ? {fallbackReason:icc.fallbackReason} : {}),
         }} : {}),
-        occurrenceId,
+        ...(occurrenceId !== undefined && { occurrenceId }),
         name,
         pageNumber,
         width: numericValue(resolve(stream.dict.entries.Width)) ?? pixelInfo?.width ?? 0,

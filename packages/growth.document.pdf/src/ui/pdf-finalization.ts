@@ -1,7 +1,7 @@
 import { type Check, finite, flag, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import {button,element} from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import { type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, type Fields } from '@mokrew/contracts/field-values';
 import {openPathPicker} from '@mokrew/workbench/ui/path-picker';
 import type {Workbench} from '@mokrew/growth.web/ui/web';
 
@@ -116,8 +116,8 @@ export async function showPdfFinalization(app:Workbench,scope:Fields&{workspace?
     const plan=reviewed;
     if(!plan||write.disabled||signal.aborted)return;
     const name=active.name.replace(/\.pdf$/iu,'')+'-final.pdf';
-    openPathPicker(app,{kind:'save',name,path:active.path,title:t('另存定稿副本','Save finalized copy'),
-      workspace:scope.workspace,accept:app.tr('save'),
+    openPathPicker(app,{kind:'save',name,...optionalField('path', active.path),title:t('另存定稿副本','Save finalized copy'),
+      ...optionalField('workspace', scope.workspace),accept:app.tr('save'),
       async confirm([path]){
         if(!dialog.open||plan!==reviewed||signal.aborted)throw new Error(t('请重新预检。','Review the copy again.'));
         await app.api('document.save',{...selection,path,plan,copy:'pdf-finalized',confirmed:true},signal);

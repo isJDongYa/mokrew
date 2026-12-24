@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PdfEditInput } from './pdfDocumentEditor.js';
 import type { Pdf2DocumentEditCommand, PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -107,7 +108,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       this.sourceDigest = sha256Hex(input);
       const recipient = options[verifiedRecipient];
       const original = recipient?.locked ?? options[verifiedCertification]?.model
-        ?? parsePdfDocumentModel(input, { externalXrefFiles: options.externalXrefFiles });
+        ?? parsePdfDocumentModel(input, { ...optionalField('externalXrefFiles', options.externalXrefFiles) });
       if (original.xref.ending?.incompleteAt!==undefined) throw Object.assign(
         new Error('PDF 完整修订末尾存在未确认的附加数据或未完成修订，只允许读取。'),
         {code:'PDF_UNVERIFIED_TAIL',stage:'open-edit',at:original.xref.ending.incompleteAt,recovery:'read-only'});
@@ -147,8 +148,8 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       const before = this.requireAst();
       const certification = this.#certification;
       const result = editPdfDocumentAst(before, command, {
-        clock: this.clock, replay,
-        environmentBonds:this.environmentBonds,
+        ...optionalField('clock', this.clock), replay,
+        ...optionalField('environmentBonds', this.environmentBonds),
         validateCommand,
         buildMutation: this.#legacyPageReorder?.buildMutation ?? ((model, commands) => buildMutation(model, commands, this.environmentBonds)),
         ...(certification ? {

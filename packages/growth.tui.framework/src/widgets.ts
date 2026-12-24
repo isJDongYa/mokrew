@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { Buffer } from './buffer.js';
 import { insetRect, type Rect } from './geometry.js';
 import { type Style, DEFAULT_STYLE } from './style.js';
@@ -51,10 +51,10 @@ export class Paragraph implements Widget {
         y: area.y + index,
         width: area.width,
         height: 1,
-      }, itemAt(lines, index), {
+      }, itemAt(lines, index), omitUndefined({
         align: this.options.align,
         baseStyle: this.options.style,
-      });
+      }));
     }
   }
 }

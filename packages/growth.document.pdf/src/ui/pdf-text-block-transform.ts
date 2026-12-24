@@ -55,6 +55,7 @@ function adjusted(bounds: Box, change: PdfTextBlockTransformChange): Box {
 }
 
 export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen, unit, displayUnit, commit, labels, preview, signal, snapMove, clearGuides, moving }: Options): HTMLDivElement {
+  const listeners: AddEventListenerOptions = signal ? { signal } : {};
   const frame = element('div', 'pdf-text-block-transform');
   const outline = element('span', 'pdf-text-block-transform-outline');
   frame.append(outline);
@@ -69,7 +70,7 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
   if (edge) {
     edge.classList.add('pdf-text-block-edge');
     turnOutline.append(edge);
-    edge.addEventListener('pointerdown',event=>begin(event,'move',edge),{signal});
+    edge.addEventListener('pointerdown',event=>begin(event,'move',edge),listeners);
   }
   const hint=element('span','pdf-image-angle');
   const overlap=element('span','pdf-text-overlap-message');
@@ -263,7 +264,7 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
       const change=gestureChange(current.kind,current.source,end,event.shiftKey,event.altKey,event.ctrlKey||event.metaKey);
       draw(adjusted(bounds,change),true,change.rotationDelta,change.scaleGlyphs);
     });
-  },{capture:true,signal});
+  },{capture:true, ...listeners});
   window.addEventListener('pointerup',event=>{
     const current=drag;
     if (!current || current.id!==event.pointerId) return;
@@ -273,11 +274,11 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
     const change=end && gestureChange(current.kind,current.source,end,event.shiftKey,event.altKey,event.ctrlKey||event.metaKey);
     resetDrag();
     if (change) void apply(change);
-  },{capture:true,signal});
-  window.addEventListener('pointercancel',event=>{ if (drag?.id===event.pointerId) cancel() },{capture:true,signal});
+  },{capture:true, ...listeners});
+  window.addEventListener('pointercancel',event=>{ if (drag?.id===event.pointerId) cancel() },{capture:true, ...listeners});
   frame.addEventListener('lostpointercapture',event=>{
     if (drag?.id===event.pointerId && event.target===drag.target && !drag.target.hasPointerCapture(event.pointerId)) cancel();
-  },{signal});
+  },listeners);
 
   function install(kind: Handle, label: string) {
     const button = element('button', 'pdf-text-block-transform-handle');
@@ -288,7 +289,7 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
     if (kind==='rotate') button.append(icon('rotate-cw'));
     handles.set(kind, button);
     frame.append(button);
-    button.addEventListener('pointerdown',event=>begin(event,kind,button),{signal});
+    button.addEventListener('pointerdown',event=>begin(event,kind,button),listeners);
     button.addEventListener('keydown', event => {
       if (pending || drag || signal?.aborted || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
       event.preventDefault();
@@ -298,8 +299,8 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
       const dy = event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0;
       void apply(kind==='rotate' ? {rotationDelta:dx||dy} : moveOrResize(kind,bounds,kind==='move'?dx:dx||dy,
         kind==='move'?dy:dy||dx,event.ctrlKey||event.metaKey));
-    }, {signal});
-    button.addEventListener('click', event => event.stopPropagation(), {signal});
+    }, listeners);
+    button.addEventListener('click', event => event.stopPropagation(), listeners);
   }
 
   window.addEventListener('keydown',event=>{
@@ -312,8 +313,8 @@ export function createPdfTextBlockTransform({ surface,block, toPaper, fromScreen
     delete frame.dataset.pdfTextBlockDragging;
     clearGuides?.();
     draw(bounds);
-  },{capture:true,signal});
-  window.addEventListener('blur',()=>{ if (drag) cancel() },{signal});
+  },{capture:true, ...listeners});
+  window.addEventListener('blur',()=>{ if (drag) cancel() },{...(signal !== undefined && { signal })});
   if (block.canMove) install('move', labels.move);
   if (block.canRotate) install('rotate',labels.rotate);
   if (block.canResize) {

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { list as listOf, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { RunningTree } from '@mokrew/tree/startup';
 import type { Client } from '@mokrew/tree/transport';
@@ -658,7 +659,7 @@ export function say(language: Language, key: Label, values: Record<string, strin
 export function viewTab(id: string, language: Language, workspaceId?: string): Tab {
   const entry = views.find(view => view.id === id);
   if (entry) return { type: entry.id, name: say(language, entry.id === 'sessions' ? 'sessionTree' : entry.id === 'templates' ? 'systemPrompt' : entry.id),
-    workspaceId: ['files', 'search', 'terminal'].includes(entry.id) ? workspaceId : undefined };
+    ...optionalField('workspaceId', ['files', 'search', 'terminal'].includes(entry.id) ? workspaceId : undefined) };
   const label = id === 'archived' ? 'archive' : id === 'templates' ? 'systemPrompt' : id === 'skills' ? 'skills'
     : id === 'editor-empty' ? 'editor' : 'session';
   return { type: id, name: say(language, label) };

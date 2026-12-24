@@ -34,7 +34,7 @@ export class Drafts {
     if (kind === 'settings') return { kind, target: optionalString(args.scope, '设置范围') ?? 'runtime' };
     if (args.session !== undefined) return { kind, target: this.sessions.get(string(args.session, '会话')).id };
     if (args.workspace !== undefined) {
-      return { kind, target: 'workspace:' + this.workspaces.workspace(string(args.workspace, '工作区')).id, slot };
+      return { kind, target: 'workspace:' + this.workspaces.workspace(string(args.workspace, '工作区')).id, ...(slot !== undefined && { slot }) };
     }
     return { kind, target: 'new' };
   }
@@ -78,7 +78,7 @@ export class Drafts {
         if (typeof value.text !== 'string') throw new Error('草稿正文必须是文本');
         value.references = parseReferences(value.references);
       }
-      const entry: WorkbenchRecord = { key, workspaceId, sessionId, kind, slot, value, revision: next.revision + 1 };
+      const entry: WorkbenchRecord = { key, ...(workspaceId !== undefined && { workspaceId }), ...(sessionId !== undefined && { sessionId }), kind, slot, value, revision: next.revision + 1 };
       if (index === -1) entries.push(entry);
       else entries[index] = entry;
       return entry;
