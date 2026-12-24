@@ -44,7 +44,7 @@ export function compilePptxChartPlot(profile: Profile, spec: PptxNewChart, relat
     if (marker) parts.push(c('marker', [val('symbol', marker), val('size', 6)]));
     parts.push(ref(xy ? 'xVal' : 'cat', refs.categories, item.categories, xy || type === 'stock'),
       ref(xy ? 'yVal' : 'val', refs.values, item.values, true));
-    if (item.bubbleSizes) parts.push(ref('bubbleSize', refs.bubbleSizes!, item.bubbleSizes, true));
+    if (item.bubbleSizes && refs.bubbleSizes) parts.push(ref('bubbleSize', refs.bubbleSizes, item.bubbleSizes, true));
     plot.push(c('ser', parts));
   }
   if (options.showLabels) plot.push(c('dLbls', [val('showVal', 1), val('showCatName', 1)]));
@@ -69,7 +69,9 @@ export function compilePptxChartPlot(profile: Profile, spec: PptxNewChart, relat
     if (axis.type === 'date') parts.push(ooxmlElement(ooxmlName('c', 'numFmt', profile.chart),
       [attr('formatCode', 'yyyy-mm-dd'), attr('sourceLinked', 0)]));
     parts.push(val('crossAx', axis.crossAxisId), val('crosses', 'autoZero'));
-    area.push(c(names[axis.type]!, parts));
+    const axisName = names[axis.type];
+    if (!axisName) throw new TypeError('Unsupported chart axis type: ' + axis.type);
+    area.push(c(axisName, parts));
   }
   const title = c('title', [c('tx', [c('rich', [a('bodyPr'), a('lstStyle'),
     a('p', [a('r', [a('t', [{ kind: 'text', value: spec.title }])]), a('endParaRPr')])])])]);

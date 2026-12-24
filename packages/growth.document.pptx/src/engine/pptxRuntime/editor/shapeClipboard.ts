@@ -50,7 +50,7 @@ function copyNamespaces(copy: OoxmlXmlElement, ancestors: OoxmlXmlElement[]) {
 function pruneShapeLinks(node: OoxmlXmlElement, ids: ReadonlyMap<string, string>) {
   let detachedEndpoints = 0;
   for (const connection of allDescendants(node).filter(item => ['stCxn', 'endCxn'].includes(item.name.localName))) {
-    const destination = ids.get(attribute(connection, 'id')!);
+    const destination = ids.get(attribute(connection, 'id') ?? '');
     if (destination) setOoxmlAttribute(connection, localAttribute('id'), destination);
     else {
       removeNode(findParent(node, connection), connection);
@@ -98,7 +98,7 @@ function trackParts(entries: OoxmlArchiveEntries, model: Parameters<typeof pptxR
   const queue = new Set<string>();
   function add(part: string) {
     if (queue.has(part)) return;
-    if (queue.size >= maxParts - 5 || !entries.has(part) || !partTypes(model, part) || sourceOnlyParts.test(partTypes(model, part)!)) {
+    if (queue.size >= maxParts - 5 || !entries.has(part) || !partTypes(model, part) || sourceOnlyParts.test(partTypes(model, part) ?? '')) {
       throw new Error('PPTX clipboard cannot include the referenced part: ' + part);
     }
     queue.add(part);
@@ -212,7 +212,9 @@ export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: Presentatio
   if (contentBytes > maxContentBytes) throw new Error('PPTX copied object data is too large');
   const resources = trackParts(editableEntries, packageModel, relationships.filter(value =>
     value.targetMode === 'Internal' && !originalSlideParts.has(relationTarget(value))).map(relationTarget), part => {
-    contentBytes += editableEntries.get(part)!.byteLength;
+    const bytes = editableEntries.get(part);
+      if (!bytes) throw new Error('Missing PPTX clipboard resource: ' + part);
+      contentBytes += bytes.byteLength;
     if (contentBytes > maxContentBytes) throw new Error('PPTX copied object data is too large');
   });
   if (request.native) {
@@ -228,7 +230,9 @@ export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: Presentatio
   writeArchiveText(fragment, contentTypes, '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
   writeArchiveText(fragment, manifestPath, JSON.stringify(manifest));
   writeArchiveText(fragment, slidePart, serializeOoxmlXml(slideDocument));
-  const overrides: Record<string, string> = { [manifestPath]: 'application/json', [slidePart]: partTypes(packageModel, slidePart)! };
+  const slideType = partTypes(packageModel, slidePart);
+  if (!slideType) throw new Error('Missing PPTX clipboard slide content type');
+  const overrides: Record<string, string> = { [manifestPath]: 'application/json', [slidePart]: slideType };
   for (const part of resources) {
     const bytes = editableEntries.get(part);
     const mimeType = partTypes(packageModel, part);

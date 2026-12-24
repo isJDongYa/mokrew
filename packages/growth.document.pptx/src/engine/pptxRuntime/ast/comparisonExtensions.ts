@@ -108,7 +108,7 @@ export function captureComparisonExtensions(document: OoxmlXmlDocument, partPath
         const id = nv && attr(nv,'id');
         if (id && /^\d{1,10}$/u.test(id)) shapeId = id;
       }
-      ordinals ??= new Map();
+      ordinals ??= new Map<string, number>();
       const i = ordinals.get(name) ?? 0;
       ordinals.set(name,i+1);
       const parent = path+'/'+name+(shapeId?'#'+shapeId:'['+i+']');
@@ -179,7 +179,9 @@ export function comparePresentationExtensions(base: PresentationSnapshot, live: 
   for (const key of new Set([...left.keys(),...right.keys()])) {
     signal?.throwIfAborted();
     const l = left.get(key), r = right.get(key);
-    const {partPath,hostKind,hostShapeId,parent,name,position} = (r ?? l)!;
+    const entry = r ?? l;
+    if (!entry) continue;
+    const {partPath,hostKind,hostShapeId,parent,name,position} = entry;
     emit('extension',{partPath,hostKind,...(hostShapeId ? {hostShapeId}:{}),parent,name,position},
       l?.fingerprint,r?.fingerprint);
   }

@@ -35,8 +35,8 @@ export function modelRecords(part: OoxmlXmlElement | undefined) {
       id: attribute(point, 'modelId'), type: attribute(point, 'type') ?? 'node',
       association: attribute(properties, 'presAssocID'), presentationName: attribute(properties, 'presName'),
       ...(properties ? {
-        placeholder: ['1', 'true'].includes(attribute(properties, 'phldr')!),
-        coherent3DOff: ['1', 'true'].includes(attribute(properties, 'coherent3DOff')!),
+        placeholder: ['1', 'true'].includes(attribute(properties, 'phldr') ?? ''),
+        coherent3DOff: ['1', 'true'].includes(attribute(properties, 'coherent3DOff') ?? ''),
       } : {}),
       text: diagramText(firstChild(point, 't')), point,
     };
@@ -84,12 +84,12 @@ function orderSemanticLabels<T extends { type: string; id?: string }>(nodes: T[]
 export function parsePptxDiagram(graphic: OoxmlXmlElement | undefined, context: DiagramContext, parseDrawing: ParseDrawing, readColor: ReadColor) {
   const source = diagramSource(graphic, context);
   if (!source) return undefined;
-  const markup = Object.freeze(Object.fromEntries(Object.entries(source).filter(([, part]) => part).map(([slot, part]) => [
+  const markup = Object.freeze(Object.fromEntries(Object.entries(source).flatMap(([slot, part]) => !part ? [] : [[
     slot, Object.freeze({
-      partPath: part!.partPath, syntax: freezePptxTextMarkup(part!.document),
-      relationships: Object.freeze(pptxRelationshipsFor(context.packageModel, part!.partPath)),
+      partPath: part.partPath, syntax: freezePptxTextMarkup(part.document),
+      relationships: Object.freeze(pptxRelationshipsFor(context.packageModel, part.partPath)),
     }),
-  ])));
+  ]])));
   return { diagram: projectPptxDiagramMarkup(markup, parseDrawing, readColor, source), diagramMarkup: markup };
 }
 

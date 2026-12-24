@@ -206,7 +206,7 @@ function updateTransform(shape: PresentationDrawing, transform: ReturnType<typeo
   const { bounds } = transform;
   const geometry = shape.geometry && resolveDrawingShapeGeometry(shape.geometry, bounds.width, bounds.height);
   return Object.freeze({ ...shape, ...transform, transformExplicit: true, ...(geometry ? { geometry } : {}),
-    ...(withMeta ? { meta: modified(shape.meta!) } : {}) });
+    ...(withMeta && shape.meta ? { meta: modified(shape.meta) } : {}) });
 }
 
 function drawingEnvelope(items: readonly PresentationDrawing[]) {
@@ -249,7 +249,7 @@ function updateSiblings(elements: readonly PresentationDrawing[], parentId: stri
       : updateSiblings(shape.children, parentId, remap, withMeta);
     if (children === shape.children) return shape;
     changed = true;
-    return Object.freeze({ ...shape, children, ...(withMeta ? { meta: modified(shape.meta!) } : {}) });
+    return Object.freeze({ ...shape, children, ...(withMeta && shape.meta ? { meta: modified(shape.meta) } : {}) });
   });
   return changed ? Object.freeze(next) : elements;
 }

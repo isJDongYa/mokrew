@@ -42,8 +42,8 @@ const plain = (node?: DrawingNode) => node;
 
 export function drawingExtensionRule(host: string, uri: string, name: { localName: string; namespaceUri: string }) {
   if (!Object.hasOwn(rules, name.localName)) return;
-  const rule = rules[name.localName]!;
-  if (rule.ns === name.namespaceUri && rule.hosts.includes(host as Host)
+  const rule = rules[name.localName];
+  if (rule && rule.ns === name.namespaceUri && rule.hosts.some(candidate => candidate === host)
     && (!rule.uri || rule.uri === uri.replace(/^\{|\}$/gu, '').toUpperCase())) return rule;
 }
 

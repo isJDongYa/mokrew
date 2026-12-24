@@ -21,7 +21,7 @@ function removeSite(sites:ReturnType<typeof drawingPartSites>,summary:DrawingExt
   const fallback=firstChildInNamespace(remove as OoxmlXmlElement,'Fallback',OOXML_NAMESPACE.markupCompatibility);
   const copy=cloneOoxmlNode(replacement);
   // Namespace bindings on the retired MC wrapper are no longer inherited.
-  for (const container of [fallback,remove]) for (const decl of container!.attributes) {
+  for (const container of [fallback,remove]) for (const decl of container?.attributes ?? []) {
     if(decl.name.namespaceUri===OOXML_NAMESPACE.xmlns && !copy.attributes.some((item:DrawingNode['attributes'][0])=>
       item.name.namespaceUri===decl.name.namespaceUri&&item.name.localName===decl.name.localName)){
       setOoxmlAttribute(copy,decl.name,decl.value);
@@ -81,9 +81,9 @@ export function writeDrawingExtensions(entries: Map<string,Uint8Array>, slideId:
       if (!list.children.some(node=>node.kind==='element')) removeNode(owner as OoxmlXmlElement,list as OoxmlXmlNode);
       continue;
     }
-    if (!rule.active || !('exposed' in change) || !change.exposed) throw new Error('Unsupported PPTX property');
+    if (!rule.active || !('exposed' in change) || !change.field || !change.exposed) throw new Error('Unsupported PPTX property');
     const { field,exposed }=change;
-    const previous=owner.children.find(node=>node.kind==='element' && node.name.namespaceUri===a && rule.active!.includes(node.name.localName));
+    const previous=owner.children.find(node=>node.kind==='element' && node.name.namespaceUri===a && rule.active?.includes(node.name.localName));
     if (previous) removeNode(owner as OoxmlXmlElement,previous as OoxmlXmlNode);
     // hiddenFill/hiddenEffects are containers. The other three markers
     // carry their line, scene or shape attributes on the marker itself.
@@ -105,7 +105,7 @@ export function writeDrawingExtensions(entries: Map<string,Uint8Array>, slideId:
     else if (field==='effects') next=child('effectLst');
     if (next) {
       setOoxmlAttribute(next,ooxmlName('xmlns','a',OOXML_NAMESPACE.xmlns),a);
-      const index=order.indexOf(field!);
+      const index=order.indexOf(field);
       insertBeforeNamedChildren(owner as OoxmlXmlElement,next as OoxmlXmlElement,successors.slice(index+(index>=2?1:0)));
     }
   }

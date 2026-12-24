@@ -109,7 +109,7 @@ function replaceDrawing(elements: readonly PresentationDrawing[], id: string, ap
   const next = elements.map(item => {
     if (item.id === id) {
       changed = true;
-      return Object.freeze({ ...item, ...appearance, ...(metadata ? { meta: modified(item.meta!) } : {}) });
+      return Object.freeze({ ...item, ...appearance, ...(metadata && item.meta ? { meta: modified(item.meta) } : {}) });
     }
     const children = item.children && replaceDrawing(item.children, id, appearance, metadata);
     if (children === item.children) return item;

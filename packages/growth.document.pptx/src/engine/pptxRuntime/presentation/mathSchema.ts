@@ -16,7 +16,7 @@ type MathHost = {
   settings?: { brkBin?: string; brkBinSub?: string };
   justification?: { declared?: string; effective: string };
 };
-const nodes = (parent: unknown) => childOoxmlElements(parent as OoxmlElementSource, undefined, undefined) as Element[];
+const nodes = (parent: OoxmlElementSource) => childOoxmlElements(parent);
 const is = (n: Element | undefined, uri: string, type: string) => n?.name?.namespaceUri === uri && n.name.localName === type;
 const propsUri = '{4599F94E-CEE6-441E-89CC-EB005ECD8F06}';
 const prohibited = new Set(['cGp', 'cGpRule', 'cSp', 'mcJc', 'rSp', 'rSpRule']);
@@ -27,11 +27,11 @@ export function mathSchemaChecks(family: OoxmlSchemaFamily, iso2026?: Uint8Array
   const [p,a,m] = family === 'strict' ? [ns.strictPresentationml,ns.strictDrawingml,ns.strictMath] as const
     : [ns.presentationml,ns.drawingml,ns.math] as const;
   const report = { inspected: 0, invalidContent: 0, unprotected: 0, samples: [] as MathHost[] };
-  function check(part: string, source: unknown, emit: (issue: {part: string; detail: string; xpath: string}) => void) {
+  function check(part: string, source: OoxmlXmlDocument, emit: (issue: {part: string; detail: string; xpath: string}) => void) {
     const [root] = nodes(source);
-    if (!root || root.name.namespaceUri !== p || !findOoxmlElements(source as OoxmlElementSource, ns.drawing2010, 'm').length) return;
+    if (!root || root.name.namespaceUri !== p || !findOoxmlElements(source, ns.drawing2010, 'm').length) return;
     const active = new WeakSet<Element>(), choices = new WeakMap<Element,Element>();
-    processMarkupCompatibility(source as OoxmlXmlDocument, SUPPORTED_PPTX_NAMESPACES, {
+    processMarkupCompatibility(source, SUPPORTED_PPTX_NAMESPACES, {
       ignorePreservation: true, validateOrder: true,
       onElement(original: Element) { active.add(original); },
       onAlternate(branches: Branch, alternate: Element) {
@@ -151,7 +151,8 @@ export function mathSchemaChecks(family: OoxmlSchemaFamily, iso2026?: Uint8Array
     walk(root,'/'+root.name.qualifiedName);
     if (fragments.size) validateOoxmlSchema(fragments,[...fragments.keys()].map(path=>({path,contentType:'application/xml'})),
       family,signal,{iso2026,onIssue(issue) {
-        const owner = owners.get(issue.part)!;
+        const owner = owners.get(issue.part);
+        if (!owner) throw new Error('PPTX math schema issue has no owner');
         const suffix = issue.xpath?.replace(/^\/[^/]+/u,'') ?? '';
         reject(owner,issue.part+(issue.part.endsWith('rPr[1]') ? '' : suffix),issue.detail);
       }});

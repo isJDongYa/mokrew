@@ -121,7 +121,7 @@ function scaleCanvas(paper: ReturnType<typeof root>, edit: PaperResize, profile:
   const { presentationml: pml, drawingml: dml } = profile;
   const tree = firstChildInNamespace(firstChildInNamespace(paper, 'cSld', pml), 'spTree', pml);
   let changed = false;
-  for (const shape of paperDrawings(tree!, pml)) {
+  for (const shape of paperDrawings(tree, pml)) {
     const local = shape.name.localName;
     const transform = local === 'graphicFrame' ? firstChildInNamespace(shape, 'xfrm', pml)
       : firstChildInNamespace(firstChildInNamespace(shape, local === 'grpSp' ? 'grpSpPr' : 'spPr', pml), 'xfrm', dml);
@@ -142,11 +142,11 @@ function scaleCanvas(paper: ReturnType<typeof root>, edit: PaperResize, profile:
   return changed;
 }
 
-function paperDrawings(tree: ReturnType<typeof root>, presentationml: string): ReturnType<typeof elementChildren> {
-  return elementChildren(tree, undefined).flatMap((node: XmlNode) => {
-    if (node.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility) return paperDrawings(node as OoxmlXmlElement, presentationml);
+function paperDrawings(tree: OoxmlXmlElement | undefined, presentationml: string): ReturnType<typeof elementChildren> {
+  return elementChildren(tree, undefined).flatMap(node => {
+    if (node.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility) return paperDrawings(node, presentationml);
     return node.name.namespaceUri === presentationml && topLevelDrawings.has(node.name.localName) ? [node] : [];
-  }) as OoxmlXmlElement[];
+  });
 }
 
 function localElement(parent: ReturnType<typeof root>, name: string) {
@@ -172,12 +172,12 @@ export function writePptxSlideFrames(entries: Map<string,Uint8Array>,
   const { profile } = inspectPptxPackage(entries);
   const { presentationml:pml, drawingml:dml } = profile;
   for (const plane of [...deck.masters,...deck.layouts,...deck.slides]) {
-    const frames = new Map(plane.elements.filter(e => e.transformExplicit && e.bounds).map(e => [e.id,e.bounds!]));
+    const frames = new Map(plane.elements.filter(e => e.transformExplicit && e.bounds).map(e => [e.id,e.bounds]));
     if (!frames.size) continue;
     const document = parseOoxmlXml(readArchiveText(entries,plane.partPath),plane.partPath);
     const tree = firstChildInNamespace(firstChildInNamespace(root(document),'cSld',pml),'spTree',pml);
     let changed = false;
-    for (const shape of paperDrawings(tree!,pml)) {
+    for (const shape of paperDrawings(tree,pml)) {
       const ident = directShapeIdentity(shape);
       const id = ident && getOoxmlAttribute(ident,'','id');
       const frame = id && frames.get(id);

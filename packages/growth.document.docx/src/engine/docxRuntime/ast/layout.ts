@@ -93,7 +93,7 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   if (!key || !Number.isSafeInteger(serial) || serial < 0) return false;
   let views=layouts.get(ast);
   if (views?.revision!==undefined && (revision===undefined || revision<views.revision)) return false;
-  if (!views || revision!==views.revision) views={byId:new Map(),active:'',revision};
+  if (!views || revision!==views.revision) views={byId:new Map<string, Publication>(),active:'',revision};
   const current = views.byId.get(viewId);
   if (current?.closed || current && (current.key===key || current.revision===revision) && current.serial>=serial)
     return false;

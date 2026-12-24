@@ -53,7 +53,7 @@ function addMissingLayoutPlaceholders(result: SlideLayoutChange, slideId: string
   const structuralChanges = [...result.structuralChanges];
   for (const slot of slots) {
     match(slot.placeholder);
-    const created = addPptxAstDrawing(next, { slideId, name: slot.name, placeholder: slot.placeholder },
+    const created = addPptxAstDrawing(next, { kind: 'presentation.addTextShape', slideId, name: slot.name, placeholder: slot.placeholder },
       sourceEntries, createPptxSlidePlaceholderMarkup);
     if (!created) throw new Error('PPTX could not add placeholder: ' + slot.id);
     next = created.ast;
@@ -185,7 +185,7 @@ export function refreshPptxLayoutText(ast: PresentationSnapshot, slide: Presenta
     const childState = shape.children ? { children: visit(shape.children) } : {};
     const box = boxes[shape.id];
     if (!box?.syntax) return Object.keys(childState).length ? Object.freeze({ ...shape, ...childState }) : shape;
-    const inheritance = pptxSlideTextInheritance(shape.placeholder!, layout, master, ast.textInheritance);
+    const inheritance = pptxSlideTextInheritance(shape.placeholder, layout, master, ast.textInheritance);
     const textBody = projectText(box.syntax, inheritance.styles);
     boxes[shape.id] = Object.freeze({
       ...box, inheritedListStyles: inheritance.styles, inheritedBoxProperties: inheritance.properties,

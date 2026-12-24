@@ -50,7 +50,8 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
     parts.set(part, group);
   }
   for (const [part, expected] of parts) {
-    const bytes = output.get(part)!;
+    const bytes = output.get(part);
+    if (!bytes) continue;
     // Materialization may clone an intact part into a new Buffer. Matching
     // bytes already contain the exact original lexemes and inactive branches.
     const sourceBytes = original.get(part);

@@ -7,7 +7,7 @@ const thumbnailTypes = new Set([
 ]);
 type Link = { id: string; type: string; targetMode: string; target: string; resolvedTarget: string };
 type Model = {
-  contentTypes: unknown;
+  contentTypes: OoxmlContentTypesModel;
   relationshipSets: readonly { sourcePart: string; relationshipPart: string; relationships: readonly Link[] }[];
 };
 const messages = {
@@ -38,12 +38,12 @@ export function pptxThumbnails(entries: ReadonlyMap<string, Uint8Array>, model: 
       if (seen) problems.push('thumbnail-duplicate');
       seen = true;
       const partPath = link.targetMode === 'Internal' ? link.resolvedTarget.replace(/[?#].*$/u,'') : undefined;
-      const contentType = partPath ? ooxmlContentTypeForPart(model.contentTypes as OoxmlContentTypesModel,partPath) : undefined;
+      const contentType = partPath ? ooxmlContentTypeForPart(model.contentTypes,partPath) : undefined;
       const data = partPath ? entries.get(partPath) : undefined;
       if (!partPath) problems.push('thumbnail-external');
       else if (!data) problems.push('missing-target');
       else {
-        const mime = contentType?.split(';')[0]!.trim().toLowerCase();
+        const mime = contentType?.split(';')[0]?.trim().toLowerCase();
         if (!mime?.startsWith('image/') || mime.length===6) problems.push('thumbnail-type');
         else if (headers[mime]?.some((value,i) => data[i]!==value)) problems.push('thumbnail-signature');
       }

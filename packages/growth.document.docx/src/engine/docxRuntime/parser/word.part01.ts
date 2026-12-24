@@ -1,5 +1,5 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { WordPackage, ParseContext, ParseLocation, SourceNodes, LegacyRevision, Revision, WordBlock, WordRun, WordRelationships, ParagraphInput, InlineLiteral } from './model.js';
+import type { CommentRange, WordPackage, ParseContext, ParseLocation, SourceNodes, LegacyRevision, Revision, WordBlock, WordRun, WordRelationships, ParagraphInput, InlineLiteral } from './model.js';
 import type { AddResource, ParagraphProperties, RunProperties, CellProperties, ListAbstract, ListContext, ListInstance, ListLevel, ListPicture, StyleProperties, TableProperties, TableStyle, WordDiagnostic, WordStyle, WordTheme } from './model.js';
 import type { OfficeWordInfrastructureElement, OfficePackage, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
 import { resolveWordThemeColor } from '@mokrew/docx-shared/theme-tone';
@@ -17,7 +17,7 @@ import { bindWordFormatSources } from '../ast/formatSources.js';
 import { numberingIdentityIndex } from '../wordDurableId.js';
 import { wordBoolean } from './wordSchemaValues.js';
 import { parseWordThemePalette, themeNamespace, themedWordSurface } from './wordTheme.js';
-import { registerWordPermissionRanges } from './wordPermissionRanges.js';
+import { type PermissionRange, registerWordPermissionRanges } from './wordPermissionRanges.js';
 import { collectWordContentsGroups, contentsOwners, wordHeadingContentsOptions } from '../wordContentsGroups.js';
 import { wordFieldAutoTextOptions } from '../wordInteractiveFields.js';
 import { parseWordMailMergeSource } from '../wordMailMergeSource.js';
@@ -352,21 +352,21 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
         themeFonts,
         numbering: numbering.levelsByInstance,
         restartAfterSection: numbering.restartAfterSection,
-        listCounters: new Map(),
+        listCounters: new Map<string, (number | undefined)[]>(),
         contentControls: [],
         hiddenFieldText: new WeakSet(),
         fieldResultNodes: new WeakMap(),
         simpleFieldNodes: new WeakMap(),
         emptyFieldBoundaries: new WeakMap(),
-        contentControlIds: new Map(),
+        contentControlIds: new Map<string, number>(),
         customXmlStores, bindingPaths,
         bookmarks: [],
-        wordPermissions: new Map(),
+        wordPermissions: new Map<string, PermissionRange>(),
         fields: [],
         outline: [],
         partDiagnostics: diagnostics,
-        commentRanges: new Map(),
-        noteReferences: new Map(),
+        commentRanges: new Map<string, CommentRange>(),
+        noteReferences: new Map<string, string>(),
         schemaFamilies,
     };
     const background = directWordChild(root, 'background');
@@ -561,8 +561,8 @@ function parseWordGlossary(pkg: OfficePackage, documentRelationships: Map<string
         ...(numbering.summary ? { numbering: numbering.summary } : {}),
         ...(companions.length ? { styleCompanions: companions } : {}),
     } : undefined;
-    const local: ParseContext = { ...context, listCounters: new Map(), storyOwner: partPath,
-        commentRanges: new Map(), noteReferences: new Map(),
+    const local: ParseContext = { ...context, listCounters: new Map<string, (number | undefined)[]>(), storyOwner: partPath,
+        commentRanges: new Map<string, CommentRange>(), noteReferences: new Map<string, string>(),
         ...(styleModel.styleSheet ? {
             styles: styleModel.styles, defaultParagraphStyle: styleModel.defaultParagraphStyle,
             defaultParagraph: styleModel.defaultParagraph, defaultRun: styleModel.defaultRun,
@@ -1164,7 +1164,7 @@ function mergeTableCellSurface(base: CellProperties | undefined, own: CellProper
 }
 
 function parseNumbering(document: OoxmlXmlDocument | undefined, relationships: ReadonlyMap<string, Relationship>, addResource: AddResource, themeFonts: WordTheme, partPath: string | undefined, pkg: OfficePackage, diagnostics: WordDiagnostic[], styles: Map<string, WordStyle>) {
-    const levelsByInstance: ListContext['numbering'] = new Map();
+    const levelsByInstance: ListContext['numbering'] = new Map<string, Map<number, ListLevel> | null>();
     if (!document || !partPath)
         return { levelsByInstance };
     const root = rootElement(document, 'numbering');

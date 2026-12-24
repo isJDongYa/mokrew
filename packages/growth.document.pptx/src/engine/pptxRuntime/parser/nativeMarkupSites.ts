@@ -24,7 +24,7 @@ const elements = (node: Node): Node[] => childOoxmlElements(node) as Node[];
 // The editor and compiler must agree about which original nodes the native
 // writers own. Resolve the exact XML nodes while the reader still has them.
 export function nativeMarkupSites(document: { children: Node[] }, choices: WeakMap<Node, ChoiceInfo>) {
-  const root = document.children.find(node => node.kind === 'element')!;
+  const root = document.children.find(node => node.kind === 'element');
   const result = new WeakMap<object, PptxMarkupSite>();
   const writable = { nativeWriter: true } as const;
   function own(node?: object) {
@@ -44,6 +44,7 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
     }
     return check(node, node);
   }
+  if (!root) return result;
   const p = root.name.namespaceUri;
   const a = p === ns.presentationml ? ns.drawingml : ns.strictDrawingml;
   const transitions = new WeakSet<Node>((presentation as ReadonlySet<string>).has(p) && root.name.localName === 'sld'

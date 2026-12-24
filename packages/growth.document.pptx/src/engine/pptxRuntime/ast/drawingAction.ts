@@ -59,7 +59,7 @@ export function readPptxActionSetting(raw: string | undefined): PowerPointAction
     if (slideNumber !== undefined) return Object.freeze({ kind: 'slideNumber', slideNumber });
   }
   const show = /^ppaction:\/\/customshow\?id=(\d+)(?:&return=(true|false))?$/u.exec(raw);
-  if (show) return Object.freeze({ kind: 'customShow', showId: show[1]!, returnToPresentation: show[2] === 'true' });
+  if (show?.[1]) return Object.freeze({ kind: 'customShow', showId: show[1], returnToPresentation: show[2] === 'true' });
   const presentation = integer(/^ppaction:\/\/hlinkpres\?slideindex=(\d+)$/u.exec(raw)?.[1]);
   if (presentation !== undefined) return Object.freeze({ kind: 'presentation', slideNumber: presentation });
   const macro = /^ppaction:\/\/macro\?name=(.+)$/u.exec(raw)?.[1];

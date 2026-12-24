@@ -144,7 +144,7 @@ function readSource(input: Uint8Array, {signal, archiveLimits}: Pick<DocxSession
 // retain all their parts and relationships. Only the main content type changes.
 export function createDocxDraftSession(filePath = 'Untitled.docx', template?: Uint8Array, options: DocxSessionOptions = {}) {
   if (extname(filePath).toLowerCase() !== '.docx') throw new Error('A new DOCX draft needs a .docx destination');
-  if (template === undefined) return sessionFromAst(filePath, createBlankDocxAst(), new Map(), new Map(), undefined, options);
+  if (template === undefined) return sessionFromAst(filePath, createBlankDocxAst(), new Map<string, Uint8Array>(), new Map<string, OoxmlCompressedPart>(), undefined, options);
   const { entries, compressed } = readSource(template, options);
   const input = parseDocxDocumentAst(entries, 'Template.dotx');
   if (input.container.identity !== 'template' || input.container.signatureInspection.signatures.length)
@@ -1010,7 +1010,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       const documentAst = requireOpen();
       if (reviewMode !== 'final' && reviewMode !== 'original' || !documentAst.word.revisions.length) return documentAst;
       let previews = reviewProjections.get(documentAst);
-      if (!previews) reviewProjections.set(documentAst, previews = new Map());
+      if (!previews) reviewProjections.set(documentAst, previews = new Map<string, WordSessionSnapshot>());
       let projection = previews.get(reviewMode);
       if (!projection) {
         const source = documentAst.mainPart;
@@ -1081,7 +1081,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       lifetime.abort(Object.assign(new Error('DOCX session is closed'),{code:'docx-closed'}));
       importCache.clear();
       originalBytes = undefined; originalAst = undefined; originals = undefined; compressed.clear();
-      sourceEntries = new Map(); history = []; cursor = 0; retries.clear(); typing=undefined;
+      sourceEntries = new Map<string, Uint8Array>(); history = []; cursor = 0; retries.clear(); typing=undefined;
     },
   };
   return Object.freeze(session);

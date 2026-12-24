@@ -89,5 +89,5 @@ export function replacePptxParagraphText(paragraphs: readonly Paragraph[] | unde
     changed = true;
     return Object.freeze({ ...paragraph, runs: Object.freeze(updated), text: updated.map(run => run.text).join('') });
   });
-  return { count, changed, paragraphs: changed ? Object.freeze(result!) : paragraphs };
+  return { count, changed, paragraphs: changed ? Object.freeze(result) : paragraphs };
 }

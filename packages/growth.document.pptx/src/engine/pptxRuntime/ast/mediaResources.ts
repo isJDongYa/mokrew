@@ -106,7 +106,7 @@ export function pruneUnusedPptxMediaAssets<T extends MediaSnapshot>(ast: T): T {
   const retainCurrentAssets = (shapes: readonly Shape[]) => {
     for (const shape of shapes) {
       const paths = [shape.resourceId, shape.posterResourceId, ...(shape.mediaCaptions ?? []).map(caption => caption.resourceId)];
-      for (const path of paths) if (path && Object.hasOwn(ast.mediaAssets!, path)) used.add(path);
+      for (const path of paths) if (path && ast.mediaAssets && Object.hasOwn(ast.mediaAssets, path)) used.add(path);
       if (shape.children) retainCurrentAssets(shape.children);
     }
   };

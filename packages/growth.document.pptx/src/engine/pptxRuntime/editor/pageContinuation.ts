@@ -48,9 +48,10 @@ export function paragraphPages(slide: PresentationSlide, shape: PresentationDraw
     if (paragraph.runs.some(run => run.math)) return blocked('equation', index);
     const group = lines.filter(line => line.paragraph === index);
     if (!group.length) return blocked('no-measured-line', index);
-    const top = itemAt(group, 0).bounds.y, bottom = group.at(-1)!.bounds.y + group.at(-1)!.bounds.height;
+    const lastBounds = itemAt(group, group.length - 1).bounds;
+    const top = itemAt(group, 0).bounds.y, bottom = lastBounds.y + lastBounds.height;
     if ((paragraph.level ?? 0) > 0 && blocks.length) {
-      const block = blocks.at(-1)!;
+      const block = itemAt(blocks, blocks.length - 1);
       block.end = index + 1;
       block.bottom = bottom;
       block.lines += group.length;
@@ -64,7 +65,7 @@ export function paragraphPages(slide: PresentationSlide, shape: PresentationDraw
     blocks.push({ start: index, end: index + 1, top, bottom, lines: group.length,
       ...(last && bullet && (!('explicitStart' in bullet) || bullet.explicitStart === undefined) ? { number: last.value } : {}) });
   }
-  const insets = Math.max(0, box.requiredHeight - (blocks.at(-1)!.bottom - itemAt(blocks, 0).top));
+  const insets = Math.max(0, box.requiredHeight - (itemAt(blocks, blocks.length - 1).bottom - itemAt(blocks, 0).top));
   const fits = (unit: Unit) => unit.lines <= maxLines && unit.bottom - unit.top + insets <= maxHeight + 1;
   const pages: Unit[] = [];
   for (const block of blocks) {

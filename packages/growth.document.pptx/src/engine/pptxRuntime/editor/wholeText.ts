@@ -8,7 +8,7 @@ import { editPptxAstTextRange, textMarkupProfile } from './textRange.js';
 
 // Bind relationship identities to the live slide. The original .rels bytes are
 // read-only. Newly introduced references are emitted only for surviving runs.
-export function planWholeText(ast: PresentationSnapshot, slide: PresentationSlide, input: PresentationEdit['paragraphs'], entries: OoxmlArchiveEntries) {
+export function planWholeText(ast: PresentationSnapshot, slide: PresentationSlide, input: PresentationEdit['paragraphs'], entries: OoxmlArchiveEntries | undefined) {
   const profile = textMarkupProfile(ast);
   const part = ast.textBodiesBySlide[slide.id]?.sourcePart ?? slide.partPath;
   const { linkFor, links } = pptxTextLinks(ast, slide, part, profile);
@@ -43,11 +43,11 @@ export function planWholeText(ast: PresentationSnapshot, slide: PresentationSlid
   const pending = {
     ...ast,
     ...(Object.keys(links).length ? { textLinks: { ...ast.textLinks, [slide.id]: links } } : {}),
-    ...(assets !== ast.textPictureAssets ? {
+    ...(assets && assets !== ast.textPictureAssets ? {
       textPictureAssets: assets,
-      resourcePaths: [...new Set([...ast.resourcePaths, ...Object.keys(assets!)])].sort(),
+      resourcePaths: [...new Set([...ast.resourcePaths, ...Object.keys(assets)])].sort(),
       resourceMimeTypes: { ...ast.resourceMimeTypes, ...Object.fromEntries(
-        Object.entries(assets!).map(([path, asset]) => [path, asset.mimeType])) },
+        Object.entries(assets).map(([path, asset]) => [path, asset.mimeType])) },
     } : {}),
   };
   return { pending, paragraphs, links, assets, syntax };
@@ -74,7 +74,7 @@ export function replaceDrawingText(ast: PresentationSnapshot, slide: Presentatio
       body.children = body.children.filter((n) => !named(n, 'p') || keep.has(n));
     });
   }
-  const { pending, paragraphs } = planWholeText(ast, slide, command.paragraphs, entries!);
+  const { pending, paragraphs } = planWholeText(ast, slide, command.paragraphs, entries);
   const edit = editPptxAstTextRange(pending, command, entries, (body, profile) =>
     replaceTextBodyParagraphs(body, paragraphs, profile));
   if (!edit) return;

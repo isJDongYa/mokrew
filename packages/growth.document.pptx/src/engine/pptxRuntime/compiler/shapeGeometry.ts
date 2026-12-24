@@ -50,17 +50,23 @@ export function writePptxShapeGeometry(entries: Map<string, Uint8Array>, slideId
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
+function authoredGeometry(raw: WeakMap<Syntax, Syntax>, node: Syntax) {
+  const source = raw.get(node);
+  if (!source) throw new Error('PPTX geometry has no matching source in the original shape');
+  return source;
+}
+
 function writeGuides(raw: WeakMap<Syntax, Syntax>, container: Syntax, namespace: string, geometry: DrawingGeometrySource) {
-  const authored = raw.get(container)!;
+  const authored = authoredGeometry(raw, container);
   const name = (local: string) => ooxmlName(authored.name.prefix, local, namespace);
   const active = firstChildInNamespace(container, 'avLst', namespace);
-  const native = active ? raw.get(active)! : ooxmlElement(name('avLst'));
+  const native = active ? authoredGeometry(raw, active) : ooxmlElement(name('avLst'));
   if (!active) insertBeforeNamedChildren(authored, native, ['gdLst', 'ahLst', 'cxnLst', 'rect', 'pathLst']);
   const existing = elementChildrenInNamespace(active, 'gd', namespace);
   for (const guide of geometry.adjustments) {
     const index = existing.findIndex((element: Syntax) => getOoxmlAttribute(element, '', 'name') === guide.name);
     const [matched] = index >= 0 ? existing.splice(index, 1) : [];
-    if (matched) setOoxmlAttribute(raw.get(matched)!, attribute('fmla'), guide.formula);
+    if (matched) setOoxmlAttribute(authoredGeometry(raw, matched), attribute('fmla'), guide.formula);
     else {
       const added = ooxmlElement(name('gd'));
       setOoxmlAttribute(added, attribute('name'), guide.name);
@@ -90,7 +96,7 @@ function writePoints(raw: WeakMap<Syntax, Syntax>, container: Syntax, namespace:
         if (!point) throw new Error('PPTX geometry point no longer matches the authored path');
         for (const axis of ['x', 'y'] as const) {
           const authored = getOoxmlAttribute(point, '', axis);
-          if (value[axis] !== (authored ?? '')) setOoxmlAttribute(raw.get(point)!, attribute(axis), value[axis]);
+          if (value[axis] !== (authored ?? '')) setOoxmlAttribute(authoredGeometry(raw, point), attribute(axis), value[axis]);
         }
       }
     }
@@ -111,10 +117,10 @@ function writePathStructure(raw: WeakMap<Syntax, Syntax>, owner: Syntax, namespa
   const common = Math.min(original.length, updated.length);
   while (before < common && same(original[before], updated[before])) before++;
   while (before + after < common && same(original.at(-after - 1), updated.at(-after - 1))) after++;
-  const authored = raw.get(owner)!;
-  const removed = new Set(original.slice(before, original.length - after).map(node => raw.get(node)!));
+  const authored = authoredGeometry(raw, owner);
+  const removed = new Set(original.slice(before, original.length - after).map(node => authoredGeometry(raw, node)));
   const afterFirst = original[original.length - after];
-  const anchor = removed.values().next().value ?? (afterFirst && raw.get(afterFirst));
+  const anchor = removed.values().next().value ?? (afterFirst && authoredGeometry(raw, afterFirst));
   const at = anchor ? authored.children.indexOf(anchor) : authored.children.length;
   if (at < 0 || [...removed].some(child => !authored.children.includes(child)))
     throw new Error('This path has an alternate native representation that cannot be restructured');

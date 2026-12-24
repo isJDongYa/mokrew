@@ -73,17 +73,18 @@ export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command
     return;
   }
   const workbook = chartWorkbook(chartSpace, pptxRelationshipsFor(context.inspection.packageModel, relationship.resolvedTarget));
-  if (workbook && (workbook.kind !== 'embedded' || !/\.xlsx$/iu.test(workbook.partPath) || !entries.has(workbook.partPath))) {
+  const workbookBytes = workbook?.partPath ? entries.get(workbook.partPath) : undefined;
+  if (workbook && (workbook.kind !== 'embedded' || !/\.xlsx$/iu.test(workbook.partPath) || !workbookBytes)) {
     throw new Error('PPTX chart requires an editable workbook inside the presentation');
   }
   if (command.appendedRows) {
-    if (!workbook || !copied && workbook.partPath!==command.workbookPart) throw new Error('Embedded chart address changed');
-    entries.set(workbook.partPath,writeChartWorkbook(entries.get(workbook.partPath)!,command.appendedRows,{appendRows:true,hostFormat:'pptx'}));
+    if (!workbook || !workbookBytes || !copied && workbook.partPath!==command.workbookPart) throw new Error('Embedded chart address changed');
+    entries.set(workbook.partPath,writeChartWorkbook(workbookBytes,command.appendedRows,{appendRows:true,hostFormat:'pptx'}));
     return;
   }
   const shared = command.sharedBinding;
   if (shared) {
-    if (!workbook || (!copied && (shared.chartPart !== relationship.resolvedTarget || shared.workbookPart !== workbook.partPath))
+    if (!workbook || !workbookBytes || (!copied && (shared.chartPart !== relationship.resolvedTarget || shared.workbookPart !== workbook.partPath))
         || (copied && (shared.chartPart === relationship.resolvedTarget || shared.workbookPart === workbook.partPath))) {
       throw new Error('The shared chart source changed before publication');
     }
@@ -94,7 +95,7 @@ export function applyPptxChartDataEdit(entries: Map<string, Uint8Array>, command
     let refreshed = published.get(workbook.partPath);
     if (!refreshed) {
       const { changes } = shared.publication;
-      if (changes.length) entries.set(workbook.partPath, writeChartWorkbook(entries.get(workbook.partPath)!, changes, { simpleText: true, hostFormat: 'pptx' }));
+      if (changes.length) entries.set(workbook.partPath, writeChartWorkbook(workbookBytes, changes, { simpleText: true, hostFormat: 'pptx' }));
       refreshed = new Set<string>();
       published.set(workbook.partPath, refreshed);
     }

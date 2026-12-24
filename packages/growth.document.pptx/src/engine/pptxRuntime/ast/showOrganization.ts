@@ -5,10 +5,10 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 const SECTION_ID_PREFIX = '{00000000-0000-0000-0000-';
 
 export function editPptxAstShowOrganization(ast: PresentationSnapshot, command: PresentationEdit) {
-  if (['presentation.addCustomShow', 'presentation.updateCustomShow', 'presentation.deleteCustomShow'].includes(command.kind!)) {
+  if (['presentation.addCustomShow', 'presentation.updateCustomShow', 'presentation.deleteCustomShow'].includes(command.kind ?? '')) {
     return editCustomShows(ast, command);
   }
-  if (['presentation.addSection', 'presentation.updateSection', 'presentation.deleteSection', 'presentation.moveSection', 'presentation.mergeSections'].includes(command.kind!)) {
+  if (['presentation.addSection', 'presentation.updateSection', 'presentation.deleteSection', 'presentation.moveSection', 'presentation.mergeSections'].includes(command.kind ?? '')) {
     return editSections(ast, command);
   }
   return undefined;

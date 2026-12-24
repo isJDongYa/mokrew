@@ -34,7 +34,7 @@ export function parseWordExtensions(pkg: OfficePackage): Extension[] {
         }
         const roots = document.children.filter((node) => node.kind === 'element');
         let order = 0;
-        const ranges: Ranges = new Map();
+        const ranges: Ranges = new Map<string, { id: string; conflict: Conflict }>();
         const visit = (element: OoxmlXmlElement, parent?: OoxmlXmlElement, ancestor?: string) => {
             const parentName = parent?.name.localName;
             const edition = WORD_EXTENSION_EDITIONS.get(element.name.namespaceUri);

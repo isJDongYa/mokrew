@@ -17,7 +17,8 @@ export function writePptxContentDrawing(tree: OoxmlXmlElement, drawing: OoxmlXml
   }
   placed.children.unshift(cloneOoxmlNode(ph));
   const oldProperties = firstDescendant(previous, 'cNvPr');
-  const properties = firstDescendant(drawing, 'cNvPr')!;
+  const properties = firstDescendant(drawing, 'cNvPr');
+  if (!properties) throw new Error('PPTX placeholder content is missing its drawing identity');
   for (const value of oldProperties?.attributes ?? []) {
     const name = value.name;
     if (['title', 'descr', 'hidden'].includes(name.localName) && attribute(properties, name.localName) === undefined) {
@@ -28,8 +29,8 @@ export function writePptxContentDrawing(tree: OoxmlXmlElement, drawing: OoxmlXml
     if (child.kind === 'element' && !firstChild(properties, child.name.localName)) properties.children.push(cloneOoxmlNode(child));
   }
   const transform = firstChild(drawing, 'xfrm') ?? firstChild(firstChild(drawing, 'spPr'), 'xfrm');
-  if (placeholder.rotation) setOoxmlAttribute(transform!, ooxmlName('', 'rot', ''), String(Math.round(placeholder.rotation * 60_000)));
-  if (placeholder.flipHorizontal) setOoxmlAttribute(transform!, ooxmlName('', 'flipH', ''), '1');
-  if (placeholder.flipVertical) setOoxmlAttribute(transform!, ooxmlName('', 'flipV', ''), '1');
+  if (transform && placeholder.rotation) setOoxmlAttribute(transform, ooxmlName('', 'rot', ''), String(Math.round(placeholder.rotation * 60_000)));
+  if (transform && placeholder.flipHorizontal) setOoxmlAttribute(transform, ooxmlName('', 'flipH', ''), '1');
+  if (transform && placeholder.flipVertical) setOoxmlAttribute(transform, ooxmlName('', 'flipV', ''), '1');
   parent.children[parent.children.indexOf(previous)] = drawing;
 }

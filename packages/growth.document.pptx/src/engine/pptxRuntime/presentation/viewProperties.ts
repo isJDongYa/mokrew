@@ -93,11 +93,11 @@ export function parsePptxViewProperties(entries: OoxmlArchiveEntries, part: { pa
     ...splitterSize(ordinary, profile, 'restoredLeft', 'left'),
     ...splitterSize(ordinary, profile, 'restoredTop', 'top'),
   });
-  const slideViewport = parseViewArea(common!, profile);
-  const sorterViewport = parseViewArea(sorter!, profile);
-  const outlineViewport = parseViewArea(outline!, profile);
-  const notesTextViewport = parseViewArea(notesText!, profile);
-  const notesViewport = parseViewArea(notes!, profile);
+  const slideViewport = parseViewArea(common, profile);
+  const sorterViewport = parseViewArea(sorter, profile);
+  const outlineViewport = parseViewArea(outline, profile);
+  const notesTextViewport = parseViewArea(notesText, profile);
+  const notesViewport = parseViewArea(notes, profile);
   return Object.freeze({
     lastView: attribute(view, 'lastView') ?? 'sldView',
     showComments: xmlBoolean(attribute(view, 'showComments'), true),
@@ -132,7 +132,7 @@ function splitterSize(panel: OoxmlXmlElement, profile: PresentationNamespaces, l
   return Number.isFinite(percentage) ? { [side]: Object.freeze({ percentage, autoAdjust: xmlBoolean(attribute(splitter, 'autoAdjust'), true) }) } : {};
 }
 
-function parseViewArea(parent: OoxmlXmlElement, profile: PresentationNamespaces) {
+function parseViewArea(parent: OoxmlXmlElement | undefined, profile: PresentationNamespaces) {
   const view = child(parent, profile.presentationml, 'cViewPr');
   if (!view) return undefined;
   const scale = child(view, profile.presentationml, 'scale');
@@ -231,7 +231,7 @@ export function applyPptxViewPropertiesEdit(entries: Map<string, Uint8Array>, co
     const target = notes ? notesList : undefined;
     const guides = value[guideKey];
     const extended = notes ? command.extendedNotesGuides : command.extendedGuides;
-    if (writePptxExtendedSlideGuides(root!, guides, extended === true, target)) {
+    if (root && writePptxExtendedSlideGuides(root, guides, extended === true, target)) {
       writeArchiveText(entries, deckPart, serializeOoxmlXml(deck));
     }
     replaceGuides(common, guides, profile);

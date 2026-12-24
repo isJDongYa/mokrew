@@ -332,10 +332,14 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
     notesMaster: notesMasterDeclaration,
     relationships: Object.freeze(upsert.map(item => Object.freeze(item))),
     commentAuthors: legacyAuthorImport, modernCommentAuthors: modernAuthorImport,
-    parts: Object.freeze([...importParts.values()].map(({ partPath, sourcePart, contentType, syntax, relationships }) => Object.freeze({
+    parts: Object.freeze([...importParts.values()].map(({ partPath, sourcePart, contentType, syntax, relationships }) => {
+      const bytes = !syntax && source.get(sourcePart);
+      if (!syntax && !bytes) throw new Error('Missing PPTX import source part: ' + sourcePart);
+      return Object.freeze({
       partPath, contentType, relationships: Object.freeze(relationships.map(item => Object.freeze(item))),
-      ...(syntax ? { syntax: freezeDocument(syntax) } : { bytes: Buffer.from(source.get(sourcePart)!).toString('base64') }),
-    }))),
+      ...(syntax ? { syntax: freezeDocument(syntax) } : bytes ? { bytes: Buffer.from(bytes).toString('base64') } : {}),
+      });
+    })),
   });
   const owner = !designOnly && previousAst.presentation.sections.find((section) => anchorSlide && section.slideIds.includes(anchorSlide.id));
 
@@ -473,9 +477,9 @@ function selectSlides<T>(slides: readonly T[], numbers?: readonly number[]) {
 }
 
 function useDestinationColorMapping(document: OoxmlXmlDocument, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
-  const mapping = firstChildInNamespace(root(document), 'clrMapOvr', profile.presentationml)!;
+  const mapping = firstChildInNamespace(root(document), 'clrMapOvr', profile.presentationml);
   const direct = firstChildInNamespace(mapping, 'overrideClrMapping', profile.drawingml);
-  if (direct) {
+  if (mapping && direct) {
     const index = mapping.children.indexOf(direct);
     mapping.children.splice(index, 1, ooxmlElement(ooxmlName(direct.name.prefix, 'masterClrMapping', profile.drawingml),
       direct.attributes.filter(({ name }) => name.namespaceUri === OOXML_NAMESPACE.xmlns)));

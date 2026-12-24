@@ -13,7 +13,7 @@ import { isPptxSvg, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, pptxPictureMeasuremen
 
 const plain = (name: string) => ooxmlName('', name, '');
 
-export function preparePptxPictureInput(command: PresentationEdit) {
+export function preparePptxPictureInput(command: Pick<PresentationEdit, 'mimeType' | 'svgBase64' | 'dataBase64'>) {
   const bytes = imageBytes(command);
   if (!isPptxImageMimeType(command.mimeType)) throw new TypeError('PPTX picture MIME type is required');
   const raster = pptxPictureMeasurements(bytes, command.mimeType);

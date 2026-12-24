@@ -19,7 +19,7 @@ export function applyPptxAddInkEdit(entries: Map<string, Uint8Array>, command: P
   const bounds = validateBounds(command.bounds);
   const ink = createPptxInkSyntax(points, color, width, bounds);
   const original = new Map(entries);
-  const id = applyPptxAddImageEdit(entries, { slideId, name: 'Ink', alt: 'Ink stroke', bounds,
+  const id = applyPptxAddImageEdit(entries, { kind: 'presentation.addImage', slideId, name: 'Ink', alt: 'Ink stroke', bounds,
     mimeType: 'image/png', dataBase64: previewBase64 });
   const context = slideEditContext(entries, slideId);
   const { profile } = context.inspection;

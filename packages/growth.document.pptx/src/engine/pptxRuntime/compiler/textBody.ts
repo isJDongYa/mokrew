@@ -23,7 +23,10 @@ export function writePptxTextBody(entries: Map<string, Uint8Array>, slideId: str
     const sources = new WeakMap<OoxmlXmlElement, OoxmlXmlElement>();
     processMarkupCompatibility(context.slideDocument, SUPPORTED_PPTX_NAMESPACES, {
       onElement(source: OoxmlXmlElement, effective: OoxmlXmlElement) {
-        if (source === shape) previous = sources.get(firstOoxmlElement(effective, namespace, 'txBody')!);
+        if (source === shape) {
+          const body = firstOoxmlElement(effective, namespace, 'txBody');
+          if (body) previous = sources.get(body);
+        }
         else if (effective.name.namespaceUri === namespace && effective.name.localName === 'txBody') sources.set(effective, source);
       },
     });
@@ -105,6 +108,6 @@ function writeMathFallback(slideRoot: OoxmlXmlElement, shape: OoxmlXmlElement, n
   const fallbackShape = fallback && firstOoxmlElement(fallback, namespace, 'sp');
   const previous = fallbackShape && shapeIdentity(fallbackShape) === shapeIdentity(shape)
     ? firstOoxmlElement(fallbackShape, namespace, 'txBody') : undefined;
-  if (!previous) throw new Error('PPTX equation compatibility text source is missing');
-  fallbackShape!.children.splice(fallbackShape!.children.indexOf(previous), 1, cloneOoxmlNode(syntax));
+  if (!fallbackShape || !previous) throw new Error('PPTX equation compatibility text source is missing');
+  fallbackShape.children.splice(fallbackShape.children.indexOf(previous), 1, cloneOoxmlNode(syntax));
 }

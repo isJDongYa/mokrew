@@ -57,8 +57,8 @@ function applyFontReference(body: Xml, style: Xml | undefined) {
   const ref = firstChild(style, 'fontRef');
   const paint = elementChildren(ref).find(node =>
     ['schemeClr','srgbClr','scrgbClr','prstClr','sysClr','hslClr'].includes(node.name.localName));
-  if (!paint || attribute(paint, 'val') === 'phClr') return;
-  const a = (name: string): Xml => ooxmlElement(ooxmlName(ref!.name.prefix, name, ref!.name.namespaceUri), [], []);
+  if (!ref || !paint || attribute(paint, 'val') === 'phClr') return;
+  const a = (name: string): Xml => ooxmlElement(ooxmlName(ref.name.prefix, name, ref.name.namespaceUri), [], []);
   let list = firstChild(body, 'lstStyle');
   if (!list) {
     list = a('lstStyle');
@@ -94,13 +94,13 @@ export function resolveDiagramDrawing(records: Model[], cache: Xml, quickStyle?:
   for (const shape of cachedShapes(drawing)) {
     const body = firstChild(shape, 'txBody');
     if (!body) continue;
-    const view = byId.get(attribute(shape, 'modelId')!);
+    const view = byId.get(attribute(shape, 'modelId') ?? '');
     const semantic = view?.association ? byId.get(view.association) : view;
     if (view && semantic && ['node','asst'].includes(semantic.type)) {
       const source = firstChild(semantic.point, 't');
-      if (firstChild(source,'p') && diagramText(body) !== semantic.text) {
+      if (source && firstChild(source,'p') && diagramText(body) !== semantic.text) {
         conflicts.push(Object.freeze({ nodeId: semantic.id, drawingId: view.id, cachedText: diagramText(body) }));
-        reconcileParagraphs(body, source!);
+        reconcileParagraphs(body, source);
       }
     }
     const label = attribute(firstChild(view?.point, 'prSet'), 'presStyleLbl');

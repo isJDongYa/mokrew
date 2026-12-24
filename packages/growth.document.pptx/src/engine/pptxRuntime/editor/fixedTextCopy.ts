@@ -68,7 +68,7 @@ export function planFixedText(draft: Draft, snapshot: string, measure: MeasureBo
       if (invalid || !sizes.length || position-1!==shape.text.length) { unsafe(); continue }
       commands.push(...edits,{kind:'presentation.setTextBoxProperties',slideId,shapeId,properties:{overflow:'none'}});
       changes.push({page,slideId,shapeId,scale:box.scale,sizes,
-        fontIds:box.fonts.map(f=>f.digest!),breaks:box.lines.map(line=>line.end ?? -1)});
+        fontIds:box.fonts.map(f=>f.digest).filter(digest => digest !== undefined),breaks:box.lines.map(line=>line.end ?? -1)});
     }
   }
   if (!changes.length && !blockers.length) blockers.push('未找到需要固定的自适应文字。');

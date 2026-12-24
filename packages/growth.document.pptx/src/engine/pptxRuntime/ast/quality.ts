@@ -11,6 +11,8 @@ type Shape = Readonly<Record<string, unknown>> & {
   readonly name?: string;
   readonly text?: string;
   readonly bounds?: DrawingBounds;
+  readonly childBounds?: DrawingBounds;
+  readonly pictureSources?: Partial<Record<'embedded' | 'vector' | 'original' | 'link' | 'vectorLink', { missingPart?: string; relationshipId?: string }>>;
   readonly children?: readonly Shape[];
   readonly geometry?: { readonly preset?: string };
   readonly clickAction?: PptxDrawingAction;
@@ -50,7 +52,7 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
 
   const end = selected === undefined ? presentation.slides.length : selected+1;
   for (let index=selected ?? 0; index<end; index++) {
-    const page = itemAt(presentation.slides, index);
+    const page = presentation.slides[index];
     if (!page) continue;
     pages++;
     const location = { page: index + 1, slideId: page.id, nodeId: 'pptx:slide:' + page.id };
@@ -65,7 +67,7 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
         drawings++;
         layer++;
         const subject = { ...location, shapeId: shape.id, name: shape.name?.slice(0, 120),
-          nodeId: 'pptx:shape:' + page.id + ':' + shape.id, groupPath: parents };
+          nodeId: 'pptx:shape:' + location.slideId + ':' + shape.id, groupPath: parents };
         if (shape.clickAction || shape.hoverAction) for (const [trigger, action] of [['click', shape.clickAction], ['hover', shape.hoverAction]] as const) {
           const broken = action?.kind === 'slide' && (action.targetSlideId
             ? !(pageIds ??= new Set(presentation.slides.map(p=>p.id))).has(action.targetSlideId)
@@ -74,8 +76,8 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
             add({ ...subject, code: 'broken-link', severity: 'error', trigger, targetSlideId: action.targetSlideId });
           }
         }
-        const pictures = shape.pictureSources as Record<string, { missingPart?: string; relationshipId?: string }> | undefined;
-        if (pictures) for (const role of ['embedded', 'vector', 'original', 'link', 'vectorLink']) {
+        const pictures = shape.pictureSources;
+        if (pictures) for (const role of ['embedded', 'vector', 'original', 'link', 'vectorLink'] as const) {
           const source = pictures[role];
           if (source?.missingPart) add({ ...subject, code: 'missing-resource', severity: 'error',
             resourceId: source.missingPart, relationshipId: source.relationshipId, role });
@@ -95,7 +97,7 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
         const transform = { bounds, rotation: Number(shape.rotation ?? 0), flipHorizontal: shape.flipHorizontal === true,
           flipVertical: shape.flipVertical === true };
         if (shape.children?.length) {
-          const child = childDrawingFrame(frame, shape.id, transform, shape.childBounds as DrawingBounds | undefined);
+          const child = childDrawingFrame(frame, shape.id, transform, shape.childBounds);
           if (child.toPage) visit(shape.children, child, [...parents, shape.id]);
           else add({ ...subject, code: 'invalid-frame', severity: 'warning' });
           continue;

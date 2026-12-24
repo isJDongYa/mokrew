@@ -235,7 +235,7 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
     .map(item=>[attribute(item,'id'),designSlideTags(item)]));
   // Workbook ASTs are deeply immutable. Scope reuse to one parse and the
   // original part path so that a later revision never inherits a stale book.
-  const drawingParts: SlideInput['drawingParts'] = { chartWorkbooks: new Map(), diagrams: new Map() };
+  const drawingParts: SlideInput['drawingParts'] = { chartWorkbooks: new Map<string, ReturnType<typeof import('../ast/workbookDependencies.js').parseEmbeddedWorkbook>>(), diagrams: new Map<string, { document: OoxmlXmlDocument; element: OoxmlXmlElement }>() };
   const slides: ReturnType<typeof parseSlide>[] = [];
   for (const [index, record] of parts.slides.entries()) {
     if (selectedSlideIds && !selectedSlideIds.has(record.id)) continue;
@@ -469,8 +469,8 @@ function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addRe
       })),
     } : {}),
     ...capturePptxTiming((timing && sourcePptxTimingMarkup(timing)), timing, elements),
-    customerData: parseRelationshipReferences(firstChild(commonSlide, 'custDataLst')!),
-    tags: parseRelationshipReferences(firstChild(commonSlide, 'tags')!),
+    customerData: parseRelationshipReferences(firstChild(commonSlide, 'custDataLst')),
+    tags: parseRelationshipReferences(firstChild(commonSlide, 'tags')),
   });
 }
 
@@ -486,7 +486,7 @@ function findPlaceholderSources(placeholder: PptxPlaceholder, layoutElements: re
   const describe = (shape: PresentationDrawing) => shape.placeholder;
   const layoutMatch = matchPptxSlot(placeholder, layoutElements, describe, 'layout');
   const layout = layoutMatch.shape;
-  const type = layout?.placeholder!.type ?? placeholder.type;
+  const type = layout?.placeholder?.type ?? placeholder.type;
   const masterMatch = matchPptxSlot(layout?.placeholder ?? placeholder, masterElements, describe, 'master');
   const ambiguous = [layoutMatch, masterMatch].flatMap((match, i) => match.ambiguous.length
     ? [Object.freeze({ layer: i ? 'master' : 'layout', shapeIds: Object.freeze(match.ambiguous.map(shape => shape.id)) })] : []);
@@ -519,8 +519,8 @@ function resolveSlidePlaceholders(elements: readonly PresentationDrawing[], layo
       ...mergePlaceholder(inherited, element),
       placeholderSources: Object.freeze(compact({
         ambiguous, direct: identify(element, source.directPartPath),
-        layout: identify(layout!, source.layoutPartPath),
-        master: identify(master!, source.masterPartPath),
+        layout: identify(layout, source.layoutPartPath),
+        master: identify(master, source.masterPartPath),
         autofit: element.textBody?.properties?.overflow ? 'direct' : layout?.textBody?.properties?.overflow ? 'layout'
           : master?.textBody?.properties?.overflow ? 'master' : undefined,
         transform: element.transformExplicit ? 'direct' : layout?.transformExplicit ? 'layout' : master?.transformExplicit ? 'master' : undefined,
@@ -606,7 +606,7 @@ export function pptxSlideTextInheritance(placeholder: PptxPlaceholder | undefine
   const type = masterPlaceholderType(sources.type);
   const role = type === 'title' ? 'titleStyle' : type === 'body' || type === 'subTitle' ? 'bodyStyle' : 'otherStyle';
   return {
-    styles: Object.freeze([layoutStyles?.placeholders[sources.layout?.id!], masterStyles?.placeholders[sources.master?.id!],
+    styles: Object.freeze([sources.layout && layoutStyles?.placeholders[sources.layout.id], sources.master && masterStyles?.placeholders[sources.master.id],
       firstChild(masterStyles?.defaults, role), inheritance.defaults]),
     properties: Object.freeze({
       ...sources.master?.textBody?.properties,
@@ -768,7 +768,7 @@ function parseLegacyComments(entries: OoxmlArchiveEntries, readMarkup: ReadMarku
       const position = firstChild(comment, 'pos');
       const text = elementText(firstChild(comment, 'text')) || elementDescendants(comment, 't').map(elementText).join('');
       const authorId = attribute(comment, 'authorId');
-      const author = commentAuthors.get(authorId!);
+      const author = commentAuthors.get(authorId);
       return Object.freeze(compact({
         id: attribute(comment, 'id') ?? attribute(comment, 'idx') ?? '',
         index: attribute(comment, 'idx'),
@@ -791,7 +791,7 @@ function parseLegacyCommentAuthors(entries: OoxmlArchiveEntries, readMarkup: Rea
   id?: string; name?: string; initials?: string; lastIndex?: string; partPath: string;
   userId?: string; providerId?: string;
 }> {
-  if (!part?.partPath || !entries.has(part.partPath)) return new Map();
+  if (!part?.partPath || !entries.has(part.partPath)) return new Map<string | undefined, { id?: string; name?: string; initials?: string; lastIndex?: string; partPath: string; userId?: string; providerId?: string; }>();
   const document = readMarkup(part.partPath);
   return new Map(elementDescendants(root(document), 'cmAuthor').map((author) => {
     const id = attribute(author, 'id');
@@ -856,7 +856,7 @@ function parseCustomShows(rootElement: OoxmlXmlElement, slides: readonly Pick<Pp
       name: getOoxmlAttribute(show, '', 'name') ?? '',
       relationshipIds: Object.freeze(relationshipIds),
       slideIds: Object.freeze(relationshipIds.flatMap((relationshipId: string | undefined) => {
-        const id = slideByRelationship.get(relationshipId!);
+        const id = relationshipId && slideByRelationship.get(relationshipId);
         return id ? [id] : [];
       })),
     });
@@ -937,7 +937,7 @@ function parseEmbeddedFonts(rootElement: OoxmlXmlElement, packageModel: Pick<Oox
   }));
 }
 
-function parseRelationshipReferences(node: OoxmlXmlElement) {
+function parseRelationshipReferences(node: OoxmlXmlElement | undefined) {
   return Object.freeze(allDescendants(node).flatMap((element: OoxmlXmlElement) => element.attributes
     .filter(({ name }) => name.namespaceUri.includes('/relationships'))
     .map(({ value }) => value)));
@@ -956,7 +956,9 @@ function partReference(part: PartReference) {
 }
 
 function root(document: OoxmlXmlDocument) {
-  return document.children.find((node): node is OoxmlXmlElement => node.kind === 'element')!;
+  const element = document.children.find(node => node.kind === 'element');
+  if (!element) throw new Error('PPTX XML part is missing its document element');
+  return element;
 }
 
 function elementChildren(node: OoxmlXmlElement | undefined, localName?: string) {
@@ -1035,7 +1037,7 @@ function imageSettings(root: OoxmlXmlElement | undefined) {
   const discard = read('{E76CE94A-603C-4142-B9EB-6D1370010A27}', 'discardImageEditData');
   return {
     ...(dpi && /^\+?\d+$/u.test(dpi) && Number(dpi) <= 0xffffffff ? { defaultImageDpi: Number(dpi) } : {}),
-    ...(['true','false','1','0'].includes(discard!) ? { discardImageEditData: boolean(discard, false) } : {}),
+    ...(['true','false','1','0'].includes(discard ?? '') ? { discardImageEditData: boolean(discard, false) } : {}),
   };
 }
 

@@ -220,7 +220,7 @@ function readCommand(value: unknown): PresentationEdit {
   optionalString(value.slideId);
   optionalString(value.shapeId);
   if (value.shapeIds !== undefined && !strings(value.shapeIds)) throw new TypeError('Invalid PPTX shape IDs');
-  return value;
+  return { ...value, kind: value.kind };
 }
 
 function removeOldest<T>(records: Map<string, T>) {
@@ -1230,7 +1230,7 @@ function createSession(filePath: string, options: SessionOptions, active: LiveDo
       lastCompilation = undefined;
       lastDelivery = undefined;
       active = undefined;
-      sourceEntries = new Map();
+      sourceEntries = new Map<string, Uint8Array>();
       branchIdentityAst = undefined;
       history = [];
       cursor = 0;

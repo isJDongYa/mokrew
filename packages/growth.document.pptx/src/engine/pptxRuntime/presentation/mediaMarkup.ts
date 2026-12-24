@@ -8,6 +8,7 @@ import { attribute, elementChildrenInNamespace, ensureChild, firstChild, firstCh
 export function createPptxMediaPicture(profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, shape: Pick<PresentationDrawing, 'id' | 'bounds' | 'name' | 'description' | 'type' | 'relationshipId'>) {
   const p = profile.presentationml;
   const a = profile.drawingml;
+  if (!shape.relationshipId) throw new Error('PPTX media source relationship is missing');
   return ooxmlElement(ooxmlName('p', 'pic', p), [
     { name: ooxmlName('xmlns', 'p', OOXML_NAMESPACE.xmlns), value: p },
     { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: a },
@@ -16,7 +17,7 @@ export function createPptxMediaPicture(profile: Pick<PresentationNamespaces, 'dr
     ooxmlElement(ooxmlName('p', 'nvPicPr', p), [], [
       ooxmlElement(ooxmlName('p', 'cNvPr', p), [
         { name: ooxmlName('', 'id', ''), value: shape.id },
-        { name: ooxmlName('', 'name', ''), value: shape.name! },
+        { name: ooxmlName('', 'name', ''), value: shape.name ?? '' },
         ...(shape.description ? [{ name: ooxmlName('', 'descr', ''), value: shape.description }] : []),
       ]),
       ooxmlElement(ooxmlName('p', 'cNvPicPr', p), [], [
@@ -24,7 +25,7 @@ export function createPptxMediaPicture(profile: Pick<PresentationNamespaces, 'dr
       ]),
       ooxmlElement(ooxmlName('p', 'nvPr', p), [], [
         ooxmlElement(ooxmlName('a', shape.type === 'audio' ? 'audioFile' : 'videoFile', a), [
-          { name: ooxmlName('r', 'link', profile.relationshipAttributes), value: shape.relationshipId! },
+          { name: ooxmlName('r', 'link', profile.relationshipAttributes), value: shape.relationshipId },
         ]),
       ]),
     ]),

@@ -9,7 +9,7 @@ const plainName = (name: string) => ooxmlName('', name, '');
 const shapeReference = (node: OoxmlXmlElement) => node.attributes.find(({ name }) => name.localName === 'spid' && !name.namespaceUri);
 
 function timeline(timing: OoxmlXmlElement | undefined) {
-  const root = descendants(timing!, 'cTn').find(node => attribute(node, 'nodeType') === 'tmRoot');
+  const root = descendants(timing, 'cTn').find(node => attribute(node, 'nodeType') === 'tmRoot');
   return root ? { root, children: firstChild(root, 'childTnLst') } : undefined;
 }
 
@@ -46,7 +46,7 @@ export function captureSelectedTiming(sourceTiming: OoxmlXmlElement | undefined,
   root.children.children = elementChildren(root.children).filter(node => pruneTimeBranch(node, shapes));
   const builds = firstChild(timing, 'bldLst');
   if (builds) {
-    builds.children = elementChildren(builds).filter(node => shapes.has(shapeReference(node)?.value!));
+    builds.children = elementChildren(builds).filter(node => shapes.has(shapeReference(node)?.value ?? ''));
     if (!builds.children.length) removeNode(timing, builds);
   }
   if (!root.children.children.length && !builds?.children.length) return undefined;
@@ -59,7 +59,7 @@ function mainSequence(children: OoxmlXmlElement | undefined) {
 }
 
 export function replacePaintedTiming(slideRoot: OoxmlXmlElement, shapeId: string) {
-  const timing = firstChild(slideRoot, 'timing')!;
+  const timing = firstChild(slideRoot, 'timing');
   const positions = new Map<OoxmlXmlElement, number>();
   const effects = descendants(timing, 'cTn').filter(node => attribute(node, 'presetID')
     && attribute(firstDescendant(firstDescendant(node, 'cBhvr'), 'spTgt'), 'spid') === shapeId);
@@ -102,7 +102,7 @@ export function mergeSelectedTiming(source: OoxmlXmlElement, targetRoot: OoxmlXm
   const originalRootId = attribute(original.root, 'id');
   const currentRootId = attribute(current?.root, 'id');
   if (originalRootId && currentRootId) remap.set(originalRootId, currentRootId);
-  const used = new Set(descendants(target!, 'cTn').map(node => attribute(node, 'id')));
+  const used = new Set(descendants(target, 'cTn').map(node => attribute(node, 'id')));
   const srcMain = mainSequence(original.children);
   const destMain = mainSequence(current?.children);
   const srcMainChildren = firstChild(srcMain, 'childTnLst');
@@ -154,7 +154,7 @@ export function mergeSelectedTiming(source: OoxmlXmlElement, targetRoot: OoxmlXm
   const insert = (from: OoxmlXmlElement, into: OoxmlXmlElement) => into.children.splice(positions.get(into) ?? into.children.length, 0, ...moveFrom(from));
   if (srcMainChildren && destMainChildren) {
     insert(srcMainChildren, destMainChildren);
-    const sequenceBranch = elementChildren(original.children).find(branch => descendants(branch, 'cTn').includes(srcMain!));
+    const sequenceBranch = srcMain && elementChildren(original.children).find(branch => descendants(branch, 'cTn').includes(srcMain));
     if (sequenceBranch) removeNode(original.children, sequenceBranch);
   }
   insert(original.children, current.children);

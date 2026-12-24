@@ -13,7 +13,7 @@ export function writePptxChartSeries(entries: Map<string, Uint8Array>, edit: Ppt
   const { part, document, plotArea } = isolatedChart(entries, edit);
   const plots = elementChildren(plotArea).filter(({ name }) => /Chart$/u.test(name.localName));
   const [plot] = plots;
-  if (plots.length !== 1 || !CATEGORY_VALUE_CHARTS.has(plot!.name.localName)) {
+  if (!plot || plots.length !== 1 || !CATEGORY_VALUE_CHARTS.has(plot.name.localName)) {
     throw new Error('PPTX chart source edit requires one category/value plot');
   }
   if (edit.kind === 'chartSeriesOrder') arrangeSeries(plot,edit);
@@ -22,27 +22,27 @@ export function writePptxChartSeries(entries: Map<string, Uint8Array>, edit: Ppt
     const series = pptxChartSeriesNodes(plot).find((node, position) =>
       Number(attribute(firstChild(node, 'idx'), 'val') ?? position) === edit.seriesIndex);
     if (!series) throw new Error(`PPTX chart series was not found: ${edit.seriesIndex}`);
-    const source = firstChild(firstChild(series, 'val'), 'numRef')!;
+    const source = firstChild(firstChild(series, 'val'), 'numRef');
     const formula = firstChild(source, 'f');
-    if (!formula || !firstChild(source, 'numCache')) throw new Error('PPTX chart numeric cache changed before writeback');
+    if (!source || !formula || !firstChild(source, 'numCache')) throw new Error('PPTX chart numeric cache changed before writeback');
     setElementText(formula, edit.formula);
     if(edit.categoryFormula && edit.categories) {
-      const ref=firstChild(firstChild(series,'cat'),'strRef')!;
+      const ref=firstChild(firstChild(series,'cat'),'strRef');
       const f=firstChild(ref,'f');
-      if (!f || !firstChild(ref,'strCache')) throw new Error('PPTX chart category cache changed before writeback');
+      if (!ref || !f || !firstChild(ref,'strCache')) throw new Error('PPTX chart category cache changed before writeback');
       setElementText(f,edit.categoryFormula);
-      replaceChartCache(ref,edit.categories as Parameters<typeof replaceChartCache>[1],'string',ref.name.prefix,ref.name.namespaceUri);
+      replaceChartCache(ref,edit.categories,'string',ref.name.prefix,ref.name.namespaceUri);
     }
     if (edit.pointIndices) {
       const ns=source.name.namespaceUri;
       for(const [parent,name] of [[series,'dPt'],[firstChildInNamespace(series,'dLbls',ns),'dLbl']] as const) {
         if(!parent) continue;
-        for(const point of elementChildrenInNamespace(parent as OoxmlXmlElement | undefined,name,ns)) {
+        for(const point of elementChildrenInNamespace(parent,name,ns)) {
           const idx=firstChildInNamespace(point,'idx',ns);
           const next=edit.pointIndices[Number(attribute(idx,'val'))];
-          if(next===undefined) throw new Error('Chart point index is outside the tracked range');
+          if(!idx || next===undefined) throw new Error('Chart point index is outside the tracked range');
           if(next<0) parent.children.splice(parent.children.indexOf(point),1);
-          else setOoxmlAttribute(idx!,ooxmlName('','val',''),String(next));
+          else setOoxmlAttribute(idx,ooxmlName('','val',''),String(next));
         }
       }
     }
@@ -64,8 +64,8 @@ export function writePptxChartSeries(entries: Map<string, Uint8Array>, edit: Ppt
   writeArchiveText(entries, part, serializeOoxmlXml(document));
 }
 
-function insertSeries(plot: OoxmlXmlElement | undefined, edit: Extract<PptxChartSourceEdit, { kind: 'insertChartSeries' }>): void {
-  const category = pptxSeriesCategories(plot!);
+function insertSeries(plot: OoxmlXmlElement, edit: Extract<PptxChartSourceEdit, { kind: 'insertChartSeries' }>): void {
+  const category = pptxSeriesCategories(plot);
   if (!category || category.categoryCount !== edit.values.length) {
     throw new Error('PPTX chart series insertion requires an unstacked plot with a shared local category range');
   }
@@ -73,7 +73,7 @@ function insertSeries(plot: OoxmlXmlElement | undefined, edit: Extract<PptxChart
     || Number(attribute(firstChild(series, 'order'), 'val')) === edit.order)) {
     throw new Error('PPTX chart series identity already exists');
   }
-  const { prefix, namespaceUri } = plot!.name;
+  const { prefix, namespaceUri } = plot.name;
   const node = (local: string, children: OoxmlXmlNode[] = [], attrs: OoxmlXmlAttribute[] = []) => ooxmlElement(ooxmlName(prefix, local, namespaceUri), attrs, children);
   const identity = (field: string, value: number) => node(field, [], [{ name: ooxmlName('', 'val', ''), value: String(value) }]);
   const link = (owner: string, ref: string, formula: string, cache: string, values: readonly (string | number)[], type: string) => node(owner, [node(ref, [
@@ -82,15 +82,15 @@ function insertSeries(plot: OoxmlXmlElement | undefined, edit: Extract<PptxChart
   const series = node('ser', [
     identity('idx', edit.seriesIndex), identity('order', edit.order),
     link('tx', 'strRef', edit.nameFormula, 'strCache', [edit.name], 'string'),
-    cloneOoxmlNode(category.categories!), link('val', 'numRef', edit.valueFormula, 'numCache', edit.values, 'number'),
+    cloneOoxmlNode(category.categories), link('val', 'numRef', edit.valueFormula, 'numCache', edit.values, 'number'),
   ]);
-  plot!.children.splice(plot!.children.indexOf(elementChildren(plot, 'ser').at(-1)!) + 1, 0, series);
+  plot.children.splice(plot.children.indexOf(itemAt(category.source, category.source.length - 1)) + 1, 0, series);
 }
 
-function arrangeSeries(plot: OoxmlXmlElement | undefined, edit:Extract<PptxChartSourceEdit,{kind:'chartSeriesOrder'}>) {
+function arrangeSeries(plot: OoxmlXmlElement, edit:Extract<PptxChartSourceEdit,{kind:'chartSeriesOrder'}>) {
   const members=elementChildren(plot,'ser');
-  const start=plot!.children.indexOf(itemAt(members, 0));
-  const {prefix,namespaceUri}=plot!.name;
+  const start=plot.children.indexOf(itemAt(members, 0));
+  const {prefix,namespaceUri}=plot.name;
   const c=(name: string,children: OoxmlXmlNode[]=[])=>ooxmlElement(ooxmlName(prefix,name,namespaceUri),[],children);
   const reference=(owner: string,formula: string,values: readonly (string | number)[],numeric=false)=>c(owner,[c(numeric?'numRef':'strRef',[
     c('f',[{kind:'text',value:formula}]),chartCacheElement(numeric?'numCache':'strCache',values,numeric?'number':'string',prefix,namespaceUri),
@@ -99,8 +99,10 @@ function arrangeSeries(plot: OoxmlXmlElement | undefined, edit:Extract<PptxChart
     const old=members.find(item=>Number(attribute(firstChild(item,'idx'),'val'))===index);
     const current=old??c('ser',[c('idx'),c('order')]);
     if (!old && !edit.bindings) throw new Error('PPTX chart series order no longer matches');
-    setOoxmlAttribute(firstChild(current,'idx')!,ooxmlName('','val',''),String(index));
-    setOoxmlAttribute(firstChild(current,'order')!,ooxmlName('','val',''),String(order));
+    const id = firstChild(current, 'idx'), position = firstChild(current, 'order');
+    if (!id || !position) throw new Error('PPTX chart series identity is incomplete');
+    setOoxmlAttribute(id,ooxmlName('','val',''),String(index));
+    setOoxmlAttribute(position,ooxmlName('','val',''),String(order));
     const data=edit.bindings?.[order];
     if (data) {
       for (const node of [reference('tx',data.nameFormula,[data.name]),reference('cat',data.categoryFormula,data.categories),
@@ -112,6 +114,6 @@ function arrangeSeries(plot: OoxmlXmlElement | undefined, edit:Extract<PptxChart
     }
     return current;
   });
-  plot!.children=plot!.children.filter(node=>!members.includes(node as OoxmlXmlElement));
-  plot!.children.splice(start,0,...replacements);
+  plot.children=plot.children.filter(node=>!members.includes(node as OoxmlXmlElement));
+  plot.children.splice(start,0,...replacements);
 }

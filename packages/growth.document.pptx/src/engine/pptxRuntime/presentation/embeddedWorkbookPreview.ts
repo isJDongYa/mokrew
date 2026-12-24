@@ -16,9 +16,11 @@ export type EmbeddedWorkbookEdit = Readonly<{
 // A bounded value preview, independent of the host spreadsheet application.
 // Do not display cached formula results after a dependency may have changed.
 export function workbookPreview(edit: EmbeddedWorkbookEdit) {
-  const focus = edit.changes.at(-1)!;
-  const sheet = edit.workbook.sheets.find(s => s.name === focus.sheet)!;
-  const address = sheetAddress(focus.cell)!;
+  const focus = edit.changes.at(-1);
+  if (!focus) throw new Error('PPTX workbook preview requires a changed cell');
+  const sheet = edit.workbook.sheets.find(s => s.name === focus.sheet);
+  const address = sheetAddress(focus.cell);
+  if (!address || !sheet) throw new Error('Invalid PPTX workbook preview address: ' + focus.cell);
   const row = Math.max(1, address.row - 4), column = Math.max(1, address.column - 2);
   const g = pptxPictureCanvas(956, 504);
   g.fillStyle = '#185945';

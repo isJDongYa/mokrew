@@ -15,8 +15,9 @@ export function writeChartExtension(entries:Map<string,Uint8Array>, edit:Edit) {
   if(field.name==='@formatcode2') {
     setOoxmlAttribute(node,ooxmlName('','formatcode2','http://schemas.microsoft.com/office/drawing/2015/06/chart'),edit.formatCode);
   } else if(edit.action==='setFormat') {
+      if (edit.formatCode === undefined) throw new Error('Missing PPTX chart format code');
     if(field.name==='numFmt') setOoxmlAttribute(node,ooxmlName('','formatCode',''),edit.formatCode);
-    else node.children.splice(0,node.children.length,{kind:'text',value:edit.formatCode!});
+    else node.children.splice(0,node.children.length,{kind:'text',value:edit.formatCode});
   } else {
     removeNode(parent as OoxmlXmlElement,node as Parameters<typeof removeNode>[1]);
     let item=parent;

@@ -99,7 +99,7 @@ const tracks = (sizes: number[], span: number) => {
   const sum = sizes.reduce((a, b) => a + b, 0);
   if (!sum || sizes.some(v => !(v > 0 && Number.isFinite(v)))) throw new Error('表格轨道尺寸无效。');
   const offsets = [0];
-  for (const value of sizes) offsets.push(offsets.at(-1)! + value * span / sum);
+  for (const value of sizes) offsets.push(itemAt(offsets, offsets.length - 1) + value * span / sum);
   return offsets;
 };
 
@@ -244,8 +244,8 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
       tile.strokeStyle=tile.fillStyle;
       tile.lineWidth=hatch[1];
       tile.stroke(new Path2D(hatch[0]));
-    } else {
-      const threshold=16*Number(match![1])/100;
+    } else if (match) {
+      const threshold=16*Number(match[1])/100;
       for(const [index,rank] of pptxBayer.entries()){
         if(rank<threshold)tile.fillRect(2*(index%4),2*Math.floor(index/4),2,2);
       }

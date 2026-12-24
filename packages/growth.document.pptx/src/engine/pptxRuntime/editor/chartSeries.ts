@@ -291,7 +291,8 @@ function withSeries(chart: ChartDrawing, series: readonly Series[], index: numbe
   const drawing = { ...chart, series: Object.freeze(series) };
   const appearance = chart.chartAppearance;
   if (!appearance) return Object.freeze(drawing);
-  const data = series.find(item => item.index === index)!;
+  const data = series.find(item => item.index === index);
+  if (!data) return Object.freeze(drawing);
   const previous = appearance.series?.find(item => item.index === index);
   const selected = Object.freeze({ points: Object.freeze([]), ...previous, index, indices: chartPointIndices(data) });
   const existing = (appearance.series ?? []).map(item => item.index === index ? selected : item);
@@ -343,8 +344,9 @@ export function pptxSeriesForWorkbookCells(chart: ChartDrawing, values: Readonly
       if (!address) break;
       const key = address.sheet.toLowerCase() + '!' + address.reference;
       if (!Object.hasOwn(values, key)) continue;
-      const value = values[key]!;
-      const original = chart.workbookAst!.sheets.find(sheet => sheet.name.toLowerCase() === address.sheet.toLowerCase())
+      const value = values[key];
+      if (value === undefined) continue;
+      const original = chart.workbookAst?.sheets.find(sheet => sheet.name.toLowerCase() === address.sheet.toLowerCase())
         ?.cells[address.reference]?.value;
       if (before !== (asText ? String(original) : original ?? '')) {
         throw new Error('PPTX chart cache does not match the edited worksheet cell: ' + address.reference);
@@ -392,7 +394,9 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
     }
     for (const [offset, value] of data.entries()) {
       if (value === previous[offset]) continue;
-      const address: string = sheetSeriesCell(range, offset)!.reference;
+      const target = sheetSeriesCell(range, offset);
+      if (!target) throw new Error('PPTX chart value falls outside the source range');
+      const address = target.reference;
       const key = range.sheet.toLowerCase() + '!' + address;
       if (Object.hasOwn(cells, key) && cells[key] !== value) throw new Error('PPTX chart series have conflicting values at ' + address);
       if (numeric && offset < previous.length && (value === '' || previous[offset] === '')) {
@@ -402,7 +406,8 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
     }
   };
   for (const change of series) {
-    const previous = chart.series[positions.get(change.index)!];
+    const position = positions.get(change.index);
+    const previous = position === undefined ? undefined : chart.series[position];
     if (!previous) continue;
     for (const key of Object.keys(sourceFields) as (keyof typeof sourceFields)[]) {
       const value = change[key];
@@ -451,13 +456,16 @@ function transposeSeries(chart:ChartDrawing, series:Series[]) {
     const values=vertical?formula(row,col+i+1,row+count-1,col+i+1):formula(row+i+1,col,row+i+1,col+count-1);
     if (!same(item.nameFormula,name) || !same(item.valueFormula,values) ||
       item.sources?.categories?.kind!=='strRef' || item.sources.name?.kind!=='strRef' ||
-      item.sources.values?.kind!=='numRef' || !same(item.categoryFormula,first.categoryFormula!)) {
+      item.sources.values?.kind!=='numRef' || !first.categoryFormula || !same(item.categoryFormula,first.categoryFormula)) {
       throw new Error('Switch rows and columns requires a contiguous rectangular source in worksheet order');
     }
   }
   const n=series.length;
   const categoryFormula=vertical?formula(row-1,col+1,row-1,col+n):formula(row+1,col-1,row+n,col-1);
-  const categories=Object.freeze(series.map(item=>readChartWorkbookSeries(source,item.nameFormula!,item.valueFormula!,count).name));
+  const categories = Object.freeze(series.map(item => {
+    if (!item.nameFormula || !item.valueFormula) throw new Error('PPTX chart series source is missing');
+    return readChartWorkbookSeries(source, item.nameFormula, item.valueFormula, count).name;
+  }));
   const firstNew=nextIdentity(series,'index');
   return Array.from({length:count},(_,i)=>{
     const nameFormula=vertical?formula(row+i,col):formula(row,col+i);
@@ -488,20 +496,20 @@ function arrangeSeries(chart:ChartDrawing,command:SeriesAction & {slideId:string
   if (at<0) throw new Error('PPTX chart series was not found');
   const transposed=command.action==='transpose'?transposeSeries(chart,rows):undefined;
   if (!transposed) {
-    const [selected]=rows.splice(at,1);
+    const selected = itemAt(rows.splice(at, 1), 0);
     if (command.action==='remove') {
       if (!rows.length) throw new Error('Keep at least one chart series');
     } else {
       const destination=at+(command.action==='earlier'?-1:1);
       if (destination<0 || destination>rows.length) throw new Error('Cannot move past the last chart series');
-      rows.splice(destination,0,selected!);
+      rows.splice(destination,0,selected);
     }
   }
   const series=Object.freeze(transposed??rows.map((item,order)=>Object.freeze({...item,order})));
   const styles=Object.freeze(series.map(item=>{
     const style=appearance.series.find(entry=>entry.index===item.index);
     return Object.freeze({points:Object.freeze([]),...style,index:item.index,
-      indices:transposed?chartPointIndices(item):style!.indices});
+      indices:transposed || !style ? chartPointIndices(item) : style.indices});
   }));
   const next=Object.freeze({...appearance,series:styles,canAddSeries:sharedCategories(chart,series),canFilterSeries:chart.graphicUri===OOXML_NAMESPACE.chart&&series.length>1,
     logScaleAllowed:canUsePptxLogScale(series,appearance.scale)});

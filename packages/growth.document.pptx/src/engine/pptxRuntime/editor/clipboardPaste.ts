@@ -83,10 +83,10 @@ export function pastePptxAstShapes(ast: PresentationSnapshot, command: Presentat
     const parent = parentId ? groups.get(parentId) : undefined;
     if (parentId && !parent) throw new Error('PPTX destination group was not found');
     const siblings = additions.get(parentId) ?? [];
-    const position = (parent ? parent.children!.length : slide.elements.length) + siblings.length;
+    const position = (parent ? parent.children?.length ?? 0 : slide.elements.length) + siblings.length;
     siblings.push(shape);
     additions.set(parentId, siblings);
-    return Object.freeze({ kind: 'insert', nodeId: shape.meta!.nodeId,
+    return Object.freeze({ kind: 'insert', nodeId: shape.meta?.nodeId ?? 'pptx:shape:' + slide.id + ':' + shape.id,
       parentNodeId: parentId ? 'pptx:shape:' + slide.id + ':' + parentId : slideKey, position });
   }));
   const hasGroupedCopies = additions.size > (additions.has(undefined) ? 1 : 0);

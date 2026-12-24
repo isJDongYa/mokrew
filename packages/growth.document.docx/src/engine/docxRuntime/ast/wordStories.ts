@@ -43,7 +43,7 @@ const origins = new WeakMap<Sections, Map<string, string>>();
 export function storySource(sections: Sections, sectionId: string, kind: 'header' | 'footer', slot: string) {
   let owners = origins.get(sections);
   if (!owners) {
-    owners = new Map();
+    owners = new Map<string, string>();
     let prior = new Map<string,string>();
     for (const section of sections) {
       const next = new Map<string,string>();

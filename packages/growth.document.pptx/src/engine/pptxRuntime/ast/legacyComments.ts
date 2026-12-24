@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { LegacyAuthor, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 
@@ -11,14 +11,14 @@ const KINDS = new Set([
 ]);
 
 export function editPptxAstLegacyComment(ast: PresentationSnapshot, command: PresentationEdit, options = {}) {
-  if (!KINDS.has(command.kind!)) return undefined;
+  if (!KINDS.has(command.kind)) return undefined;
   if (command.kind === 'presentation.restoreLegacyCommentSnapshot') return restoreComment(ast, command);
   if (command.kind === 'presentation.updateCommentAuthor') return updateAuthor(ast, command);
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex];
-  if (command.kind === 'presentation.addComment') return addComment(ast, command, options, slideIndex, slide!);
-  return editComment(ast, command, slideIndex, slide!);
+  const slide = itemAt(ast.presentation.slides, slideIndex);
+  if (command.kind === 'presentation.addComment') return addComment(ast, command, options, slideIndex, slide);
+  return editComment(ast, command, slideIndex, slide);
 }
 
 function addComment(ast: PresentationSnapshot, command: PresentationEdit, options: { clock?: { now(): Date } }, slideIndex: number, slide: PresentationSlide) {
@@ -183,9 +183,9 @@ function restoreComment(ast: PresentationSnapshot, command: PresentationEdit) {
     || ast.commentEdits.length !== command.expectedEditCount) {
     throw new TypeError('PPTX legacy comment snapshot is invalid or stale');
   }
-  const slide = ast.presentation.slides[slideIndex];
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const slides = replaceSlide(ast.presentation.slides, slideIndex, Object.freeze({
-    ...slide, comments: command.comments, meta: dirtyMeta(slide!.meta),
+    ...slide, comments: command.comments, meta: dirtyMeta(slide.meta),
   }) as Parameters<typeof replaceSlide>[2]);
   const rootMeta = dirtyMeta(ast.meta);
   const next = Object.freeze({
@@ -198,9 +198,9 @@ function restoreComment(ast: PresentationSnapshot, command: PresentationEdit) {
       meta: rootMeta,
     }),
     commentEdits: command.commentEdits,
-    dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, `pptx:slide:${slide!.id}`])]),
+    dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, `pptx:slide:${slide.id}`])]),
   });
-  return changeResult(next, 'restore', `pptx:slide:${slide!.id}`, command.redo);
+  return changeResult(next, 'restore', `pptx:slide:${slide.id}`, command.redo);
 }
 
 function snapshotInverse(ast: PresentationSnapshot, slide: PresentationSlide, redo: PresentationEdit) {

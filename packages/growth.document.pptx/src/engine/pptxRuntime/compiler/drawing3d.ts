@@ -33,7 +33,7 @@ export function writePptxDrawing3d(entries: Map<string, Uint8Array>, slideId: st
       const parent = findParent(authoredProperties, original);
       if (!parent) throw new Error('PPTX 3D drawing child has no authored parent: ' + localName);
       parent.children.splice(parent.children.indexOf(original), 1, ...(staged ? [cloneOoxmlNode(staged)] : []));
-    } else if (staged) insertBeforeNamedChildren(authoredProperties!, cloneOoxmlNode(staged), following);
+    } else if (staged && authoredProperties) insertBeforeNamedChildren(authoredProperties, cloneOoxmlNode(staged), following);
   }
   writeChild('scene3d', markup.scene, ['sp3d', 'extLst']);
   writeChild('sp3d', markup.format, ['extLst']);

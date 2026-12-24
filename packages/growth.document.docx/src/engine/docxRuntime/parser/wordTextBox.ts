@@ -153,7 +153,7 @@ export function readWordTextBox(drawingElement: OoxmlXmlElement, theme: Record<s
             && run.name.localName === 'r' && childOoxmlElements(run).every(child => namespace(child, word) && ['t','tab','br','cr'].includes(child.name.localName))));
     // A box owns its own list counters, including when its overflow is
     // displayed in later frames. Never advance the outer document's lists.
-    const storyLists: ListContext | undefined = numbering && {numbering, listCounters:new Map()};
+    const storyLists: ListContext | undefined = numbering && {numbering, listCounters:new Map<string, (number | undefined)[]>()};
     // Only an independent horizontal text box uses this paragraph layout.
     // Linked stories, rotated text and shape captions have their own flows.
     const independent = initial && !linked && prop(initial,'id') === undefined && !preset && !rotatedLegacy

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pptxDictionary } from '../ast/dictionary.js';
 import { inspectPptxThumbnails } from './thumbnails.js';
 import { customXmlSchemaInput, inspectPptxDataStores } from './customXmlSchema.js';
@@ -23,15 +24,15 @@ type Origin = 'inherited' | 'introduced' | 'unclassified';
 // libxml2 accepts incomplete exponents (e.g. "1.5e") as xsd:float.
 // Check only the active PML timing tree, never private extension payloads.
 const xsdFloat = /^(?:[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|-?INF|NaN)$/u;
-type Element = { name: { qualifiedName: string; namespaceUri: string; localName: string } };
+type Element = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 export function validatePptxLexical(part: string, projection: string, emit: (issue: Issue) => void): void {
   if (!projection.includes('fltVal') && !projection.includes('/docPropsVTypes')) return;
-  const [root] = childOoxmlElements(parseOoxmlXml(projection, part), undefined, undefined) as Element[];
+  const [root] = childOoxmlElements(parseOoxmlXml(projection, part), undefined, undefined);
   if (root?.name.localName==='Properties') validatePptxCustomContainers(part,root,emit);
   const uri = root?.name.namespaceUri;
   if (!root || (uri !== ns.presentationml && uri !== ns.strictPresentationml)) return;
   const visit = (node: Element, path: string) => {
-    const children = childOoxmlElements(node, uri, undefined) as Element[];
+    const children = childOoxmlElements(node, uri, undefined);
     const seen = new Map<string, number>();
     for (const child of children) {
       const { localName, qualifiedName } = child.name;
@@ -47,7 +48,7 @@ export function validatePptxLexical(part: string, projection: string, emit: (iss
       } else visit(child, xpath);
     }
   };
-  for (const timing of childOoxmlElements(root, uri, 'timing') as Element[]) {
+  for (const timing of childOoxmlElements(root, uri, 'timing')) {
     visit(timing, '/' + root.name.qualifiedName + '/' + timing.name.qualifiedName);
   }
 }
@@ -119,13 +120,13 @@ function checkLayoutImages(part: string, projection: string, context: PackageMod
   const strict=family==='strict';
   const uri=strict?'http://purl.oclc.org/ooxml/drawingml/diagram':ns.diagram;
   const r=strict?ns.strictRelationshipAttributes:ns.relationshipAttributes;
-  const [layout]=childOoxmlElements(parseOoxmlXml(projection,part),uri,'layoutDef') as Element[];
+  const [layout]=childOoxmlElements(parseOoxmlXml(projection,part),uri,'layoutDef');
   if (!layout) return;
   const links: readonly (Relationship & { type:string })[]=context.relationshipSets.find(set=>set.sourcePart===part)?.relationships??[];
   const byId=new Map(links.map(link=>[link.id,link]));
   const visit=(parent:Element,path:string) => {
     const count=new Map<string,number>();
-    for (const node of childOoxmlElements(parent,uri,undefined) as Element[]) {
+    for (const node of childOoxmlElements(parent,uri,undefined)) {
       const key=node.name.localName;
       count.set(key,(count.get(key)??0)+1);
       const here=path+'/'+node.name.qualifiedName+'['+count.get(key)+']';
@@ -134,7 +135,7 @@ function checkLayoutImages(part: string, projection: string, context: PackageMod
         if (!id) continue;
         const rel=byId.get(id);
         if (!rel || rel.type!==r+'/image' || (rel.targetMode!=='External' &&
-          !ooxmlContentTypeForPart(context.contentTypes,rel.resolvedTarget.split(/[?#]/u,1)[0]!)?.startsWith('image/'))) {
+          !ooxmlContentTypeForPart(context.contentTypes,itemAt(rel.resolvedTarget.split(/[?#]/u,1), 0))?.startsWith('image/'))) {
           emit({part,relationshipId:id,xpath:here+'/@r:blip',code:'diagram-layout-image',
             detail:'Diagram layout image reference requires an image relationship owned by the layout'});
         }
@@ -156,7 +157,7 @@ export async function pptxSchemaReport(entries: Entries, model: PackageModel, fa
   const checks = (context: PackageModel) => {
     const graphicData = graphicDataChecks(family, iso2026, signal);
     const math = mathSchemaChecks(family, iso2026, signal);
-    function validateProjection(part: string, projection: string, emit: (issue: Issue) => void, source: unknown) {
+    function validateProjection(part: string, projection: string, emit: (issue: Issue) => void, source: ReturnType<typeof parseOoxmlXml>) {
       checkPptxPropertyHost(part,source,context.propertyParts,family==='strict',emit);
       checkLayoutImages(part,projection,context,family,emit);
       graphicData.check(part, projection, emit);
@@ -173,8 +174,8 @@ export async function pptxSchemaReport(entries: Entries, model: PackageModel, fa
   const current = checks(model);
   const parts = selectedParts(entries, model, target);
   const changed = new Set(parts.filter(({ path }) => {
-    const old = original.get(path), now = entries.get(path)!;
-    return !old || old !== now && !Buffer.from(old.buffer, old.byteOffset, old.byteLength).equals(now);
+    const old = original.get(path), now = entries.get(path);
+    return !old || !now || old !== now && !Buffer.from(old.buffer, old.byteOffset, old.byteLength).equals(now);
   }).map(part => part.path));
   const pending = new Map<string, number>();
   let overflow = false;

@@ -33,13 +33,14 @@ function mutation(name: string, command: import('../presentationTypes.js').Prese
   }
   if (type === 'blob') throw new Error('签名元数据仅允许保留或移除。');
   if (type !== command.valueType) throw new TypeError('演示文稿扩展属性值类型不匹配。');
-  const value = customPropertyChange(command).mutation!;
+  const value = customPropertyChange(command).mutation;
+  if (!value) throw new TypeError('未提供扩展属性值。');
   if (!value.typedValue) return value.value;
   const vector = value.typedValue;
   if (vector.baseType !== extendedVectorBase(name)) throw new TypeError('扩展属性向量类型不匹配。');
   if (name === 'HeadingPairs') {
-    const pairs = vector.children!;
-    if (pairs.length % 2 || pairs.some((item, i) => {
+    const pairs = vector.children;
+    if (!pairs || pairs.length % 2 || pairs.some((item, i) => {
       const inner = item.children?.[0];
       return !inner || (i % 2 ? inner.type !== 'i4' || Number(inner.text) < 0 : !['lpstr','lpwstr'].includes(inner.type));
     })) throw new TypeError('标题分组须提供成对的名称和非负计数。');

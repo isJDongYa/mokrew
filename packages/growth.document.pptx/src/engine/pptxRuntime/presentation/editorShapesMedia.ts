@@ -212,8 +212,9 @@ export function applyPptxShapeStructureEdit(entries: Map<string, Uint8Array>, co
     const duplicate = cloneOoxmlNode(target);
     remapDuplicatedShapeIdentities(context.slideRoot, duplicate);
     const identity = firstDescendant(duplicate, 'cNvPr');
+  if (!identity) throw new Error('PPTX duplicate shape has no identity');
     const sourceName = attribute(firstDescendant(target, 'cNvPr'), 'name') || 'Object';
-    setOoxmlAttribute(identity!, ooxmlName('', 'name', ''), command.name === undefined
+    setOoxmlAttribute(identity, ooxmlName('', 'name', ''), command.name === undefined
       ? `${sourceName} (Copy)`
       : nonemptyString(command.name, 'name'));
     translateDuplicatedShape(

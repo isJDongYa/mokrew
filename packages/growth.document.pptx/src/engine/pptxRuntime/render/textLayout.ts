@@ -65,28 +65,28 @@ const spacing = (spec: PresentationParagraph['lineSpacing'], base: number, fallb
 function* layoutTokens(runs: readonly PresentationRun[], limitations: Set<string>) {
   const text = runs.map(run => run.text ?? '').join('');
   let runIndex = 0, end = runs[0]?.text?.length ?? 0;
-  let word = '', type = '', style: PresentationRun | undefined;
+  let word = '', type: string | undefined, style: PresentationRun | undefined;
   for (const { index, segment } of graphemes.segment(text)) {
     while (index >= end && runIndex + 1 < runs.length) end += runs[++runIndex]?.text?.length ?? 0;
     const run = itemAt(runs, runIndex);
     if (run.math) {
-      if (word) { yield { run: style!, word }; word = ''; }
+      if (word && style) { yield { run: style, word }; word = ''; }
       if (index === end - run.text.length) yield { run, word: String(run.text) };
       continue;
     }
     if (index + segment.length > end) limitations.add('cross-run-grapheme');
     const next = eastAsian.test(segment) || nonBreaking.test(segment) || /^[\t\v\r\n]/u.test(segment) ? 'single'
-      : /^\s/u.test(segment) ? 'space' : complex.test(segment) ? scriptFor(segment, '')!
+      : /^\s/u.test(segment) ? 'space' : complex.test(segment) ? scriptFor(segment, '')
         : /^[\p{L}\p{M}\p{N}_’'-]/u.test(segment) ? 'word' : 'single';
-    if (word && (next !== type || run !== style || next === 'single' || word.length >= 128)) {
-      yield { run: style!, word };
+    if (word && style && (next !== type || run !== style || next === 'single' || word.length >= 128)) {
+      yield { run: style, word };
       word = '';
     }
     word += segment;
     type = next;
     style = run;
   }
-  if (word) yield { run: style!, word };
+  if (word && style) yield { run: style, word };
 }
 
 const nonBreaking = /[\u00a0\u202f\u2060\ufeff\u2011]/u;
@@ -388,7 +388,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       const language = para.defaultRunProperties?.language ?? para.runs?.find(r => r.language)?.language ?? '';
       const span = new Float64Array(tokens.length);
       for (let i=tokens.length-1; i>=0; --i) {
-        span[i] = itemAt(tokens, i).width + (breakForbidden(tokens,i+1,para,language) ? span[i+1]! : 0);
+        span[i] = itemAt(tokens, i).width + (i+1 < span.length && breakForbidden(tokens,i+1,para,language) ? itemAt(span, i+1) : 0);
       }
       for (const [i, part] of tokens.entries()) {
         if (/^[\r\n\v]/u.test(part.text)) { finish(); continue }
@@ -409,7 +409,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
           part.width = Math.max(0, advance);
         }
         const space = !part.text.trim() && !nonBreaking.test(part.text);
-        if (wrap && pieces.length && !space && used + span[i]! > width + allowance - startX - endMargin
+        if (wrap && pieces.length && !space && used + itemAt(span, i) > width + allowance - startX - endMargin
             && !breakForbidden(tokens,i,para,language) && !(para.hangingPunctuation && cannotStart.test(part.text))) finish(true);
         if (space && part.text !== '\t' && wrap && used + part.width > width - startX - endMargin) part.width = 0;
         pieces.push(part);
@@ -421,7 +421,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
     }
 
     if(joint && reduction && lines.length) {
-      const last=lines.at(-1)!;
+      const last=itemAt(lines, lines.length - 1);
       const size=last.pieces[0]?.size;
       if(size) {
         const end=jointLineHeight(size,reduction,true);
@@ -534,7 +534,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
       const pen = (aligned===undefined?baseline:y+piece.ascent+aligned)-piece.shift;
       if (piece.text === '\t' && tabs.length < 32) {
         const [start, end] = toPage({ x, y: pen, width: piece.width, height: 0 });
-        tabs.push({ offset: piece.start, start: start!, end: end! });
+        if (start && end) tabs.push({ offset: piece.start, start, end });
       }
       ctx.letterSpacing = piece.tracking + 'px';
       ctx.fontKerning = piece.kerning;
@@ -597,7 +597,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
         glyphs.push({ start: piece.start + index, end: piece.start + end, polygon, visible, clipped,
           ...(atom?{glyphIds:atom.glyphIds,family:atom.family}:{}) });
         if (box.x < -allowance || box.y < -allowance || box.x+box.width > allWidth+allowance ||
-            box.y+box.height > visualHeight+allowance) outside.push(glyphs.at(-1)!);
+            box.y+box.height > visualHeight+allowance) outside.push(itemAt(glyphs, glyphs.length - 1));
         last = right;
       }
       if (!line.rtl) x += piece.width + (piece.gap ?? 0);

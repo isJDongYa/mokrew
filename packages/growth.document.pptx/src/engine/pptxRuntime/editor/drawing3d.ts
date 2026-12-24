@@ -43,7 +43,7 @@ function choice(value: unknown, values: Set<string>, label: string): string {
   return value;
 }
 
-export function editPptxDrawing3d(shape: Shape, profile: Profile, theme: unknown, command: Edit) {
+export function editPptxDrawing3d(shape: Shape, profile: Profile, theme: Parameters<typeof parseDrawing3d>[1], command: Edit) {
   const picture = shape.type === 'image' && shape.pictureSources;
   if (shape.type !== 'shape' && !picture) throw new TypeError('PPTX 3D editing requires a drawing shape or still picture');
   if (shape.locks?.noSelect) throw new Error(`PPTX drawing 3D properties is locked for shape ${command.shapeId} (noSelect)`);
@@ -59,7 +59,7 @@ export function editPptxDrawing3d(shape: Shape, profile: Profile, theme: unknown
   const nextFormat = firstChildInNamespace(properties as OoxmlXmlElement, 'sp3d', profile.drawingml) as OoxmlElement | undefined;
   if (isDeepStrictEqual(scene, nextScene) && isDeepStrictEqual(format, nextFormat)) return undefined;
   return Object.freeze({
-    appearance3d: parseDrawing3d(properties as OoxmlXmlElement, theme as Parameters<typeof parseDrawing3d>[1], styleIndex),
+    appearance3d: parseDrawing3d(properties as OoxmlXmlElement, theme, styleIndex),
     drawing3dMarkup: Object.freeze({
       ...(styleIndex ? { styleIndex } : {}),
       ...(nextScene ? { scene: freezePptxTextMarkup(nextScene) } : {}),

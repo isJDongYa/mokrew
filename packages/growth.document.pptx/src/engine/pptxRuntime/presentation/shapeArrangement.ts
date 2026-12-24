@@ -147,15 +147,17 @@ function shapeBounds(shape: OoxmlXmlElement) {
 }
 
 function setShapePosition(shape: OoxmlXmlElement, x: number, y: number) {
-  const offset = firstChild(firstDescendant(shape, 'xfrm'), 'off')!;
+  const offset = firstChild(firstDescendant(shape, 'xfrm'), 'off');
+  if (!offset) throw new Error('PPTX shape transform has no offset');
   setOoxmlAttribute(offset, ooxmlName('', 'x', ''), String(x));
   setOoxmlAttribute(offset, ooxmlName('', 'y', ''), String(y));
 }
 
 function setShapeBounds(shape: OoxmlXmlElement, x: number, y: number, width: number, height: number) {
   const transform = firstDescendant(shape, 'xfrm');
-  const offset = firstChild(transform, 'off')!;
-  const extent = firstChild(transform, 'ext')!;
+  const offset = firstChild(transform, 'off');
+  const extent = firstChild(transform, 'ext');
+  if (!offset || !extent) throw new Error('PPTX shape transform has incomplete bounds');
   setOoxmlAttribute(offset, ooxmlName('', 'x', ''), String(x));
   setOoxmlAttribute(offset, ooxmlName('', 'y', ''), String(y));
   setOoxmlAttribute(extent, ooxmlName('', 'cx', ''), String(width));
@@ -164,7 +166,8 @@ function setShapeBounds(shape: OoxmlXmlElement, x: number, y: number, width: num
 
 function setShapeRotation(shape: OoxmlXmlElement, rotation: number) {
   const transform = firstDescendant(shape, 'xfrm');
-  setOoxmlAttribute(transform!, ooxmlName('', 'rot', ''), rotation === 0 ? undefined : String(Math.round(rotation * 60_000)));
+  if (!transform) throw new Error('PPTX shape transform is missing');
+  setOoxmlAttribute(transform, ooxmlName('', 'rot', ''), rotation === 0 ? undefined : String(Math.round(rotation * 60_000)));
 }
 
 function normalizedDegrees(value: number) {

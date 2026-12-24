@@ -56,7 +56,7 @@ export function inspectPptxRegion(slide: Slide, size: Size, value: unknown, offs
       const transform = { bounds, rotation: Number(shape.rotation ?? 0), flipHorizontal: shape.flipHorizontal === true,
         flipVertical: shape.flipVertical === true };
       if (shape.children?.length) {
-        const child = childDrawingFrame(frame, shape.id, transform, shape.childBounds as DrawingBounds | undefined);
+        const child = childDrawingFrame(frame, shape.id, transform, shape.childBounds);
         if (child.toPage) visit(shape.children, child, [...groupPath, shape.id]);
         else unresolved++;
         continue;

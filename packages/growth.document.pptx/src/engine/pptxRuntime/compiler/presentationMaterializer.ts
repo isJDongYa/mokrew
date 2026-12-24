@@ -234,7 +234,7 @@ function materializeSlideChanges(entries: Map<string, Uint8Array>, ast: SlideCha
   for (const edit of ast.commentEdits) materializeCommentEdit(entries, edit);
   for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionParts, bindings);
   writePptxModernComments(entries, ast as Parameters<typeof writePptxModernComments>[1]);
-  const publications: Parameters<typeof applyPptxChartDataEdit>[2] = new Map();
+  const publications: Parameters<typeof applyPptxChartDataEdit>[2] = new Map<{ changes: readonly import('../presentationTypes.js').WorkbookCellChange[]; }, Map<string, Set<string>>>();
   for (const edit of ast.chartDataEdits) materializeChartEdit(entries, edit, publications, copied);
   for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
   for (const [slideId, ids] of deletionResources) reconcilePptxDeletedShapeResources(entries, slideId, ids);
@@ -264,7 +264,7 @@ function materializeGroupCopy(entries: Map<string, Uint8Array>, edit: Extract<im
   for (const element of flattenElements([snapshot.copy])) {
     materializeElement(entries, properties, { id: slideId }, element, dirtyIds, direct.get(element.id) ?? element);
   }
-  const publications: Parameters<typeof applyPptxChartDataEdit>[2] = new Map();
+  const publications: Parameters<typeof applyPptxChartDataEdit>[2] = new Map<{ changes: readonly import('../presentationTypes.js').WorkbookCellChange[]; }, Map<string, Set<string>>>();
   for (const change of snapshot.chartDataEdits) materializeChartEdit(entries, { ...change, slideId }, publications, true);
   for (const change of snapshot.drawingEffectEdits) writePptxDrawingObjectEffect(entries, { ...change, slideId });
 }
@@ -341,7 +341,7 @@ function materializeElement(entries: Map<string, Uint8Array>, ast: ElementState,
     paragraphs: requiredChange(element.textBody, 'text body', element.id).paragraphs,
   }, { validateLocks: false });
   else if (fields.has('textCharacters')) applyPptxShapeTextCharacters(entries, {
-    slideId: slide.id, shapeId: element.id, paragraphs: requiredChange(element.textBody, 'text body', element.id).paragraphs,
+    kind: 'presentation.setShapeCharacters', slideId: slide.id, shapeId: element.id, paragraphs: requiredChange(element.textBody, 'text body', element.id).paragraphs,
   }, boundSlideContext(entries, slide, bindings, element.id));
   if (fields.has('name')) applyPptxShapeMetadataEdit(entries, {
     kind: 'presentation.setShapeName', slideId: slide.id, shapeId: element.id, name: element.name,
@@ -382,7 +382,7 @@ function materializeElement(entries: Map<string, Uint8Array>, ast: ElementState,
   if (fields.has('drawing3dMarkup')) writePptxDrawing3d(entries, slide.id, element.id, requiredChange(direct.drawing3dMarkup, 'drawing3dMarkup', element.id));
   if (fields.has('diagramMarkup') && direct.diagramMarkup) writePptxDiagram(entries,slide.id,element.id,direct.diagramMarkup,direct.diagramChangedSlots ?? [],ast.pictureFillAssets,ast.resourcePaths);
   for (const reset of ['theme','fill','line'] as const) {
-    if (!fields.has('reset'+reset[0]!.toUpperCase()+reset.slice(1)) || fields.has(reset)
+    if (!fields.has('reset'+reset.charAt(0).toUpperCase()+reset.slice(1)) || fields.has(reset)
         || reset === 'fill' && fields.has('pictureFill')) continue;
     applyPptxShapeStyleEdit(entries, { kind:'presentation.setShapeStyle',slideId:slide.id,shapeId:element.id,reset });
   }

@@ -51,7 +51,7 @@ export function normalizePptxTablePaint(command: PresentationEdit, colors: Reado
 }
 
 export function pptxTablePaintRegion(matrix: TableMatrix, row: number, column: number, borderTarget?: string, segment = false, rtl = false, range?: BorderRange): TableSlot[] {
-  if (range) return borderRangeSlots(matrix, row, column, borderTarget!, range, rtl);
+  if (range && borderTarget) return borderRangeSlots(matrix, row, column, borderTarget, range, rtl);
   const origin = matrix[row]?.[column];
   if (segment) {
     if (!origin || !borderTarget || !EDGE_TARGETS.slice(1).includes(borderTarget)) throw new Error('PPTX table border segment requires one cell side');

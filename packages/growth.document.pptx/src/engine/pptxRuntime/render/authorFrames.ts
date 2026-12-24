@@ -66,7 +66,7 @@ export function createFrameProjection() {
       const cached=!focus && measurements.get(original);
       if (cached) return {...slide,textFrames:cached};
       const frames=pptxDictionary<TextFrame>();
-      const typefaces=pageFonts(source,new Map());
+      const typefaces=pageFonts(source,new Map<string, string>());
       try {
         const context=pptxPictureCanvas(1,1);
         const page={...options,...source.ast.presentation.slideSize,frame:pageFrame,sx:1,sy:1,

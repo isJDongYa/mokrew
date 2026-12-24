@@ -18,10 +18,10 @@ export function pptxLayoutMatches(source:Presentation, target:Presentation, posi
   const choices = preferred.length ? preferred : target.layouts;
   const matches = new Map<string,ReturnType<typeof match>>();
   function match(input: Layout) {
-    const slots = input.elements.filter(e=>e.placeholder && e.placeholder.index!==0xffffffff);
+    const slots = input.elements.flatMap(e => e.placeholder && e.placeholder.index !== 0xffffffff ? [{ id: e.id, placeholder: e.placeholder }] : []);
     const ranked = choices.map(layout=>{
       const bindings = slots.map(e=>{
-        const slot = e.placeholder!;
+        const slot = e.placeholder;
         const candidate = matchPptxSlot(slot,layout.elements,shape=>shape.placeholder,'layout');
         const target = candidate.shape;
         const compatible = target?.placeholder && masterPlaceholderType(target.placeholder.type)===masterPlaceholderType(slot.type);

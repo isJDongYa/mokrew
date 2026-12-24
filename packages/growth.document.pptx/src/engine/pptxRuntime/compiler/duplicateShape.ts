@@ -48,8 +48,11 @@ export function writePptxGroupCopy(entries: Map<string, Uint8Array>, edit: Extra
     if (copyId) setOoxmlAttribute(endpoint, plain('id'), copyId);
     else if (!sourceId || !liveIds.has(sourceId)) removeNode(findParent(duplicate, endpoint), endpoint);
   }
-  setOoxmlAttribute(directShapeIdentity(duplicate)!, plain('name'), edit.name);
-  if (pair) setOoxmlAttribute(directShapeIdentity(pair.frame)!, plain('name'), edit.name);
+  for (const shape of pair ? [duplicate, pair.frame] : [duplicate]) {
+    const identity = directShapeIdentity(shape);
+    if (!identity) throw new Error('PPTX duplicate shape is missing its non-visual identity');
+    setOoxmlAttribute(identity, plain('name'), edit.name);
+  }
   if (edit.bounds) {
     const transform = source.name.localName === 'grpSp'
       ? firstChild(firstChild(duplicate, 'grpSpPr'), 'xfrm') : ensureTransform(duplicate, context.inspection.profile);

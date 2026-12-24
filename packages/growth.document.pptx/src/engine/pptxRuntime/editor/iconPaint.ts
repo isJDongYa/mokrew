@@ -40,7 +40,8 @@ export function editPptxAstIconPaint(ast: import('../presentationTypes.js').Pres
   const svgBase64 = bytes.toString('base64');
   const asset = preparePptxPictureInput({ mimeType: command.mimeType, dataBase64: command.dataBase64, svgBase64 });
   const { width, height } = asset.dimensions;
-  const raster = pptxPictureMeasurements(asset.bytes, command.mimeType)!;
+  const raster = pptxPictureMeasurements(asset.bytes, command.mimeType);
+  if (!raster) throw new TypeError('PPTX icon has no raster fallback');
   const { width: rasterWidth, height: rasterHeight } = raster;
   if (rasterWidth > 2048 || rasterHeight > 2048) throw new RangeError('PPTX SVG compatibility image exceeds the supported size');
   const scale = Math.min(rasterWidth / width, rasterHeight / height);

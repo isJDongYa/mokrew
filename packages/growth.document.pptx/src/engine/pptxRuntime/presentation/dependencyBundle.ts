@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { fontEmbeddingRights } from '@mokrew/contracts/pdf-font-embedding';
 import { basename, extname } from 'node:path';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -75,11 +75,11 @@ function nameNotices(table: Buffer | undefined): FontNotice {
 function fontPermission(font: ReturnType<typeof readPptxEmbeddedFont>, source: Uint8Array) {
   if (!font || !fontExtensions[font.mimeType]) return { status:'font-unsupported' as const };
   const faces = sfntFaces(font.bytes,font.mimeType);
-  if (!faces.length || faces.some(face => (face?.get('OS/2')?.length ?? 0)<10)) return { status:'font-unsupported' as const };
-  const flags = faces.map(face => {
-    const os2=face!.get('OS/2')!;
-    return fontEmbeddingRights(os2.readUInt16BE(8),os2.readUInt16BE(0));
-  });
+  const tables = faces.map(face => face?.get('OS/2'));
+  if (!tables.length || !tables.every(table => table !== undefined) || tables.some(table => table.length < 10)) {
+    return { status:'font-unsupported' as const };
+  }
+  const flags = tables.map(table => fontEmbeddingRights(table.readUInt16BE(8), table.readUInt16BE(0)));
   const notices = faces.map(face => nameNotices(face?.get('name')));
   const notice = {
     copyright:[...new Set(notices.map(face => face.copyright).filter(Boolean))].join('\n') || undefined,
@@ -131,7 +131,7 @@ function packDependencies(sourceName: string, items: Candidate[], request: Reque
     total += item.data.length+Buffer.byteLength(notice,'utf8');
     if (total>maxBundleBytes) throw new Error('The selected dependencies exceed the archive size limit');
     const originalName = fileName(item.asset.name,font ? 'Embedded font' : 'Embedded media');
-    const suffix = font ? fontExtensions[item.asset.mimeType]! : extname(originalName);
+    const suffix = font ? fontExtensions[item.asset.mimeType] : extname(originalName);
     const base = !font && suffix ? originalName.slice(0,-suffix.length) : originalName;
     const folder = font ? 'fonts' : 'media';
     let path = folder+'/'+base+suffix;
@@ -219,7 +219,7 @@ export function previewPresentationHandoff(
   for(const set of documentAst.source.relationshipSets) for(const rel of set.relationships){
     if(rel.targetMode!=='External')continue;
     let target:string;
-    try{target=decodeURIComponent(rel.target.split(/[?#]/u,1)[0]!)}catch{omitted.add(rel.target);continue}
+    try{target=decodeURIComponent(itemAt(rel.target.split(/[?#]/u, 1), 0))}catch{omitted.add(rel.target);continue}
     const parts=target.split('/');
     if(parts.some(p=>!p||p==='.'||p==='..'||/[:\\\x00-\x1f]/u.test(p))
       || !/\.(?:pptx|docx|xlsx|pdf|png|jpe?g|webp|gif|mp4|webm|mov|wav|mp3|m4a)$/iu.test(target)){

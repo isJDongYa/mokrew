@@ -195,7 +195,7 @@ export function planPptxEdit(before: PresentationSnapshot, after: PresentationSn
     if (!page || !page.id || ids.has(page.id) || paths.has(page.partPath)) throw new Error('Duplicate PPTX slide identity or path');
     ids.add(page.id);
     paths.add(page.partPath);
-    const original = inPlace ? old.slides[index] : previous!.get(page.id);
+    const original = previous ? previous.get(page.id) : old.slides[index];
     previous?.delete(page.id);
     if (original === page) continue;
     affectedSlideIds?.push(page.id);
@@ -211,7 +211,7 @@ export function planPptxEdit(before: PresentationSnapshot, after: PresentationSn
         for (const members of after.drawingWrappers?.[page.id] ?? []) {
           const check = (siblings: PresentationSlide['elements']) => {
             const selected = siblings.flatMap((s, i) => members.includes(s.id) ? [i] : []);
-            if (selected.length > 1 && selected.at(-1)! - itemAt(selected, 0) + 1 !== selected.length) {
+            if (selected.length > 1 && itemAt(selected, selected.length - 1) - itemAt(selected, 0) + 1 !== selected.length) {
               throw new Error('PPTX drawing order cannot split the objects of a compatibility wrapper');
             }
             for (const item of siblings) if (item.children) check(item.children);
@@ -236,7 +236,7 @@ export function planPptxEdit(before: PresentationSnapshot, after: PresentationSn
         if (item.type === 'chart' && item.partPath && (!was || was.series !== item.series || was.chartAppearance !== item.chartAppearance
             || was.plots !== item.plots || was.seriesFilter !== item.seriesFilter || was.chartFields !== item.chartFields
             || was.chartType !== item.chartType || was.axes !== item.axes || was.title !== item.title)) {
-          if (was && was.partPath === item.partPath && (kind !== 'presentation.setChartData' || command.plotIndex !== undefined) && /Chart/u.test(kind!)) {
+          if (was && was.partPath === item.partPath && (kind !== 'presentation.setChartData' || command.plotIndex !== undefined) && /Chart/u.test(kind)) {
             const owners = pptxSourceGraph(after.source).incoming(item.partPath);
             const uses = [...shapes.values()].filter(shape => shape.type === 'chart' && shape.partPath === item.partPath);
             if (owners.length > 1 || uses.length !== 1) throw new Error('PPTX chart shares its native part with another drawing');
@@ -265,7 +265,7 @@ export function planPptxEdit(before: PresentationSnapshot, after: PresentationSn
         }
       }
     }
-    if (original && !design && !['presentation.setSlideSize','presentation.setHandoutPaper','presentation.setAuxiliaryMasterPlaceholder'].includes(kind!)) {
+    if (original && !design && !['presentation.setSlideSize','presentation.setHandoutPaper','presentation.setAuxiliaryMasterPlaceholder'].includes(kind ?? '')) {
       if (original.notes !== page.notes) add(page.notes?.partPath);
       if (original.notes !== page.notes && original.elements === page.elements) continue;
       // The layout reference lives in slideN.xml.rels. Inherited paints and
@@ -275,9 +275,9 @@ export function planPptxEdit(before: PresentationSnapshot, after: PresentationSn
         && change.structuralChanges?.every(item => item.property === 'layout');
       const ownThread = after.modernCommentEdits !== before.modernCommentEdits
         && original.modernComments !== page.modernComments;
-      if (!diagramPicture && !layoutOnly && !ownThread && (!/Chart|Diagram|EmbeddedWorkbook/u.test(kind!) || !dirty.size)) add(page.partPath);
+      if (!diagramPicture && !layoutOnly && !ownThread && (!/Chart|Diagram|EmbeddedWorkbook/u.test(kind) || !dirty.size)) add(page.partPath);
       if (original.layout?.partPath !== page.layout?.partPath || change.textRelationshipsRemoved || change.textRelationshipsAdded
-        || ['presentation.setShapeAction','presentation.setSlideTransitionSound'].includes(kind!)) rel(page.partPath);
+        || ['presentation.setShapeAction','presentation.setSlideTransitionSound'].includes(kind ?? '')) rel(page.partPath);
     }
     // An image crop moves only the source rectangle and optionally its
     // frame. It cannot detach an image, so do not search the whole deck

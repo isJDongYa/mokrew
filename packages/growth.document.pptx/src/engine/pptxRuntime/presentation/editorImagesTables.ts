@@ -123,7 +123,10 @@ export function applyPptxTableCellTextEdit(entries: Map<string, Uint8Array>, com
     assertShapeUnlocked(frame, 'noTextEdit', 'table text editing');
     replaceEditableCharacters(textBody, { rootName: context.slideRoot.name, scope: context.slideRoot.attributes },
       context.inspection.profile, command.replacements);
-  } else if (command.kind === 'writeTableCellTextRange') writePptxCellTextRange(textBody, { ...command, kind: command.commandKind }, context.inspection.profile);
+  } else if (command.kind === 'writeTableCellTextRange') {
+    if (!command.commandKind) throw new TypeError('PPTX table text edit has no command kind');
+    writePptxCellTextRange(textBody, { ...command, kind: command.commandKind }, context.inspection.profile);
+  }
   else if (command.kind === 'presentation.setTableCellCharacters') replaceTextBodyCharacters(textBody, command.paragraphs);
   else replaceTextBodyParagraphs(textBody, validateParagraphs(command.paragraphs), context.inspection.profile);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
@@ -344,7 +347,7 @@ export function writePptxMergedCellParagraphs(table: OoxmlXmlElement, matrix: Oo
     return elementChildren(body, 'p').map(paragraph => {
       const copy = cloneOoxmlNode(paragraph);
       const namespaces = new Set<string>(copy.attributes.filter(item => item.name.namespaceUri === OOXML_NAMESPACE.xmlns).map(item => item.name.qualifiedName));
-      for (const node of [body, cell, tableRows[row]]) for (const item of node!.attributes) {
+      for (const node of [body, cell, tableRows[row]]) for (const item of node?.attributes ?? []) {
         if (item.name.namespaceUri !== OOXML_NAMESPACE.xmlns || namespaces.has(item.name.qualifiedName)) continue;
         namespaces.add(item.name.qualifiedName);
         setOoxmlAttribute(copy, item.name, item.value);
@@ -381,7 +384,7 @@ function tableCellPosition(value: string | undefined, shapeId: string | undefine
 
 function tableCellIsMerged(cell: OoxmlXmlElement | undefined) {
   return Number(attribute(cell, 'rowSpan') ?? 1) !== 1 || Number(attribute(cell, 'gridSpan') ?? 1) !== 1
-    || ['1', 'true'].includes(attribute(cell, 'hMerge')!) || ['1', 'true'].includes(attribute(cell, 'vMerge')!);
+    || ['1', 'true'].includes(attribute(cell, 'hMerge') ?? '') || ['1', 'true'].includes(attribute(cell, 'vMerge') ?? '');
 }
 
 function validateTablePasteValues(value: PresentationEdit['values']) {
@@ -404,7 +407,8 @@ function validateTablePasteValues(value: PresentationEdit['values']) {
 }
 
 function setTableCellPlainText(cell: OoxmlXmlElement | undefined, value: string, profile: PresentationNamespaces) {
-  const textBody = ensureCellTextBody(cell!, profile);
+  if (!cell) throw new Error('PPTX table text target is missing');
+  const textBody = ensureCellTextBody(cell, profile);
   const textElements = allDescendants(textBody).filter(({ name }) => name.localName === 't');
   if (textElements.length === 0) {
     const first = firstChildInNamespace(textBody, 'p', profile.drawingml);
@@ -412,7 +416,8 @@ function setTableCellPlainText(cell: OoxmlXmlElement | undefined, value: string,
     if (!first) return replaceTextBodyParagraphs(textBody, [paragraph], profile);
     // Retain the empty paragraph's own defaults, language and ending run properties.
     const run = firstChild(paragraphElement(paragraph, profile), 'r');
-    setOoxmlAttribute(run!, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
+    if (!run) return replaceTextBodyParagraphs(textBody, [paragraph], profile);
+    setOoxmlAttribute(run, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
     insertBeforeNamedChildren(first, run, ['endParaRPr']);
     return;
   }

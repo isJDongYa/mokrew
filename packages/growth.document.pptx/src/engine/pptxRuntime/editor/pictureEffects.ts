@@ -66,7 +66,7 @@ export function editPptxPictureEffectMarkup(markup: PictureEffectMarkup, command
     const existing = effects.filter(({value}) => value.kind === 'grayscl' || value.kind === 'duotone');
     for (const item of existing) replacements.set(item.node, undefined);
     if (command.mapping === 'none') return existing.length ? updatePptxPictureEffectMarkup(markup, replacements) : markup;
-    const colors = command.mapping === 'grayscale' ? [] : [validateColor(command.color!),'#FFFFFF'];
+    const colors = command.mapping === 'grayscale' ? [] : [validateColor(command.color ?? undefined),'#FFFFFF'];
     const kind = colors.length ? 'duotone' : 'grayscl';
     const node = element(namespace, kind, {}, colors.map(color => element(namespace, 'srgbClr', {val:color.slice(1)})));
     declareNamespace(node,namespace);
@@ -109,7 +109,7 @@ export function editPptxPictureEffectMarkup(markup: PictureEffectMarkup, command
     replacements.set(existing.node, undefined);
     return updatePptxPictureEffectMarkup(markup, replacements);
   }
-  const color = validateColor(command.color).slice(1);
+  const color = validateColor(command.color ?? undefined).slice(1);
   const opacity = percent(command.sourceOpacity ?? 100, 'source color opacity');
   const rgb = (alpha: number) => element(namespace, 'srgbClr', { val: color },
     alpha === 100_000 ? [] : [element(namespace, 'alpha', { val: alpha })]);

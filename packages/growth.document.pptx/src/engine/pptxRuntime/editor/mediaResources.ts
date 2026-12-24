@@ -34,7 +34,7 @@ export function editPptxMediaResource(ast: PresentationSnapshot, command: Presen
   const inserted = action.type === 'insert';
   const placement = inserted ? pptxContentPlacement(ast, slide, command, action.mediaType) : undefined;
   const placeholder = placement?.placeholder;
-  const current: PresentationDrawing | undefined = inserted ? withPptxContentPlaceholder(newMediaShape(command, action.mediaType, placement!), placement!)
+  const current: PresentationDrawing | undefined = inserted && placement ? withPptxContentPlaceholder(newMediaShape(command, action.mediaType, placement), placement)
     : findShape(slide.elements, command.shapeId);
   if (!current) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (!['audio', 'video'].includes(current.type) || action.mediaType && current.type !== action.mediaType) {
@@ -58,9 +58,9 @@ export function editPptxMediaResource(ast: PresentationSnapshot, command: Presen
   const targetMeta = createNodeMeta({
     nodeId, ...current.meta, dirtyState: inserted || current.meta?.dirtyState === 'created' ? 'created' : 'modified',
   });
-  const elements = inserted ? putPptxContentDrawing(slide.elements, Object.freeze({ ...current, ...properties, meta: targetMeta }), placement!)
+  const elements = placement ? putPptxContentDrawing(slide.elements, Object.freeze({ ...current, ...properties, meta: targetMeta }), placement)
     : editElementList(slide.elements, current.id, properties, targetMeta);
-  const direct = inserted ? putPptxContentDrawing(slide.directElements ?? slide.elements, Object.freeze({ ...current, ...properties }), placement!)
+  const direct = placement ? putPptxContentDrawing(slide.directElements ?? slide.elements, Object.freeze({ ...current, ...properties }), placement)
     : editElementList(slide.directElements ?? slide.elements, current.id, properties);
   const slides = [...ast.presentation.slides];
   slides[index] = Object.freeze({ ...slide, elements, directElements: direct });
@@ -71,7 +71,7 @@ export function editPptxMediaResource(ast: PresentationSnapshot, command: Presen
     [slide.id]: Object.freeze({ ...ast.mediaResourceChanges?.[slide.id], [current.id]: changes }),
   });
   const changedNodeIds = Object.freeze(inserted ? [`pptx:slide:${slide.id}`, nodeId] : [nodeId]);
-  const preserved = withoutPptxPlaceholderShapeEdits(ast, slide.id, placement!);
+  const preserved = withoutPptxPlaceholderShapeEdits(ast, slide.id, placement);
   const dirtyFields = preserved.dirtyFields ?? ast.dirtyFields;
   const result = Object.freeze({
     ast: Object.freeze({

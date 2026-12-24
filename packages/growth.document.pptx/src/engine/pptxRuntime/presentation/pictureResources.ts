@@ -148,10 +148,11 @@ function tiffMeasurements(data: Buffer): TiffMeasurements | undefined {
       if (valueAt + 8 <= data.length && u32(valueAt + 4)) tags.set(tag, u32(valueAt) / u32(valueAt + 4));
     }
   }
+  const horizontal = tags.get(282), vertical = tags.get(283);
   const unit = tags.get(296) === 3 ? 2.54 : tags.get(296) === 2 ? 1 : 0;
   return { width: tags.get(256) ?? 0, height: tags.get(257) ?? 0, orientation: tags.get(274),
-    dpiX: unit && tags.get(282) ? tags.get(282)! * unit : undefined,
-    dpiY: unit && tags.get(283) ? tags.get(283)! * unit : undefined };
+    dpiX: unit && horizontal ? horizontal * unit : undefined,
+    dpiY: unit && vertical ? vertical * unit : undefined };
 }
 
 function oriented(size: TiffMeasurements): Measurements {

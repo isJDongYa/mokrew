@@ -18,17 +18,19 @@ type Definition = { imports: Set<string>; globals: Set<string> };
 type Profile = ReturnType<typeof ooxmlSchemaProfile>;
 const definitions = new Map<string, Definition>();
 const xsd = 'http://www.w3.org/2001/XMLSchema';
-const children = (node: unknown) => childOoxmlElements(node as OoxmlElementSource, undefined, undefined) as Node[];
+const children = (node: OoxmlElementSource) => childOoxmlElements(node);
 
 function definition(path: string) {
   const cached = definitions.get(path);
   if (cached) return cached;
   const [schema] = children(parseOoxmlXml(readOoxmlSchemaDefinition(path), path));
   const result: Definition = { imports: new Set(), globals: new Set() };
-  for (const item of children(schema)) {
+  for (const item of schema ? children(schema) : []) {
     if (item.name.namespaceUri !== xsd) continue;
-    if (item.name.localName === 'element') result.globals.add(getOoxmlAttribute(item, '', 'name')!);
-    if (item.name.localName === 'import') result.imports.add(getOoxmlAttribute(item, '', 'namespace')!);
+    const name = getOoxmlAttribute(item, '', 'name');
+    if (name && item.name.localName === 'element') result.globals.add(name);
+    const imported = getOoxmlAttribute(item, '', 'namespace');
+    if (imported && item.name.localName === 'import') result.imports.add(imported);
   }
   definitions.set(path, result);
   return result;

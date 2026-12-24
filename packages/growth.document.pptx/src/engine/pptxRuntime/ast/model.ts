@@ -11,8 +11,7 @@ export type PptxPresentationSnapshot<Presentation = unknown> = {
   readonly identityConflicts?: readonly { code: string; shapeId: string; partPath: string; message: string }[];
 };
 
-export function assertPptxPresentationAst(ast: unknown): asserts ast is PptxPresentationSnapshot {
-  const snapshot = ast as Partial<PptxPresentationSnapshot> | undefined;
+export function assertPptxPresentationAst(snapshot: PptxPresentationSnapshot): void {
   if (!snapshot || snapshot.kind !== PPTX_PRESENTATION_AST_KIND || !snapshot.presentation) {
     throw new TypeError('PPTX presentation AST is invalid');
   }

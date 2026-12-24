@@ -104,7 +104,8 @@ function* readPptxPackageModel(entries: OoxmlArchiveEntries) {
     if (!document || !(cause instanceof Error) || cause.message !== 'OPC relationship is incomplete: ' + partPath) throw cause;
     const root = (document).children.find((node): node is OoxmlXmlElement => node.kind === 'element'
       && node.name.namespaceUri === OOXML_NAMESPACE.relationships && node.name.localName === 'Relationships');
-    for (const item of childOoxmlElements(root!, OOXML_NAMESPACE.relationships, 'Relationship')) {
+    if (!root) throw cause;
+    for (const item of childOoxmlElements(root, OOXML_NAMESPACE.relationships, 'Relationship')) {
       const id = getOoxmlAttribute(item, undefined, 'Id')?.trim();
       const type = getOoxmlAttribute(item, undefined, 'Type')?.trim();
       const target = getOoxmlAttribute(item, undefined, 'Target');
@@ -202,7 +203,7 @@ export function* inspectPptxPackageSteps(entries: OoxmlArchiveEntries, inspectSl
   // A deck can have thousands of references to the same layout, master or
   // theme. Reuse only the successful root check in this read-only inspection.
   // Each source relationship still needs its own multiplicity and target check.
-  const verifiedDependencies: VerifiedDependencies = new Map();
+  const verifiedDependencies: VerifiedDependencies = new Map<string, { name: string; namespace: string }>();
   const inspectedSlides: ReturnType<typeof inspectSlideDependencies>[] = [];
   for (const slide of slides) {
     yield;
@@ -262,7 +263,7 @@ export function* inspectPptxPackageSteps(entries: OoxmlArchiveEntries, inspectSl
     packageModel,
     profile,
     contentType,
-    identity: MAIN_CONTENT_TYPES[contentType! as keyof typeof MAIN_CONTENT_TYPES],
+    identity: MAIN_CONTENT_TYPES[contentType as keyof typeof MAIN_CONTENT_TYPES],
     retiredSlideIds: readPptxRetiredIds(rawRoot, 256, PPTX_MAX_SLIDE_ID),
     documents: Object.freeze({
       presentation: presentationDocument,
@@ -318,7 +319,8 @@ function inspectMasterDependencies(entries: OoxmlArchiveEntries, packageModel: P
     profile.presentationml, 'sldLayoutId');
   const orderedLayouts = new Map<string, PptxRelatedPart>(layouts.map(layout => [layout.relationshipId, layout]));
   const declared = declarations.flatMap(element => {
-    const relationshipId = getOoxmlAttribute(element, profile.relationshipAttributes, 'id')!;
+    const relationshipId = getOoxmlAttribute(element, profile.relationshipAttributes, 'id');
+    if (!relationshipId) return [];
     const layout = orderedLayouts.get(relationshipId);
     if (!layout) return [];
     orderedLayouts.delete(relationshipId);

@@ -49,7 +49,7 @@ function mediaShapeKind(context: SlideEditContext, picture: OoxmlXmlElement) {
   const relationshipId = relationshipReferences(mediaElement)[0];
   const relationship = context.slide.relationships.find(({ id }: { id: string }) => id === relationshipId);
   const relationshipKind = relationship?.type.slice(relationship.type.lastIndexOf('/') + 1);
-  if (['audioFile', 'wavAudioFile'].includes(mediaElement?.name.localName!) || relationshipKind === 'audio') return 'audio';
+  if (['audioFile', 'wavAudioFile'].includes(mediaElement?.name.localName ?? '') || relationshipKind === 'audio') return 'audio';
   if (relationship?.resolvedTarget && ooxmlContentTypeForPart(context.inspection.packageModel.contentTypes, relationship.resolvedTarget)
     ?.startsWith('audio/')) return 'audio';
   if (mediaElement || relationshipKind === 'media' || relationshipKind === 'video') return 'video';
@@ -150,7 +150,7 @@ export function applyPptxCommentAuthorEdit(entries: Map<string, Uint8Array>, com
   if (!author) throw new Error(`PPTX comment author was not found: ${authorId}`);
   setOoxmlAttribute(author, ooxmlName('', 'name', ''), name);
   setOoxmlAttribute(author, ooxmlName('', 'initials', ''), initials);
-  if (presence !== undefined) updateLegacyCommentAuthorPresence(author, presence!);
+  if (presence !== undefined) updateLegacyCommentAuthorPresence(author, presence);
   writeArchiveText(entries, part.partPath, serializeOoxmlXml(document));
 }
 
@@ -173,7 +173,7 @@ function legacyCommentAuthorPresenceCommand(command: PresentationEdit) {
   });
 }
 
-function updateLegacyCommentAuthorPresence(author: OoxmlXmlElement, presence: {userId: string; providerId: string}) {
+function updateLegacyCommentAuthorPresence(author: OoxmlXmlElement, presence: {userId: string; providerId: string} | null) {
   const namespaceUri = author.name.namespaceUri;
   let extensionList = firstChildInNamespace(author, 'extLst', namespaceUri);
   let extensions = elementChildrenInNamespace(extensionList, 'ext', namespaceUri)

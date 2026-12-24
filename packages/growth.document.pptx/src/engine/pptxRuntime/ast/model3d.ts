@@ -64,13 +64,13 @@ export function modelPerspective(model?: PptxModel3d) {
 
 export function withModelFieldOfView(model: PptxModel3d, settings: {fieldOfView?:number}) {
   const previous = modelPerspective(model);
-  if (previous === undefined) throw new Error('PPTX camera requires an unambiguous embedded perspective model');
+  if (previous === undefined || !model.display?.camera) throw new Error('PPTX camera requires an unambiguous embedded perspective model');
   if (!settings || Object.keys(settings).length !== 1 || typeof settings.fieldOfView !== 'number'
     || !Number.isFinite(settings.fieldOfView)) throw new TypeError('Expected a single numeric model fieldOfView');
   const units = Math.round(settings.fieldOfView * 60_000);
   if (units <= 0 || units >= 180 * 60_000) throw new RangeError('PPTX model fieldOfView must be between 0 and 180 degrees');
   if (units === Math.round(previous * 60_000)) return model;
-  const camera = model.display!.camera!;
+  const camera = model.display.camera;
   const perspective = Object.freeze({ fov: String(units) });
   const display = Object.freeze({ ...model.display, camera:Object.freeze({ ...camera, perspective }) });
   return Object.freeze({ ...model, display });

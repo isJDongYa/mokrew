@@ -162,6 +162,6 @@ function withNotesDrawing(slide: PaperDeck['slides'][number], master?: PaperMast
   if (!directElements) return slide;
   return Object.freeze({ ...slide, notes: Object.freeze({
     ...slide.notes, directElements,
-    ...projectPptxNotesDrawing(directElements, master!, slide.notes?.partPath, slide.notes?.showMasterShapes !== false),
+    ...projectPptxNotesDrawing(directElements, master, slide.notes?.partPath, slide.notes?.showMasterShapes !== false),
   }) });
 }

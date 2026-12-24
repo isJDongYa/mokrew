@@ -28,8 +28,8 @@ export function inspectChartAxisIds(chart: Chart) {
 export function chartAxisIdRepair(chart: Chart) {
   const { invalid, repairable } = inspectChartAxisIds(chart);
   if (!invalid.length) return;
-  if (!repairable) throw new Error('PPTX chart axis references are missing or ambiguous');
-  const occupied = new Set(chart.axes!.map(axis => canonical(axis.id)));
+  if (!repairable || !chart.axes) throw new Error('PPTX chart axis references are missing or ambiguous');
+  const occupied = new Set(chart.axes.map(axis => canonical(axis.id)));
   const replacements = new Map<string, string>();
   let next = 1;
   for (const id of invalid) {
@@ -37,5 +37,9 @@ export function chartAxisIdRepair(chart: Chart) {
     while (occupied.has(String(next))) next++;
     replacements.set(canonical(id), String(next++));
   }
-  return Object.freeze(invalid.map(from => Object.freeze({ from, to: replacements.get(canonical(from))! })));
+  return Object.freeze(invalid.map(from => {
+    const to = replacements.get(canonical(from));
+    if (to === undefined) throw new Error('PPTX chart axis ID has no replacement');
+    return Object.freeze({ from, to });
+  }));
 }

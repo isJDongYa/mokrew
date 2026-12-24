@@ -292,7 +292,7 @@ function addExtensionCarrier(markup: Omit<TransitionMarkup, "containers"> & { co
       }
       return childOoxmlElements(element).some(child => inherit(child, local));
     };
-    markup.containers.some(element => inherit(element, new Map()));
+    markup.containers.some(element => inherit(element, new Map<string, OoxmlXmlAttribute>()));
   }
   const fallback = cloneOoxmlNode(node);
   replaceEffect(node, transition.type, transition, pml);
@@ -308,12 +308,12 @@ function addExtensionCarrier(markup: Omit<TransitionMarkup, "containers"> & { co
     // A branch carrying additional objects must stay intact.
     const owned = branches(first).find(branch => branch.name.localName === 'Choice'
       && childOoxmlElements(branch).length === 1 && childOoxmlElements(branch)[0] === active
-      && Object.values(extensionTypes).some(([, uri]) => transitionEffect(active!, pml)?.name.namespaceUri === uri));
-    if (owned) {
+      && Object.values(extensionTypes).some(([, uri]) => transitionEffect(active, pml)?.name.namespaceUri === uri));
+    if (owned && active) {
       // Keep existing namespace bindings, attributes and non-element content.
       setOoxmlAttribute(owned, ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), ns);
       alteredAttribute(owned, 'Requires', prefix);
-      owned.children[owned.children.indexOf(active!)] = node;
+      owned.children[owned.children.indexOf(active)] = node;
     } else first.children.unshift(choice);
   } else {
     const last = ooxmlElement(ooxmlName('mc', 'Fallback', compatibility), [], [fallback]);

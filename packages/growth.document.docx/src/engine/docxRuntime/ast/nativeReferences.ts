@@ -70,7 +70,7 @@ export function preservedDocxText(part:DocxXmlPart) {
 function nativeIndex(part:DocxXmlPart) {
   const cached = byPart.get(part);
   if (cached) return cached;
-  const index:NativeIndex = {references:[], markers:new Map(), commentRanges:new Map(), preservedText:[]};
+  const index:NativeIndex = {references:[], markers:new Map<string, { starts: number; ends: number; missing: number; refs: number }>(), commentRanges:new Map<string, { starts: number; ends: number; missing: number; refs: number }>(), preservedText:[]};
   function visit(node:Tree,parent?:Tag, inText=false) {
     let text=false;
     const tag = node.name;

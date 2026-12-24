@@ -21,11 +21,11 @@ type ProjectableSlide = {
   timingPrefix?: string;
   timingAttributes?: readonly unknown[];
   transitionMarkup?: unknown;
-  themeSource?: unknown;
+  themeSource?: import('../presentation/presentationModel.js').DesignPart['themeSource'];
   elements?: readonly ProjectableShape[];
   directElements?: readonly ProjectableShape[];
 };
-type ProjectableDesign = { themeSource?: unknown; partPath: string };
+type ProjectableDesign = { themeSource?: import('../presentation/presentationModel.js').DesignPart['themeSource']; partPath: string };
 type ProjectablePresentation = {
   slides: readonly ProjectableSlide[];
   sections?: readonly {id:string;slideIds:readonly string[];name?:string}[];
@@ -80,7 +80,7 @@ function renderSlide(deck:ProjectablePresentation,slide: ProjectableSlide, posit
     && elements === slide.elements && directElements === slide.directElements) return slide;
   const { timing: _timing, activeTiming: _effectiveTiming, timingPrefix: _timingPrefix, timingAttributes: _timingAttributes,
     transitionMarkup: _transitionMarkup, themeSource: _themeSource, inferredName, ...renderable } = slide;
-  const localColorMap = Boolean((_themeSource as { mapping?: unknown } | undefined)?.mapping);
+  const localColorMap = Boolean(_themeSource?.mapping);
   return { ...renderable, ...(localColorMap ? { localColorMap } : {}), ...(inferredName ? { name: pptxSlideLabel(slide, position) } : {}), ...(elements ? { elements } : {}), ...(directElements ? { directElements } : {}) };
 }
 

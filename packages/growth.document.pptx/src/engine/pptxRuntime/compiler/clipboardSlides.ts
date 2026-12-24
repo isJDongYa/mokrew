@@ -76,7 +76,7 @@ export function selectedPptxSlideParts(entries: ReadonlyMap<string, Uint8Array>,
   const pml = profile.presentationml;
   const lists = new Set(['sldMasterIdLst', 'notesMasterIdLst', 'sldIdLst']);
   const keepNodes = new Set([...lists, 'sldSz', 'notesSz', 'defaultTextStyle']);
-  const relationOf = (node: Node): string => getOoxmlAttribute(node, profile.relationshipAttributes, 'id')!;
+  const relationOf = (node: Node): string => getOoxmlAttribute(node, profile.relationshipAttributes, 'id') ?? '';
   presentation.children = presentation.children.filter(child => {
     if (child.name?.namespaceUri !== pml || !keepNodes.has(child.name.localName)) return false;
     if (!lists.has(child.name.localName)) return true;

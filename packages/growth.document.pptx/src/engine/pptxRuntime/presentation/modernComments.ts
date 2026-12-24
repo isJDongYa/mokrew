@@ -435,8 +435,8 @@ const taskNamespace='http://schemas.microsoft.com/office/powerpoint/2022/08/main
 function modernTaskHistory(comment: OoxmlXmlElement) {
   const tasks=modernReactionExtensions(comment).flatMap(ext=>elementChildrenInNamespace(ext,'taskDetails',taskNamespace));
   if(!tasks.length) return undefined;
-  const parts=(node: OoxmlXmlElement,key: string)=>elementChildrenInNamespace(node,key,taskNamespace);
-  const first=(node: OoxmlXmlElement | undefined,key: string)=>parts(node!,key)[0];
+  const parts=(node: OoxmlXmlElement | undefined,key: string)=>elementChildrenInNamespace(node,key,taskNamespace);
+  const first=(node: OoxmlXmlElement | undefined,key: string)=>parts(node,key)[0];
   const events=tasks.flatMap(task=>parts(task,'history').flatMap(history=>parts(history,'event')));
   const kinds=['asgn','add','title','date','pcntCmplt','unasgnAll','undo','unknown'];
   return Object.freeze(events.map(event=>{
@@ -621,7 +621,8 @@ function ensureModernCommentPart(entries: Map<string, Uint8Array>, context: Mode
     targetMode: 'Internal',
   }] });
   const slideDocument = parseOoxmlXml(readArchiveText(entries, context.slide.partPath), context.slide.partPath);
-  const slideRoot = root(slideDocument)!;
+  const slideRoot = root(slideDocument);
+  if (!slideRoot) throw new Error('PPTX comment slide is missing its document element');
   let extensionList = firstChild(slideRoot, 'extLst');
   if (!extensionList) {
     extensionList = ooxmlElement(ooxmlName(slideRoot.name.prefix, 'extLst', slideRoot.name.namespaceUri));

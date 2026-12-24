@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement, OoxmlXmlAttribute, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { isPptxDiagramComposite, pptxDiagramComposite } from '@mokrew/pptx-shared/pptx-diagram-layouts';
 import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
@@ -184,8 +185,8 @@ function makeDiagramParts({ profile, a, d, s }: {profile:Profile; a:Make; d:Make
     const ancestors = [document];
     const entries = selection.cards.map(card => {
       if (!('level' in card)) throw new Error('Missing PPTX diagram outline level');
-      while (ancestors.length > 1 && ancestors.at(-1)!.level >= card.level) ancestors.pop();
-      const parent = ancestors.at(-1)!;
+      while (ancestors.length > 1 && itemAt(ancestors, ancestors.length - 1).level >= card.level) ancestors.pop();
+      const parent = itemAt(ancestors, ancestors.length - 1);
       const entry: Entry = { ...card, parent, id:newId(), branch:newId(), depth:parent.depth+1,
         ordinal:parent.children.length, children:[] };
       parent.children.push(entry);
@@ -211,9 +212,9 @@ function makeDiagramParts({ profile, a, d, s }: {profile:Profile; a:Make; d:Make
       const from = parent.x + w/2, to = child.x + w/2, y = parent.y + h, x = Math.min(from,to)-12700;
       const cx = Math.abs(from-to) + 25400, cy = child.y-y;
       const bounds = { x:Math.round(x), y, width:cx, height:cy };
-      const vertices = [[from-x,0],[from-x,cy/2],[to-x,cy/2],[to-x,cy]];
+      const vertices = [[from-x,0],[from-x,cy/2],[to-x,cy/2],[to-x,cy]] as const;
       const path = a('path',{w:cx,h:cy,fill:'none'}, vertices.map(([u,v],index) =>
-        a(index ? 'lnTo' : 'moveTo',{},[a('pt',{x:Math.round(u!),y:Math.round(v!)})])));
+        a(index ? 'lnTo' : 'moveTo',{},[a('pt',{x:Math.round(u),y:Math.round(v)})])));
       shapes.push(s('sp',{modelId:id},[
         s('nvSpPr',{},[s('cNvPr',{id:0,name:''}),s('cNvSpPr')]),
         s('spPr',{},[transformElement(bounds,profile),
