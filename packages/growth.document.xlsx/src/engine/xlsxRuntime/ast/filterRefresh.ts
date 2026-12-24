@@ -72,7 +72,7 @@ function refresh(criteria:Criteria,values:number[],asOf:string,system:string,str
   const bounds=interval(type,asOf,system);
   // Strict omits maxVal, including for workbooks using the 1904 calendar.
   const iso=strict||criteria.valueIso!==undefined||criteria.maximumValueIso!==undefined;
-  const serial=!strict&&(!iso||criteria.value==undefined||criteria.maximumValue!==undefined);
+  const serial=!strict&&(!iso||criteria.value!==undefined||criteria.maximumValue!==undefined);
   return {kind:criteria.kind,type,...(serial&&{value:bounds.value,maximumValue:bounds.maximumValue}),
     ...(iso&&{valueIso:bounds.valueIso,maximumValueIso:bounds.maximumValueIso})};
 }

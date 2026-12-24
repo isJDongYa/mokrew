@@ -4,19 +4,33 @@ import { readFileSync } from 'node:fs';
 import { DocumentDevice, NativeFormat, resourceUrl } from '@mokrew/document/native';
 import { hasLegacySpreadsheetBof, inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
 import { hasOoxmlZipSignature } from '@mokrew/document/opc/opc/package';
-import type { WorkbookPackageView, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
 import type { NativeSession,ReviewContext,ReviewResult } from '@mokrew/document/native';
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import type { CanvasEnvironment, FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import { resolveSheetFont, sheetTextFont } from '@mokrew/xlsx-shared/text-layout';
 
-type WorkbookSession=NativeSession & {
+type WorkbookSession=ReturnType<typeof import('./engine/xlsxRuntime/session.js').createXlsxDocumentSession>;
+type ReviewSession=NativeSession & {
   checkWorkbookSave():void;
   reviewWorkbook(context:ReviewContext):Promise<ReviewResult>;
 };
 
-const release = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+function hasReview(native:NativeSession):native is ReviewSession {
+  return 'checkWorkbookSave' in native && typeof native.checkWorkbookSave==='function'
+    && 'reviewWorkbook' in native && typeof native.reviewWorkbook==='function';
+}
+function workbookReview(native:NativeSession) {
+  if(!hasReview(native))throw new Error('XLSX review session is unavailable');
+  return native;
+}
+function packageRelease() {
+  const value:unknown=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
+  if(!value||typeof value!=='object'||!('version' in value)||typeof value.version!=='string')
+    throw new TypeError('Missing XLSX package version');
+  return value.version;
+}
+const release=packageRelease();
 
 export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvironment,'existsSync'>,
   processes?: Pick<ProcessEnvironment,'spawn'>) {
@@ -25,14 +39,14 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
   const openWorksheetCount = () => [...workbookSessions.values()].reduce((total, count) => total + count(), 0);
   const device = drawing === undefined ? undefined : new DocumentDevice(drawing ?? undefined, '工作表网格绘制',
     request => ['grid', 'drawing-hit', 'selection-locate', 'print', 'print-band-preview', 'camera'].includes(String(request.view)));
-  return new NativeFormat('xlsx', {
+  return new NativeFormat<WorkbookSession>('xlsx', {
     device,
     policy: workbookPolicy,
     compatibility:{
       version:profileVersion,
       targets: workbookReceivers,
-      checkSave:native=>(native as WorkbookSession).checkWorkbookSave(),
-      review:(native,context)=>(native as WorkbookSession).reviewWorkbook(context),
+      checkSave:native=>workbookReview(native).checkWorkbookSave(),
+      review:(native,context)=>workbookReview(native).reviewWorkbook(context),
     },
     originalIfUnchanged: true,
     async open({ id, name, path, bytes, password, isolatedRead }) {
@@ -80,7 +94,7 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
       return { ...native, close() {
         if (workbookSessions.get(id) === count) workbookSessions.delete(id);
         native.close();
-      } } as unknown as NativeSession;
+      } };
     },
     projection(value, request, signal) {
       if (request.view === 'workbook-calculation-trial'||request.view==='workbook-relocation')
@@ -111,17 +125,15 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
       if (request.view === 'sheet-organization' || request.view === 'blank-rows' || request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
       if (request.view === 'sheet-copy-package') return value.native?.readWorkbookView?.(request);
       if (request.view === 'workbook-schema-validation') {
-        const sheet = value.native as (NativeSession & { validateSchema(request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> }) | undefined;
-        return sheet?.validateSchema(request, signal);
+        return value.native?.validateSchema(request, signal);
       }
       if (request.view === 'workbook-package' || request.view === 'workbook-compatibility') {
-        const sheet = value.native as (NativeSession & { inspectPackage(request: Record<string, unknown>, signal?: AbortSignal): WorkbookPackageView | WorkbookSourceView }) | undefined;
-        return sheet?.inspectPackage(request, signal);
+        return value.native?.inspectPackage(request, signal);
       }
       if (['workbench', 'grid', 'print', 'camera', 'worksheet-attachment', 'search', 'solver', 'what-if', 'formula-group', 'selection-summary', 'drawing-hit', 'selection-sort', 'selection-region', 'selection-edge', 'selection-transfer', 'selection-merge', 'selection-painter', 'filter-values', 'selection-spelling', 'selection-copy', 'selection-edit', 'selection-fill', 'selection-smart-fill', 'selection-split', 'foreign-clipboard', 'foreign-paste', 'selection-remove', 'spillBlockers', 'formula-preview', 'auto-sum-plan', 'protection-verifier', 'formulaAudit', 'revisionHistory', 'number-format', 'formula-steps', 'validateInput', 'validationOptions', 'textToColumns', 'delimitedTarget', 'duplicateRows', 'duplicateCells', 'recordForm', 'categorizedSubtotal', 'xmlMap', 'shareRange', 'surveyIntake', 'consolidateRanges', 'cleanupPreview', 'pivotSource', 'pivotPlan', 'pivotDetails', 'pivotRevision', 'pivotFieldFilter', 'pivotSlicerOptions'].includes(String(request.view))) {
         return value.native?.readWorkbookView?.(request.view==='print' ? {...request,signal} : request);
       }
-      const page = request.sheet ? value.native?.readWorkbookPage?.({
+      const page = typeof request.sheet==='string' ? value.native?.readWorkbookPage?.({
         rowStart: 1, columnStart: 1, rowCount: 30, columnCount: 16, ...request, sheetId: request.sheet,
       }) : undefined;
       return page ?? value.native?.preview?.({ resourceUrlBuilder: resourceUrl });

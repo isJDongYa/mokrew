@@ -18,8 +18,6 @@
   "packages/growth.document.pptx/src/engine/pptxRuntime/render/textLayout.ts": {"explicit-any":1,"unsafe-value":179},
   "packages/growth.document.pptx/src/engine/pptxRuntime/session.ts": {"explicit-any":64,"unsafe-value":513,"assert-undefined":1},
   "packages/growth.document.pptx/src/format.ts": {"double-assertion":2},
-  "packages/growth.document.xlsx/src/engine/xlsxRuntime/session.ts": {"explicit-any":77,"unsafe-value":602,"assert-undefined":7},
-  "packages/growth.document.xlsx/src/format.ts": {"unsafe-value":1,"double-assertion":1},
   "packages/growth.extensions/src/extension-worker.ts": {"unsafe-value":4},
   "packages/growth.extensions/src/extensions.ts": {"unsafe-value":3},
   "packages/growth.web/src/ui/terminal-window.ts": {"unsafe-value":1},
