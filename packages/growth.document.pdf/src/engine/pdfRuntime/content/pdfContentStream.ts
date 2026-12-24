@@ -116,14 +116,14 @@ function normalizeInlineImageDict(dict: PdfDictValue): PdfDictValue {
         entries: Object.fromEntries(Object.entries(dict.entries).map(([key, value]) => {
             const normalized = normalizeInlineImageKey(key);
             const names = normalized === 'Filter' && Array.isArray(value) ? value.map(normalizeInlineImageName)
-                : normalized === 'ColorSpace' && Array.isArray(value) ? [normalizeInlineImageName(value[0]!), ...value.slice(1)]
+                : normalized === 'ColorSpace' && Array.isArray(value) ? [normalizeInlineImageName(value[0] ?? null), ...value.slice(1)]
                     : normalizeInlineImageName(value);
             return [normalized, names];
         })),
     };
 }
 function contentOperatorCategory(operator: string): PdfContentOperatorCategory {
-    return Object.hasOwn(PDF_CONTENT_OPERATOR_CATEGORIES, operator) ? PDF_CONTENT_OPERATOR_CATEGORIES[operator]! : 'unsupported';
+    return Object.hasOwn(PDF_CONTENT_OPERATOR_CATEGORIES, operator) ? PDF_CONTENT_OPERATOR_CATEGORIES[operator] ?? 'unsupported' : 'unsupported';
 }
 export function createPdfContentOperator(operator: string, operands: readonly PdfValue[], compatibilityDepth = 0) {
     const category = contentOperatorCategory(operator);
@@ -153,7 +153,7 @@ export function parsePdfContentStreamAst(data: Buffer | string, compatibilityDep
             const { operandError } = details;
             if (operator === 'BI') {
                 const inlineImage = parser.readInlineImage();
-                const dict = normalizeInlineImageDict(inlineImage.dict as PdfDictValue);
+                const dict = normalizeInlineImageDict({kind:'dict', entries:inlineImage.dict.entries});
                 const filter = dict.entries.Filter;
                 const filters = Array.isArray(filter) ? filter : [filter];
                 const invalidFilter = filters.find(value => isPdfName(value) && value.value === 'BrotliDecode');

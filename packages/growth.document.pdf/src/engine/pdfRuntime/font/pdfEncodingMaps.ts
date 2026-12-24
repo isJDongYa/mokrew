@@ -13,8 +13,15 @@ function builtInFontEncoding(objects: Map<string, PdfIndirectObject>, fontDict: 
     return subtype === 'Type1' || subtype === 'MMType1' ? 'StandardEncoding' : 'WinAnsiEncoding';
 }
 
+function knownGlyph(name:string):name is keyof typeof pdfPredefinedGlyphUnicode {
+    return Object.hasOwn(pdfPredefinedGlyphUnicode,name);
+}
+function knownEncoding(name:string):name is keyof typeof pdfPredefinedEncodingNames {
+    return Object.hasOwn(pdfPredefinedEncodingNames,name);
+}
+
 function textForGlyph(name: string) {
-    return Object.hasOwn(pdfPredefinedGlyphUnicode, name) ? pdfPredefinedGlyphUnicode[name as keyof typeof pdfPredefinedGlyphUnicode] : glyphNameToUnicode(name);
+    return knownGlyph(name) ? pdfPredefinedGlyphUnicode[name] : glyphNameToUnicode(name);
 }
 
 export function buildPdfEncodingMaps(objects: Map<string, PdfIndirectObject>, fontDict: PdfDictValue, type1Encoding: Map<number, string> | undefined=undefined): PdfEncodingMaps {
@@ -23,8 +30,8 @@ export function buildPdfEncodingMaps(objects: Map<string, PdfIndirectObject>, fo
     const encodingValue = dictValue(objects, fontDict, 'Encoding');
     const encodingDict = dictFromValue(encodingValue);
     const declared = pdfNameValue(encodingValue) ?? pdfNameValue(dictValue(objects, encodingDict, 'BaseEncoding'));
-    const base = declared && Object.hasOwn(pdfPredefinedEncodingNames, declared) ? declared : builtInFontEncoding(objects, fontDict);
-    for (const [code, glyph] of pdfPredefinedEncodingNames[base as keyof typeof pdfPredefinedEncodingNames].entries()) {
+    const base = declared && knownEncoding(declared) ? declared : builtInFontEncoding(objects, fontDict);
+    for (const [code, glyph] of pdfPredefinedEncodingNames[base].entries()) {
         encoding.set(code, glyph ? textForGlyph(glyph) ?? '' : '');
         glyphNames.set(code, glyph || '.notdef');
     }
@@ -45,7 +52,7 @@ export function buildPdfEncodingMaps(objects: Map<string, PdfIndirectObject>, fo
             continue;
         }
         if (isPdfName(entry) && currentCode !== null && currentCode <= 255) {
-            encoding.set(currentCode, (textForGlyph(entry.value) ?? (type1Encoding ? '\uFFFD' : encoding.get(currentCode)))!);
+            encoding.set(currentCode, (textForGlyph(entry.value) ?? (type1Encoding ? '\uFFFD' : encoding.get(currentCode) ?? '')));
             glyphNames.set(currentCode, entry.value);
             currentCode += 1;
         }

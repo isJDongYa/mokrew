@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {Primitive3D,Vector3} from './pdfModelGeometry.js';
 import type {ModelCut} from './pdfModelViewDetails.js';
 
@@ -26,14 +27,14 @@ function plane(cut:ModelCut) {
     const axis=cut.orientation.findIndex(value=>value===null);
     if (axis<0) return undefined;
     const rotateForCut=(vector:Vector3)=>cut.orientation.reduce<Vector3>((rotated,degrees,index)=>
-        degrees===null || degrees===0 ? rotated : rotate(rotated,axes[index]!,degrees),vector);
-    const normal=rotateForCut(axes[axis]!);
-    const side=rotateForCut(axes[(axis+1)%3]!);
+        degrees===null || degrees===0 ? rotated : rotate(rotated,itemAt(axes, index),degrees),vector);
+    const normal=rotateForCut(itemAt(axes, axis));
+    const side=rotateForCut(itemAt(axes, (axis+1)%3));
     return {distance:(point:Vector3)=>dot3(subtract3(point,cut.center),normal),side,up:cross3(normal,side),cut};
 }
 
 function clip(points:Vector3[],distance:(point:Vector3)=>number,line:boolean) {
-    if (!points.length) return {points,intersections:[] as Vector3[]};
+    if (!points.length) return {points,intersections:[]};
     const result:Vector3[]=[];
     const intersections:Vector3[]=[];
     const step=(first:Vector3,second:Vector3)=>{
@@ -44,12 +45,14 @@ function clip(points:Vector3[],distance:(point:Vector3)=>number,line:boolean) {
         if (!intersections.some(item=>Math.hypot(...subtract3(item,crossing))<=tolerance)) intersections.push(crossing);
     };
     if (line) {
-        const [first,second]=points as [Vector3,Vector3];
+        const [first,second]=points;
+        if (!first || !second) return {points:result,intersections};
         if (distance(first)<=tolerance) result.push(first);
         step(first,second);
         if (distance(second)<=tolerance) result.push(second);
     } else {
-        let previous=points.at(-1)!;
+        let previous=points.at(-1);
+        if (!previous) return {points:result,intersections};
         for (const point of points) {
             step(previous,point);
             if (distance(point)<=tolerance) result.push(point);
@@ -71,13 +74,14 @@ function geometryDiagonal(primitives:Primitive3D[]) {
 function closedSectionContours(segments:Vector3[][],signal:AbortSignal) {
     const nodes=new Map<string,{point:Vector3; links:Set<string>}>();
     const pointKey=(point:Vector3)=>point.map(value=>Math.round(value/1e-8)).join(',');
-    for (const [first,second] of segments as [Vector3,Vector3][]) {
+    for (const [first,second] of segments) {
+        if (!first || !second) continue;
         const a=pointKey(first),b=pointKey(second);
         if (a===b) continue;
         if (!nodes.has(a)) nodes.set(a,{point:first,links:new Set()});
         if (!nodes.has(b)) nodes.set(b,{point:second,links:new Set()});
-        nodes.get(a)!.links.add(b);
-        nodes.get(b)!.links.add(a);
+        nodes.get(a)?.links.add(b);
+        nodes.get(b)?.links.add(a);
     }
     const rings:Vector3[][]=[];
     const used=new Set<string>();
@@ -87,10 +91,11 @@ function closedSectionContours(segments:Vector3[][],signal:AbortSignal) {
         const ring:Vector3[]=[];
         while (!used.has(current)) {
             used.add(current);
-            const node=nodes.get(current)!;
-            if (node.links.size!==2) break;
+            const node=nodes.get(current);
+            if (!node || node.links.size!==2) break;
             ring.push(node.point);
-            const next=[...node.links].find(key=>key!==previous)!;
+            const next=[...node.links].find(key=>key!==previous);
+            if (next===undefined) break;
             previous=current;
             current=next;
         }
@@ -125,10 +130,11 @@ export function applyPdfModelCuts(primitives:Primitive3D[],cuts:ModelCut[],signa
             }
             if (!primitive.line && result.intersections.length===2) {
                 if (section.cut.capSection) {
-                    const segments=capSegments[planeIndex]!;
+                    const segments=itemAt(capSegments, planeIndex);
                     const node=primitive.node??'';
-                    if (!segments.has(node)) segments.set(node,[]);
-                    segments.get(node)!.push(result.intersections);
+                    const items=segments.get(node) ?? [];
+                    items.push(result.intersections);
+                    segments.set(node,items);
                 }
                 if (section.cut.intersectionVisible) {
                     let intersection=result.intersections;
@@ -147,10 +153,10 @@ export function applyPdfModelCuts(primitives:Primitive3D[],cuts:ModelCut[],signa
             add3(cut.center,add3(scale3(side,x*halfDiagonal),scale3(up,y*halfDiagonal))));
         sectionPlanes.push({points,line:false,color:cut.planeColor,cutOverlay:'plane',opacity:cut.planeOpacity});
     }
-    const caps=planes.flatMap(({cut},index)=>[...capSegments[index]!.values()].flatMap(segments=>{
+    const caps=planes.flatMap(({cut},index)=>[...itemAt(capSegments, index).values()].flatMap(segments=>{
         const rings=closedSectionContours(segments,signal).map(ring=>planes.slice(index+1).reduce(
             (points,later)=>clip(points,later.distance,false).points,ring)).filter(ring=>ring.length>=3);
-        return rings.length ? [{points:rings[0]!,rings,line:false,color:cut.planeColor,cutOverlay:'cap' as const}] : [];
+        return rings.length ? [{points:itemAt(rings, 0),rings,line:false,color:cut.planeColor,cutOverlay:'cap' as const}] : [];
     }));
     return [...kept,...transparent,...caps,...sectionPlanes,...sectionLines];
 }

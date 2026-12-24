@@ -52,11 +52,15 @@ export function lastPdfNumberOperand(values: PdfValue[]): number | null {
     }
     return null;
 }
-export function lastPdfNumberOperands<const TLength extends number>(values: PdfValue[], count: TLength): number[] | null {
+export function lastPdfNumberOperands(values: PdfValue[], count: 2): [number,number] | null;
+export function lastPdfNumberOperands(values: PdfValue[], count: 4): [number,number,number,number] | null;
+export function lastPdfNumberOperands(values: PdfValue[], count: 6): [number,number,number,number,number,number] | null;
+export function lastPdfNumberOperands(values: PdfValue[], count: number): number[] | null;
+export function lastPdfNumberOperands(values: PdfValue[], count: number): number[] | null {
     const numbers = values
-        .filter((value) => typeof value === 'number' && Number.isFinite(value))
+        .filter((value):value is number => typeof value === 'number' && Number.isFinite(value))
         .slice(-count);
-    return numbers.length === count ? numbers as number[] : null;
+    return numbers.length === count ? numbers : null;
 }
 export function clampPdfUnitInterval(value: number): number {
     return Math.min(1, Math.max(0, value));

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfGlyphContours, PdfGlyphPoint, PdfTrueTypePathCommand } from '../pdfTypes.js';
 import { readPdfFixed2Dot14, readPdfInt16, readPdfUInt16, } from './pdfTruetypeReader.js';
 const ARG_1_AND_2_ARE_WORDS = 0x0001;
@@ -30,8 +31,8 @@ function contourToPath(contour: PdfGlyphPoint[]): PdfTrueTypePathCommand[] {
         return [];
     }
     const commands: PdfTrueTypePathCommand[] = [];
-    const first = contour[0]!;
-    const last = contour[contour.length - 1]!;
+    const first = itemAt(contour, 0);
+    const last = itemAt(contour, contour.length - 1);
     let start: PdfGlyphPoint;
     let index = 0;
     if (first.onCurve) {
@@ -50,7 +51,7 @@ function contourToPath(contour: PdfGlyphPoint[]): PdfTrueTypePathCommand[] {
     let current = start;
     let processed = 0;
     while (processed < contour.length) {
-        const point = contour[index % contour.length]!;
+        const point = itemAt(contour, index % contour.length);
         if (point.onCurve) {
             commands.push({ type: 'lineTo', x: point.x, y: point.y });
             current = point;
@@ -58,7 +59,7 @@ function contourToPath(contour: PdfGlyphPoint[]): PdfTrueTypePathCommand[] {
             processed += 1;
             continue;
         }
-        const next = contour[(index + 1) % contour.length]!;
+        const next = itemAt(contour, (index + 1) % contour.length);
         const end = next.onCurve ? next : midpoint(point, next);
         appendQuadratic(commands, current, point, end);
         current = end;

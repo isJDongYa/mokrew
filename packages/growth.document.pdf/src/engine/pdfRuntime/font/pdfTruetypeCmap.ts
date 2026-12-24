@@ -101,9 +101,9 @@ export function parsePdfTrueTypeCmap(data: Buffer): { unicode: Map<number, numbe
             continue;
         }
         const format = readPdfUInt16(data, offset);
-        if (![0, 4, 6, 12].includes(format!)) continue;
+        if (format===null || ![0, 4, 6, 12].includes(format)) continue;
         const length = format === 12 ? readPdfUInt32(data, offset + 4) : readPdfUInt16(data, offset + 2);
-        if (typeof length === 'number' && length > 0 && offset + length <= data.length) subtables.push({ platform, encoding, offset, length, format:format! });
+        if (typeof length === 'number' && length > 0 && offset + length <= data.length) subtables.push({ platform, encoding, offset, length, format:format });
     }
     subtables.sort((left, right) => {
         const score = (entry: typeof left) => {

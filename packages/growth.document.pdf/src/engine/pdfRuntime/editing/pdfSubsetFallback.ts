@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor } from '../font/pdfFontDescriptors.js';
 import { decodeAndMeasurePdfText } from '../font/pdfTextRun.js';
@@ -20,13 +21,13 @@ const script=(char:string)=>['Han','Latin','Hiragana','Katakana','Hangul','Greek
 
 // Retain document codes, including non-canonical aliases. Only newly required
 // scalars lacking a verified native glyph may use a user-supplied local face.
-export function planPdfSubsetFallback(model:Pdf,dictionary:unknown,run:Run,start:number,end:number,
+export function planPdfSubsetFallback(model:Pdf,dictionary:Parameters<typeof pdfFontDescriptorForFont>[1],run:Run,start:number,end:number,
   text:string,base64:string,next:Parameters<typeof planPdfEditableFont>[2]) {
   const {font,textState,decoded}=run;
   const {fontSize,charSpacing,horizontalScale}=textState;
   if (!text.length || text.length>4000 || !(fontSize>0 && horizontalScale>0) ||
     /[\p{Control}\p{Mark}\p{Format}\uD800-\uDFFF]/u.test(text)) throw new Error('不能拆分组合字符或复杂文字。请保留原字形。');
-  const file=pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,dictionary as Parameters<typeof pdfFontDescriptorForFont>[1]),dictionary);
+  const file=pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,dictionary),dictionary);
   if (!font.trueTypeFont || font.fontSource!=='embedded' || file?.sourceKind!=='FontFile2')
     throw new Error('无法核对原字体的字重、字宽和基线。请另选可独立替换的文字，已保留草稿。');
   const native=decodePdfEmbeddedStreamData(model.objects,file.stream);
@@ -55,7 +56,7 @@ export function planPdfSubsetFallback(model:Pdf,dictionary:unknown,run:Run,start
         if(result.text!==char || result.glyphs.length!==1) throw new Error('原字体的字符映射存在歧义。');
         known.set(char,{codes,width:result.advance});
       } catch(error) {
-        if (!['PDF_FONT_MISSING_GLYPH','PDF_FONT_UNENCODABLE'].includes((error as {code:string}).code)) throw error;
+        if (!isObject(error) || typeof error.code!=='string' || !['PDF_FONT_MISSING_GLYPH','PDF_FONT_UNENCODABLE'].includes(error.code)) throw error;
         const lang=script(char);
         if (!lang || !scripts.has(lang)) throw new Error('缺字与原文的书写系统不匹配，无法核对语言和基线，已保留草稿。');
         known.set(char,null);

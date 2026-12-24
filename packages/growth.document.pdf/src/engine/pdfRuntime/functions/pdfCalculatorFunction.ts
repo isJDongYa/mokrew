@@ -1,10 +1,13 @@
+import { numbers } from '@mokrew/contracts/field-values';
 import type { PdfFunctionContext } from '../pdfTypes.js';
 import type { PdfDictValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNumberArray as numberArray } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { clampPdfFunctionOutputs, decodePdfFunctionStream } from './pdfFunctionHelpers.js';
 
 type CalculatorProcedure = (number | string | boolean | CalculatorProcedure)[];
-type LogicalOperator = (left: number | boolean, right: number | boolean) => number;
+function hasOperator<T extends object>(operations:T, key:string): key is keyof T & string {
+    return Object.hasOwn(operations,key);
+}
 
 const numericLiteral = /^[+-]?(?:\d+\.?\d*|\.\d+)$/u;
 const programs = new WeakMap<PdfStreamValue, CalculatorProcedure | null>();
@@ -29,13 +32,14 @@ const bitwise = {
     and: (a: number, b: number) => a & b,
     or: (a: number, b: number) => a | b,
     xor: (a: number, b: number) => a ^ b,
-} as Record<'and' | 'or' | 'xor', LogicalOperator>;
+};
 function parseProgram(text: string) {
     const tokens = text.replace(/%[^\r\n]*/gu, '').match(/[{}]|[^\s{}]+/gu) ?? [];
     if (tokens.length > 10000 || tokens[0] !== '{' || tokens.at(-1) !== '}') return null;
     const procedures: CalculatorProcedure[] = [[]];
     for (const token of tokens) {
-        const body = procedures.at(-1)!;
+        const body = procedures.at(-1);
+        if (!body) return null;
         if (token === '{') {
             if (procedures.length > 32) return null;
             const procedure: CalculatorProcedure = [];
@@ -55,14 +59,17 @@ function parseProgram(text: string) {
             body.push(token === 'true' ? true : token === 'false' ? false : token);
         }
     }
-    return procedures.length===1 && procedures[0]!.length===1 ? procedures[0]![0] as CalculatorProcedure : null;
+    const [root] = procedures;
+    const procedure = root?.[0];
+    return procedures.length===1 && root?.length===1 && Array.isArray(procedure) ? procedure : null;
 }
 function executeProgram(program: CalculatorProcedure, inputs: number[]) {
     const stack: CalculatorProcedure = [...inputs];
     let remaining = 10000;
     const pop = () => {
-        if (stack.length === 0) throw new Error('Calculator stack underflow');
-        return stack.pop()!;
+        const item = stack.pop();
+        if (item===undefined) throw new Error('Calculator stack underflow');
+        return item;
     };
     const number = () => {
         const value = pop();
@@ -91,20 +98,20 @@ function executeProgram(program: CalculatorProcedure, inputs: number[]) {
                 stack.push(token);
                 continue;
             }
-            if (Object.hasOwn(unary, token)) {
-                stack.push(unary[token as keyof typeof unary](number()));
+            if (hasOperator(unary, token)) {
+                stack.push(unary[token](number()));
                 continue;
             }
-            if (Object.hasOwn(binary, token)) {
+            if (hasOperator(binary, token)) {
                 const right = number();
-                stack.push(binary[token as keyof typeof binary](number(),right));
+                stack.push(binary[token](number(),right));
                 continue;
             }
-            if (Object.hasOwn(bitwise, token)) {
+            if (hasOperator(bitwise, token)) {
                 const right = pop();
                 const left = pop();
-                if (typeof left === 'boolean' && typeof right === 'boolean') stack.push(Boolean(bitwise[token as keyof typeof bitwise](left,right)));
-                else if (Number.isInteger(left) && Number.isInteger(right)) stack.push(bitwise[token as keyof typeof bitwise](left as number,right as number));
+                if (typeof left === 'boolean' && typeof right === 'boolean') stack.push(Boolean(bitwise[token](Number(left),Number(right))));
+                else if (typeof left==='number' && typeof right==='number' && Number.isInteger(left) && Number.isInteger(right)) stack.push(bitwise[token](left,right));
                 else throw new Error('Invalid calculator logical operands');
                 continue;
             }
@@ -114,7 +121,7 @@ function executeProgram(program: CalculatorProcedure, inputs: number[]) {
                 case 'not': {
                     const item = pop();
                     if (typeof item === 'boolean') stack.push(!item);
-                    else if (Number.isInteger(item)) stack.push(~(item as number));
+                    else if (typeof item==='number' && Number.isInteger(item)) stack.push(~(item));
                     else throw new Error('Invalid calculator logical operand');
                     break;
                 }
@@ -175,5 +182,5 @@ export function evaluateCalculatorPdfFunction(context: PdfFunctionContext, strea
     }
     if (!program) return null;
     const results = executeProgram(program, inputs)?.slice(-range.length/2);
-    return results?.length === range.length / 2 && results.every(Number.isFinite) ? clampPdfFunctionOutputs(results as number[], range) : null;
+    return results?.length === range.length / 2 && numbers(results) ? clampPdfFunctionOutputs(results, range) : null;
 }

@@ -12,6 +12,11 @@ interface QcmsExports extends WebAssembly.Exports {
     qcms_convert_four(transformer: number, cyan: number, magenta: number, yellow: number, black: number, css: number): void;
     qcms_drop_transformer(transformer: number): void;
 }
+function isQcms(exports: WebAssembly.Exports): exports is QcmsExports {
+    return exports.memory instanceof WebAssembly.Memory && exports.__wbindgen_externrefs instanceof WebAssembly.Table
+        && ['__wbindgen_start','__wbindgen_malloc','qcms_transformer_from_memory','qcms_convert_one',
+            'qcms_convert_three','qcms_convert_four','qcms_drop_transformer'].every(name=>typeof exports[name]==='function');
+}
 type Profile = Uint8Array;
 type IccColor = [number, number, number];
 const byte = (value: number) => Math.max(0, Math.min(255, Math.round(value * 255)));
@@ -59,8 +64,8 @@ function loadQcms(environment: IccEnvironment) {
             const entries = imports[descriptor.module] ??= {};
             if (descriptor.name.startsWith('__wbg_copy_rgb_')) {
                 entries[descriptor.name] = address => {
-                    const channels = new Uint8Array(wasm.memory.buffer,address,3);
-                    output = [channels[0]!/255,channels[1]!/255,channels[2]!/255];
+                    const channels = new DataView(wasm.memory.buffer,address,3);
+                    output = [channels.getUint8(0)/255,channels.getUint8(1)/255,channels.getUint8(2)/255];
                 };
             }
             else if (descriptor.name==='__wbindgen_init_externref_table') {
@@ -75,7 +80,9 @@ function loadQcms(environment: IccEnvironment) {
                 entries[descriptor.name] = () => { throw new Error('Unexpected QCMS transform callback'); };
             }
         }
-        wasm = new WebAssembly.Instance(wrapper,imports).exports as QcmsExports;
+        const bindings = new WebAssembly.Instance(wrapper,imports).exports;
+        if (!isQcms(bindings)) throw new Error('Incomplete QCMS WebAssembly exports');
+        wasm = bindings;
         wasm.__wbindgen_start();
         const transforms = new WeakMap<Profile, Map<string, number>>();
         const release = new FinalizationRegistry((handle: number) => wasm.qcms_drop_transformer(handle));
@@ -87,7 +94,7 @@ function loadQcms(environment: IccEnvironment) {
                 profileTransforms=new Map();
                 transforms.set(profile,profileTransforms);
             }
-            const intentNumber = Object.hasOwn(intentNumbers,intent) ? intentNumbers[intent]! : 1;
+            const intentNumber = Object.hasOwn(intentNumbers,intent) ? intentNumbers[intent] ?? 1 : 1;
             const key=components+':'+intentNumber;
             let id=profileTransforms.get(key);
             if (id===undefined) {

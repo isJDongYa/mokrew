@@ -35,12 +35,13 @@ function trueTypeGlyphIndexForText(font: PdfFontDefinition, decoded: string | un
         // several Unicode scalars. Paint the glyph selected by the font's
         // own PDF encoding even when extraction maps it to a different word.
         if (font.symbolic || !font.hasEncoding) {
-            const encoded = font.trueTypeFont.glyphIndexForEncodedCode!(code);
+            const encoded = font.trueTypeFont.glyphIndexForEncodedCode?.(code) ?? null;
             if (encoded !== null) return encoded;
         } else {
             const mapped = font.encoding.get(code);
             if (mapped && Array.from(mapped).length===1) {
-                const glyph = font.trueTypeFont.glyphIndexForCodePoint(mapped.codePointAt(0)!);
+                const point=mapped.codePointAt(0);
+                const glyph = point===undefined ? null : font.trueTypeFont.glyphIndexForCodePoint(point);
                 if (glyph !== null) return glyph;
             }
         }
@@ -61,7 +62,7 @@ function cffGlyphIndexForText(font: PdfFontDefinition, glyphName: string, decode
             const source=font.cidCollection;
             const target=font.cffFont.collection;
             if (source && target && source.registry===target.registry && source.ordering===target.ordering) {
-                const glyphIndex = font.cffFont.lookupCollectionCid!(code);
+                const glyphIndex = font.cffFont.lookupCollectionCid?.(code) ?? null;
                 if (glyphIndex !== null) return glyphIndex;
             }
             const point=decoded?.codePointAt(0);
@@ -140,7 +141,7 @@ export function decodeAndMeasurePdfText(value: string, font: PdfFontDefinition, 
         const consumed=entry?.consumed ?? 1;
         const code: number | undefined=entry?.code ?? codePointFromBytes(codeBytes);
         const sourceHex=pdfTextHexKeyFromBytes(codeBytes);
-        const unicode=font.toUnicode!?.get(sourceHex);
+        const unicode=font.toUnicode?.get(sourceHex);
         const encoded=font.encoding.get(code);
         const glyphCode=cidCmap ? (cid ?? 0) : (cid ?? code);
         const identity=predefinedCMap==='Identity-H' || predefinedCMap==='Identity-V';
@@ -193,7 +194,7 @@ export function pdfNativeTextEditRestriction(font: PdfFontDefinition, decoded: P
     // Variable-length or ambiguous writing maps cannot be reversed safely.
     if (decoded.vertical && (font.predefinedCMap!=='Identity-V' || (!font.toUnicode && !font.cidUnicode) ||
         decoded.glyphs.some(g=>g.codeBytes.length!==2 || !(g.advance<0) ||
-            !['ToUnicode','CID-collection'].includes(g.mapping!)))) return 'vertical';
+            !['ToUnicode','CID-collection'].includes(g.mapping ?? '')))) return 'vertical';
     if (font.shaped) return 'shaped-cluster';
     if (font.subtype === 'Type3') return 'type3';
     if (decoded.glyphs.some(glyph => glyph.conflict)) return 'conflicting-map';

@@ -31,21 +31,27 @@ export function decodePdfJbig2Raster(data: Uint8Array, width: number, height: nu
     }
 }
 
+function ready(instance: Partial<Decoder>): instance is Decoder {
+    return typeof instance.onRuntimeInitialized==='function' && typeof instance._jbig2_decode==='function'
+        && typeof instance._malloc==='function' && typeof instance._free==='function'
+        && typeof instance.writeArrayToMemory==='function'
+        && (instance.imageData===null || instance.imageData instanceof Uint8Array);
+}
+
 function decoder(environment: object): Decoder {
     const active = instances.get(environment);
     if (active) return active;
     // The pinned no-Wasm build completes initialization before returning its
     // promise. The raster interface is synchronous, so fail closed if this changes.
     let initialized = false;
-    const instance: Partial<Decoder> = { onRuntimeInitialized() { initialized = true } };
+    const instance: Partial<Decoder> = { imageData:null, onRuntimeInitialized() { initialized = true } };
     void initialize(instance).catch(() => {
         if (instances.get(environment) === instance) instances.delete(environment);
     });
-    if (!initialized || typeof instance._jbig2_decode !== 'function' || typeof instance._malloc !== 'function'
-        || typeof instance._free !== 'function' || typeof instance.writeArrayToMemory !== 'function') {
+    if (!initialized || !ready(instance)) {
         throw new Error('The JBIG2 decoder did not initialize synchronously');
     }
-    const result = instance as Decoder;
+    const result = instance;
     instances.set(environment, result);
     return result;
 }

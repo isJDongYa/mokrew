@@ -320,7 +320,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     if (extendLine && (!missingOnly || command.end!==decoded.text.length))
       throw new Error('仅能在原文字对象末端按缺字范围延长。请保留后方的原生文字。');
     const fonts={...pdfDictFromValue(model.resolve(resources.Font))?.entries};
-    if (missingOnly) fallback=planPdfSubsetFallback(model,model.resolve(fonts[textState.fontName]),run,
+    if (missingOnly) fallback=planPdfSubsetFallback(model,pdfDictFromValue(model.resolve(fonts[textState.fontName])),run,
       command.start,command.end,text,fontBase64,()=>pdfRef(nextObject++));
     const embedded=fallback?.embedded ?? planPdfEditableFont(fontBase64,text,()=>pdfRef(nextObject++),model,undefined,!missingOnly);
     shaped=embedded.shaped;

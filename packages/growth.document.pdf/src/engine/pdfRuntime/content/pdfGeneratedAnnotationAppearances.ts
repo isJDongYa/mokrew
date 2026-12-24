@@ -83,8 +83,8 @@ function appendGeneratedTextWidgetAppearance(context: PdfAnnotationAppearanceCom
     appendRectAppearance(context.renderOps, rect, backgroundColor, borderColor, pdfAnnotationBorderWidth(context.document, annotation));
     const raw = fieldValueText(context.document, annotation);
     const password = inheritedFieldName(context.document, annotation, 'FT')==='Tx'
-        && Boolean(inheritedFieldNumber(context.document, annotation, 'Ff')! & 8192);
-    const text = password ? '*'.repeat(Array.from(decodePdfTextString(raw)!).length) : raw;
+        && Boolean((inheritedFieldNumber(context.document, annotation, 'Ff') ?? 0) & 8192);
+    const text = password ? '*'.repeat(Array.from(decodePdfTextString(raw) ?? '').length) : raw;
     if (!text) {
         return;
     }

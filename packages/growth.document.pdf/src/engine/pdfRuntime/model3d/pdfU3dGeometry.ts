@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Geometry3D, Primitive3D, Vector3 } from './pdfModelGeometry.js';
 import { samplePdfModelTimeline } from './pdfModelTimeline.js';
 import type { PdfModelAnimation } from './pdfModelTimeline.js';
@@ -116,8 +117,9 @@ function readMeshBase(data: U3dReader, mesh: Mesh): Primitive3D[] {
 
 function transformPoint(point: Vector3, matrix: number[]): Vector3 {
   const [x, y, z] = point;
-  return [0, 1, 2].map(row => matrix[row]! * x + matrix[row + 4]! * y + matrix[row + 8]! * z
-    + matrix[row + 12]!) as Vector3;
+  const coordinate=(row:number)=>itemAt(matrix, row) * x + itemAt(matrix, row + 4) * y + itemAt(matrix, row + 8) * z
+    + itemAt(matrix, row + 12);
+    return [coordinate(0),coordinate(1),coordinate(2)];
 }
 
 function cameraForPath(nodes: Map<string, SceneNode>, path: string[]) {
@@ -131,7 +133,8 @@ function cameraForPath(nodes: Map<string, SceneNode>, path: string[]) {
   }
   const axis = (vector: Vector3) => matrices.reduce<Vector3>((value,matrix) => {
     const [x,y,z]=value;
-    return [0,1,2].map(row=>matrix[row]!*x+matrix[row+4]!*y+matrix[row+8]!*z) as Vector3;
+    const coordinate=(row:number)=>itemAt(matrix, row)*x+itemAt(matrix, row+4)*y+itemAt(matrix, row+8)*z;
+    return [coordinate(0),coordinate(1),coordinate(2)];
   },vector);
   return [...axis([1,0,0]),...axis([0,1,0]),...axis([0,0,1]),...matrices.reduce(transformPoint,[0,0,0])];
 }
@@ -285,7 +288,7 @@ export function u3dPreviewGeometry(bytes: Buffer, signal: AbortSignal, views: U3
           ...transform.slice(6, 9), 0, ...transform.slice(9), 1 ]);
       } else if (motion && frame) {
         const progress=Math.min(1,frame.modelTime/motion.duration);
-        const position=motion.start.map((value,axis)=>value+(motion.end[axis]!-value)*progress);
+        const position=motion.start.map((value,axis)=>value+(itemAt(motion.end, axis)-value)*progress);
         matrices.push([1,0,0,0, 0,1,0,0, 0,0,1,0, ...position, 1]);
       } else if (current.matrix) {
         matrices.push(current.matrix);

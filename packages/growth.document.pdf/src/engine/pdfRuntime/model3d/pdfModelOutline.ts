@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {cross3,dot3,subtract3,unit3} from './pdfModelCrossSections.js';
 import type {Vector3} from './pdfModelGeometry.js';
 
@@ -15,11 +16,12 @@ export function modelSilhouetteEdges(faces:Face[],signal:AbortSignal) {
     for (const [index,face] of faces.entries()) {
         if (index%1024===0) signal.throwIfAborted();
         if (face.line || face.cutOverlay || face.cutTransparent) continue;
-        const [first,second,third]=face.points as [Vector3,Vector3,Vector3];
+        const [first,second,third]=face.points;
+        if (!first || !second || !third) continue;
         const normal=unit3(cross3(subtract3(second,first),subtract3(third,first)));
         if (!normal) continue;
         for (const [offset,point] of face.points.entries()) {
-            const key=edgeKey(face.node,point,face.points[(offset+1)%face.points.length]!);
+            const key=edgeKey(face.node,point,itemAt(face.points, (offset+1)%face.points.length));
             const edge={normal,front:face.front};
             const neighbors=edges.get(key);
             if (neighbors) neighbors.push(edge);

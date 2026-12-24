@@ -22,11 +22,13 @@ type Content=ReturnType<typeof readPdfDocumentContentStreamAst>;
 function through(ast:Content,end:number,matrix:number[],stack:number[][]) {
     if(ast.opaque || end<0 || end>ast.nodes.length)throw new Error('无法验证对象的上级变换。');
     for(let i=0;i<end;i++) {
-        const node=ast.nodes[i]!;
+        const node=ast.nodes[i];
+        if(!node)throw new Error('无法验证对象的上级变换。');
         if(node.operator==='q')stack.push(matrix);
         if(node.operator==='Q'){
-            if(!stack.length)throw new Error('页面图形状态失衡。');
-            matrix=stack.pop()!;
+            const saved=stack.pop();
+            if(!saved)throw new Error('页面图形状态失衡。');
+            matrix=saved;
         }
         if(node.operator==='cm')matrix=multiplyPdfMatrix(matrix,objectMatrix(node.operands));
     }
@@ -34,7 +36,8 @@ function through(ast:Content,end:number,matrix:number[],stack:number[][]) {
 }
 
 function localDelta(matrix:number[],delta:unknown) {
-    const inverse=invertPdfMatrix(objectMatrix(matrix))!;
+    const inverse=invertPdfMatrix(objectMatrix(matrix));
+    if(!inverse) throw new RangeError('PDF 对象变换矩阵无效或不可逆。');
     return objectMatrix(multiplyPdfMatrix(inverse,multiplyPdfMatrix(objectMatrix(delta),matrix)));
 }
 

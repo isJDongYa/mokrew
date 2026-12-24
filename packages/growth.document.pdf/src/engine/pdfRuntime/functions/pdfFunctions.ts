@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfFunctionComponentStop, PdfFunctionContext, PdfFunctionDict } from '../pdfTypes.js';
 import { pdfArrayValue as arrayValue, pdfDictFromValue as dictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { evaluateCalculatorPdfFunction } from './pdfCalculatorFunction.js';
@@ -24,7 +24,7 @@ function evaluateStitchedPdfFunction(context: PdfFunctionContext, dict: PdfFunct
     const encode = numberArray(dict.entries.Encode) ?? [];
     if (functions.length === 0 || bounds.length !== functions.length - 1 || encode.length !== functions.length * 2) return null;
     let functionIndex = 0;
-    while (functionIndex < bounds.length && input >= bounds[functionIndex]!) {
+    while (functionIndex < bounds.length && input >= itemAt(bounds,functionIndex)) {
         functionIndex += 1;
     }
     const segmentStart = functionIndex === 0 ? domain[0] ?? 0 : bounds[functionIndex - 1] ?? domain[0] ?? 0;
@@ -84,32 +84,33 @@ export function pdfFunctionGradientComponentStops(context: PdfFunctionContext, v
     // The axis maps its two geometric endpoints to t0 and t1 in that order.
     // Sample in the function's own order so both sides of a stitch survive.
     const reversed=first>last;
-    const [start,end]=reversed ? [last,first] : domain;
+    const [start,end]=reversed ? [last,first] : [first,last];
     const breakpoints = new Set([start,end]);
     for (const fn of functions) {
         const dict = pdfFunctionDictionary(context, fn);
         if (!dict) return [];
         if (numericValue(dict.entries.FunctionType) === 3) {
             for (const bound of numberArray(dict.entries.Bounds) ?? []) {
-                if (bound > start! && bound < end!) breakpoints.add(bound);
+                if (bound > start && bound < end) breakpoints.add(bound);
             }
         }
     }
     const output: PdfFunctionComponentStop[] = [];
-    const sorted = [...breakpoints].sort((a,b)=>a!-b!);
+    const sorted = [...breakpoints].sort((a,b)=>a-b);
     for (let segment = 0; segment < sorted.length - 1; segment += 1) {
-        const left = sorted[segment]!;
-        const right = sorted[segment+1]!;
-        const steps = Math.max(1, Math.ceil(64 * ((right - left) / (end! - start!))));
+        const left = sorted[segment];
+        const right = sorted[segment+1];
+        if (left===undefined || right===undefined) return [];
+        const steps = Math.max(1, Math.ceil(64 * ((right - left) / (end - start))));
         for (let sample = 0; sample <= steps; sample++) {
             const location = sample===steps ? right : left + (right - left) * (sample / steps);
             const beforeDiscontinuity = sample === steps && segment + 1 < sorted.length - 1;
             const lookup = beforeDiscontinuity ? right - (right - left) * 1e-9 : location;
             const components = evaluatePdfShadingFunctions(context, resolved, [lookup]);
             if (!components) return [];
-            const offset=normalizeFunctionDomainOffset(location,[start!,end!]);
+            const offset=normalizeFunctionDomainOffset(location,[start,end]);
             output.push({ offset:reversed?1-offset:offset, components });
         }
     }
-    return (reversed ? output.reverse() : output) as PdfFunctionComponentStop[];
+    return (reversed ? output.reverse() : output);
 }

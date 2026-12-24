@@ -1,3 +1,5 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import { isBox } from '@mokrew/contracts/pdf-values';
 import type {CanvasEnvironment} from '@mokrew/contracts/environment';
 import type {Canvas} from '@napi-rs/canvas';
 import {gltfPreviewGeometry,stepPreviewGeometry} from './pdfModelGeometry.js';
@@ -19,17 +21,17 @@ export type Preview3dSource = { bytes:Buffer; format:'glTF'|'STEP'|'U3D'; scene?
     backgroundColor?:number[]; renderingMode?:string; overlayRef?:string;
     cuts?:ModelCut[]; measurements?:ModelMeasure[]; nodes?:U3dNodeView[]; lightingScheme?:string; renderMode?:ModelRenderMode} };
 const clamp=(value:number)=>Math.max(0,Math.min(1,value));
-const vec=(values:number[],start=0)=>values.slice(start,start+3) as Vector3;
+const vec=(values:number[],start=0):Vector3=>[itemAt(values,start),itemAt(values,start+1),itemAt(values,start+2)];
 
 function inverseCamera(matrix:number[]) {
   if(matrix.length!==12 || !matrix.every(Number.isFinite)) throw new Error('Invalid PDF camera matrix');
   const x=vec(matrix,0),y=vec(matrix,3),z=vec(matrix,6),origin=vec(matrix,9);
-  const inverse=[cross3(y,z),cross3(z,x),cross3(x,y)];
-  const determinant=dot3(x,inverse[0]!);
+  const inverse=[cross3(y,z),cross3(z,x),cross3(x,y)] as const;
+  const determinant=dot3(x,inverse[0]);
   if(Math.abs(determinant)<1e-10) throw new Error('Degenerate PDF camera matrix');
-  return (point:Vector3)=>{
+  return (point:Vector3):Vector3=>{
     const q=subtract3(point,origin);
-    return inverse.map(row=>dot3(q,row)/determinant) as Vector3;
+    return [dot3(q,inverse[0])/determinant,dot3(q,inverse[1])/determinant,dot3(q,inverse[2])/determinant];
   };
 }
 function surfaceColor(color:Vector3, intensity=1, linear=false): string {
@@ -47,12 +49,14 @@ function slab(points:Vector3[],level:number,keepAbove:boolean):Vector3[] {
     return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,level];
   };
   if(points.length===2) {
-    const [a,b]=points as [Vector3,Vector3];
+    const [a,b]=points;
+    if (!a || !b) return [];
     if(kept(a)) return [a,kept(b)?b:crossing(a,b)];
     return kept(b)?[crossing(a,b),b]:[];
   }
   const result:Vector3[]=[];
-  let previous=points.at(-1)!;
+  let previous=points.at(-1);
+  if (!previous) return [];
   for(const point of points) {
     if(kept(previous)!==kept(point)) result.push(crossing(previous,point));
     if(kept(point)) result.push(point);
@@ -83,9 +87,9 @@ export async function renderPdfInitialModelView(source:Preview3dSource,drawing:C
     : source.format==='U3D' ? u3dPreviewGeometry(source.bytes,signal,source.view?.nodes,source.animation,elapsed,u3dPath) : stepPreviewGeometry(source.bytes);
   if(!geometry.primitives.length && !geometry.hiddenByView) throw new Error('No supported geometry in PDF model');
   signal.throwIfAborted();
-  const dims=source.box?.length===4 ? [Math.abs(source.box[2]!-source.box[0]!),Math.abs(source.box[3]!-source.box[1]!)] : [160,100];
-  const boxWidth=Math.max(1,dims[0]!);
-  const boxHeight=Math.max(1,dims[1]!);
+  const dims:[number,number]=isBox(source.box) ? [Math.abs(source.box[2]-source.box[0]),Math.abs(source.box[3]-source.box[1])] : [160,100];
+  const boxWidth=Math.max(1,dims[0]);
+  const boxHeight=Math.max(1,dims[1]);
   const unit=Math.min(640/boxWidth,430/boxHeight);
   const width=Math.max(16,Math.round(boxWidth*unit));
   const height=Math.max(16,Math.round(boxHeight*unit));
@@ -105,7 +109,8 @@ export async function renderPdfInitialModelView(source:Preview3dSource,drawing:C
     const viewPoints=item.points.map(worldToView);
     let front=true;
     if (!item.line && !item.cutOverlay) {
-      const [a,b,c]=viewPoints as [Vector3,Vector3,Vector3];
+      const [a,b,c]=viewPoints;
+      if (!a || !b || !c) return [];
       const normal=cross3(subtract3(b,a),subtract3(c,a));
       front=(perspective ? dot3(normal,a) : normal[2])<0;
     }
@@ -130,7 +135,7 @@ export async function renderPdfInitialModelView(source:Preview3dSource,drawing:C
   const {createCanvas}=await drawing.context();
   const canvas=createCanvas(width,height);
   const context=canvas.getContext('2d');
-  const back=source.view?.backgroundColor?.length===3 ? source.view.backgroundColor as Vector3 : [0.94,0.96,0.98] as Vector3;
+  const back:Vector3=source.view?.backgroundColor?.length===3 ? vec(source.view.backgroundColor) : [0.94,0.96,0.98];
   if (!source.transparent || source.view?.backgroundColor) {
     context.fillStyle=surfaceColor(back);
     context.fillRect(0,0,width,height);
@@ -173,13 +178,14 @@ export async function renderPdfInitialModelView(source:Preview3dSource,drawing:C
     } else if(primitive.line || wireframe) {
       if (opacity<1) context.globalCompositeOperation='lighter';
       context.globalAlpha=opacity;
-      const edge=mode.type==='Wireframe' && !primitive.cutOverlay
-        ? mode.edgeColor ?? (primitive.line ? color : [0,0,0] as Vector3) : color;
+      const edge:Vector3=mode.type==='Wireframe' && !primitive.cutOverlay
+        ? mode.edgeColor ?? (primitive.line ? color : [0,0,0]) : color;
       context.strokeStyle=surfaceColor(edge,1,edge===color && !!primitive.color && !primitive.cutOverlay);
       context.lineWidth=2;
       context.stroke();
     } else {
-      const [a,b,c]=primitive.points as [Vector3,Vector3,Vector3];
+      const [a,b,c]=primitive.points;
+      if (!a || !b || !c) continue;
       const normal=cross3(subtract3(b,a),subtract3(c,a));
       context.globalAlpha=opacity*(transparent ? mode.opacity??.5 : 1);
       if (context.globalAlpha<1) context.globalCompositeOperation='lighter';
@@ -202,9 +208,9 @@ export async function renderPdfInitialModelView(source:Preview3dSource,drawing:C
           context.beginPath();
           for (const [index,first] of primitive.points.entries()) {
             const next=(index+1)%points.length;
-            if (!silhouette(primitive.node,first,primitive.points[next]!,mode.crease??45)) continue;
-            context.moveTo(...points[index]!);
-            context.lineTo(...points[next]!);
+            if (!silhouette(primitive.node,first,itemAt(primitive.points, next),mode.crease??45)) continue;
+            context.moveTo(...itemAt(points, index));
+            context.lineTo(...itemAt(points, next));
           }
         }
         context.stroke();

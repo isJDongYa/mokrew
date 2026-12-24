@@ -1,4 +1,4 @@
-import type { PdfDocumentSnapshot, PdfPreviewSnapshot, PdfPreviewTextItemSnapshot, PdfRenderResourcesSnapshot } from '../pdfTypes.js';
+import type { PdfDocumentSnapshot, PdfPreviewSnapshot, PdfRenderResourcesSnapshot } from '../pdfTypes.js';
 import { analyzePdfDisplayConformance } from './pdfDisplayConformance.js';
 import { mergePdfPreviewTextItems } from './pdfPreviewTextLayer.js';
 import { applyPdfPreviewRgbTransfer } from './pdfPreviewRgbTransfer.js';
@@ -59,7 +59,7 @@ export function createPdfPreviewSnapshotFromDocumentSnapshot(snapshot: PdfDocume
             annotations: page.annotations,
             ...(page.astSelection ? { astSelection: page.astSelection } : {}),
             ...(page.measurements ? {measurements:page.measurements} : {}),
-            textItems: options.slideObjects ? page.textItems : mergePdfPreviewTextItems(page.textItems as PdfPreviewTextItemSnapshot[]),
+            textItems: options.slideObjects ? page.textItems : mergePdfPreviewTextItems(page.textItems),
             ...(page.textBlocks ? {textBlocks:page.textBlocks} : {}),
             readingOrder: page.readingOrder,
             images: page.images
@@ -100,7 +100,7 @@ export function createPdfPreviewSnapshotFromDocumentSnapshot(snapshot: PdfDocume
             })),
             colorTarget:page.colorTarget,
             diagnostics: conformance.pageDiagnostics.get(page.pageNumber) ?? [],
-            renderOps: legacyRgbPreview ? applyPdfPreviewRgbTransfer(page.renderOps) as typeof page.renderOps : page.renderOps,
+            renderOps: legacyRgbPreview ? applyPdfPreviewRgbTransfer(page.renderOps) : page.renderOps,
             ...(page.pathHits ? {pathHits:page.pathHits} : {}),
             ...(page.formHits ? {formHits:page.formHits} : {}),
             markedContent: page.markedContent,

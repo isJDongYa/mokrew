@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfMeshReadContext, PdfMeshTriangleSnapshot, PdfMeshVertex, PdfShadingSnapshot } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -65,7 +66,7 @@ function readType5MeshTriangles(input: {
         for (let column = 0; column < input.verticesPerRow - 1; column += 1) {
             const current = row * input.verticesPerRow + column;
             const nextRow = current + input.verticesPerRow;
-            triangles.push(pdfMeshTriangleSnapshot([vertices[current]!, vertices[current + 1]!, vertices[nextRow]!]), pdfMeshTriangleSnapshot([vertices[nextRow + 1]!, vertices[current + 1]!, vertices[nextRow]!]));
+            triangles.push(pdfMeshTriangleSnapshot([itemAt(vertices, current), itemAt(vertices, current + 1), itemAt(vertices, nextRow)]), pdfMeshTriangleSnapshot([itemAt(vertices, nextRow + 1), itemAt(vertices, current + 1), itemAt(vertices, nextRow)]));
         }
     }
     return triangles.length > 0 ? triangles : null;
@@ -77,12 +78,12 @@ export function resolvePdfMeshShading(objects: Map<string, PdfIndirectObject>, v
     }
     const shadingType = pdfNumericValue(pdfDictValue(objects, stream.dict, 'ShadingType'));
     if (shadingType === 6 || shadingType === 7) {
-        return resolvePdfPatchMeshShading(objects, stream, shadingType, resources, environmentBonds, renderingIntent!);
+        return resolvePdfPatchMeshShading(objects, stream, shadingType, resources, environmentBonds, renderingIntent);
     }
     if (shadingType !== 4 && shadingType !== 5) {
         return null;
     }
-    const readContext = createPdfMeshReadContext(objects, stream, resources!, environmentBonds, renderingIntent!);
+    const readContext = createPdfMeshReadContext(objects, stream, resources, environmentBonds, renderingIntent);
     if (!readContext) {
         return null;
     }
@@ -91,21 +92,21 @@ export function resolvePdfMeshShading(objects: Map<string, PdfIndirectObject>, v
         if (bitsPerFlag === null) {
             return null;
         }
-        const triangles = readType4MeshTriangles({
+        const triangles = readType4MeshTriangles({stream,
             reader:createPdfMeshBitReader(objects,stream),
             bitsPerFlag,
             readContext,
-        } as Parameters<typeof readType4MeshTriangles>[0]);
+        });
         return triangles ? { kind: 'mesh', meshType: 'free-form-gouraud-triangle', triangles } : null;
     }
     const rawVerticesPerRow = pdfNumericValue(pdfDictValue(objects, stream.dict, 'VerticesPerRow'));
     if (!Number.isInteger(rawVerticesPerRow) || rawVerticesPerRow === null || rawVerticesPerRow < 2) {
         return null;
     }
-    const triangles = readType5MeshTriangles({
+    const triangles = readType5MeshTriangles({stream,
         reader:createPdfMeshBitReader(objects,stream),
         verticesPerRow: rawVerticesPerRow,
         readContext,
-    } as Parameters<typeof readType5MeshTriangles>[0]);
+    });
     return triangles ? { kind: 'mesh', meshType: 'lattice-gouraud-triangle', triangles } : null;
 }

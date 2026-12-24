@@ -9,7 +9,7 @@ export function pdfPageBoxSize(box: readonly number[]): { width: number; height:
     };
 }
 export function pdfPageViewportSize(page: PdfPageGeometryInput): { width: number; height: number } {
-    const size = pdfPageBoxSize(page.cropBox as number[]);
+    const size = pdfPageBoxSize(page.cropBox);
     const userUnit = positiveUserUnit(page.userUnit);
     return page.rotation === 90 || page.rotation === 270
         ? { width: size.height * userUnit, height: size.width * userUnit }
@@ -20,17 +20,18 @@ export function pdfPageUserSpaceTransform(page: PdfPageGeometryInput): PdfMatrix
     const width = Math.abs(x2 - x1);
     const height = Math.abs(y2 - y1);
     const userUnit = positiveUserUnit(page.userUnit);
-    const matrix = page.rotation === 90
+    const matrix: PdfMatrix = page.rotation === 90
         ? [0, -1, 1, 0, -y1, width + x1]
         : page.rotation === 180
             ? [-1, 0, 0, -1, width + x1, height + y1]
             : page.rotation === 270
                 ? [0, 1, -1, 0, height + y1, -x1]
                 : [1, 0, 0, 1, -x1, -y1];
-    return matrix.map((value) => value * userUnit) as PdfMatrix;
+    const [a,b,c,d,e,f]=matrix;
+    return [a*userUnit,b*userUnit,c*userUnit,d*userUnit,e*userUnit,f*userUnit];
 }
 function positiveUserUnit(value: number | undefined) {
-    return Number.isFinite(value) && value! > 0 ? value! : 1;
+    return value!==undefined && Number.isFinite(value) && value > 0 ? value : 1;
 }
 
 export function pdfPageToUserTransform(page: PdfPageGeometryInput) {

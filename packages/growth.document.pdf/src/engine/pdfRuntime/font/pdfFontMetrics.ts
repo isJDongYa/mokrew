@@ -347,7 +347,7 @@ export function pdfGlyphWidth(font: PdfFontDefinition, code: number, decoded?: s
     // the displacement component of FontMatrix participates in advancing.
     if (font.subtype === 'Type3') {
         const scale = font.type3FontMatrix?.[0] ?? .001;
-        return (Number.isFinite(width) ? width : font.defaultWidth)! * (scale * 1000);
+        return (width!==undefined && Number.isFinite(width) ? width : font.defaultWidth) * (scale * 1000);
     }
     if (typeof width === 'number' && Number.isFinite(width)) {
         return width;
@@ -362,9 +362,11 @@ export function pdfGlyphWidth(font: PdfFontDefinition, code: number, decoded?: s
         const advance = index == null ? null : font.cffFont.advanceWidth(index);
         if (advance !== null) return advance * 1000 / font.cffFont.unitsPerEm;
     }
-    if (font.subtype === 'Type1' && font.fontSource === 'standard-font' && decoded && font.trueTypeFont) {
-        const glyph = font.trueTypeFont.glyphIndexForCodePoint(decoded.codePointAt(0)!);
-        const advance = glyph === null ? null : font.trueTypeFont.advanceWidth!(glyph);
+    if (font.subtype === 'Type1' && font.fontSource === 'standard-font' && decoded && font.trueTypeFont?.advanceWidth) {
+        const point = decoded.codePointAt(0);
+        if (point===undefined) return font.defaultWidth;
+        const glyph = font.trueTypeFont.glyphIndexForCodePoint(point);
+        const advance = glyph === null ? null : font.trueTypeFont.advanceWidth(glyph);
         if (advance !== null) return advance * 1000 / font.trueTypeFont.unitsPerEm;
     }
     return font.defaultWidth;

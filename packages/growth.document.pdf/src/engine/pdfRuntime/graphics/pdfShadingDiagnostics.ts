@@ -19,8 +19,8 @@ function unsupportedPdfPatternResources(objects: Map<string, PdfIndirectObject>,
         return [];
     }
     const context = {
-        resolveValue(entry: unknown) {
-            return typeof entry === 'undefined' ? undefined : resolvePdfValue(objects, entry as PdfValue | undefined);
+        resolveValue(entry: PdfValue | undefined) {
+            return typeof entry === 'undefined' ? undefined : resolvePdfValue(objects, entry);
         },
     };
     return Object.entries(patterns.entries).flatMap(([name, value]) => {

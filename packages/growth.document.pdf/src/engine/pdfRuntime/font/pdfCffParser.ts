@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { ParsedPdfCffFont, PdfCffDictEntry, PdfCffPrivateData } from '../pdfTypes.js';
 import { parsePdfCffCharset } from './pdfCffCharset.js';
 import { pdfCffDictEntry, pdfCffDictOperand, parsePdfCffDictNumbers, readPdfCffIndex, } from './pdfCffData.js';
@@ -46,7 +47,7 @@ function parseFdSelect(data: Buffer, offset: number, glyphCount: number): number
         }
         const sentinel = offset + 2 <= data.length ? data.readUInt16BE(offset) : glyphCount;
         for (let index = 0; index < ranges.length; index += 1) {
-            const range = ranges[index]!;
+            const range = itemAt(ranges, index);
             const next = ranges[index + 1]?.first ?? sentinel;
             for (let glyph = range.first; glyph < next && glyph < glyphCount; glyph += 1) {
                 fdSelect[glyph] = range.fd;
@@ -101,7 +102,7 @@ export function parsePdfCffData(data: Buffer): ParsedPdfCffFont | null {
     const fdSelect = parseFdSelect(data, pdfCffDictOperand(topDict, '12 37', 0), glyphCount);
     return {
         postScriptName: nameIndex.objects[0]?.toString('latin1'),
-        collection: ros && { registry:strings[ros[0]!-391], ordering:strings[ros[1]!-391], supplement:ros[2] },
+        collection: ros && { registry:strings[itemAt(ros, 0)-391], ordering:strings[itemAt(ros, 1)-391], supplement:ros[2] },
         glyphNames: charset.glyphNames,
         cidToGlyph: charset.cidToGlyph,
         charStrings: charStrings.objects,

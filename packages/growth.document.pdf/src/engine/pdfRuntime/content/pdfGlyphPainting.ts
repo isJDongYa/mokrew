@@ -26,9 +26,9 @@ function appendPdfOutlineGlyphs({ renderOps, font, decoded, textState, textMatri
     let glyphTextMatrix = [...textMatrix];
     const glyphRun: Extract<PdfRenderOpSnapshot, { type: 'showGlyphRun' }> = {
         type: 'showGlyphRun',
-        renderingMode: textState.renderingMode as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7,
+        renderingMode: textState.renderingMode,
         glyphs: [],
-        ...(font.standardOutline ? {standardEm:font.cffFont!.unitsPerEm} : {}),
+        ...(font.standardOutline && font.cffFont ? {standardEm:font.cffFont.unitsPerEm} : {}),
     };
     const fontScaleMatrix: PdfMatrix = [
         textState.fontSize * (textState.horizontalScale / 100),
@@ -128,7 +128,7 @@ export function appendPdfFontGlyphs(params: PdfGlyphPaintingParams): boolean {
         outline: (glyph) => firstPathBackedOutline([
             { source: params.font.trueTypeFont, sourceKey: substituted ? 'fallback-truetype' : 'embedded-truetype', glyphIndex: glyph.glyphIndex },
             { source: params.font.cffFont, sourceKey: substituted ? 'fallback-cff' : 'embedded-cff', glyphIndex: glyph.cffGlyphIndex },
-            { source: params.font.type1Font as PdfOutlineGlyphSource, sourceKey: 'embedded-type1', glyphIndex: params.font.type1Font?.glyphIndexForGlyphName(glyph.glyphName) ?? null },
+            { source: params.font.type1Font ?? null, sourceKey: 'embedded-type1', glyphIndex: params.font.type1Font?.glyphIndexForGlyphName(glyph.glyphName) ?? null },
             { source: params.font.fallbackTrueTypeFont, sourceKey: 'fallback-truetype', glyphIndex: fallbackTrueTypeGlyphIndex(params.font, glyph) },
             { source: params.font.fallbackCffFont, sourceKey: 'fallback-cff', glyphIndex: fallbackCffGlyphIndex(params.font, glyph) },
         ]),

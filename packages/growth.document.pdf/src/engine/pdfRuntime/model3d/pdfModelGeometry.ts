@@ -1,4 +1,5 @@
-import { numbers, isList } from '@mokrew/contracts/field-values';
+import { isBox } from '@mokrew/contracts/pdf-values';
+import { itemAt, object, numbers, isList } from '@mokrew/contracts/field-values';
 // Geometry-only preview for local glTF 2.0 and STEP polyline artwork.
 import {samplePdfGltfAnimation} from './pdfGltfAnimation.js';
 import type {PdfModelAnimation,PdfModelAnimationFrame} from './pdfModelTimeline.js';
@@ -13,31 +14,37 @@ const faceLimit = 70_000;
 const vertexLimit = 90_000;
 const nodeLimit = 8_192;
 const identity=[1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
-const object=(value: unknown): Fields => value && typeof value==='object' && !isList(value) ? value as Fields : {};
 const list=(value: unknown): unknown[] => isList(value) ? value : [];
 const index=(value: unknown,fallback=-1): number => typeof value==='number' && Number.isSafeInteger(value) && value>=0 ? value : fallback;
 const vector=(value:unknown,length:number): number[] | undefined => numbers(value) && value.length===length ? value : undefined;
 
+function triple(value:unknown):Vector3|undefined {
+  if(!numbers(value)||value.length!==3)return;
+  const [x,y,z]=value;
+  if(x!==undefined && y!==undefined && z!==undefined)return [x,y,z];
+}
+
 function localMatrix(node: Fields): number[] {
   const matrix=vector(node.matrix,16);
   if (matrix) return matrix;
-  const [tx,ty,tz]=vector(node.translation,3) ?? [0,0,0];
-  const [sx,sy,sz]=vector(node.scale,3) ?? [1,1,1];
-  const [x,y,z,w]=vector(node.rotation,4) ?? [0,0,0,1];
-  const q=2/(x!*x!+y!*y!+z!*z!+w!*w! || 1);
-  const [xx,yy,zz,xy,xz,yz,wx,wy,wz]=[x!*x!,y!*y!,z!*z!,x!*y!,x!*z!,y!*z!,w!*x!,w!*y!,w!*z!].map(value=>value*q);
-  return [(1-yy!-zz!)*sx!, (xy!+wz!)*sx!, (xz!-wy!)*sx!, 0,
-    (xy!-wz!)*sy!, (1-xx!-zz!)*sy!, (yz!+wx!)*sy!, 0,
-    (xz!+wy!)*sz!, (yz!-wx!)*sz!, (1-xx!-yy!)*sz!, 0,tx!,ty!,tz!,1];
+  const [tx,ty,tz]=triple(node.translation) ?? [0,0,0];
+  const [sx,sy,sz]=triple(node.scale) ?? [1,1,1];
+  const [x,y,z,w]=isBox(node.rotation) ? node.rotation : [0,0,0,1];
+  const q=2/(x*x+y*y+z*z+w*w || 1);
+  const xx=x*x*q,yy=y*y*q,zz=z*z*q,xy=x*y*q,xz=x*z*q,yz=y*z*q,wx=w*x*q,wy=w*y*q,wz=w*z*q;
+  return [(1-yy-zz)*sx, (xy+wz)*sx, (xz-wy)*sx, 0,
+    (xy-wz)*sy, (1-xx-zz)*sy, (yz+wx)*sy, 0,
+    (xz+wy)*sz, (yz-wx)*sz, (1-xx-yy)*sz, 0,tx,ty,tz,1];
 }
 function multiply(a:number[],b:number[]): number[] {
   return identity.map((_,i)=>{
     const row=i%4,column=i-row;
-    return a[row]!*b[column]!+a[row+4]!*b[column+1]!+a[row+8]!*b[column+2]!+a[row+12]!*b[column+3]!;
+    return itemAt(a, row)*itemAt(b, column)+itemAt(a, row+4)*itemAt(b, column+1)+itemAt(a, row+8)*itemAt(b, column+2)+itemAt(a, row+12)*itemAt(b, column+3);
   });
 }
 function transform(m:number[], p:Vector3): Vector3 {
-  return [0,1,2].map(row=>m[row]!*p[0]+m[row+4]!*p[1]+m[row+8]!*p[2]+m[row+12]!) as Vector3;
+  const coordinate=(row:number)=>itemAt(m, row)*p[0]+itemAt(m, row+4)*p[1]+itemAt(m, row+8)*p[2]+itemAt(m, row+12);
+    return [coordinate(0),coordinate(1),coordinate(2)];
 }
 function splitGlb(bytes: Buffer): { json: Buffer; binary?: Buffer } {
   if (bytes.toString('ascii',0,4)!=='glTF') return {json:bytes};
@@ -121,7 +128,7 @@ export function gltfPreviewGeometry(bytes:Buffer,sceneNumber?:number,animation?:
       const gather=(i:number)=>vertices[indices?.read(i) ?? i];
       const size=indices?.count ?? positions.count;
       const mode=index(part.mode,4);
-      const color=vector(object(object(materials[index(part.material)]).pbrMetallicRoughness).baseColorFactor,4)?.slice(0,3) as Vector3|undefined;
+      const color=triple(vector(object(object(materials[index(part.material)]).pbrMetallicRoughness).baseColorFactor,4)?.slice(0,3));
       const add=(refs:number[],line=false)=>{
         if(primitives.length>=faceLimit) throw new RangeError('Too many glTF preview primitives');
         const points=refs.map(gather);
@@ -155,14 +162,15 @@ export function stepPreviewGeometry(bytes:Buffer): Geometry3D {
     const id=Number(match[1]);
     if (match[2]?.toUpperCase()==='CARTESIAN_POINT') {
       const values=contents.split(',').map(value=>Number(value.trim()));
-      if (values.length===3 && finiteVertex(values as Vector3)) points.set(id,values as Vector3);
+      const point=triple(values);
+      if (point && finiteVertex(point)) points.set(id,point);
     } else paths.push([...contents.matchAll(/#(\d+)/gu)].map(value=>Number(value[1])));
   }
   const primitives:Primitive3D[]=[];
   for(const path of paths) for(let i=1;i<path.length;i++) {
     if(primitives.length>=faceLimit) throw new RangeError('Too many STEP segments for preview');
-    const first=points.get(path[i-1]!);
-    const second=points.get(path[i]!);
+    const first=points.get(itemAt(path, i-1));
+    const second=points.get(itemAt(path, i));
     if(first && second) primitives.push({points:[first,second],line:true});
   }
   return {primitives};

@@ -9,8 +9,8 @@ function sourceSnapshot(value: PdfValue | undefined): string | undefined {
 }
 function sampledPdfTransferFunction(objects: Map<string, PdfIndirectObject>, value: PdfValue, minimum: number): PdfScalarTransferFunctionSnapshot | null {
     const context = {
-        resolveValue(input: unknown) {
-            return typeof input === 'undefined' ? undefined : resolvePdfValue(objects, input as PdfValue | undefined);
+        resolveValue(input: PdfValue | undefined) {
+            return typeof input === 'undefined' ? undefined : resolvePdfValue(objects, input);
         },
         decodeStream(stream: PdfFunctionStream) {
             const pdfStream = stream;
@@ -23,8 +23,8 @@ function sampledPdfTransferFunction(objects: Map<string, PdfIndirectObject>, val
         if (!output) {
             return null;
         }
-        const sample = output[0]!;
-        if (!Number.isFinite(sample)) return null;
+        const sample = output[0];
+        if (sample===undefined || !Number.isFinite(sample)) return null;
         samples.push(Math.max(minimum, Math.min(1, sample)));
     }
     return {
@@ -53,5 +53,5 @@ export function resolvePdfTransferFunction(objects: Map<string, PdfIndirectObjec
     if (!Array.isArray(resolved)) return transferCurve(objects,value,resolved,options);
     if (resolved.length!==4) return null;
     const components=resolved.map(entry=>transferCurve(objects,entry,resolvePdfValue(objects,entry),options));
-    return components.every(Boolean) ? {kind:'component',components: components as PdfScalarTransferFunctionSnapshot[]} : null;
+    return components.every(component=>component!=null) ? {kind:'component',components: components} : null;
 }

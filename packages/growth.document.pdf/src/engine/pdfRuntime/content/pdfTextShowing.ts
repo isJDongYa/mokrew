@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   PdfDecodedGlyph, PdfDecodedTextRun, PdfFontDefinition, PdfGlyphPathCommand, PdfMatrix,
   PdfTextItemSnapshot, PdfTextShowingContext, PdfTextTrace, PdfTextState,
@@ -16,11 +16,11 @@ function describeFont(font: PdfFontDefinition,decoded: PdfDecodedTextRun,state: 
     const glyphs=decoded.glyphs.map(glyph=>{
         const gid=font.type1Font ? glyph.type1Index : glyph.glyphIndex ?? glyph.cffGlyphIndex;
         const coverage=font.type1Font ? (glyph.missingGlyph ? 'missing' : 'mapped')
-            : gid!>0 ? 'mapped' : gid===0 ? 'missing' : 'unknown';
-        const advance=gid != null && gid>0 && font.trueTypeFont ? font.trueTypeFont.advanceWidth!(gid) : null;
-        const intrinsic=advance==null ? undefined : advance*state.fontSize*state.horizontalScale/(font.trueTypeFont!.unitsPerEm*100);
+            : gid!=null && gid>0 ? 'mapped' : gid===0 ? 'missing' : 'unknown';
+        const advance=gid != null && gid>0 && font.trueTypeFont ? font.trueTypeFont.advanceWidth?.(gid) : null;
+        const intrinsic=advance==null || !font.trueTypeFont ? undefined : advance*state.fontSize*state.horizontalScale/(font.trueTypeFont.unitsPerEm*100);
         return {code:glyph.sourceHex,gid,coverage,
-            documentWidth:glyph.width,...(intrinsic!==undefined?{intrinsic,delta:intrinsic-glyph.width!}:{})};
+            documentWidth:glyph.width,...(intrinsic!==undefined?{intrinsic,delta:intrinsic-glyph.width}:{})};
     });
     return {requested:font.displayName,matched:font.matchedFamily,match,sha256:font.fingerprint?.(),
         fontResource:font.resourceId,subtype:font.subtype,cidSubtype:font.cidFontSubtype,program:font.program,ascent:font.ascent,descent:font.descent,
@@ -52,7 +52,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
     const reverse=!decoded.vertical && decoded.advance<0;
     const direction=reverse ? -1 : 1;
     const transform=reverse ? [-matrix[0],-matrix[1],...matrix.slice(2)] : matrix;
-    const width = decoded.vertical ? decoded.glyphs.reduce((max,g)=>Math.max(max,Math.abs(g.width!)),0)*sx : Math.abs(decoded.advance)*sx;
+    const width = decoded.vertical ? decoded.glyphs.reduce((max,g)=>Math.max(max,Math.abs(g.width)),0)*sx : Math.abs(decoded.advance)*sx;
     const height = Math.abs(decoded.vertical ? decoded.advance : textState.fontSize)*sy;
     const itemIndex = context.textItems.length;
     const paintIndex = context.renderOps.length;
@@ -97,7 +97,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
         ...(restriction && !context.ocr ? { nativeEditRestriction:restriction } : {}),
         ...(compound ? {compoundGlyphRanges:compound} : {}),
         ...(decoded.vertical ? { writingMode:1,
-            verticalGlyphs: verticalGlyphSelection(matrix,decoded.glyphs,textState.fontSize,font.ascent!,font.descent!) } : {}),
+            verticalGlyphs: verticalGlyphSelection(matrix,decoded.glyphs,textState.fontSize,font.ascent ?? 800,font.descent ?? -200) } : {}),
         ...(context.glyphDetails ? {glyphPositions:pdfGlyphPositions(matrix,decoded,textState.fontSize)} : {}),
         ...(context.agentReading ? { renderingMode:paintMode, language:context.semanticTag?.language,
             style:{color:context.graphicsState.fillColor, strokeColor:context.graphicsState.strokeColor, fontSize:textState.fontSize,
@@ -112,7 +112,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
         })) } : {}),
         ...(compound || context.textGeometry === true || context.textGeometry==='hit' || context.textGeometry==='layout' ||
             (!decoded.vertical && (reverse || matrix[0]<=0 || matrix[3]<=0 || Math.abs(matrix[1])+Math.abs(matrix[2])>.0001))
-            ? { advances: decoded.glyphs.map(glyph => [glyph.text, direction*glyph.advance, direction*glyph.width!]),
+            ? { advances: decoded.glyphs.map(glyph => [glyph.text, direction*glyph.advance, direction*glyph.width]),
                 ...(!decoded.vertical && font.markupBounds ? {markupBounds:font.markupBounds} : {}) } : {}),
         ...(context.semanticTag ? {semanticTag:context.semanticTag} : {}),
         ...context.ocr,
@@ -145,18 +145,24 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
     const clip=paintMode>=4 && context.collectTextClip;
     let contributesToClip=false;
     const traceOutline = context.traceText || context.glyphDetails || clip || glyphHits && fillOutline ? (index: number, path: PdfGlyphPathCommand[], transform: PdfMatrix, sourceKey: string, gid: number) => {
-        if (context.glyphDetails && context.textItems[itemIndex]!.sourceCodes)
-            Object.assign(context.textItems[itemIndex]!.sourceCodes[index]!,{outlineSource:sourceKey,gid});
+        const sourceCode=context.textItems[itemIndex]?.sourceCodes?.[index];
+        if (context.glyphDetails && sourceCode) Object.assign(sourceCode,{outlineSource:sourceKey,gid});
         if (context.measureInk) {
-            const glyph=context.textItems[itemIndex]!.glyphPositions![index];
+            const glyph=context.textItems[itemIndex]?.glyphPositions?.[index];
             const m=multiplyMatrix(context.graphicsState.ctm,transform);
             let left=Infinity,bottom=Infinity,right=-Infinity,top=-Infinity;
             // The control polygon bounds the complete Bézier, including any
             // overhang outside the glyph advance and outside the font em.
-            for(const op of path) for(const suffix of op.type==='curveTo'?['1','2','3']:['']) {
-                const x=(op as Record<string, string | number>)['x'+suffix] as number,y=(op as Record<string, string | number>)['y'+suffix] as number;
-                if(!Number.isFinite(x) || !Number.isFinite(y))continue;
+            const include=(x:number,y:number)=>{
+                if(!Number.isFinite(x) || !Number.isFinite(y))return;
                 left=Math.min(left,x);right=Math.max(right,x);bottom=Math.min(bottom,y);top=Math.max(top,y);
+            };
+            for(const op of path) {
+                if(op.type==='curveTo') {
+                    include(op.x1,op.y1);
+                    include(op.x2,op.y2);
+                    include(op.x3,op.y3);
+                } else if ('x' in op) include(op.x,op.y);
             }
             if(glyph && left<right && bottom<top)glyph.ink={matrix:m,box:[left,bottom,right,top]};
         }
@@ -205,7 +211,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
         });
     }
     context.textItems[itemIndex] = {
-        ...context.textItems[itemIndex]!,
+        ...itemAt(context.textItems,itemIndex),
         ...(context.slideObjects && context.renderOps.length===paintIndex+1 ? {paintIndex} : {}),
         glyphOutlineStatus,
         ...(context.inspectGlyphs ? {textPaint:{fillAlpha:context.graphicsState.fillAlpha,

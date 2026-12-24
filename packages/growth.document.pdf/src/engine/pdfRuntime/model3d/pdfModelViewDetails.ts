@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { numbers } from '@mokrew/contracts/field-values';
 import {usesPdfMember} from '../document/pdfFieldUse.js';
 import {createHash} from 'node:crypto';
 import {decodePdfStreamData} from '../filters/pdfFilters.js';
@@ -19,11 +19,18 @@ export type ModelMeasure = {type:string; objectRef?:string; label?:string; ancho
 type ReaderDocument = Parameters<typeof pdfStructureResolvedValue>[0];
 type ReaderObject = Parameters<typeof pdfStructureResolvedValue>[1];
 
-const compact = <T extends Record<string,unknown>>(value:T) => Object.fromEntries(
-    Object.entries(value).filter(([,entry])=>entry!==undefined && entry!==null)) as T;
+function compact<T extends object>(value:T):T {
+    for (const key in value) {
+        if (value[key] == null) delete value[key];
+    }
+    return value;
+}
 const reference = (value:ReaderObject) => isPdfRef(value) ? pdfStructureRefKey(value) : undefined;
-const vector = (value:unknown):Vector3|undefined =>
-    isList(value) && value.length===3 && value.every(Number.isFinite) ? value as Vector3 : undefined;
+const vector = (value:unknown):Vector3|undefined => {
+    if (!numbers(value) || value.length!==3) return;
+    const [x,y,z]=value;
+    return x!==undefined && y!==undefined && z!==undefined ? [x,y,z] : undefined;
+};
 const componentColor = (value:unknown):Vector3|undefined => {
     const rgb=vector(value);
     return rgb?.every(component=>component>=0 && component<=1) ? rgb : undefined;
@@ -42,9 +49,12 @@ function entries(document:ReaderDocument,raw:ReaderObject) {
 export function pdfModelCuts(document:ReaderDocument,value:ReaderObject,defaultIntersection:boolean):ModelCut[]|undefined {
     const source=pdfStructureResolvedArray(document,value);
     if (!source.length) return undefined;
-    return source.slice(0,16).flatMap(raw=>{
+    return source.slice(0,16).flatMap<ModelCut>(raw=>{
         const cut=entries(document,raw);
         const orientation=cut.list('O',4);
+        const [x,y,z]=orientation;
+        const angle=(n:ReaderObject):n is number|null=>n===null || typeof n==='number' && Number.isFinite(n);
+        if (!angle(x) || !angle(y) || !angle(z)) return [];
         if (orientation.length!==3 || orientation.filter(angle=>angle===null).length!==1
             || !orientation.every(angle=>angle===null || Number.isFinite(angle))) return [];
         const rgb=(key:string,fallback:Vector3)=>{
@@ -52,10 +62,10 @@ export function pdfModelCuts(document:ReaderDocument,value:ReaderObject,defaultI
             return (pdfNameValue(colorSpace)==='DeviceRGB' && componentColor(channels)) || fallback;
         };
         const opacity=cut.number('PO');
-        return [{center:cut.vector('C')??[0,0,0],orientation:orientation as ModelCut['orientation'],
+        return [{center:cut.vector('C')??[0,0,0],orientation:[x,y,z],
             planeVisible:cut.get('PV')!==false,planeOpacity:opacity!==undefined && opacity>=0 && opacity<=1 ? opacity : 0.5,
             planeColor:rgb('PC',[1,1,1]),intersectionVisible:typeof cut.get('IV')==='boolean' ? cut.get('IV')===true : defaultIntersection,
-            intersectionColor:usesPdfMember('crossSection','IC',cut.get)?rgb('IC',[0,1,0]):[0,1,0] as Vector3,showClipped:defaultIntersection && cut.get('ST')===true,
+            intersectionColor:usesPdfMember('crossSection','IC',cut.get)?rgb('IC',[0,1,0]):[0,1,0],showClipped:defaultIntersection && cut.get('ST')===true,
             capSection:defaultIntersection && cut.get('SC')===true}];
     });
 }
@@ -77,19 +87,19 @@ export function pdfModelRenderMode(document:ReaderDocument,value:ReaderObject):M
 export function pdfModelMeasures(document:ReaderDocument,value:ReaderObject):ModelMeasure[]|undefined {
     const source=pdfStructureResolvedArray(document,value);
     if (!source.length) return undefined;
-    return source.slice(0,128).flatMap(raw=>{
+    return source.slice(0,128).flatMap<ModelMeasure>(raw=>{
         const entry=entries(document,raw);
         const type=entry.name('Subtype');
         const anchor1=entry.vector('A1'), anchor2=entry.vector('A2'), textPosition=entry.vector('TP');
         if (!type || !['LD3','PD3','AD3','RD3','3DC'].includes(type) || !anchor1 || !textPosition || type!=='3DC' && !anchor2) return [];
         const precision=entry.number('P'), size=entry.number('TS'), extension=entry.number('EL');
-        return [compact({type,objectRef:reference(raw),label:entry.text('TRL'),anchor1,anchor2,anchor3:entry.vector('A3'),anchor4:entry.vector('A4'),
+        return [compact<ModelMeasure>({type,objectRef:reference(raw) ?? undefined,label:entry.text('TRL'),anchor1,anchor2,anchor3:entry.vector('A3'),anchor4:entry.vector('A4'),
             anchorNormal:entry.vector('AP'),direction1:entry.vector('D1'),direction2:entry.vector('D2'),
             node1:entry.text('N1'),node2:entry.text('N2'),textPosition,textX:entry.vector('TX'),textY:entry.vector('TY'),
             textSize:size!==undefined && size>0 ? Math.min(size,144) : 12,color:componentColor(entry.list('C',4))??[1,1,1],
             value:entry.number('V'),units:entry.text('U'),precision:precision!==undefined && Number.isSafeInteger(precision) && precision>=0
                 ? Math.min(precision,12) : 3,suffix:entry.text('UT'),extensionLength:extension!==undefined && extension>=0 ? Math.min(extension,8192) : 60,
-            degrees:entry.get('DR')!==false,radius:entry.get('R')!==false,showCircle:entry.get('SC')===true,projectionRef:entry.ref('S')}) as ModelMeasure];
+            degrees:entry.get('DR')!==false,radius:entry.get('R')!==false,showCircle:entry.get('SC')===true,projectionRef:entry.ref('S') ?? undefined})];
     });
 }
 
@@ -117,13 +127,13 @@ export function pdfModelGeospatial(document:ReaderDocument,raw:ReaderObject) {
     const gcs=system(source.get('GCS'));
     const world=source.list('LPTS',12289), coordinates=source.list('GPTS',12289);
     if (!gcs || world.length!==coordinates.length || world.length<9 || world.length%3!==0
-        || !world.every(Number.isFinite) || !coordinates.every(Number.isFinite)) return undefined;
+        || !numbers(world) || !numbers(coordinates)) return undefined;
     const matrix=pdfNumberArray(source.get('PCSM'));
     const projectedMatrix=gcs.type==='PROJCS' && matrix?.length===12 && matrix.every(Number.isFinite) ? matrix : undefined;
     return compact({coordinateSystem:gcs,displaySystem:system(source.get('DCS')),displayUnits:source.list('PDU',4).map(pdfNameValue).filter(Boolean),
-        controlPoints:(world as number[]).filter((_,index)=>index%3===0).map((_,index)=>{
+        controlPoints:world.filter((_,index)=>index%3===0).map((_,index)=>{
             const from=index*3;
-            return {world:world.slice(from,from+3) as Vector3,coordinate:coordinates.slice(from,from+3) as Vector3};
+            return {world:vector(world.slice(from,from+3)),coordinate:vector(coordinates.slice(from,from+3))};
         }),projectedMatrix});
 }
 

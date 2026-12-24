@@ -1,4 +1,5 @@
-import type { PdfMatrix, PdfTextOperationState } from '../pdfTypes.js';
+import { isMatrix } from '@mokrew/contracts/pdf-values';
+import type { PdfTextOperationState } from '../pdfTypes.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { IDENTITY_PDF_MATRIX as IDENTITY_MATRIX, multiplyPdfMatrix as multiplyMatrix, } from '../geometry/pdfGeometry.js';
 import { isPdfName, } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -78,7 +79,7 @@ export function applyPdfTextStateOperator(state: PdfTextOperationState, operator
     }
     if (operator === 'Tr') {
         const renderingMode = lastPdfNumberOperand(operands);
-        if (renderingMode !== null) {
+        if (renderingMode===0||renderingMode===1||renderingMode===2||renderingMode===3||renderingMode===4||renderingMode===5||renderingMode===6||renderingMode===7) {
             state.textState = { ...state.textState, renderingMode };
         }
         return true;
@@ -108,8 +109,8 @@ export function applyPdfTextStateOperator(state: PdfTextOperationState, operator
     }
     if (operator === 'Tm' && operands.length >= 6) {
         const values = operands.slice(-6).filter((entry) => typeof entry === 'number');
-        if (values.length === 6) {
-            state.textMatrix = values as PdfMatrix;
+        if (isMatrix(values)) {
+            state.textMatrix = values;
             state.textLineMatrix = [...state.textMatrix];
         }
         return true;

@@ -17,18 +17,18 @@ export function pdfGlyphBounds(outlines:readonly Outline[]|undefined) {
     for(let i=0;i<points.length;){
       switch(points[i++]) {
         case 0:
-          firstX=x=points[i++]!;
-          firstY=y=points[i++]!;
+          firstX=x=points[i++] ?? NaN;
+          firstY=y=points[i++] ?? NaN;
           break;
         case 1:
           include(x,y);
-          x=points[i++]!;
-          y=points[i++]!;
+          x=points[i++] ?? NaN;
+          y=points[i++] ?? NaN;
           include(x,y);
           break;
         case 2: {
-          const u=points[i++]!,v=points[i++]!,s=points[i++]!,t=points[i++]!;
-          const endX=points[i++]!,endY=points[i++]!;
+          const u=points[i++] ?? NaN,v=points[i++] ?? NaN,s=points[i++] ?? NaN,t=points[i++] ?? NaN;
+          const endX=points[i++] ?? NaN,endY=points[i++] ?? NaN;
           include(x,y);
           include(endX,endY);
           const point=(a:number)=>{

@@ -24,7 +24,7 @@ function addDiagnostic(diagnostics: PdfDisplayDiagnosticSnapshot[], diagnostic: 
     }
     diagnostics.push(diagnostic);
 }
-function withPdf2Conformance(diagnostic: PdfDisplayDiagnosticSnapshot, entry: Pdf2ConformanceEntry | undefined): PdfDisplayDiagnosticSnapshot {
+function withPdf2Conformance(diagnostic: PdfDisplayDiagnosticSnapshot, entry: Pick<Pdf2ConformanceEntry,'id'|'clauses'> | undefined): PdfDisplayDiagnosticSnapshot {
     return entry
         ? {
             ...diagnostic,
@@ -33,8 +33,8 @@ function withPdf2Conformance(diagnostic: PdfDisplayDiagnosticSnapshot, entry: Pd
         }
         : diagnostic;
 }
-function capabilityReportFromMetadata(metadata: Record<string, unknown>): PdfCapabilityReport | null {
-    const report = metadata.pdfCapabilities as PdfCapabilityReport | undefined;
+function capabilityReportFromMetadata(metadata: PdfConformanceInput['metadata']): PdfCapabilityReport | null {
+    const report = metadata.pdfCapabilities;
     if (!report || !Array.isArray(report.issues)) {
         return null;
     }
@@ -83,7 +83,7 @@ function diagnosticCodeForCapabilityIssue(feature: string): string {
     const source = sourceForCapabilityIssue(feature);
     return `${source}.${feature.replace(/:/g, '.').replace(/-/g, '.')}`;
 }
-function appendCapabilityDiagnostics(metadata: Record<string, unknown>, diagnostics: PdfDisplayDiagnosticSnapshot[], pageDiagnostics: Map<number, PdfDisplayDiagnosticSnapshot[]>): void {
+function appendCapabilityDiagnostics(metadata: PdfConformanceInput['metadata'], diagnostics: PdfDisplayDiagnosticSnapshot[], pageDiagnostics: Map<number, PdfDisplayDiagnosticSnapshot[]>): void {
     const report = capabilityReportFromMetadata(metadata);
     if (!report) {
         return;
@@ -97,7 +97,7 @@ function appendCapabilityDiagnostics(metadata: Record<string, unknown>, diagnost
             pageNumber: issue.pageNumber,
             objectNumber: issue.objectNumber,
         };
-        const conformanceDiagnostic = withPdf2Conformance(diagnostic, (pdf2ConformanceEntryForFeature(issue.feature) ?? findPdf2ConformanceEntry(diagnostic.code)) as Pdf2ConformanceEntry);
+        const conformanceDiagnostic = withPdf2Conformance(diagnostic, (pdf2ConformanceEntryForFeature(issue.feature) ?? findPdf2ConformanceEntry(diagnostic.code)));
         addDiagnostic(diagnostics, conformanceDiagnostic);
         if (typeof issue.pageNumber === 'number') {
             const pageEntries = pageDiagnostics.get(issue.pageNumber) ?? [];
@@ -111,7 +111,7 @@ function appendPageCommandDiagnostic(diagnostics: PdfDisplayDiagnosticSnapshot[]
         ...diagnostic,
         pageNumber,
     };
-    const conformanceDiagnostic = withPdf2Conformance(pageDiagnostic, findPdf2ConformanceEntry(pageDiagnostic.code) as Pdf2ConformanceEntry);
+    const conformanceDiagnostic = withPdf2Conformance(pageDiagnostic, findPdf2ConformanceEntry(pageDiagnostic.code));
     addDiagnostic(diagnostics, conformanceDiagnostic);
     const pageEntries = pageDiagnostics.get(pageNumber) ?? [];
     addDiagnostic(pageEntries, conformanceDiagnostic);

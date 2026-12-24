@@ -1,7 +1,7 @@
-type Rgb = readonly number[];
+import type { PdfRenderOpSnapshot as RenderOp } from '../pdfTypes.js';
+type Rgb = [number,number,number];
 type TransferCurve = { kind:'lookup'; samples:readonly number[] } | { kind:'identity' | 'default' };
 type Transfer = TransferCurve | { kind:'component'; components:readonly TransferCurve[] };
-type RenderOp = { type:string; [key:string]:unknown };
 type RgbPaint = { fill:Rgb; stroke:Rgb; transfer:readonly TransferCurve[] };
 
 const opaquePaintOperations=new Set([
@@ -11,7 +11,7 @@ const opaquePaintOperations=new Set([
     'beginPath','moveTo','lineTo','curveTo','closePath','rectangle','fill','stroke','fillStroke','clip','endPath',
     'beginText','endText','showGlyphRun',
 ]);
-const black=[0,0,0];
+const black:Rgb=[0,0,0];
 const initial:RgbPaint={fill:black,stroke:black,transfer:[]};
 
 function rgbCurves(transfer:Transfer):readonly TransferCurve[] {
@@ -21,15 +21,16 @@ function rgbCurves(transfer:Transfer):readonly TransferCurve[] {
 
 function mapColor(color:Rgb,transfer:readonly TransferCurve[]):Rgb {
     if (!transfer.length) return color;
-    return color.map((value,index)=>{
+    const apply=(value:number,index:number)=>{
         const curve=transfer[index];
         if (curve?.kind!=='lookup') return value;
         const sample=Math.round(Math.max(0,Math.min(value,1))*255);
         return curve.samples[sample]??value;
-    });
+    };
+    return [apply(color[0],0),apply(color[1],1),apply(color[2],2)];
 }
 
-export function applyPdfPreviewRgbTransfer(commands:readonly RenderOp[]):readonly RenderOp[] {
+export function applyPdfPreviewRgbTransfer(commands:RenderOp[]):RenderOp[] {
     // Applying transfer before PDF transparency compositing would change the blend. This
     // preview handles only opaque solid sRGB paint and does not emulate print rendering.
     if (!commands.some(command=>command.type==='setTransferFunction') ||
@@ -47,7 +48,7 @@ export function applyPdfPreviewRgbTransfer(commands:readonly RenderOp[]):readonl
                 state=stack.pop()??initial;
                 break;
             case 'setTransferFunction': {
-                state={...state,transfer:rgbCurves(command.transferFunction as Transfer)};
+                state={...state,transfer:rgbCurves(command.transferFunction)};
                 preview.push(command,{type:'setFillColor',color:mapColor(state.fill,state.transfer)},
                     {type:'setStrokeColor',color:mapColor(state.stroke,state.transfer)});
                 continue;
@@ -55,7 +56,7 @@ export function applyPdfPreviewRgbTransfer(commands:readonly RenderOp[]):readonl
             case 'setFillColor':
             case 'setStrokeColor': {
                 const key=command.type==='setFillColor'?'fill':'stroke';
-                const color=command.color as Rgb;
+                const color=command.color;
                 state={...state,[key]:color};
                 preview.push({...command,color:mapColor(color,state.transfer)});
                 continue;

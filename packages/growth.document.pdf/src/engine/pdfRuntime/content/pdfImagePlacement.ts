@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isMatrix } from '@mokrew/contracts/pdf-values';
 import type { PdfContentAstNode } from '../pdfTypes.js';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 
@@ -11,8 +11,8 @@ export function pdfImageOpacityResource(node: Pick<PdfContentAstNode,'operator'|
 }
 
 export function decomposePdfImagePlacement(matrix: readonly number[]) {
-    if (!isList(matrix) || matrix.length !== 6 || !matrix.every(Number.isFinite)) return undefined;
-    const [a, b, c, d, e, f] = (matrix) as [number, number, number, number, number, number];
+    if (!isMatrix(matrix)) return undefined;
+    const [a, b, c, d, e, f] = matrix;
     const width = Math.hypot(a, b);
     const height = Math.hypot(c, d);
     const determinant = a * d - b * c;

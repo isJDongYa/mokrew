@@ -1,3 +1,4 @@
+import { isMatrix, isPair } from '@mokrew/contracts/pdf-values';
 import type { PdfHitClip, PdfPathHit, PdfImageResourceSnapshot } from '../pdfTypes.js';
 import { invertPdfMatrix } from './pdfGeometry.js';
 
@@ -27,9 +28,27 @@ function replay(context:PdfObjectHitContext,points:number[]) {
   context.beginPath();
   for(let i=0;i<points.length;){
     switch(points[i++]) {
-      case 0: context.moveTo(points[i++]!,points[i++]!); break;
-      case 1: context.lineTo(points[i++]!,points[i++]!); break;
-      case 2: context.bezierCurveTo(points[i++]!,points[i++]!,points[i++]!,points[i++]!,points[i++]!,points[i++]!); break;
+      case 0: {
+        const coords=points.slice(i,i+2);
+        if (!isPair(coords)) return false;
+        context.moveTo(...coords);
+        i+=coords.length;
+        break;
+      }
+      case 1: {
+        const coords=points.slice(i,i+2);
+        if (!isPair(coords)) return false;
+        context.lineTo(...coords);
+        i+=coords.length;
+        break;
+      }
+      case 2: {
+        const coords=points.slice(i,i+6);
+        if (!isMatrix(coords)) return false;
+        context.bezierCurveTo(...coords);
+        i+=coords.length;
+        break;
+      }
       case 3: context.closePath(); break;
       default: return false;
     }

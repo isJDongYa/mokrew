@@ -1,5 +1,5 @@
 import type { PdfValue, PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
-import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { pdfStreamFromValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
@@ -36,17 +36,17 @@ function latinGlyph(model:PdfDocumentModel,font:PdfDictValue,role:string):Repert
         if (!sfnt) return;
         for (const [first,last] of ranges) for (let point:number=first;point<=last;point++) {
             const glyph=sfnt.glyphIndexForCodePoint(point);
-            if (glyph!>0 && latin(String.fromCodePoint(point))) return {character:String.fromCodePoint(point),glyph:glyph!,source:'sfnt'};
+            if (glyph!==null && glyph>0 && latin(String.fromCodePoint(point))) return {character:String.fromCodePoint(point),glyph:glyph,source:'sfnt'};
         }
     } else if (role==='CIDFontType0') {
         if (!['Identity-H','Identity-V'].includes(pdfNameValue(resolve(font.entries.Encoding)) ?? '')) return;
         const cff=cffFontForDefinition(model.objects,font);
-        const cmap=parsePdfToUnicodeCMap(resolve(font.entries.ToUnicode) as Parameters<typeof parsePdfToUnicodeCMap>[0],model.objects);
-        if (!cff || !cmap) return;
+        const cmap=parsePdfToUnicodeCMap(pdfStreamFromValue(resolve(font.entries.ToUnicode)),model.objects);
+        if (!cff?.lookupCollectionCid || !cmap) return;
         for (let cid=0;cid<=0xffff;cid++) {
             const character=cmap.get(cid.toString(16).padStart(4,'0').toUpperCase());
             if (!character || !latin(character)) continue;
-            const glyph=cff.lookupCollectionCid!(cid);
+            const glyph=cff.lookupCollectionCid(cid);
             if (glyph !== null && glyph>0 && cff.glyphPath(glyph)?.length) return {character,glyph,source:'cid-cmap'};
         }
     }
@@ -83,7 +83,7 @@ export function inspectPdfFontFields(model:PdfDocumentModel,fontRef:unknown) {
             const length=read(file.dict.entries.Length1);
             if (length==null) {
                 if (role==='TrueType') fail('Length1','missing-required');
-            } else if (!Number.isSafeInteger(length) || (length as number)<0 ||
+            } else if (typeof length!=='number' || !Number.isSafeInteger(length) || length<0 ||
                 length!==decodePdfEmbeddedStreamData(model.objects,file).byteLength) fail('Length1','decoded-length');
         }
     }

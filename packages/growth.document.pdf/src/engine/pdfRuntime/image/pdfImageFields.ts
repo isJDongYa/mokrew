@@ -61,7 +61,7 @@ export function inspectPdfImageFields(model:PdfDocumentModel,owner:unknown) {
     const numbers=(a:PdfValue | undefined): a is PdfValue[] =>Array.isArray(a) && a.every(v=>Number.isFinite(resolve(v)));
     const supplied=(key:string)=>fields[key]!=null;
     const context=createPdfImageEncodingContext(model.objects,undefined,undefined);
-    const filters=[context.imageFilters!(stream.dict)].flat().map(f=>pdfNameValue(resolve(f)));
+    const filters=[context.imageFilters(stream.dict)].flat().map(f=>pdfNameValue(resolve(f)));
     const jpx=filters.includes('JPXDecode');
 
     if (read('ImageMask')!=null && typeof read('ImageMask')!=='boolean') fail('ImageMask','type');

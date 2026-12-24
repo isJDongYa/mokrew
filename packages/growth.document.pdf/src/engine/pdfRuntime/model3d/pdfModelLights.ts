@@ -35,14 +35,14 @@ export function pdfStaticModelLighting(style: string | undefined, worldToView: (
   const scheme = style && schemes.get(style);
   if (!scheme) return;
   const origin = worldToView([0, 0, 0]);
-  const lights = scheme.lights.map(({color, direction}) => ({
+  const lights = scheme.lights.map(({color, direction}):{color:Vector3;ray:Vector3|undefined|null} => ({
     color,
-    ray: direction ? unit3(subtract3(worldToView(direction), origin)) : [0, 0, 1] as Vector3,
+    ray: direction ? unit3(subtract3(worldToView(direction), origin)) : [0, 0, 1],
   }));
   return (normal: Vector3, material: Vector3): Vector3 => {
     const unit = unit3(normal);
-    const facing = unit && (unit[2] > 0 ? [-unit[0], -unit[1], -unit[2]] as Vector3 : unit);
-    const color = [...(scheme.ambient ?? [0, 0, 0])] as Vector3;
+    const facing:Vector3|undefined|null = unit && (unit[2] > 0 ? [-unit[0], -unit[1], -unit[2]] : unit);
+    const color:Vector3 = scheme.ambient ? [...scheme.ambient] : [0,0,0];
     if (facing) for (const {color: light, ray} of lights) {
       if (!ray) continue;
       const incidence = Math.max(0, -dot3(facing, ray));

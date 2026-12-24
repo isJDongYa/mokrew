@@ -1,4 +1,5 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isBox, isMatrix, isPair } from '@mokrew/contracts/pdf-values';
+import { numbers as numericComponents, isList } from '@mokrew/contracts/field-values';
 import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
@@ -59,8 +60,8 @@ function supportedCoordinate(value: unknown): value is number {
 export function processPlateOrigin(model: PdfDocumentModel, value: unknown): Point {
   const items = model.resolve(value);
   const point: unknown[] = isList(items) ? items.map(item => model.resolve(item)) : [];
-  if (effectivePdfVersion(model) !== '2.0' || point.length !== 2 || !point.every(supportedCoordinate)) unsupported();
-  return [point[0]!, point[1]!];
+  if (effectivePdfVersion(model) !== '2.0' || !isPair(point) || !point.every(supportedCoordinate)) unsupported();
+  return [point[0], point[1]];
 }
 
 function legacyCurve(model: PdfDocumentModel, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, minimum: number, replacement: boolean): Curve {
@@ -79,8 +80,8 @@ function legacyCurve(model: PdfDocumentModel, value: import('@mokrew/document/pd
   };
   return ink => {
     const result = evaluatePdfFunctionValue(context, value, [ink]);
-    if (result?.length !== 1 || !Number.isFinite(result[0])) unsupported();
-    return Math.max(minimum, Math.min(1, result[0]!));
+    if (result?.length !== 1 || result[0]===undefined || !Number.isFinite(result[0])) unsupported();
+    return Math.max(minimum, Math.min(1, result[0]));
   };
 }
 
@@ -105,10 +106,10 @@ export function roundProcessScreen(model: PdfDocumentModel, value: unknown): Scr
   const transfer = read('TransferFunction');
   const spot = read('SpotFunction');
   if (read('HalftoneType') !== 1 || !isPdfName(spot) || spot.value !== 'Round'
-    || !Number.isFinite(angle) || Math.abs(angle as number) > 360
-    || !Number.isFinite(frequency) || (frequency! as number) < 1 || (frequency! as number) > dpi / 4
+    || typeof angle!=='number' || !Number.isFinite(angle) || Math.abs(angle) > 360
+    || typeof frequency!=='number' || !Number.isFinite(frequency) || (frequency) < 1 || (frequency) > dpi / 4
     || (transfer != null && !(isPdfName(transfer) && transfer.value === 'Identity'))) unsupported();
-  return { frequency: frequency as number, angle: angle as number };
+  return { frequency: frequency, angle: angle };
 }
 
 function processScreenState(model: PdfDocumentModel, pageNumber: number, resource: string, channel: ProcessColorant): StateParameters {
@@ -157,18 +158,18 @@ function readPlate(model: PdfDocumentModel, pageNumber: number, channel: Process
     if (ast.trailingOperandCount || ast.nodes.length > 4096) unsupported();
     for (const { operator, operands, operandError } of ast.nodes) {
       if (operandError) unsupported();
-      const numbers = operands as readonly number[];
+      const numbers = operands;
       switch (operator) {
         case 'q':
           if (stack.length >= 64) unsupported();
           stack.push({ ...current });
           break;
         case 'Q':
-          if (!stack.length) unsupported();
-          current = stack.pop()!;
+          current = stack.pop() ?? unsupported();
           break;
         case 'cm': {
-          const [a, b, c, d, x, y] = numbers as readonly [number, number, number, number, number, number];
+          if (!isMatrix(numbers)) unsupported();
+          const [a, b, c, d, x, y] = numbers;
           if (rect || b !== 0 || c !== 0 || !a || !d || !numbers.every(supportedCoordinate)) unsupported();
           const [sx, sy, tx, ty] = current.matrix;
           current.matrix = [sx * a, sy * d, tx + sx * x, ty + sy * y];
@@ -178,7 +179,7 @@ function readPlate(model: PdfDocumentModel, pageNumber: number, channel: Process
         case 'gs': {
           const name = operands[0];
           if (!isPdfName(name)) unsupported();
-          const resource = name.value as string;
+          const resource = name.value;
           let state = parameters.get(resource);
           if (!state) {
             state = processScreenState(model, pageNumber, resource, channel);
@@ -198,13 +199,17 @@ function readPlate(model: PdfDocumentModel, pageNumber: number, channel: Process
           break;
         }
         case 'g': case 'k': case 'rg':
-          if (numbers.some(component => !Number.isFinite(component) || component < 0 || component > 1)) unsupported();
-          current.fill = operator === 'g' ? [0, 0, 0, 1 - numbers[0]!] : [...numbers] as Ink | RGB;
+          if (!numericComponents(numbers) || numbers.some(component => !Number.isFinite(component) || component < 0 || component > 1)) unsupported();
+          if (operator==='g' && numbers[0]!==undefined) current.fill=[0,0,0,1-numbers[0]];
+          else if (operator==='k' && isBox(numbers)) current.fill=[...numbers];
+          else if (operator==='rg' && numbers.length===3 && numbers[0]!==undefined && numbers[1]!==undefined && numbers[2]!==undefined)
+            current.fill=[numbers[0],numbers[1],numbers[2]];
+          else unsupported();
           break;
         case 're': {
-          if (rect || !numbers.every(supportedCoordinate)) unsupported();
+          if (rect || !isBox(numbers) || !numbers.every(supportedCoordinate)) unsupported();
           const [sx, sy, tx, ty] = current.matrix;
-          const [x, y, width, height] = numbers as readonly [number, number, number, number];
+          const [x, y, width, height] = numbers;
           rect = [tx + sx * x, ty + sy * y, sx * width, sy * height];
           if (!rect.every(supportedCoordinate)) unsupported();
           break;
@@ -244,13 +249,13 @@ function roundDotRadiusSquared(coverage: number) {
 export function renderPdfProcessPlate(model: PdfDocumentModel, page: number, channel: ProcessColorant,
   signal?: AbortSignal) {
   const plate = readPlate(model, page, channel, signal);
-  const index = processColorants.indexOf(channel) as 0 | 1 | 2 | 3;
+  const index = processColorants.indexOf(channel);
   const { width, height, left, top, rectangles, screenStates } = plate;
   const pixels = new Uint8ClampedArray(width * height * 4).fill(255);
   let work = 0;
   for (const rect of rectangles) {
     const screen = rect.state && screenStates.get(rect.state);
-    const coverage = rect.ink[index];
+    const coverage = rect.ink[index] ?? unsupported();
     if (coverage > 0 && coverage < 1 && !screen) unsupported();
     const x2 = rect.x + rect.width;
     const y2 = rect.y + rect.height;

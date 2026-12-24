@@ -185,7 +185,7 @@ export function applyPdfGraphicsStateParameterOperator(renderOps: PdfRenderOpSna
         const phase = lastPdfNumberOperand(operands);
         const dash = operands.find((entry) => Array.isArray(entry));
         if (phase !== null && dash) {
-            applyPdfDash(renderOps, state, dash.filter((entry) => typeof entry === 'number' && Number.isFinite(entry)) as number[], phase);
+            applyPdfDash(renderOps, state, dash.filter((entry):entry is number => typeof entry === 'number' && Number.isFinite(entry)), phase);
         }
         return true;
     }

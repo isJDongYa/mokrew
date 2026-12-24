@@ -84,7 +84,7 @@ export function taggedFormAppearances(model:PdfDocumentModel,bonds:Bonds|undefin
     required??=extractPdfMetadata(model).declarations.some(d=>d.family==='PDF/UA');
     if (!required) return;
     const font=model.resolve(plan.fontResource);
-    if (!font || pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,isPdfDict(font)?font:null),font)) return;
+    if (!font || pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,isPdfDict(font)?font:null),isPdfDict(font)?font:null)) return;
     const {reference,widths,unicode}=fallback??=writeFace(model,bonds,next,add);
     const lines=plan.multiline ? plan.text.split(/\r\n?|\n/u) : [plan.text.replace(/\r\n?|\n/gu,' ')];
     plan.advances=lines.map(line=>[...line].reduce((sum,char)=>{

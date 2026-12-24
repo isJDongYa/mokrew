@@ -1,3 +1,4 @@
+import { isMatrix } from '@mokrew/contracts/pdf-values';
 import { pdfPredefinedEncodingNames } from './pdfStandardEncodingTables.js';
 
 type Point = [number,number];
@@ -8,10 +9,12 @@ type Outline = (
 )[];
 
 function coordinate(data: Uint8Array, index: number): { number:number; extra:number } | undefined {
-  const first=data[index]!;
+  const first=data[index];
+  if (first===undefined) return;
   if (first<=246) return { number:first-139, extra:0 };
   if (first<255 && index+1<data.length) {
-    const next=data[index+1]!;
+    const next=data[index+1];
+    if(next===undefined)return;
     return { number:first<251 ? (first-247)*256+next+108 : (251-first)*256-next-108, extra:1 };
   }
   if (first===255 && index+4<data.length) {
@@ -50,7 +53,8 @@ function interpret(programs: Uint8Array[], index: number, subrs: Map<number,Uint
     if (subrDepth>16) return false;
     for (let i=0;i<bytes.length;i++) {
       if (++operations>65_536) return false;
-      const opcode=bytes[i]!;
+      const opcode=bytes[i];
+      if(opcode===undefined)return false;
       if (opcode>=32) {
         const value=coordinate(bytes,i);
         if (!value || stack.length>=32) return false;
@@ -82,21 +86,23 @@ function interpret(programs: Uint8Array[], index: number, subrs: Map<number,Uint
           if (action===1) flex=[];
           else if (action===0) {
             if (!flex || flex.length<6) return false;
-            const points=flex.slice(-6);
-            curve(points[0]!,points[1]!,points[2]!);
-            curve(points[3]!,points[4]!,points[5]!);
+            const [a,b,c,d,e,f]=flex.slice(-6);
+            if(!a || !b || !c || !d || !e || !f)return false;
+            curve(a,b,c);
+            curve(d,e,f);
             flex=undefined;
             otherResults.push(x-offset[0],y-offset[1]);
-          } else if (action===3 && args.length===1) otherResults.push(args[0]!);
+          } else if (action===3 && args.length===1 && args[0]!==undefined) otherResults.push(args[0]);
           else if (action!==2) return false;
           continue;
         }
         if (escape===7 || escape===33) {
-          if (stack.length < 2) return false;
-          x=offset[0]+stack[0]!; y=offset[1]+stack[1]!;
+          if (stack[0]===undefined || stack[1]===undefined) return false;
+          x=offset[0]+stack[0]; y=offset[1]+stack[1];
         } else if (escape===6) {
           if (stack.length!==5) return false;
-          const [asb,dx,dy,base,accent]=stack as [number,number,number,number,number];
+          const [asb,dx,dy,base,accent]=stack;
+          if(asb===undefined || dx===undefined || dy===undefined || base===undefined || accent===undefined)return false;
           const encoding=pdfPredefinedEncodingNames.StandardEncoding;
           const baseIndex=names.get(encoding[base] ?? '');
           const markIndex=names.get(encoding[accent] ?? '');
@@ -108,17 +114,17 @@ function interpret(programs: Uint8Array[], index: number, subrs: Map<number,Uint
         } else if (escape!==0 && escape!==1 && escape!==2) return false;
         stack.length=0; continue;
       }
-      const [a,b,c,d,e,f]=stack.map(Number);
-      if (opcode===13 && stack.length===2) { x=offset[0]+a!; y=offset[1]; }
-      else if (opcode===4 && stack.length===1) move([0,a!]);
-      else if (opcode===22 && stack.length===1) move([a!,0]);
-      else if (opcode===21 && stack.length===2) move([a!,b!]);
-      else if (opcode===5 && stack.length===2) line(a!,b!);
-      else if (opcode===6 && stack.length===1) line(a!,0);
-      else if (opcode===7 && stack.length===1) line(0,a!);
-      else if (opcode===8 && stack.length===6) curve([x+a!,y+b!],[x+a!+c!,y+b!+d!],[x+a!+c!+e!,y+b!+d!+f!]);
-      else if (opcode===30 && stack.length===4) curve([x,y+a!],[x+b!,y+a!+c!],[x+b!+d!,y+a!+c!]);
-      else if (opcode===31 && stack.length===4) curve([x+a!,y],[x+a!+b!,y+c!],[x+a!+b!,y+c!+d!]);
+      const [a=0,b=0,c=0,d=0,e=0,f=0]=stack;
+      if (opcode===13 && stack.length===2) { x=offset[0]+a; y=offset[1]; }
+      else if (opcode===4 && stack.length===1) move([0,a]);
+      else if (opcode===22 && stack.length===1) move([a,0]);
+      else if (opcode===21 && stack.length===2) move([a,b]);
+      else if (opcode===5 && stack.length===2) line(a,b);
+      else if (opcode===6 && stack.length===1) line(a,0);
+      else if (opcode===7 && stack.length===1) line(0,a);
+      else if (opcode===8 && stack.length===6) curve([x+a,y+b],[x+a+c,y+b+d],[x+a+c+e,y+b+d+f]);
+      else if (opcode===30 && stack.length===4) curve([x,y+a],[x+b,y+a+c],[x+b+d,y+a+c]);
+      else if (opcode===31 && stack.length===4) curve([x+a,y],[x+a+b,y+c],[x+a+b,y+c+d]);
       else if (opcode===9) close();
       else if (opcode!==1 && opcode!==3) return false;
       stack.length=0;
@@ -131,8 +137,8 @@ function interpret(programs: Uint8Array[], index: number, subrs: Map<number,Uint
 export function pdfType1Outline(programs: Uint8Array[], index: number, subrs: Map<number,Uint8Array>,
   names: Map<string,number>, matrix: number[]): Outline | null {
   const path=interpret(programs,index,subrs,names);
-  if (!path) return null;
-  const [a,b,c,d,e,f]=matrix as [number,number,number,number,number,number];
+  if (!path || !isMatrix(matrix)) return null;
+  const [a,b,c,d,e,f]=matrix;
   const apply=(x: number,y: number): Point=>[(a*x+c*y+e)*1000,(b*x+d*y+f)*1000];
   return path.map(op=>{
     if (op.type==='closePath') return op;

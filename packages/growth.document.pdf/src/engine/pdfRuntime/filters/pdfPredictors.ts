@@ -13,14 +13,15 @@ function applyTiffPredictor(data: Buffer, colors: number, bits: number, columns:
         for (let sample=0;sample<samples;sample+=1) {
             const channel=sample%colors;
             const at=row+Math.floor(sample*bits/8);
+            const previousSample = previous[channel] ?? 0;
             if (bits===16) {
-                const value=(output.readUInt16BE(at)+previous[channel]!)&mask;
+                const value=(output.readUInt16BE(at)+previousSample)&mask;
                 output.writeUInt16BE(value,at);
                 previous[channel]=value;
             } else {
                 const shift=8-bits-(sample*bits)%8;
-                const value=((output[at]!>>shift&mask)+previous[channel]!)&mask;
-                output[at]=(output[at]!&~(mask<<shift))|(value<<shift);
+                const value=((output.readUInt8(at)>>shift&mask)+previousSample)&mask;
+                output[at]=(output.readUInt8(at)&~(mask<<shift))|(value<<shift);
                 previous[channel]=value;
             }
         }

@@ -1,5 +1,4 @@
 import type { PdfFilterDict, PdfStreamDecodeResult } from '../pdfTypes.js';
-import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { brotliDecompressSync, inflateSync, constants as zlibConstants } from 'node:zlib';
 import { decodePdfAscii85, decodePdfAsciiHex, decodePdfRunLength, } from './pdfAsciiFilters.js';
 import { decodePdfCcittFaxData } from '../codec/ccitt/pdfCcitt.js';
@@ -151,7 +150,7 @@ export function decodePdfStreamDataWithDiagnostics(data: Buffer, dict: PdfFilter
         else if (canonicalFilter === 'LZWDecode') {
             const early=params?.entries.EarlyChange ?? 1;
             if (early!==0 && early!==1) report('early-change',0);
-            decoded = applyPdfPredictor(decodePdfLzw(decoded, early as number, outputLimit.maximum), params);
+            decoded = applyPdfPredictor(decodePdfLzw(decoded, early === 0 ? 0 : 1, outputLimit.maximum), params);
         }
         else if (canonicalFilter === 'DCTDecode') {
             decoded = decodePdfDctData(decoded, outputLimit.maximum, numericFilterValue(params?.entries.ColorTransform));
@@ -171,7 +170,7 @@ export function decodePdfStreamDataWithDiagnostics(data: Buffer, dict: PdfFilter
         }
         else if (canonicalFilter === 'CCITTFaxDecode' && isCcittFaxDecodeSupported(params)) {
             decoded = decodePdfCcittFaxData(decoded, {
-                kind: 'dict' as const, entries: { Height: dict.entries.Height as PdfValue, DecodeParms: params as PdfValue },
+                kind: 'dict' as const, entries: { Height: dict.entries.Height ?? null, DecodeParms: isPdfDict(params) ? params : null },
             }, outputLimit.maximum);
         }
         else if (canonicalFilter !== 'Crypt' || !isIdentityCryptFilter(dict,index)) {

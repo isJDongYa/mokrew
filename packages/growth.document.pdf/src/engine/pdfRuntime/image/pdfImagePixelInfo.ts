@@ -1,5 +1,5 @@
 import type {
-  PdfFilterDict, PdfImageColorSpace, PdfImageEncodingContext, PdfImagePixelInfo, PdfResolvedImagePixels,
+  PdfImageColorSpace, PdfImageEncodingContext, PdfImagePixelInfo, PdfResolvedImagePixels,
 } from '../pdfTypes.js';
 import type { PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfImageColorSpace, resolvePdfPaintingColorSpace } from '../color/pdfColorspaces.js';
@@ -18,20 +18,20 @@ function imageColorSpaceForComponentCount(components: number): PdfImageColorSpac
     return null;
 }
 export function pdfImageFilters(context: PdfImageEncodingContext, stream: PdfStreamValue) {
-    return getPdfStreamFilters({ entries:{ Filter:context.imageFilters!(stream.dict) } } as PdfFilterDict);
+    return getPdfStreamFilters({ entries:{ Filter:context.imageFilters(stream.dict) } });
 }
 export function decodeJpxImageStream(context: PdfImageEncodingContext, stream: PdfStreamValue) {
     const filters = pdfImageFilters(context, stream);
-    if (canonicalPdfStreamFilterName(filters.at(-1)!) !== 'JPXDecode') {
+    if (canonicalPdfStreamFilterName(filters.at(-1) ?? '') !== 'JPXDecode') {
         return null;
     }
     const bytes = context.decodeStream(stream,{withoutLastFilter:true});
     const image = decodePdfJpxImage(bytes);
-    const alpha = context.resolve!(stream.dict.entries.SMaskInData);
+    const alpha = context.resolve(stream.dict.entries.SMaskInData);
     const maskMode=alpha===1 || alpha===2 ? alpha : 0;
     const alphaChannel=image.channelDefinition?.alpha ?? (maskMode ? image.components-1 : undefined);
     return {...image,maskMode,alphaChannel,
-        colorSpace:imageColorSpaceForComponentCount(image.components-Number(alphaChannel!==undefined))!};
+        colorSpace:imageColorSpaceForComponentCount(image.components-Number(alphaChannel!==undefined))};
 }
 export function resolvePdfImagePixels(context: PdfImageEncodingContext, stream: PdfStreamValue): PdfResolvedImagePixels | null {
     const jpxImage = decodeJpxImageStream(context, stream);
@@ -46,10 +46,10 @@ export function resolvePdfImagePixels(context: PdfImageEncodingContext, stream: 
     const colorChannels=jpxImage.channelDefinition?.colors;
     return {...info,data:jpxImage.data,jpx:{components:jpxImage.components,alphaChannel,maskMode:jpxImage.maskMode,colorChannels}};
 }
-function resolvePdfImagePixelInfoFromMetadata(context: PdfImageEncodingContext, stream: PdfStreamValue, decodedJpx?: PdfResolvedImagePixels | null): PdfImagePixelInfo | null {
+function resolvePdfImagePixelInfoFromMetadata(context: PdfImageEncodingContext, stream: PdfStreamValue, decodedJpx?: ReturnType<typeof decodeJpxImageStream>): PdfImagePixelInfo | null {
     const dimensions = pdfImageDimensions(context, stream);
-    const declaredColorSpace = context.resolve!(stream.dict.entries.ColorSpace);
-    const named = isPdfName(declaredColorSpace) ? resolvePdfPaintingColorSpace(context.colorContext, context.resources!, declaredColorSpace.value) : null;
+    const declaredColorSpace = context.resolve(stream.dict.entries.ColorSpace);
+    const named = isPdfName(declaredColorSpace) ? resolvePdfPaintingColorSpace(context.colorContext, context.resources ?? {kind:'dict',entries:{}}, declaredColorSpace.value) : null;
     const colorSpace = named?.kind === 'Pattern' ? null : named ?? resolvePdfImageColorSpace(context.colorContext, declaredColorSpace);
     const jpxImage = (dimensions
         && colorSpace
@@ -68,7 +68,7 @@ function resolvePdfImagePixelInfoFromMetadata(context: PdfImageEncodingContext, 
             width,
             height,
             bitsPerComponent,
-            colorSpace: resolvedColorSpace as PdfImageColorSpace,
+            colorSpace: resolvedColorSpace,
         }
         : null;
 }

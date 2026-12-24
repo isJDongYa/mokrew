@@ -61,9 +61,9 @@ function appendPdfShadingPatternCommand(context: PdfColorOperatorContext, isStro
     context.renderOps.push({ type: isStroke ? 'setStrokeShading' : 'setFillShading', shading });
 }
 export function applyPdfColorOperator(context: PdfColorOperatorContext, operator: string, operands: PdfValue[]): boolean {
-    const deviceSpace = deviceColorOperators[operator as keyof typeof deviceColorOperators];
+    const deviceSpace = operator==='g'||operator==='G'||operator==='k'||operator==='K'||operator==='rg'||operator==='RG' ? deviceColorOperators[operator] : undefined;
     if (deviceSpace || operator === 'CS' || operator === 'cs') {
-        const spaceName = deviceSpace ?? (operands[0] as { value?: string })?.value;
+        const spaceName = deviceSpace ?? (isPdfName(operands[0]) ? operands[0].value : undefined);
         if (typeof spaceName === 'string') {
             const isStroke = operator.toUpperCase() === operator;
             const colorContext = colorContextOf(context);

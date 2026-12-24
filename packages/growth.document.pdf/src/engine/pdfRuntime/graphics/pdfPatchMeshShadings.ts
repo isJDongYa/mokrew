@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type {
   PdfMeshColor, PdfMeshPoint, PdfMeshReadContext, PdfMeshTriangleSnapshot, PdfMeshVertex,
@@ -176,7 +177,7 @@ function patchPointAt(points: PdfMeshPoint[], u: number, v: number): PdfMeshPoin
     for (let row = 0; row < 4; row += 1) {
         for (let column = 0; column < 4; column += 1) {
             const point = vectorAt(points, row * 4 + column);
-            const factor = vBasis[row]! * uBasis[column]!;
+            const factor = itemAt(vBasis, row) * itemAt(uBasis, column);
             x += point[0] * factor;
             y += point[1] * factor;
         }
@@ -184,16 +185,16 @@ function patchPointAt(points: PdfMeshPoint[], u: number, v: number): PdfMeshPoin
     return [x, y];
 }
 function patchColorAt(colors: [PdfMeshColor, PdfMeshColor, PdfMeshColor, PdfMeshColor], u: number, v: number): PdfMeshColor {
-    const weights = [
+    const weights:[number,number,number,number] = [
         (1 - u) * (1 - v),
         u * (1 - v),
         u * v,
         (1 - u) * v,
     ];
     return [
-        colors[0][0] * weights[0]! + colors[1][0] * weights[1]! + colors[2][0] * weights[2]! + colors[3][0] * weights[3]!,
-        colors[0][1] * weights[0]! + colors[1][1] * weights[1]! + colors[2][1] * weights[2]! + colors[3][1] * weights[3]!,
-        colors[0][2] * weights[0]! + colors[1][2] * weights[1]! + colors[2][2] * weights[2]! + colors[3][2] * weights[3]!,
+        colors[0][0] * weights[0] + colors[1][0] * weights[1] + colors[2][0] * weights[2] + colors[3][0] * weights[3],
+        colors[0][1] * weights[0] + colors[1][1] * weights[1] + colors[2][1] * weights[2] + colors[3][1] * weights[3],
+        colors[0][2] * weights[0] + colors[1][2] * weights[1] + colors[2][2] * weights[2] + colors[3][2] * weights[3],
     ];
 }
 function triangulatePatch(patch: PdfPatchMeshPatch): PdfMeshTriangleSnapshot[] {
@@ -216,7 +217,7 @@ function triangulatePatch(patch: PdfPatchMeshPatch): PdfMeshTriangleSnapshot[] {
             const right = current + 1;
             const nextRow = current + verticesPerRow;
             const nextRight = nextRow + 1;
-            triangles.push(pdfMeshTriangleSnapshot([vertices[current]!, vertices[right]!, vertices[nextRow]!]), pdfMeshTriangleSnapshot([vertices[nextRight]!, vertices[right]!, vertices[nextRow]!]));
+            triangles.push(pdfMeshTriangleSnapshot([itemAt(vertices, current), itemAt(vertices, right), itemAt(vertices, nextRow)]), pdfMeshTriangleSnapshot([itemAt(vertices, nextRight), itemAt(vertices, right), itemAt(vertices, nextRow)]));
         }
     }
     return triangles;
@@ -229,7 +230,7 @@ function patchPayloadBitCount(type: PdfPatchMeshType, flag: number, context: Pdf
 function minimumPatchPayloadBitCount(type: PdfPatchMeshType, context: PdfMeshReadContext): number {
     return (type === 6 ? 8 : 12) * pdfMeshPointBitCount(context) + 2 * pdfMeshColorBitCount(context);
 }
-export function resolvePdfPatchMeshShading(objects: Map<string, PdfIndirectObject>, stream: PdfStreamValue, shadingType: PdfPatchMeshType, resources: import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue | null, environmentBonds: PdfEnvironment | undefined, renderingIntent: string): PdfShadingSnapshot | null {
+export function resolvePdfPatchMeshShading(objects: Map<string, PdfIndirectObject>, stream: PdfStreamValue, shadingType: PdfPatchMeshType, resources: import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue | null, environmentBonds: PdfEnvironment | undefined, renderingIntent: string | undefined): PdfShadingSnapshot | null {
     const bitsPerFlag = validPdfMeshBits(pdfNumericValue(pdfDictValue(objects, stream.dict, 'BitsPerFlag')), true);
     const readContext = createPdfMeshReadContext(objects, stream, resources, environmentBonds, renderingIntent);
     if (bitsPerFlag === null || !readContext) {
@@ -257,7 +258,7 @@ export function resolvePdfPatchMeshShading(objects: Map<string, PdfIndirectObjec
             ? patchPointsFromFlagZero(shadingType, rawPoints)
             : previousPatch ? connectedPatchPoints(shadingType, flag, previousPatch, rawPoints) : null;
         const colors: [PdfMeshColor, PdfMeshColor, PdfMeshColor, PdfMeshColor] | null = flag === 0
-            ? [rawColors[0]!, rawColors[1]!, rawColors[2]!, rawColors[3]!]
+            ? [itemAt(rawColors, 0), itemAt(rawColors, 1), itemAt(rawColors, 2), itemAt(rawColors, 3)]
             : previousPatch ? connectedPatchColors(flag, previousPatch, rawColors) : null;
         if (!points || !colors) {
             return null;

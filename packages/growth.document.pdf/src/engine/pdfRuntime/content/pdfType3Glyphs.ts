@@ -37,7 +37,7 @@ export function appendPdfType3Glyphs(context: PdfType3GlyphContext, font: PdfFon
         if (glyphProcedure) {
             const { stream: glyphStream, reference } = glyphProcedure;
             handled = true;
-            if (context.activeType3Glyphs!.has(glyphStream) || context.activeType3Glyphs!.size >= 32) {
+            if (context.activeType3Glyphs.has(glyphStream) || context.activeType3Glyphs.size >= 32) {
                 glyphTextMatrix = multiplyMatrix(glyphTextMatrix, [1, 0, 0, 1, glyph.advance, 0]);
                 continue;
             }
@@ -45,8 +45,8 @@ export function appendPdfType3Glyphs(context: PdfType3GlyphContext, font: PdfFon
                 ? glyphTextMatrix
                 : multiplyMatrix(glyphTextMatrix, [1, 0, 0, 1, 0, context.textOperationState.textState.textRise]);
             const previousGraphicsState = snapshotPdfGraphicsState(context.graphicsState);
-            const previousTextMatrix = [...context.textOperationState.textMatrix];
-            const previousTextLineMatrix = [...context.textOperationState.textLineMatrix];
+            const previousTextMatrix: typeof context.textOperationState.textMatrix = [...context.textOperationState.textMatrix];
+            const previousTextLineMatrix: typeof context.textOperationState.textLineMatrix = [...context.textOperationState.textLineMatrix];
             const previousTextState = { ...context.textOperationState.textState };
             const previousInTextObject = context.textOperationState.inTextObject;
             const previousPathState = { ...context.pathState };
@@ -62,7 +62,7 @@ export function appendPdfType3Glyphs(context: PdfType3GlyphContext, font: PdfFon
             }
             clearPdfPathState(context.pathState);
             context.textOperationState.inTextObject = false;
-            context.activeType3Glyphs!.add(glyphStream);
+            context.activeType3Glyphs.add(glyphStream);
             try {
                 const firstGlyphCommand = context.renderOps.length;
                 context.processContent(glyphStream, undefined, {
@@ -77,12 +77,12 @@ export function appendPdfType3Glyphs(context: PdfType3GlyphContext, font: PdfFon
                 if (glyphHits && paints) glyphHits[glyphIndex]=type3PdfGlyphHit(commands,glyphCtm);
             }
             finally {
-                context.activeType3Glyphs!.delete(glyphStream);
+                context.activeType3Glyphs.delete(glyphStream);
                 context.resourceStack.length = previousResourceStackLength;
                 context.graphicsStack.length = previousGraphicsStackLength;
                 restorePdfGraphicsState(context.graphicsState, previousGraphicsState);
-                context.textOperationState.textMatrix = previousTextMatrix as PdfMatrix;
-                context.textOperationState.textLineMatrix = previousTextLineMatrix as PdfMatrix;
+                context.textOperationState.textMatrix = previousTextMatrix;
+                context.textOperationState.textLineMatrix = previousTextLineMatrix;
                 context.textOperationState.textState = previousTextState;
                 context.textOperationState.inTextObject = previousInTextObject;
                 restorePathState(context.pathState, previousPathState);

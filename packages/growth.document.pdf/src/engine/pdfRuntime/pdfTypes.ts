@@ -182,7 +182,7 @@ export interface PdfAnnotationAppearanceCommandContext {
   comments?: boolean;
   forms?: boolean;
   usage?: string;
-  optionalContent?: PdfOptionalContentVisibilityContext;
+  optionalContent: PdfOptionalContentVisibilityContext;
   annotationAppearance?: { id:string; phase:string };
   environmentBonds?: PdfEnvironment;
 }
@@ -1210,7 +1210,7 @@ export interface PdfTextState {
   wordSpacing: number;
   horizontalScale: number;
   textRise: number;
-  renderingMode: number;
+  renderingMode: 0|1|2|3|4|5|6|7;
   fontReference?: PdfRefValue;
 }
 
@@ -1220,7 +1220,7 @@ export interface PdfExtGStateContext {
   textOperationState: PdfTextOperationState;
   objects: Map<string, PdfIndirectObject>;
   resources: PdfDictValue;
-  resolveSoftMaskGroupCommands(stream: PdfStreamValue): PdfRenderOpSnapshot[];
+  resolveSoftMaskGroupCommands?(stream: PdfStreamValue): PdfRenderOpSnapshot[];
   environmentBonds?: PdfEnvironment;
 }
 
@@ -1362,7 +1362,7 @@ export interface PdfDecodedGlyph {
   type1Index?: number | null;
   missingGlyph?: boolean;
   sourceHex?: string;
-  width?: number;
+  width: number;
   cid?: number;
   unicodeMapped?: boolean;
   mapping?: string;
@@ -1601,10 +1601,10 @@ export interface PdfOptionalContentVisibilityContext {
   endMarkedContent(): void;
   isVisible(): boolean;
   isOptionalContentVisible(value: PdfValue | undefined, resources: PdfDictValue | undefined): boolean;
-  sources?: (value?: PdfValue, resources?: PdfDictValue) => PdfLayerSource[] | undefined;
-  version?: number;
+  sources: (value?: PdfValue, resources?: PdfDictValue) => PdfLayerSource[] | undefined;
+  version: number;
   usage?: string;
-  groupVisibility?: () => Record<string, boolean>;
+  groupVisibility: () => Record<string, boolean>;
 }
 
 export interface PdfPageFontResolver {
@@ -1726,9 +1726,9 @@ export interface PdfImageEncodingContext {
   objects: Map<string, PdfIndirectObject>;
   colorContext: PdfColorContext;
   decodeStream(stream: PdfStreamValue, options?: { withoutLastFilter?: boolean }): Buffer;
-  imageFilters?: (dict: PdfDictValue) => PdfValue | undefined;
-  resolve?: (value: PdfValue | undefined) => PdfValue | undefined;
-  resolveValues?: (value: PdfValue | undefined) => PdfValue | undefined;
+  imageFilters: (dict: PdfDictValue) => PdfValue | undefined;
+  resolve: (value: PdfValue | undefined) => PdfValue | undefined;
+  resolveValues: (value: PdfValue | undefined) => PdfValue | undefined;
   resources?: PdfDictValue;
 }
 
@@ -1786,7 +1786,7 @@ export interface PdfTilingPatternCommandContext {
   optionalContent: PdfOptionalContentVisibilityContext;
   environmentBonds?: PdfEnvironment;
   renderingIntent?: string;
-  readContentAst?: (content:PdfStreamValue, reference?:PdfRefValue) => PdfContentStreamAst;
+  readContentAst: (content:PdfStreamValue, reference?:PdfRefValue) => PdfContentStreamAst;
   observeContent?: (contentAst: PdfContentStreamAst) => void;
   observeOperation?: (node:PdfContentAstNode, resources:PdfDictValue, scope:PdfResourceScope[]) => void;
   currentCtm?: PdfMatrix;
@@ -1802,7 +1802,7 @@ export interface PdfType3GlyphContext {
   pathState: PdfPathState;
   textOperationState: PdfTextOperationState;
   processContent(content: PdfStreamValue, source?: PdfRefValue, scope?: PdfResourceScope, resourceRef?: PdfRefValue, invocation?: PdfFormInvocation, glyphWidth?: number): void;
-  activeType3Glyphs?: Set<PdfStreamValue>;
+  activeType3Glyphs: Set<PdfStreamValue>;
 }
 
 export interface PdfXObjectContext {
@@ -1865,7 +1865,7 @@ export interface PdfConformancePageInput {
 }
 
 export interface PdfConformanceInput {
-  metadata: Record<string, unknown>;
+  metadata: Record<string, unknown> & {pdfCapabilities?:PdfCapabilityReport};
   pages: PdfConformancePageInput[];
 }
 
@@ -1890,7 +1890,7 @@ export interface PdfDocumentSnapshot {
   pageOffset: number;
   pageLimit: number;
   pageSizes: PdfPageSizeSnapshot[];
-  metadata: Record<string, unknown>;
+  metadata: Record<string, unknown> & {pdfCapabilities?:PdfCapabilityReport};
   objectIndex: PdfDocumentObjectIndexSnapshot;
   streamFilters: PdfStreamFilterSnapshot[];
   outline: PdfOutlineItem[];
@@ -2407,7 +2407,7 @@ export interface PdfMeshReadContext {
   bitsPerComponent: number;
   componentCount: number;
   decode: number[];
-  colorSpace: PdfImageColorSpace;
+  colorSpace: PdfPaintingColorSpace;
   colorContext: PdfColorContext;
   functionValue: PdfValue | undefined;
 }
@@ -2468,7 +2468,7 @@ export interface PdfImagePixelInfo {
   width: number;
   height: number;
   bitsPerComponent: number;
-  colorSpace: PdfImageColorSpace;
+  colorSpace: Exclude<PdfPaintingColorSpace,{kind:"Pattern"}>;
 }
 
 export interface PdfDecodedImagePixels {
@@ -2486,7 +2486,7 @@ export interface PdfImageDimensions {
 export interface PdfImageContext {
   decodeStream(stream: PdfImageStream): Buffer;
   resolve?: (value: PdfValue | undefined) => PdfValue | undefined;
-  resolveValues?: (value: PdfValue | undefined) => PdfValue | undefined;
+  resolveValues: (value: PdfValue | undefined) => PdfValue | undefined;
 }
 
 export type PdfImageStream = PdfStreamValue;

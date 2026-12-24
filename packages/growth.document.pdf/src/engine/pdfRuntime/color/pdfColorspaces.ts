@@ -79,17 +79,17 @@ export function resolvePdfImageColorSpace(context: PdfColorContext, value: PdfVa
     if (Array.isArray(resolved) && isPdfName(resolved[0]) && (resolved[0].value === 'Indexed' || resolved[0].value === 'I')) {
         const baseSpace = resolvePdfImageColorSpace(context, resolved[1], depth + 1);
         const highValue = numericValue(context.resolveValue(resolved[2]));
-        if (!baseSpace || baseSpace.kind === 'Indexed' || !Number.isInteger(highValue) || highValue! < 0 || highValue! > 255) return null;
+        if (!baseSpace || baseSpace.kind === 'Indexed' || highValue===null || !Number.isInteger(highValue) || highValue < 0 || highValue > 255) return null;
         const baseComponents = pdfColorComponentCount(baseSpace);
         const lookup = lookupBytes(context, resolved[3]);
-        if (lookup.length < (highValue! + 1) * baseComponents) return null;
+        if (lookup.length < (highValue + 1) * baseComponents) return null;
         return {
             kind: 'Indexed',
             base: baseSpace.kind,
             baseSpace,
             baseComponents,
             baseRange: baseColorRange(baseSpace, baseComponents),
-            highValue: highValue!,
+            highValue: highValue,
             lookup,
         };
     }
