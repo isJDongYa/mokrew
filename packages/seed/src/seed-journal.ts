@@ -1,3 +1,4 @@
+import { isBondRecord, isSeedState } from './validation.js';
 import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWrite } from '@mokrew/storage';
@@ -14,7 +15,8 @@ export class SeedJournal implements SeedStorage {
   }
   load(): SeedState | undefined {
     if (!existsSync(this.facts)) return undefined;
-    const original = JSON.parse(readFileSync(this.facts, 'utf8')) as SeedState;
+    const original: unknown = JSON.parse(readFileSync(this.facts, 'utf8'));
+    if (!isSeedState(original)) throw new Error('Seed 快照无效');
     if (!existsSync(this.changes)) return original;
     const log = readFileSync(this.changes, 'utf8');
     const lines = log.split('\n');
@@ -22,7 +24,8 @@ export class SeedJournal implements SeedStorage {
     const entries = new Map(original.records.map(record => [record.transaction, record]));
     let generation = original.generation;
     for (const line of lines) {
-      const record = JSON.parse(line) as BondRecord;
+      const record: unknown = JSON.parse(line);
+      if (!isBondRecord(record)) throw new Error('Seed 日志记录无效');
       if (record.tree !== original.tree || record.boot !== original.boot) continue;
       entries.set(record.transaction, record);
       generation = Math.max(generation, record.generation);

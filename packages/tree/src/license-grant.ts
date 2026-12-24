@@ -1,3 +1,4 @@
+import { choice, flag, finite, list, optional, shape, text, isObject } from '@mokrew/contracts/response-checks';
 import { createPublicKey, verify } from 'node:crypto';
 
 export interface LicenseInfo {
@@ -33,6 +34,18 @@ export interface Order {
     zeroFee: boolean;
   };
 }
+const orderData = shape<Order>({
+  order: text, holder: text, group: text, deployment: text, version: text, termsId: text, from: text, until: text,
+  internal: optional(shape({
+    seats: finite, free: finite, receiptsUsdCents: finite, reviewMonth: text,
+    transition: optional(shape({ firstCrossing: text, existingSeats: finite })),
+  })),
+  special: optional(shape({
+    rights: list(choice('service', 'distribution', 'embedding', 'resale', 'white-label')),
+    scope: text, operators: finite, zeroFee: flag,
+  })),
+});
+
 export const domain = 'mokrew.order/1\n';
 const integer = (v: number) => Number.isSafeInteger(v) && v >= 0;
 const clean = (s: unknown) => typeof s === 'string' && s.trim().length > 0 && s.length <= 512 && !/[\p{Cc}\p{Cf}]/u.test(s);
@@ -66,15 +79,16 @@ export function validateOrder(order: Order, release: LicenseInfo) {
     !clean(b.scope) || !integer(b.operators) || typeof b.zeroFee !== 'boolean')) throw new Error('专项授权范围或操作人数无效');
 }
 export function verifyOrder(input: unknown, release: LicenseInfo, now = Date.now()) {
-  const doc = input as { keyId:string; payload:string; signature:string };
-  if (!doc || typeof doc.keyId !== 'string' || !Object.hasOwn(release.issuers,doc.keyId) ||
+  const doc = input;
+  if (!isObject(doc) || typeof doc.keyId !== 'string' || !Object.hasOwn(release.issuers,doc.keyId) ||
     typeof doc.payload !== 'string' || doc.payload.length > 32768 || typeof doc.signature !== 'string'
     || !/^[\w-]+$/u.test(doc.payload) || !/^[\w-]{86}$/u.test(doc.signature)) throw new Error('签发人或授权凭证无效');
   const key = createPublicKey(release.issuers[doc.keyId]!);
   const signature = Buffer.from(doc.signature,'base64url');
   if (key.asymmetricKeyType !== 'ed25519' || signature.toString('base64url') !== doc.signature
     || !verify(null,Buffer.from(domain + doc.payload),key,signature)) throw new Error('授权签名验证失败');
-  const order = JSON.parse(Buffer.from(doc.payload,'base64url').toString('utf8')) as Order;
+  const order: unknown = JSON.parse(Buffer.from(doc.payload,'base64url').toString('utf8'));
+  if (!orderData(order)) throw new Error('订单身份、版本、期限或授权范围无效');
   validateOrder(order,release);
   if (now < date(order.from) || now >= date(order.until)+86400000) throw new Error('凭证未生效或已过期');
   return order;

@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { compatible, composition, digest, visible } from '@mokrew/trait';
+import { compatible, composition, digest, isDeclaration, visible } from '@mokrew/trait';
 import type { Declaration } from '@mokrew/trait';
-import { componentDeclaration, componentEntries, packageEvidence } from './manifest.js';
-import type { PackageIdentity } from './manifest.js';
+import { componentDeclaration, componentEntries, isPackageIdentity, packageEvidence } from './manifest.js';
+import { isGrowthModule } from './module.js';
 import type { Access, GrowthMaterial } from './module.js';
 
 type Source = 'builtin' | 'installed' | 'development' | 'remote' | 'legacy';
@@ -42,7 +42,28 @@ interface Lock {
   revision: number;
 }
 type Builtin = { license?: string; directory: string; material: GrowthMaterial; declaration: Declaration; access: readonly Access[]; format?: string };
-const read = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const list = (value: unknown): value is unknown[] => Array.isArray(value);
+function selection(value: unknown): value is Selection {
+  return object(value) && Object.values(value).every(entry => entry === null || typeof entry === 'string');
+}
+function savedPackage(value: unknown): value is Saved {
+  return object(value) && typeof value.id === 'string' && typeof value.version === 'string' && typeof value.evidence === 'string'
+    && typeof value.source === 'string' && ['builtin', 'installed', 'development', 'remote', 'legacy'].includes(value.source)
+    && (value.location === undefined || typeof value.location === 'string')
+    && (value.trusted === undefined || typeof value.trusted === 'string');
+}
+function installationLock(value: unknown): value is Lock {
+  return object(value) && value.schema === 1 && typeof value.revision === 'number'
+    && list(value.packages) && value.packages.every(savedPackage) && selection(value.selected)
+    && (value.pending === undefined || selection(value.pending)) && (value.trial === undefined || typeof value.trial === 'boolean')
+    && (value.failure === undefined || typeof value.failure === 'string');
+}
+function read<T>(path: string, check: (value: unknown) => value is T, error: string): T {
+  const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  if (!check(value)) throw new Error(error);
+  return value;
+}
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const validHash = (value: string) => /^[a-f0-9]{64}$/u.test(value);
 const load = createRequire(import.meta.url);
@@ -96,8 +117,8 @@ export function inspectPackage(directory: string, source: Source = 'installed', 
   const path = realpathSync(directory);
   const files = contents(path);
   if (!files.has('growth.json') || !files.has('package.json')) throw new Error('缺少 growth.json 或 package.json');
-  const meta = read(join(path, 'package.json')) as PackageIdentity;
-  const manifest = read(join(path, 'growth.json')) as Declaration;
+  const meta = read(join(path, 'package.json'), isPackageIdentity, 'Growth 包身份无效');
+  const manifest = read(join(path, 'growth.json'), isDeclaration, 'Growth 或 Sand 声明无效');
   const raw = { ...manifest, isolation: manifest.isolation ?? 'process' };
   checkName(raw.id);
   const declaration = { ...componentDeclaration(meta, raw), evidence: packageEvidence(files) };
@@ -166,7 +187,9 @@ export function localMaterial(pack: GrowthPackage): GrowthMaterial {
     load(entry) {
       if (scripts.has(entry) || !slots.some(s => s.declaration.entry === entry)
         || packageEvidence(contents(directory)) !== pack.evidence) throw new Error('Growth 装配材料已改变 ' + pack.id);
-      return load(checkedFile(pack, entry.slice(2)));
+      const implementation: unknown = load(checkedFile(pack, entry.slice(2)));
+      if (!isGrowthModule(implementation)) throw new Error('Growth 缺少启动入口 ' + pack.id);
+      return implementation;
     },
     readResource: file => readFileSync(checkedFile(pack, file)),
     readScript(entry, file) {
@@ -205,8 +228,7 @@ export class GrowthCatalogue {
       this.packages.set(pack.evidence, pack);
     }
     if (existsSync(this.lock)) {
-      const saved = read(this.lock) as Lock;
-      if (saved.schema !== 1 || !Array.isArray(saved.packages) || !saved.selected) throw new Error('Growth 安装记录无效');
+      const saved = read(this.lock, installationLock, 'Growth 安装记录无效');
       this.state = saved;
       if (saved.trial) this.reject('上次装配未完成，已恢复原有选择');
       if (this.state.failure) this.errors.push(this.state.failure);
@@ -483,12 +505,13 @@ async function download(location: string, signal: AbortSignal, request: typeof f
 }
 function extract(bytes: Buffer, root: string) {
   if (bytes.length > maxBytes * 1.4) throw new Error('Growth 文件过大');
-  const archive = JSON.parse(bytes.toString('utf8'));
-  if (archive.schema !== 'mokrew.growth/1' || !Array.isArray(archive.files) || archive.files.length > 20000) throw new Error('Growth 归档无效');
+  const archive: unknown = JSON.parse(bytes.toString('utf8'));
+  if (!object(archive) || archive.schema !== 'mokrew.growth/1' || !list(archive.files) || archive.files.length > 20000) throw new Error('Growth 归档无效');
   let size = 0;
   for (const item of archive.files) {
-    if (!Array.isArray(item) || item.length !== 2 || item.some(value => typeof value !== 'string')) throw new Error('Growth 归档成员无效');
+    if (!list(item) || item.length !== 2) throw new Error('Growth 归档成员无效');
     const [file, data] = item;
+    if (typeof file !== 'string' || typeof data !== 'string') throw new Error('Growth 归档成员无效');
     safeMember(file);
     if (file.split('/').length > 49 || (size += Buffer.byteLength(data, 'base64')) > maxBytes) throw new Error('Growth 包超过大小限制');
     const path = join(root, file);

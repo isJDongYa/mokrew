@@ -1,3 +1,4 @@
+import { choice, shape, text } from '@mokrew/contracts/response-checks';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, realpathSync } from 'node:fs';
@@ -5,7 +6,7 @@ import { createConnection, createServer } from 'node:net';
 import type { Server, Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { errorText, record } from '@mokrew/contracts/schema';
+import { errorText } from '@mokrew/contracts/schema';
 import type { BrowserHost } from '@mokrew/contracts/environment';
 import type { ManagedRuntimeInfo, RuntimeMode, ServerOptions } from '@mokrew/contracts/server';
 import { installDirectory } from './installation.js';
@@ -26,6 +27,9 @@ const startupMs = 30_000;
 const stopMs = 12_000;
 const runtimeProtocol = 'mokrew-runtime';
 const notReady = '运行端正在退出';
+const isSlot = shape<Slot>({
+  protocol: choice(runtimeProtocol), instance: text, directory: text, phase: choice('starting', 'ready', 'stopping'),
+});
 
 function coordinationPort(): number {
   const isolated = process.env.MOKREW_TEST_RUNTIME_LOCK_PORT;
@@ -102,10 +106,9 @@ function readSlot(): Promise<Slot | undefined> {
     socket.once('end', () => {
       if (!value) { pending(); return }
       try {
-        const info = record(JSON.parse(value));
-        if (info.protocol !== runtimeProtocol || typeof info.instance !== 'string' || typeof info.directory !== 'string'
-          || !['starting', 'ready', 'stopping'].includes(String(info.phase))) { invalid(); return }
-        resolve(info as Slot);
+        const info: unknown = JSON.parse(value);
+        if (!isSlot(info)) { invalid(); return }
+        resolve(info);
       } catch { invalid() }
     });
   });

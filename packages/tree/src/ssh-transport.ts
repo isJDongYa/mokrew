@@ -1,3 +1,5 @@
+import { decodeJson } from '@mokrew/contracts/json-values';
+import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
@@ -126,12 +128,12 @@ export async function startAskpass(handle: (prompt: string, kind: SshPrompt['kin
 function greet(child: ChildProcessWithoutNullStreams, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     let bytes = Buffer.alloc(0);
-    const finish = (error?: Error) => {
+    const finish = (error?: unknown) => {
       signal.removeEventListener('abort', abort);
       child.stdout.off('data', read);
       if (error) reject(error); else resolve();
     };
-    const abort = () => finish(signal.reason);
+    const abort = () => rejectIfAborted(signal, finish);
     const read = (chunk: Buffer) => {
       bytes = Buffer.concat([bytes, chunk]);
       const index = bytes.indexOf(greeting);
@@ -244,7 +246,7 @@ export class SshRuntime implements RuntimeRelay {
       const response = await this.request('cli', 'POST', '/api/action', JSON.stringify({ action: 'runtime.status' }), signal);
       const chunks: Buffer[] = [];
       for await (const piece of response.body) chunks.push(Buffer.from(piece));
-      const body = record(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      const body = decodeJson(Buffer.concat(chunks).toString('utf8'), record);
       if (response.status !== 200 || typeof record(body.result).tree !== 'string') {
         throw new Error('远端 Mokrew 未就绪');
       }

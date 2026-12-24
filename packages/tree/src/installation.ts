@@ -1,9 +1,10 @@
+import { choice, flag, isObject, list, optional, shape, strings, text, valuesOf } from '@mokrew/contracts/response-checks';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { digest, visible } from '@mokrew/trait';
-import { componentDeclaration, componentEntries, packageEvidence } from '@mokrew/growth/manifest';
+import { digest, isDeclaration, visible } from '@mokrew/trait';
+import { componentDeclaration, componentEntries, isPackageIdentity, packageEvidence } from '@mokrew/growth/manifest';
 import type { PackageIdentity } from '@mokrew/growth/manifest';
 import type { Declaration } from '@mokrew/trait';
 import type { Access } from '@mokrew/growth/module';
@@ -28,13 +29,29 @@ type Release = {
   readonly components: readonly Member[];
 };
 
+const isSelection = shape<Release['selection']>({ profile: choice('full', 'headless'), browser: flag, formats: strings });
+const isRelease = shape<Release>({
+  schema: choice(3), version: text, root: text, bootstrap: strings, platforms: strings, browser: strings,
+  selection: isSelection,
+  target: optional(shape({ platform: text, arch: text })), choices: shape({ sand: valuesOf(text), growth: valuesOf(text) }),
+  launchers: valuesOf(shape({ package: text, path: text })),
+  packages: valuesOf(shape<Package>({ version: text, files: strings, evidence: text })),
+  materials: valuesOf(text),
+  components: list(shape<Member>({
+    kind: choice('sand', 'soil', 'seed', 'growth'), package: text, declaration: isDeclaration,
+    access: optional(list(choice('storage', 'inspect', 'extensions', 'peers'))),
+  })),
+});
+
 export const installDirectory = fileURLToPath(new URL('../../../../', import.meta.url));
 const hash = (content: Buffer) => createHash('sha256').update(content).digest('hex');
 const scoped = /^@mokrew\/[a-z][a-z\d.-]*$/u;
 const checksum = /^[a-f0-9]{64}$/u;
 
 export function installedVersion(base = installDirectory): string {
-  const { name, version } = JSON.parse(readFileSync(join(base, 'package.json'), 'utf8')) as { name?: string; version?: string };
+  const metadata: unknown = JSON.parse(readFileSync(join(base, 'package.json'), 'utf8'));
+  if (!isPackageIdentity(metadata)) throw new Error('mokrew 启动声明无效');
+  const { name, version } = metadata;
   if (name !== 'mokrew' || typeof version !== 'string' || !/^\d+\.\d+\.\d+$/u.test(version)) throw new Error('mokrew 启动声明无效');
   return version;
 }
@@ -56,12 +73,11 @@ export function installation(base = installDirectory) {
   const lock = readFileSync(material(base, 'tree-lock.json'));
   const evidence = hash(lock);
   if (readFileSync(material(base, 'tree-lock.sha256'), 'utf8').trim() !== evidence) throw new Error('Tree 发行清单摘要不符');
-  const release = JSON.parse(lock.toString('utf8')) as Release;
-  if (release.schema !== 3 || release.version !== installedVersion(base)
-    || !Array.isArray(release.platforms) || !release.platforms.includes(process.platform)
+  const release: unknown = JSON.parse(lock.toString('utf8'));
+  if (isObject(release) && release.schema === 3 && !isSelection(release.selection)) throw new Error('安装选择与发行材料不符');
+  if (!isRelease(release) || release.version !== installedVersion(base) || !release.platforms.includes(process.platform)
     || release.target && (release.target.platform !== process.platform || release.target.arch !== process.arch)
-    || Number(process.versions.node.split('.')[0]) < 24
-    || !Array.isArray(release.components) || !Array.isArray(release.bootstrap) || !release.materials || !release.packages || !release.choices) {
+    || Number(process.versions.node.split('.')[0]) < 24) {
     throw new Error('当前环境或版本与 Tree 发行清单不符');
   }
 
@@ -78,7 +94,7 @@ export function installation(base = installDirectory) {
   const rootOf = (name: string) => 'node_modules/' + name + '/';
   const manifests = new Map<string, PackageIdentity>();
   for (const [name, item] of Object.entries(release.packages)) {
-    if (!scoped.test(name) || !Array.isArray(item.files) || !item.files.includes('package.json')
+    if (!scoped.test(name) || !item.files.includes('package.json')
       || new Set(item.files).size !== item.files.length
       || item.files.some(file => !verified.has(rootOf(name) + file))) {
       throw new Error('组件包材料不完整 ' + name);
@@ -86,7 +102,8 @@ export function installation(base = installDirectory) {
     if (packageEvidence(item.files.map(file => [file, release.materials[rootOf(name) + file]!])) !== item.evidence) {
       throw new Error('组件包摘要不符 ' + name);
     }
-    const metadata = JSON.parse(readFileSync(material(base, rootOf(name) + 'package.json'), 'utf8')) as PackageIdentity;
+    const metadata: unknown = JSON.parse(readFileSync(material(base, rootOf(name) + 'package.json'), 'utf8'));
+    if (!isPackageIdentity(metadata)) throw new Error('组件包身份不符 ' + name);
     manifests.set(name, metadata);
     if (metadata.name !== name || metadata.version !== item.version) throw new Error('组件包身份不符 ' + name);
     for (const [dependency, version] of Object.entries(metadata.dependencies ?? {})) {
@@ -99,7 +116,7 @@ export function installation(base = installDirectory) {
   if (release.components.filter((part: Member) => part.kind === 'growth' && part.declaration.id === release.root).length !== 1) {
     throw new Error('Tree 必须锁定唯一的首个 Growth');
   }
-  const components = (release.components as readonly Member[]).map(part => {
+  const components = release.components.map(part => {
     const item = release.packages[part.package];
     const { declaration, kind } = part;
     if (!['seed', 'soil', 'sand', 'growth'].includes(kind) || !item || names.has(part.package)) throw new Error('发行组件包无效 ' + part.package);
@@ -112,8 +129,8 @@ export function installation(base = installDirectory) {
     }
     ids.add(declaration.id);
     const descriptor = kind + '.json';
-    const declared = JSON.parse(readFileSync(material(base, rootOf(part.package) + descriptor), 'utf8'));
-    if (!item.files.includes(descriptor) || digest(declared) !== digest(declaration)) throw new Error('组件声明与制品不符 ' + declaration.id);
+    const declared: unknown = JSON.parse(readFileSync(material(base, rootOf(part.package) + descriptor), 'utf8'));
+    if (!item.files.includes(descriptor) || !isDeclaration(declared) || digest(declared) !== digest(declaration)) throw new Error('组件声明与制品不符 ' + declaration.id);
     const { plan, entries, resources } = componentEntries(declaration, kind, item.files);
     const moduleRoots = new Map<string, string>();
     for (const { declaration: child } of plan) {
@@ -149,7 +166,7 @@ export function installation(base = installDirectory) {
       },
     };
   });
-  if (!Array.isArray(release.browser) || new Set(release.browser).size !== release.browser.length) throw new Error('浏览器材料清单无效');
+  if (new Set(release.browser).size !== release.browser.length) throw new Error('浏览器材料清单无效');
   const { selection } = release;
   const installedFormats = new Set<string>();
   for (const part of components) {
@@ -163,7 +180,7 @@ export function installation(base = installDirectory) {
   }
   if (!selection || !['full', 'headless'].includes(selection.profile)
     || selection.browser !== (selection.profile === 'full') || selection.browser !== !!release.browser.length
-    || !Array.isArray(selection.formats) || new Set(selection.formats).size !== selection.formats.length
+    || new Set(selection.formats).size !== selection.formats.length
     || selection.formats.length !== installedFormats.size || selection.formats.some(name => !installedFormats.has(name))) {
     throw new Error('安装选择与发行材料不符');
   }
@@ -191,7 +208,7 @@ export function installation(base = installDirectory) {
   for (const part of components) {
     const ui = part.declaration.browser;
     if (!ui) continue;
-    if (part.kind !== 'growth' || !Array.isArray(ui.entries) || !ui.entries.length || !Array.isArray(ui.assets)
+    if (part.kind !== 'growth' || !ui.entries.length
       || ui.entries.some(entry => !browser.has(rootOf(part.package) + entry) || scripts.has(rootOf(part.package) + entry))
       || ui.assets.some(prefix => !prefix.startsWith('assets/') || ![...browser].some(file =>
         file === rootOf(part.package) + prefix || prefix.endsWith('/') && file.startsWith(rootOf(part.package) + prefix)))) {

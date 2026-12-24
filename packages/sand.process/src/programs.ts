@@ -157,12 +157,16 @@ async function probe(path: string, args: string[], signal: AbortSignal, extra?: 
   return stdout.trim() || stderr.trim();
 }
 
+function fields(input: unknown): input is Record<string, unknown> {
+  return input !== null && typeof input === 'object' && !Array.isArray(input);
+}
+
 async function nodeInfo(path: string, signal: AbortSignal): Promise<Omit<ProgramProbe, 'path'>> {
   try {
     const output = await probe(path, ['--permission', '-p',
       'JSON.stringify({version:process.versions.node,isolated:Number(process.versions.node.split(".")[0])>=26&&typeof process.permission?.has==="function"&&["net","fs.write","child"].every(scope=>!process.permission.has(scope))})'], signal);
-    const value = JSON.parse(output) as { version?: unknown; isolated?: unknown };
-    if (typeof value.version === 'string' && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/u.test(value.version)) {
+    const value: unknown = JSON.parse(output);
+    if (fields(value) && typeof value.version === 'string' && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/u.test(value.version)) {
       return { version: value.version, isolated: value.isolated === true };
     }
   } catch { signal.throwIfAborted() }
@@ -233,10 +237,11 @@ async function chromeInfo(path: string, signal: AbortSignal): Promise<Omit<Progr
   let version: string | undefined;
   if (mac && basename(dirname(path)) === 'MacOS' && basename(dirname(dirname(path))) === 'Contents') {
     const info = await probe('/usr/bin/plutil', ['-convert', 'json', '-o', '-', join(dirname(dirname(path)), 'Info.plist')], signal);
-    const bundle = JSON.parse(info) as { CFBundleName?: string; CFBundleDisplayName?: string; CFBundleShortVersionString?: string; CFBundleExecutable?: string };
+    const bundle: unknown = JSON.parse(info);
+    if (!fields(bundle)) return { problem: 'unrecognized' };
     const name = bundle.CFBundleDisplayName ?? bundle.CFBundleName ?? '';
-    if (bundle.CFBundleExecutable === basename(path) && /^(?:Google Chrome|Chromium|Chrome\b)/iu.test(name)) {
-      version = /^\d+(?:\.\d+){2,}$/u.exec(bundle.CFBundleShortVersionString ?? '')?.[0];
+    if (bundle.CFBundleExecutable === basename(path) && typeof name === 'string' && typeof bundle.CFBundleShortVersionString === 'string' && /^(?:Google Chrome|Chromium|Chrome\b)/iu.test(name)) {
+      version = /^\d+(?:\.\d+){2,}$/u.exec(bundle.CFBundleShortVersionString)?.[0];
     }
   } else if (windows) {
     const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');

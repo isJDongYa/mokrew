@@ -1,12 +1,10 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import portableSpawn from 'cross-spawn';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { openShellTerminal, supportsPty } from './shell-terminal.js';
 import { launchExternalTerminal, terminalApplications } from './external-terminal.js';
-
-const portableSpawn = createRequire(import.meta.url)('cross-spawn') as typeof spawn;
 
 async function openTerminal(...args: Parameters<typeof import('node-pty')['spawn']>) {
   const bindings = await import('node-pty');

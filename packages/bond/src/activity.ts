@@ -12,7 +12,7 @@ export class ActivityScope implements Activities {
 
   readonly hold = <T>(run: () => Promise<T>): Promise<T> => {
     const signal = this.lifetime.signal;
-    if (signal.aborted) return Promise.reject(signal.reason);
+    try { signal.throwIfAborted() } catch (error) { return Promise.reject(error) }
     // Reserve the hold before invoking user code, including a reentrant close.
     const completion = Promise.withResolvers<void>();
     this.tasks.add(completion.promise);
@@ -50,7 +50,7 @@ export class ActivityScope implements Activities {
       }
       const stopped = signal ? AbortSignal.any([lifetime, signal]) : lifetime;
       const wait = Promise.withResolvers<T>();
-      const cancel = () => wait.reject(stopped.reason);
+      const cancel = () => { try { stopped.throwIfAborted() } catch (error) { wait.reject(error) } };
       stopped.addEventListener('abort', cancel, { once: true });
       try {
         void ready.then(wait.resolve, wait.reject);

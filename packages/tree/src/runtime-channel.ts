@@ -1,3 +1,4 @@
+import { decodeJson } from '@mokrew/contracts/json-values';
 import { Socket, createConnection } from 'node:net';
 import { errorText, record } from '@mokrew/contracts/schema';
 
@@ -61,7 +62,7 @@ export class RuntimeChannel {
       while ((end = this.buffer.indexOf('\n')) >= 0) {
         const line = this.buffer.slice(0, end);
         this.buffer = this.buffer.slice(end + 1);
-        const message = record(JSON.parse(line));
+        const message = decodeJson(line, record);
         if (typeof message.id !== 'number') throw new Error('运行端消息身份无效');
         if (typeof message.method === 'string') {
           const { id, method } = message;

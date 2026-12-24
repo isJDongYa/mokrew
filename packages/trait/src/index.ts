@@ -1,3 +1,5 @@
+import { list } from './validation.js';
+export { isComponent, isDeclaration, isNeed, isTrait } from './validation.js';
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 
 export type BondKind = 'environment' | 'intra-tree' | 'peer';
@@ -138,7 +140,7 @@ export function declarationCheck(declaration: Declaration): void {
   }
   if (declaration.activation && (!Array.isArray(declaration.activation) || !declaration.activation.length
     || declaration.activation.some(mode => !['startup', 'dynamic'].includes(mode)))) throw new Error('无效的 Growth 装配方式 ' + id);
-  if (declaration.imports && (!Array.isArray(declaration.imports) || declaration.imports.some(rule =>
+  if (declaration.imports && (!list(declaration.imports) || declaration.imports.some(rule =>
     (rule.namespace !== '*' && !/^[a-z][a-z\d.-]*\.$/u.test(rule.namespace)) || !['local', 'process', 'peer'].includes(rule.isolation)))) {
     throw new Error('Growth 的 Trait 导入范围无效 ' + id);
   }

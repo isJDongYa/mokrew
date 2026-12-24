@@ -4,16 +4,47 @@ import { pathToFileURL } from 'node:url';
 import type { Declaration, Trait, ProcessModule, Operations } from '@mokrew/growth/sdk';
 
 type Message = { id: number; operation?: string; error?: string; value?: unknown };
-const permissions = (process as typeof process & { permission?: { has(scope: string): boolean } }).permission;
+const permissions = process.permission;
 if (Number(process.versions.node.split('.')[0]) < 26 || !permissions
   || permissions.has('net') || permissions.has('fs.write') || permissions.has('child')) {
   throw new Error('Growth permission isolation unavailable');
 }
 const [file, manifest, dependencies, version] = process.argv.slice(2);
-const declaration = JSON.parse(readFileSync(manifest!, 'utf8')) as Declaration;
-const available = new Set(JSON.parse(dependencies!) as string[]);
-const entry = await import(pathToFileURL(file!).href) as ProcessModule;
-if (typeof entry.start !== 'function') throw new Error('Growth start entry missing');
+if (!file || !manifest || !dependencies || !version) throw new Error('Growth launch arguments missing');
+// The sandbox cannot import the host validator. The host verifies the complete manifest
+// and its digest before launching us. Recheck the wire fields used by the worker here.
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const list = (value: unknown): value is unknown[] => Array.isArray(value);
+const strings = (value: unknown): value is string[] => list(value) && value.every(item => typeof item === 'string');
+function isContract(value: unknown): value is Trait {
+  return object(value) && typeof value.id === 'string' && typeof value.version === 'number'
+    && value.interaction === 'call' && strings(value.operations);
+}
+function workerDeclaration(value: unknown): value is Declaration {
+  const needs = (items: unknown) => list(items) && items.every(item => object(item) && isContract(item.trait)
+    && (item.provider === undefined || typeof item.provider === 'string'));
+  return object(value) && typeof value.id === 'string' && typeof value.version === 'string' && typeof value.entry === 'string'
+    && list(value.provides) && value.provides.every(isContract) && needs(value.needs) && needs(value.environment)
+    && strings(value.dependencies) && strings(value.optionalDependencies);
+}
+function isModule(value: unknown): value is ProcessModule {
+  return object(value) && typeof value.start === 'function'
+    && (value.release === undefined || typeof value.release === 'function') && (value.healthy === undefined || typeof value.healthy === 'function');
+}
+function messageFrom(line: string): Message {
+  const message: unknown = JSON.parse(line);
+  if (!object(message) || typeof message.id !== 'number' || message.operation !== undefined && typeof message.operation !== 'string'
+    || message.error !== undefined && typeof message.error !== 'string') throw new Error('Invalid Growth message');
+  return { id: message.id, operation: message.operation, error: message.error, value: message.value };
+}
+const data: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
+const keys: unknown = JSON.parse(dependencies);
+if (!workerDeclaration(data) || !strings(keys)) throw new Error('Invalid Growth declaration or dependencies');
+const declaration = data;
+const available = new Set(keys);
+const implementation: unknown = await import(pathToFileURL(file).href);
+if (!isModule(implementation)) throw new Error('Growth start entry missing');
+const entry = implementation;
 const send = (message: object) => process.stdout.write(JSON.stringify(message) + '\n');
 const pending = new Map<number, { resolve(value: unknown): void; reject(error: unknown): void }>();
 let next = 0;
@@ -23,7 +54,7 @@ let readable = new Set<string>();
 
 stream.on('line', line => {
   void (async () => {
-    const message = JSON.parse(line) as Message;
+    const message = messageFrom(line);
     if (message.operation === undefined) {
       const callback = pending.get(message.id);
       if (!callback) return;
@@ -69,7 +100,7 @@ try {
       if (!endpoint) throw new Error('Growth did not obtain ' + contract.id);
       return endpoint;
     },
-  }, { version: version! });
+  }, { version });
   if (!owner || typeof owner !== 'object' || entry.healthy && !await entry.healthy(owner)) throw new Error('Growth readiness check failed');
   const implementation = owner;
   readable = new Set(declaration.provides.flatMap(contract => contract.operations).filter(key => typeof implementation[key] === 'function'));

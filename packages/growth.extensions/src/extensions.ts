@@ -1,3 +1,5 @@
+import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
+import { decodeJson } from '@mokrew/contracts/json-values';
 import { scopedEnvironment } from './scoped-environment.js';
 import { join, relative } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -93,7 +95,7 @@ class ExtensionProcess {
   constructor(readonly entry: External, readonly dependencies: Map<string, Facade>, readonly files: FileEnvironment,
     readonly processes: ProcessEnvironment, readonly environment: Pick<Environment, 'resolveProgram' | 'track'>, readonly version: string) {}
   connection(): Promise<void> {
-    if (this.lifetime.signal.aborted) return Promise.reject(this.lifetime.signal.reason);
+    try { this.lifetime.signal.throwIfAborted() } catch (error) { return Promise.reject(error) }
     if (this.connected) return this.connected;
     const opening = this.start().catch(error => {
       if (this.connected === opening) this.connected = undefined;
@@ -130,7 +132,7 @@ class ExtensionProcess {
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     lines.on('line', line => {
       try {
-        const event = record(JSON.parse(line));
+        const event = decodeJson(line, record);
         if (event.type === 'ready') {
           if (!strings(event.operations, '已激活操作').every(name => expected.delete(name)) || expected.size) {
             fail(new Error('Growth 提供的实际操作与声明不符'));
@@ -179,7 +181,7 @@ class ExtensionProcess {
     const id = ++this.sequence;
     const result = Promise.withResolvers<unknown>();
     this.pending.set(id, result);
-    const abort = () => { child.kill(); result.reject(signal.reason) };
+    const abort = () => { child.kill(); rejectIfAborted(signal, result.reject) };
     signal.addEventListener('abort', abort, { once: true });
     try {
       child.stdin.write(JSON.stringify({ id, operation, value }) + '\n');

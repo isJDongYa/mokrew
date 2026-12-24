@@ -1,3 +1,4 @@
+import { list } from './validation.js';
 import { compatible, declarationCheck } from './index.js';
 import type { Declaration, Trait } from './index.js';
 
@@ -48,7 +49,7 @@ export function composition(root: Declaration, limits = { depth: 32, count: 4096
     if (boundaries.length > limits.depth || result.length >= limits.count) throw new Error('Growth 组成超出展开预算');
     declarationCheck(source);
     const { children = [], ...own } = source;
-    if (!Array.isArray(children)) throw new Error('Growth 组成声明无效 ' + source.id);
+    if (!list(children)) throw new Error('Growth 组成声明无效 ' + source.id);
     visiting.add(source);
     const edge = boundaries.at(-1);
     const position = edge?.position ?? source.id;

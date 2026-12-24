@@ -45,6 +45,15 @@ export interface GrowthModule {
   providerReplaced?: Growth<object>['providerReplaced'];
   release?(instance: object): void | Promise<void>;
 }
+export function isGrowthModule(value: unknown): value is GrowthModule {
+  if (!value || typeof value !== 'object' || !('start' in value) || typeof value.start !== 'function') return false;
+  return (!('healthy' in value) || value.healthy === undefined || typeof value.healthy === 'function')
+    && (!('quiesce' in value) || value.quiesce === undefined || typeof value.quiesce === 'function')
+    && (!('validateProvider' in value) || value.validateProvider === undefined || typeof value.validateProvider === 'function')
+    && (!('providerReplaced' in value) || value.providerReplaced === undefined || typeof value.providerReplaced === 'function')
+    && (!('release' in value) || value.release === undefined || typeof value.release === 'function');
+}
+
 export interface GrowthMaterial {
   readonly declaration: Declaration;
   load(entry: string): GrowthModule;

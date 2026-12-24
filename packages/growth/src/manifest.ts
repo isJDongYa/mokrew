@@ -11,6 +11,21 @@ export type PackageIdentity = {
   mokrew?: { document?: { format: string; selector: string } };
 };
 
+function object(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function isPackageIdentity(value: unknown): value is PackageIdentity {
+  if (!object(value) || typeof value.name !== 'string' || typeof value.version !== 'string') return false;
+  const { license, dependencies, mokrew, exports } = value;
+  return (license === undefined || typeof license === 'string')
+    && (dependencies === undefined || object(dependencies) && Object.values(dependencies).every(item => typeof item === 'string'))
+    && (mokrew === undefined || object(mokrew) && (mokrew.document === undefined || object(mokrew.document)
+      && typeof mokrew.document.format === 'string' && typeof mokrew.document.selector === 'string'))
+    && (exports === undefined || typeof exports === 'string' || object(exports) && Object.values(exports).every(item =>
+      typeof item === 'string' || object(item) && (item.default === undefined || typeof item.default === 'string')));
+}
+
 export function componentDeclaration(metadata: PackageIdentity, declaration: Declaration): Declaration {
   const exported = typeof metadata.exports === 'string' ? metadata.exports : metadata.exports?.['.'];
   const entry = typeof exported === 'string' ? exported : exported?.default;

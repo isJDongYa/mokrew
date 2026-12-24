@@ -1,3 +1,4 @@
+import { decodeJson } from '@mokrew/contracts/json-values';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
@@ -5,7 +6,7 @@ import { createServer as createSecureServer } from 'node:https';
 import type { Server } from 'node:http';
 import { eventReader } from '@mokrew/contracts/entries';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
-import { record } from '@mokrew/contracts/schema';
+import { readActionReply, readServerAddress } from '@mokrew/contracts/action-results';
 import type { ServerAddress, ServerOptions, ServerPlatform } from '@mokrew/contracts/server';
 import { dataDirectory, storagePaths } from '@mokrew/storage';
 import { RunningTree } from './startup.js';
@@ -94,7 +95,7 @@ function localCall<T>(socketPath: string, headers: Record<string, string>, actio
       response.on('error', reject);
       response.on('end', () => {
         try {
-          const data = record(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          const data = decodeJson(Buffer.concat(chunks).toString('utf8'), readActionReply);
           if (response.statusCode !== 200) throw new Error(String(data.error ?? response.statusCode));
           resolve(data.result as T);
         } catch (error) { reject(error) }
@@ -139,7 +140,7 @@ export async function connect(directory = dataDirectory(), entry: EntryName = 'c
         const response = await fetch(url, { method: 'POST', redirect: 'error', signal,
           headers: { authorization: 'Bearer ' + token, 'x-mokrew-entry': entry, 'content-type': 'application/json' },
           body: JSON.stringify({ action, args }) });
-        const data = record(await response.json());
+        const data = decodeJson(await response.text(), readActionReply);
         if (!response.ok) throw new Error(String(data.error ?? response.status));
         return data.result as T;
       },
@@ -168,7 +169,7 @@ export async function connect(directory = dataDirectory(), entry: EntryName = 'c
 export function readLocalEndpoint(directory: string): { address: ServerAddress; token: string } | undefined {
   const paths = storagePaths(directory);
   try {
-    return { address: JSON.parse(readFileSync(paths.address, 'utf8')) as ServerAddress,
+    return { address: decodeJson(readFileSync(paths.address, 'utf8'), readServerAddress),
       token: readFileSync(paths.connection, 'utf8').trim() };
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') return undefined;

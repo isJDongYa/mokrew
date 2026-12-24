@@ -4,6 +4,7 @@ import type { BondKind, CompatibilityReceipt, Expression, Requirement, Selection
 import type { ActivationPermit, BondProposal, BondRecord, EndpointDescription, Seed } from '@mokrew/seed';
 
 type Call = (...params: unknown[]) => unknown;
+const callable = (method: unknown): method is Call => typeof method === 'function';
 function cancellable(arguments_: unknown[], stopped: AbortSignal): unknown[] {
   return arguments_.map(value => {
     if (value instanceof AbortSignal) return AbortSignal.any([value, stopped]);
@@ -30,8 +31,8 @@ export class Endpoint<T extends object> {
   }
   private facade(authorization: () => ActivationPermit | undefined, signal: AbortSignal): T {
     const endpoints = this.description.operations.map(name => {
-      const method = Reflect.get(this.provider, name);
-      if (typeof method !== 'function') throw new Error('Trait 端点尚未就绪 ' + this.requirement.need.trait.id + '.' + name);
+      const method: unknown = Reflect.get(this.provider, name);
+      if (!callable(method)) throw new Error('Trait 端点尚未就绪 ' + this.requirement.need.trait.id + '.' + name);
       const invoke: Call = (...args) => {
         const permit = authorization();
         if (!permit || signal.aborted || permit.authority.expires !== null && permit.authority.expires <= performance.now()) {

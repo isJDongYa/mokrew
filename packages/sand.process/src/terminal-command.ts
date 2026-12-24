@@ -4,10 +4,20 @@ import type { ShellLaunch } from '@mokrew/contracts/programs';
 
 const path = process.argv[2];
 if (!path) throw new Error('终端任务缺少启动计划');
-const job = JSON.parse(readFileSync(path, 'utf8')) as ShellLaunch & {
+type Job = ShellLaunch & {
   cwd: string; id: string; marker: string; source: string; inherit: boolean;
 };
+function isJob(value: unknown): value is Job {
+  const fields = (item: unknown): item is Record<string, unknown> => !!item && typeof item === 'object' && !Array.isArray(item);
+  return fields(value) && typeof value.path === 'string' && Array.isArray(value.args) && value.args.every(arg => typeof arg === 'string')
+    && fields(value.env) && Object.values(value.env).every(item => typeof item === 'string')
+    && (value.windowsVerbatimArguments === undefined || typeof value.windowsVerbatimArguments === 'boolean')
+    && [value.cwd, value.id, value.marker, value.source].every(item => typeof item === 'string') && typeof value.inherit === 'boolean';
+}
+const plan: unknown = JSON.parse(readFileSync(path, 'utf8'));
 unlinkSync(path);
+if (!isJob(plan)) throw new Error('终端任务启动计划无效');
+const job = plan;
 const frame = (value: string) => process.stdout.write(job.marker + value + '\x07');
 const env: NodeJS.ProcessEnv = { ...(job.inherit ? process.env : job.env),
   TERM: process.env.TERM ?? 'xterm-256color', COLORTERM: process.env.COLORTERM };

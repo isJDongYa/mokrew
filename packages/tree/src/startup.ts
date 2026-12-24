@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -5,7 +6,7 @@ import { Tree } from '@mokrew/growth';
 import type { Growth } from '@mokrew/growth';
 import { tty, tuiFramework } from '@mokrew/contracts/tui';
 import type { TuiFrontend } from '@mokrew/contracts/tui';
-import { contextFor, definition } from '@mokrew/growth/module';
+import { contextFor, definition, isGrowthModule } from '@mokrew/growth/module';
 import type { GrowthMaterial, RootContext } from '@mokrew/growth/module';
 import { receiptIssuer } from '@mokrew/trait';
 import type { Entry, ClientEntry } from '@mokrew/growth.entry';
@@ -20,11 +21,41 @@ import type { Sand, Soil } from '@mokrew/soil';
 import { GrowthCatalogue, localMaterial } from '@mokrew/growth/catalogue';
 import { documentExtensions } from '@mokrew/contracts/file-format';
 import { Store, atomicWrite } from '@mokrew/storage';
-import { licenseText, licensing } from './licensing.js';
+import { licenseInfo, licenseText, licensing } from './licensing.js';
 import { installation, installedVersion } from './installation.js';
 
 export const appVersion = installedVersion();
 const load = createRequire(import.meta.url);
+function checkedModule<T>(path: string, check: (value: unknown) => value is T): T {
+  const implementation: unknown = load(path);
+  if (!check(implementation)) throw new Error('组件入口不符合接口 ' + path);
+  return implementation;
+}
+function implementsClass(value: unknown, methods: string[]) {
+  if (typeof value !== 'function') return false;
+  const prototype: unknown = value.prototype;
+  return isObject(prototype) && methods.every(method => typeof prototype[method] === 'function');
+}
+function soilModule(value: unknown): value is { Soil: typeof Soil } {
+  return isObject(value) && implementsClass(value.Soil, ['declarations', 'checkpoint', 'bind', 'close']);
+}
+function seedModule(value: unknown): value is { Seed: typeof Seed; SeedJournal: typeof SeedJournal } {
+  return isObject(value) && implementsClass(value.Seed, ['facts', 'identity', 'register', 'enroll', 'prepare', 'commit'])
+    && implementsClass(value.SeedJournal, ['load', 'save']);
+}
+type SandModule = {
+  open(context: Parameters<Sand['open']>[0], vault: Store['vault'], host?: BrowserHost): object;
+  close?: Sand['close'];
+};
+function sandModule(value: unknown): value is SandModule {
+  return isObject(value) && typeof value.open === 'function' && (value.close === undefined || typeof value.close === 'function');
+}
+function standaloneSand(value: unknown): value is Pick<Sand, 'open' | 'close'> {
+  return sandModule(value);
+}
+function standaloneGrowth(value: unknown): value is Omit<Growth<object>, 'declaration'> {
+  return isGrowthModule(value) && (!('child' in value) || value.child === undefined || typeof value.child === 'function');
+}
 
 class RejectedComposition extends Error {
   constructor(cause: unknown, readonly released: Promise<void>) {
@@ -62,7 +93,7 @@ export class RunningTree {
   constructor(directory?: string, browserHost?: BrowserHost) {
     const release = installation();
     this.browserMaterial = release.browserMaterial;
-    const info = JSON.parse(licenseText('source', release)!);
+    const info = licenseInfo(release);
     this.legal = {
       licenseText: key => licenseText(key,release),
       licenseAction: request => request.action === 'growth-notices'
@@ -73,21 +104,20 @@ export class RunningTree {
     let trial: GrowthCatalogue | undefined;
     try {
       const material = (part: typeof release.root): GrowthMaterial => ({
-        declaration: part.declaration, load: entry => load(part.entry(entry)), readResource: part.readResource, readScript: part.readScript,
+        declaration: part.declaration, load: entry => checkedModule(part.entry(entry), isGrowthModule), readResource: part.readResource, readScript: part.readScript,
       });
       const bundled = release.components.filter(part => part.kind === 'growth').map(part => ({
         ...part, directory: join(release.directory, 'node_modules', part.package), material: material(part),
       }));
       const catalogue = trial = this.catalogue = new GrowthCatalogue(this.store.paths.growths, bundled, release.bootstrap, atomicWrite);
       catalogue.projectDocuments(join(release.directory, 'node_modules/@mokrew/growth.skills/skills'));
-      const { Soil: Environment } = load(release.soil.entry()) as { Soil: typeof Soil };
+      const { Soil: Environment } = checkedModule(release.soil.entry(), soilModule);
       const sand = release.components.filter(part => part.kind === 'sand').map((part): Sand => {
-        let artifact: { open(context: Parameters<Sand['open']>[0], vault: Store['vault'], host?: BrowserHost): object;
-          close?: Sand['close'] } | undefined;
+        let artifact: SandModule | undefined;
         return {
           declaration: part.declaration,
           open: wiring => {
-            artifact = load(part.entry()) as NonNullable<typeof artifact>;
+            artifact = checkedModule(part.entry(), sandModule);
             const host = part.declaration.provides.some(trait => trait.id === 'sand.window') ? browserHost : undefined;
             return artifact.open(wiring, this.store.vault, host);
           },
@@ -95,7 +125,7 @@ export class RunningTree {
         };
       });
       const soil = new Environment(sand, release.choices.sand);
-      const { Seed: Authority, SeedJournal: Journal } = load(release.seed.entry()) as { Seed: typeof Seed; SeedJournal: typeof SeedJournal };
+      const { Seed: Authority, SeedJournal: Journal } = checkedModule(release.seed.entry(), seedModule);
       const issuer = receiptIssuer();
       const evidence = catalogue.modified ? release.evidence + '/' + catalogue.fingerprint : release.evidence;
       const seed = new Authority(this.store.read().treeId, evidence, issuer, new Journal(this.store.paths.seed),
@@ -172,12 +202,12 @@ export async function withTuiFramework<T>(use: (framework: TuiFrontend) => Promi
   const release = installation();
   const frontend = release.components.find(part => part.kind === 'growth' && part.declaration.id === 'mokrew.tui');
   if (!frontend) throw new Error('未安装 TUI 入口 Growth');
-  const { Soil: Environment } = load(release.soil.entry()) as { Soil: typeof Soil };
-  const { Seed: Authority } = load(release.seed.entry()) as { Seed: typeof Seed };
+  const { Soil: Environment } = checkedModule(release.soil.entry(), soilModule);
+  const { Seed: Authority } = checkedModule(release.seed.entry(), seedModule);
   const sands = release.components.filter(part => part.kind === 'sand'
     && part.declaration.provides.some(trait => trait.id === tty.id
       || frontend.declaration.environment.some(need => need.trait.id === trait.id))).map(part => {
-      const implementation = load(part.entry()) as { open: Sand['open']; close?: Sand['close'] };
+      const implementation = checkedModule(part.entry(), standaloneSand);
       return { declaration: part.declaration, open: implementation.open, close: implementation.close };
     });
   const issuer = receiptIssuer();
@@ -188,7 +218,7 @@ export async function withTuiFramework<T>(use: (framework: TuiFrontend) => Promi
     // The display Tree owns the local TTY. Its business client lives on the launcher side.
     for (const part of release.components.filter(part => part.kind === 'growth'
       && (part === frontend || part.declaration.provides.some(trait => trait.id === tuiFramework.id)))) {
-      const implementation = load(part.entry()) as Omit<Growth<object>, 'declaration'>;
+      const implementation = checkedModule(part.entry(), standaloneGrowth);
       tree.register({ ...implementation, declaration: part.declaration });
     }
     return await use(tree.startById<TuiFrontend>(frontend.declaration.id));
