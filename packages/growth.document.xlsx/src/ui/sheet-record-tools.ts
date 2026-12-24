@@ -112,7 +112,7 @@ export function openRecordTools(app:Workbench, compare:boolean, sheets:Fields[],
   const submit=button(t('追加到新表','Append to new sheet'),()=>{
     if (!plan || submit.disabled)return;
     submit.disabled=true;
-    void apply(plan).then(close).catch(reason=>{status.textContent=String(reason)});
+    void apply(plan).then(close).catch((reason: unknown)=>{status.textContent=String(reason)});
   },undefined,'primary-button');
   actions.append(button(t('关闭','Close'),close),button(t('预览','Preview'),()=>void preview()));
   root.append(element('strong','',title),body);

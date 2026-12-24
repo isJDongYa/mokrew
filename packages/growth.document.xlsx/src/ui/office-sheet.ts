@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { readPathListing } from '@mokrew/contracts/action-results';
 import { isStringList } from './sheet-inputs.js';
 import { worksheetScreen, worksheetSplitAt, type GridTypeface } from './sheet-screen.js';
@@ -959,8 +960,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const runClear=(anchor:HTMLElement,after:Fields[]=[])=>{
     const actions=filterActions(true);
     const area=sheetRange(filterRef);
-    const unknown=area&&!sheetProtected&&actions.length&&Array.isArray(sheet.unattributedHiddenRows)?
-      sheet.unattributedHiddenRows.filter((n:number)=>n>area.start.row&&n<=area.end.row):[];
+    const unknown=area&&!sheetProtected&&actions.length&&isList(sheet.unattributedHiddenRows)?
+      sheet.unattributedHiddenRows.filter((n):n is number=>typeof n==='number'&&n>area.start.row&&n<=area.end.row):[];
     if(!unknown.length){dispatch(runFilters([...actions,...after]));return}
     reviewHiddenRows(tools,anchor,unknown,async importedRowVisibility=>{
       const current=selected();
@@ -1394,7 +1395,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       const formControl=object(drawing?.control), id=drawing?.id;
       if(!formControl.kind || !id)return;
       const type=stringValue(formControl.kind), list=type==='list'||type==='combo', number=type==='scroll'||type==='spin';
-      const items=Array.isArray(formControl.items)?formControl.items.join('\n'):'';
+      const items=isList(formControl.items)?formControl.items.join('\n'):'';
       const fields=[
         field('name',['控件标题','Caption'],stringValue(formControl.label)),
         field('disabled',['可用状态','Availability'],formControl.disabled?'1':'0','text',[['0',['启用','Enabled']],['1',['停用','Disabled']]]),
@@ -1596,7 +1597,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
                 if(!box.checked)return;
                 const job=dashboardSnapshot(selection.sheet,range,type,q=>view.sheetData('grid',q),object(palette.theme));
                 pending=job;
-                void job.then(canvas=>{if(current===serial)sample.append(canvas)},err=>{if(current===serial)sample.textContent=String(err)});
+                void job.then(canvas=>{if(current===serial)sample.append(canvas)},(err: unknown)=>{if(current===serial)sample.textContent=String(err)});
               };
               form.oninput=refresh;
               refresh();
@@ -2179,7 +2180,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       ...(changeType ? [tools.form(['更改图表类型', 'Change Chart Type'], 'chart-column', [
         field('type', ['图表类型', 'Chart type'], plots.length===2?'combo':type, 'text', chartTypes.filter(([id]) => id!=='stock'
           &&(id!=='combo'||series.length===2)&&(id!=='pie'||series.length===1)&&
-            (id!=='scatter'||series.every(s=>Array.isArray(s.rawCategories)&&s.rawCategories.length>0&&s.rawCategories.every(n=>n==null||typeof n==='number'))))),
+            (id!=='scatter'||series.every(s=>isList(s.rawCategories)&&s.rawCategories.length>0&&s.rawCategories.every(n=>n==null||typeof n==='number'))))),
       ], values => command('setChartType', { drawingId: id, chartType: values.type }))] : []),
       ...(axis && !chart.pivotSource ? [tools.form(['类别轴类型', 'Horizontal axis type'], 'move-horizontal', [
         field('type', ['轴类型', 'Axis type'], stringValue(axis.type), 'text', categoryAxes),

@@ -95,7 +95,7 @@ export function appendXlsxCompoundRevision(entries:Map<string,Uint8Array>,before
   const node=(name:string,attributes:Record<string,string>={},children:unknown[]=[])=>({kind:'element',
     name:ooxmlName(root.name.prefix,name,ns),attributes:Object.entries(attributes).map(([name,value])=>({name:key(name),value})),children});
   const copyCell=(part:'oc'|'nc',reference:string,cell:CellState)=>{
-    const children=[];
+    const children: ReturnType<typeof node>[]=[];
     if (cell.formula) children.push(node('f',{},[{kind:'text',value:cell.formula}]));
     if (cell.type==='inlineStr' && cell.value!==undefined) {
       const value=node('t',{},[{kind:'text',value:cell.value}]);

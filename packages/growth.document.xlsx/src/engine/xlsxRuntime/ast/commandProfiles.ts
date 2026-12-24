@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import { subtotalFunctions } from '../spreadsheet/subtotalFunctions.js';
 
 // Block transfers accept the same single coordinate as the grid selection.
@@ -534,7 +535,7 @@ const envelope=new Set(['kind','commandVersion','requires','preconditions','revi
 const enums=new Set(['mode','operation','paste','pasteMode','direction','type','order','action','chartType','state']);
 function tag(value:unknown,key:string){
   if(value===null)return 'null';
-  if(Array.isArray(value))return value.length===0?'array0':value.length===1?'array1':'arrayN';
+  if(isList(value))return value.length===0?'array0':value.length===1?'array1':'arrayN';
   if(typeof value==='boolean')return String(value);
   if(typeof value==='number'){
     if(!Number.isFinite(value))return 'invalid';

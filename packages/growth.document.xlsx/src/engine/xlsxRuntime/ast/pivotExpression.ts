@@ -49,7 +49,7 @@ export function compilePivotExpression(formula:string,operands:string[],axis?:st
       if(axis&&caption===axis&&eat('[')){
         const part=/^((?:[^\]']|'[\[\]'])+)\]/u.exec(input.slice(index));
         if(!part)return invalid();
-        caption=part[1]!.replace(/'([\[\]'])/gu,(_,c)=>c);
+        caption=part[1]!.replace(/'([\[\]'])/gu,(_,c: string)=>c);
         index+=part[0].length;
       }
       const name=names.get(key(caption));

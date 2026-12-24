@@ -104,7 +104,7 @@ export function evaluateXlsxNumberFormat(value: unknown, formatCode: string | Re
     const { section, absolute } = selectSection(value, sections, textIndex);
     const number = absolute ? Math.abs(value) : value;
     const separators = numberSeparators(options.locale);
-    let text;
+    let text: string;
     if (!section || section.kind === 'general')
         text = generalNumber(number, separators);
     else if (section.kind === 'dateTime')
@@ -117,7 +117,7 @@ export function evaluateXlsxNumberFormat(value: unknown, formatCode: string | Re
 }
 
 function splitNumberFormatSections(code: string) {
-    const sections = [];
+    const sections: string[] = [];
     let current = '';
     let quoted = false;
     let bracketDepth = 0;
@@ -159,9 +159,9 @@ function splitNumberFormatSections(code: string) {
 
 function parseNumberFormatSection(source: string, index: number) {
     const tokens: FormatToken[] = [];
-    let condition;
-    let color;
-    let locale;
+    let condition: Readonly<{ operator: string; value: number; }> | undefined;
+    let color: string | undefined;
+    let locale: Readonly<{ currency: string; localeId: string | undefined; }> | undefined;
     for (let offset = 0; offset < source.length;) {
         const character = source[offset]!;
         if (character === '"') {
@@ -436,7 +436,7 @@ function formatDecimal(value: number, tokens: readonly FormatToken[], separators
         first = i;
         parts[i] = [...tokens[i]!.raw].reverse().map(integerDigit).reverse().join('');
     }
-    const overflow = [];
+    const overflow: string[] = [];
     while (cursor > 0) overflow.push(integerDigit());
     if (first >= 0) parts[first] = overflow.reverse().join('') + parts[first];
     if (point >= 0) {
@@ -559,7 +559,7 @@ function formatDateTime(serial: number, section: Section, dateSystem: XlsxDateSy
 }
 
 function displayedTime(serial: number, dateSystem: XlsxDateSystem, elapsed: boolean, precision?: number) {
-    let value;
+    let value: ReturnType<typeof xlsxSerialToDateTime> & {year?:number;month?:number;day?:number} | {days:number;hour:number;minute:number;second:number;nanosecond:number};
     if (elapsed) {
         const { days, hours, minutes, seconds, nanoseconds } = xlsxSerialToDuration(serial);
         value = { days, hour: hours, minute: minutes, second: seconds, nanosecond: nanoseconds };

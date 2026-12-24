@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { SheetAuditAction } from './office-sheet.js';
@@ -86,7 +87,7 @@ export function createSheetAudit(context: AuditHost) {
         }
         const offline = obj(content.offlineFormula);
         if (offline.state === 'cached' || offline.state === 'pending') {
-          const sources = Array.isArray(offline.sources) ? offline.sources.map(String).join(', ') : '';
+          const sources = isList(offline.sources) ? offline.sources.map(String).join(', ') : '';
           const message = offline.state === 'cached'
             ? local(['外部依赖未载入 · 使用已保存值','External dependency unavailable · Saved value'])
             : local(['外部依赖未载入 · 暂无缓存','External dependency unavailable · No cached value']);

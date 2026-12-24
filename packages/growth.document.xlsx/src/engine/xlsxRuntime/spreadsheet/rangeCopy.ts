@@ -121,7 +121,7 @@ export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Rec
 function copyAxisProperties(entries:Map<string,Uint8Array>,origin:Worksheet,target:Worksheet,transfer:Transfer,paste:string): void {
   const {source,destination,destinationSheetId,axis} = transfer;
   if (axis==='column') {
-    const edits = [];
+    const edits: Array<{sheetId:string;min:number;max:number;width?:number|null;customWidth?:boolean|null;bestFit?:boolean|null}> = [];
     for (let column=source.start.column;column<=source.end.column;column++) {
       const next = column+destination.start.column-source.start.column;
       const original = origin.columnRanges.find((item:ColumnProperties)=>item.min<=column && column<=item.max);

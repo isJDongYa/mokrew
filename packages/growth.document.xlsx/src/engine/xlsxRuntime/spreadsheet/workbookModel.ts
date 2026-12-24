@@ -394,7 +394,7 @@ function parseCalculationChain(readXmlPart: (path: string) => OoxmlXmlDocument, 
     });
     // A stale chain is optional. Keep its source intact and report missing
     // formulas until an explicit rebuild or an edit invalidates the chain.
-    const omissions = [];
+    const omissions: Readonly<{ sheetId: string; count: number; first: string | undefined; }>[] = [];
     for (const {sheet, cells} of formulas.values()) {
         if (cells.size) omissions.push(Object.freeze({sheetId:sheet.id, count:cells.size, first:cells.keys().next().value}));
     }
@@ -820,7 +820,7 @@ function workbookState(root: OoxmlXmlElement, namespace: string) {
         // The prose in §18.2.11 says false, but both Strict and Transitional
         // CT_FileRecoveryPr schemas default autoRecover to true. Preserve the
         // difference between an authored flag and a schema default.
-        const explicit = [];
+        const explicit: string[] = [];
         const flags: Record<string, boolean> = {};
         for (const key of recoveryFields) {
             const raw = getOoxmlAttribute(element, '', key)?.trim();
@@ -883,7 +883,7 @@ function applyFunctionGroups(root: OoxmlXmlElement, namespace: string, edit: Fun
         if (existing) root.children.splice(root.children.indexOf(existing), 1);
         return;
     }
-    if (!edit || typeof edit !== 'object' || Array.isArray(edit)) throw new TypeError('Invalid XLSX functionGroups');
+    if (!edit || typeof edit !== 'object' || isList(edit)) throw new TypeError('Invalid XLSX functionGroups');
     validateOptionalUnsignedInteger('builtInGroupCount', edit.builtInGroupCount, 0xFFFF_FFFF);
     const groups = ensureWorkbookChild(root, namespace, 'functionGroups');
     setOptionalAttribute(groups, 'builtInGroupCount', edit.builtInGroupCount);
@@ -920,7 +920,7 @@ function validateWorkbookPropertiesEdit(edit: WorkbookPropertiesEdit) {
     validateOptionalString('workbook code name', edit.codeName);
     validateOptionalUnsignedInteger('default theme version', edit.defaultThemeVersion, 0xFFFF_FFFF);
     if (edit.fileVersion == null) return;
-    if (typeof edit.fileVersion !== 'object' || Array.isArray(edit.fileVersion))
+    if (typeof edit.fileVersion !== 'object' || isList(edit.fileVersion))
         throw new TypeError('Invalid XLSX fileVersion');
     for (const [field, value] of Object.entries(edit.fileVersion)) {
         if (!['applicationName','build','codeName','lastEdited','lowestEdited'].includes(field))

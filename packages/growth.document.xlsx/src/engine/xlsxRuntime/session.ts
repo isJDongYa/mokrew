@@ -784,7 +784,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
     const expected={id:sessionId,generation:validationGeneration};
     const originalSize=bytes.length;
     const resources=new Map<string,number>();
-    const pictures=[];
+    const pictures: { sheetId: string; drawingId: string; name: string; media: string; size: number; }[]=[];
     for(const sheet of book.current.worksheets.values()){
       if(sheet.opaqueSource)continue;
       const items=removableObjects(book.current,{sheetId:sheet.id,ranges:['A1:XFD1048576'],floatingOnly:true});
@@ -840,8 +840,8 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
     const end=Math.max(...areas.map(r=>r.end.row));
     const first=request.nextRow ?? start;
     if (typeof first!=='number'||!Number.isSafeInteger(first)||first<start||first>end) throw new RangeError('Invalid selection cursor');
-    const rows=[];
-    let scanned=0,nextRow;
+    const rows: Array<{index:number; cells:{column:number;row:number;occupied:boolean;rawValue:ReturnType<typeof scalarValue>;formula?:string;calculationIssue?:ReturnType<typeof calculationStatus>['calculationIssue']}[]}>=[];
+    let scanned=0,nextRow: number | undefined;
     const visible=request.visibleOnly===true;
     const shown=(c: {column:number})=>{
       const layout=sheet.layout?.columns?.get(c.column);
@@ -851,7 +851,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
     for(let i=summaryOffset(sheet.rows,first);i<sheet.rows.length;i++){
       const row=sheet.rows[i];
       if(!row||row.index>end) break;
-      const cells=[];
+      const cells: Array<import('./spreadsheet/spreadsheetTypes.js').ToolCell>=[];
       for(let cell=sheet.cells[at];cell?.row===row.index;cell=sheet.cells[++at])cells.push(cell);
       if(request.windowed && (rows.length>=(typeof request.windowRows==='number'?request.windowRows:2048)||scanned+cells.length>16384)) {nextRow=row.index;break;}
       scanned+=cells.length;
@@ -1027,7 +1027,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       return true;
     },
     compile(request: {mode?:'full'|'incremental';strict?:boolean;inspectCompatibility?:boolean}={}) {
-      if (!request || typeof request!=='object' || Array.isArray(request) ||
+      if (!request || typeof request!=='object' || isList(request) ||
           Object.keys(request).some(key=>!['mode','strict','inspectCompatibility'].includes(key)))
         throw new TypeError('Invalid XLSX compilation options');
       if (encryptedSource) throw new Error('Use serializeEncrypted for encrypted workbooks');
@@ -1280,7 +1280,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
               protectedSheetCommand(sheet?.protection,commandKind)||
               checkBox&&cell&&sheet.protection?.sheet&&!sheet.cellPresentations?.get(cell.toUpperCase())?.resolvedStyle?.cellControl||
               (cellEdit||checkBox)&&cell&&!sheet.opaqueSource&&cellAccess(book.current,sheet,{...address,reference:cell.toUpperCase()}).protectedCell;
-            let invalid;
+            let invalid: { retryable: boolean; anchor?: string; range?: string; code: string; cell: string; field: string; } | undefined;
             const scalar = commandKind==='sheet.setCell' && parameters?.value!==undefined ||
               commandKind==='sheet.setTypedCell' && parameters?.content!==undefined;
             if (scalar && cell && sheet && !final && !restricted && !signature && !sheet.opaqueSource) {

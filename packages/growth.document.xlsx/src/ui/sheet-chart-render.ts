@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isNumberList } from './sheet-inputs.js';
 import {seriesErrors,trendCurve,plotCurve} from './sheet-chart-statistics.js';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -13,7 +14,7 @@ import { sheetChartScale } from '@mokrew/document/ui/sheet-chart-scale';
 
 const standardColors = ['#4279b5', '#d27645', '#408370', '#8a63a1', '#b79c46', '#6890a1'];
 const dataPoints = (value: unknown): unknown[] => {
-  if (Array.isArray(value)) return value.map(point => typeof point === 'object' ? object(point).value ?? object(point).text : point);
+  if (isList(value)) return value.map(point => typeof point === 'object' ? object(point).value ?? object(point).text : point);
   const data = object(value);
   return dataPoints(data.values ?? data.points ?? []);
 };
@@ -58,7 +59,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
   const preserveGaps = chart.format === 'classic' && (blank === 'gap' || blank === 'span');
   const series = source.map((item,index) => {
     const sourceIndices = isNumberList(item.sourceIndices) ? item.sourceIndices : undefined;
-    const raw = dataPoints(Array.isArray(item.yValues) && item.yValues.length ? item.yValues : item.values);
+    const raw = dataPoints(isList(item.yValues) && item.yValues.length ? item.yValues : item.values);
     return {
       index: typeof item.index === 'number' ? item.index : index,
       label: stringValue(item.name ?? item.title),
@@ -71,7 +72,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
       smooth:item.smooth===true,
       fits:records(item.trendlines),
       trendlines: readChartTrendlines(item.trendlines),
-      axisIds: Array.isArray(item.axisIds) ? item.axisIds : [],
+      axisIds: isList(item.axisIds) ? item.axisIds : [],
       errors: records(item.errorBars),
       dataLabels: object(item.dataLabels),
       coordinates: dataPoints(item.xValues ?? item.categories ?? item.categoryValues),
@@ -451,7 +452,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
     const points=records(item.dataLabels.points);
     const labels=points.length?{...item,dataLabels:{...item.dataLabels,points:points.map(point=>{
       const sourceIndices=source[line]?.sourceIndices;
-      const i=Array.isArray(sourceIndices)?sourceIndices.indexOf(point.index):Number(point.index);
+      const i=isList(sourceIndices)?sourceIndices.indexOf(point.index):Number(point.index);
       if(i<0||point.hidden||object(point.textSource).value||point.showValue===undefined&&point.showCategory===undefined)
         return {...point,index:i};
       const text=[point.showCategory&&item.labels[i],point.showValue&&String(item.values[i]??'')].filter(Boolean).join(' · ');

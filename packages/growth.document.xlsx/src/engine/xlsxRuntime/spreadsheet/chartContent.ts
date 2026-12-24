@@ -57,7 +57,7 @@ export function parseWordChartContent(pkg: OfficePackage<OoxmlXmlDocument>, part
     let plotArea = firstDescendant(chart, 'plotArea');
     const mask=childElements(firstChild(chart,'extLst'),'ext').find(n=>getOoxmlAttribute(n,'','uri')==='urn:mokrew:xlsx:chart-selection:1');
     const hidden=firstChild(mask,'hidden');
-    let native;
+    let native: ReturnType<typeof importNativeChartFilter> | undefined;
     if(!hidden&&plotArea&&(descendants(plotArea,'ser').some(n=>n.name.namespaceUri===chart2012)||
         descendants(plotArea,'fullRef').some(n=>n.name.namespaceUri===chart2012))){
         plotArea=structuredClone(plotArea);
@@ -656,7 +656,7 @@ function firstChild(parent: OoxmlXmlElement | undefined, localName: string) {
 function descendants(parent: OoxmlXmlParent | undefined, localName: string): OoxmlXmlElement[] {
     if (!parent)
         return [];
-    const result = [];
+    const result: OoxmlXmlElement[] = [];
     for (const child of childElements(parent)) {
         if (child.name.localName === localName)
             result.push(child);

@@ -36,7 +36,7 @@ export function planXlsxRecordForm(ast: SpreadsheetDataToolView, command: RangeI
   const moving = (cell: XlsxCellReference) => cell.column >= range.start.column && cell.column <= range.end.column
     && cell.row >= row && cell.row <= range.end.row;
   const typed = (cell: ToolCell|undefined) => cell && (cell.formula || cell.content || cell.metadata || cell.phonetic);
-  const blockers = [];
+  const blockers: string[] = [];
   if (expansion > MAX_XLSX_ROW) blockers.push('The range already reaches the last worksheet row');
   else {
     const affected = parseXlsxCellRangeReference(`${destination}:${address(expansion,range.end.column)}`);
@@ -73,7 +73,7 @@ export function planXlsxRecordForm(ast: SpreadsheetDataToolView, command: RangeI
     return { index, column, header:String(header), type, formula, presentation,
       styleIndex: bodyEnd > range.start.row ? previous?.styleIndex ?? presentation?.effectiveStyleIndex : undefined, calendar };
   });
-  const records = [];
+  const records: ({ row: number; values: (string | number | boolean | null)[]; })[] = [];
   for (let i=range.start.row+1;i<=bodyEnd;i+=1) {
     const values = fields.map(field => {
       const ref = address(i,field.column);
@@ -131,7 +131,7 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: Form) {
   const presentations = new Map(sheet.cellPresentations);
   const cells = sheet.cells.filter((cell) => !selected(cell));
   const moved = sheet.cells.filter(moving);
-  const changes = [];
+  const changes: import('../editor/transaction.js').StructuralChange[] = [];
   const references = new Set<string>();
   for (const cell of sheet.cells.filter(selected)) {
     presentations.delete(cell.reference);

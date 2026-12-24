@@ -49,7 +49,7 @@ function localVector(ast:XlsxReadAst,owner:string,formula:string) {
 // An explicit #REF! is different from a source we cannot interpret offline.
 export function chartUnionValues(ast:XlsxReadAst,owner:string,formula:unknown):Value[]|undefined{
   if(typeof formula!=='string'||!(formula.includes(',')||/#REF!/iu.test(formula)))return;
-  let tree;
+  let tree: ReturnType<typeof parseXlsxFormula>;
   try{tree=parseXlsxFormula(formula.trim().replace(/^=/u,''))}catch{return}
   const points:Value[]=[];
   let broken=false,unsupported=false,union=false;

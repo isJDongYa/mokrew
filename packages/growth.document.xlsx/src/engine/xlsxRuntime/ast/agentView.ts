@@ -1,3 +1,5 @@
+import { isObject } from '@mokrew/contracts/field-values';
+import { isList } from '../spreadsheet/array.js';
 import { missingArrayIssue, missingArrayProblem } from '../spreadsheet/missingArray.js';
 import {formulaRestricted} from './protectionView.js';
 import {branchSummary,gridSourceState} from './worksheetBranches.js';
@@ -436,7 +438,7 @@ function descriptor(item: object) {
     }
     const values: unknown[] = [];
     const fields: [string,unknown][] = [];
-    const array = Array.isArray(v);
+    const array = isList(v);
     for (const key in v) {
       if (!Object.hasOwn(v,key)) continue;
       if (remaining < 1 || characters < 1 || (array && values.length >= 64)) {
@@ -876,7 +878,7 @@ function objectDetails(ast:XlsxReadAst,worksheet:Worksheet,id:string,offset:numb
         function* dates(){
           for(const [index,item]of(field?.sharedItems??[]).entries()){
             if(field?.sharedItemTypes?.[index]!=='d'||typeof item!=='string')continue;
-            let serial;
+            let serial: number;
             try{serial=xlsxIsoDateSerial(item,xlsxCalendarSystem(workbook))}catch{continue}
             const instant=timelineInstant(item);
             const active=begin!==undefined&&end!==undefined?instant>=begin&&instant<=end:
@@ -939,6 +941,7 @@ function cellDetails(ast:XlsxReadAst,sheet:Worksheet,point:CellAddress,cell:Cell
     validations.some(v=>v.verdict==='unavailable')?'unavailable':'valid';
   // A higher priority rule wins a conflict, while a lower priority rule
   // may still supply a different property. Keep source styles immutable.
+  const definedStyleFields=(delta:Fields)=>Object.fromEntries(Object.entries(delta).filter(([,v])=>v!=null));
   const effective:Fields={...style};
   const pending=ast.numberFormatRanges?.findLast(n=>n.sheetId===sheet.id&&insideRange(point,n.range));
   // Until compilation assigns the new style ID, expose the pending format
@@ -949,8 +952,8 @@ function cellDetails(ast:XlsxReadAst,sheet:Worksheet,point:CellAddress,cell:Cell
     for(const [name,delta] of Object.entries(match.differentialStyle??{})) {
       if (delta==null || !['font','fill','border','alignment','numberFormat','protection'].includes(name)) continue;
       const prior=effective[name];
-      effective[name]=typeof delta==='object' && prior && typeof prior==='object'
-        ? {...prior,...Object.fromEntries(Object.entries(delta).filter(([,v])=>v!=null))} : delta;
+      effective[name]=isObject(delta) && prior && typeof prior==='object'
+        ? {...prior,...definedStyleFields(delta)} : delta;
     }
   }
   const rules=[
@@ -1234,7 +1237,7 @@ export function readXlsxAgentView(input: unknown, selector: unknown, environment
   if (!ast || ast.kind !== 'xlsx.workbook-ast' || !ast.workbook || !(ast.worksheets instanceof Map)) {
     throw new TypeError('XLSX 工作簿 AST 无效');
   }
-  if (!selector || typeof selector !== 'object' || Array.isArray(selector)) throw new TypeError('XLSX 读取范围必须是对象');
+  if (!selector || typeof selector !== 'object' || isList(selector)) throw new TypeError('XLSX 读取范围必须是对象');
   const request = selector as Fields;
   const scope = scopes.find(value => value === request.scope);
   if (!scope || Object.keys(request).some(key => !allowedFields.has(key))) {
@@ -1251,7 +1254,7 @@ export function readXlsxAgentView(input: unknown, selector: unknown, environment
 export function readXlsxAgentSelection(ast: XlsxReadAst, request: Fields, environment?: XlsxFormulaEnvironment) {
   const worksheet = ast.worksheets.get(boundedText(request.sheet, 'sheet', 128));
   if (!worksheet || worksheet.opaqueSource) throw new Error('当前 XLSX 工作表无法读取');
-  if (!Array.isArray(request.ranges) || !request.ranges.length || request.ranges.length > 64) {
+  if (!isList(request.ranges) || !request.ranges.length || request.ranges.length > 64) {
     throw new RangeError('Invalid spreadsheet selection');
   }
   const ranges = request.ranges.map(item => {

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isSheetList, isNumberList, isStringList, isSheetRecord, readSheetSettings, isAbortError } from './sheet-inputs.js';
 import { longDigitString, numericTarget } from './sheet-value-entry.js';
 import type { sheetFormNumbers } from './sheet-form-number.js';
@@ -1435,7 +1436,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (!sheet || !source) return;
     const result = await options.read({ view: 'spillBlockers', sheet, anchor: source }, options.signal);
     if (current?.sheet.id !== sheet || address(active) !== source) return;
-    const cells = Array.isArray(result.cells) ? result.cells.filter(value => typeof value === 'string') : [];
+    const cells = isList(result.cells) ? result.cells.filter(value => typeof value === 'string') : [];
     const blocker=object(result.blocker);
     if(blocker.kind==='worksheet-boundary'){
       const detail=source+' → '+blocker.edge+' · '+blocker.overflowRows+' '+label('行','row(s)')+' / '+blocker.overflowColumns+' '+label('列','column(s)');
@@ -1904,7 +1905,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (tableResize?.moved) showTableResize();
     const summaryStyles = summaryKey===current.sheet.id+'!'+selectedRanges.join(',') && summaryValues?.mixedStyles;
     let mixedStyles: string[] = [];
-    if (Array.isArray(summaryStyles)) mixedStyles = summaryStyles.filter(field=>typeof field==='string');
+    if (isList(summaryStyles)) mixedStyles = summaryStyles.filter(field=>typeof field==='string');
     else if (rectangles.length>1 || address(from)!==address(to)) {
       const initial = sheetFontFlags(cell?.style);
       const fontMixed = new Set<string>();
@@ -2245,7 +2246,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           unavailable+=numeric(page.unavailable);
           cachedCount+=numeric(page.cachedCount);
           cachedSum+=numeric(page.cachedSum);
-          const components=Array.isArray(page.sumComponents) ? page.sumComponents : [page.sum];
+          const components=isList(page.sumComponents) ? page.sumComponents : [page.sum];
           for (const value of components) {
             if (typeof value!=='number') throw new RangeError('Invalid XLSX summary');
             const total=sum+value;
@@ -2265,8 +2266,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         summaryValues = result;
         const area=ranges.length===1&&sheetRange(ranges[0]!);
         statistics.render(result,!!area&&area.start.row===area.end.row&&area.start.column===area.end.column);
-        if (Array.isArray(result.mixedStyles) && !entry && !cellDrag && !rangeDrag && !fillDrag && !tableResize) updateFormula();
-      }).catch(error => { if (!controller.signal.aborted) console.warn('Spreadsheet selection summary failed', error) });
+        if (isList(result.mixedStyles) && !entry && !cellDrag && !rangeDrag && !fillDrag && !tableResize) updateFormula();
+      }).catch((error: unknown) => { if (!controller.signal.aborted) console.warn('Spreadsheet selection summary failed', error) });
     }, 90);
   }
   function rulesAt(id: string): SheetValidationRule[] {
@@ -2299,7 +2300,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         try{
           const result=await options.read({view:'validationOptions',sheet,checkCells:addresses.slice(i,i+4096)},options.signal);
           if(options.signal.aborted||generation!==circleGeneration||sheet!==current?.sheet.id)return;
-          for(const address of Array.isArray(result.invalid)?result.invalid:[]){
+          for(const address of isList(result.invalid)?result.invalid:[]){
+            if(typeof address!=='string')continue;
             for(const node of cells.get(address)??[]){
               const mark=element('span','sheet-validation-circle');
               mark.setAttribute('role','img');
@@ -2387,7 +2389,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const result = await options.read({ view: 'validationOptions', sheet: target.sheetId, cell: target.cell, offset, count: size, includeBlanks:true }, options.signal);
       const latest = currentEntry();
       if (latest?.sheetId !== target.sheetId || latest.cell !== target.cell || validationList.hidden) return;
-      const values: unknown[] = Array.isArray(result.options) ? result.options : [];
+      const values: unknown[] = isList(result.options) ? result.options : [];
       const items = values.map(value => ({ label: scalar(value), icon: scalar(value)===target.original?'check':undefined as string | undefined, run: () => {
         const now=currentEntry();
         if (writing || now?.sheetId!==target.sheetId || now.cell!==target.cell || !now.writable || validationList.hidden) return;
@@ -2662,7 +2664,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     focusGrid();
     const select=(result:Fields)=>{
       if (options.signal.aborted) return;
-      const found = Array.isArray(result.ranges) ? result.ranges.flatMap(value=>{
+      const found = isList(result.ranges) ? result.ranges.flatMap(value=>{
         const range = typeof value==='string' && sheetRange(value);
         return range ? [range] : [];
       }) : [];
@@ -3113,7 +3115,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       if (options.signal.aborted || entry !== draft) return;
       if (result !== 'retry') clearEntry(draft, result === 'applied' ? after : draft.selection);
       else recoverEntry(draft);
-    }, error => {
+    }, (error: unknown) => {
       writing = false;
       pendingEntry = undefined;
       if (!options.signal.aborted && entry === draft) recoverEntry(draft);
@@ -3383,7 +3385,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     return cell;
   }
   function describeCell(position:Address,source:Cell|undefined): string[] {
-    const result = [];
+    const result: string[] = [];
     const merge = mergeAt(position);
     const sheet = current?.sheet;
     if (source?.textKind==='error' && !source.cellImage) result.push(label('计算错误','Calculation error'));
@@ -4057,7 +4059,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       })),axes,rtl(),app.language,move,move ? async (boundary,target,signal)=>{
         const result = await options.read({view:'print-break-preview',sheet:sheet!.id,axis:boundary.axis,
           source:boundary.position,target,first:boundary.start,last:boundary.stop},signal);
-        return Array.isArray(result.pages) ? result.pages as SheetPrintPage[] : [];
+        return isList(result.pages) ? result.pages as SheetPrintPage[] : [];
       } : undefined);
     } else pane.pageBoundaries = undefined;
     // Keep the drawing layer mounted so refreshing the grid does not blur an object editor.
@@ -4209,7 +4211,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         paintValidationCircles();
         updateFormula();
         refreshClipboard();
-      }).catch(error => {
+      }).catch((error: unknown) => {
         if (controller.signal.aborted || options.signal.aborted || isAbortError(error)) return;
         lastWindow = '';
         app.alert(error instanceof Error ? error.message : String(error));
@@ -4269,9 +4271,9 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   function selectChartSources(drawing:Fields,selected?:number): void {
     const chart=object(drawing.chart);
     const sheet=current?.sheet;
-    const series=Array.isArray(chart.plots) ? chart.plots.flatMap(plot=>{
+    const series=isList(chart.plots) ? chart.plots.flatMap(plot=>{
       const part=object(plot);
-      return Array.isArray(part.series) ? part.series.map(object) : [];
+      return isList(part.series) ? part.series.map(object) : [];
     }) : [];
     const chosen=series.find(item=>item.index===selected) ?? series[0];
     if (!sheet || !chosen || chart.pivotSource) return;
@@ -4481,7 +4483,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         const put=(value?:number)=>app.act(()=>write(value));
         if(kind==='list'||kind==='combo'){
           const choices=element('select');
-          for(const value of Array.isArray(control.items)?control.items:[])choices.append(new Option(String(value)));
+          for(const value of isList(control.items)?control.items:[])choices.append(new Option(String(value)));
           choices.selectedIndex=Number(control.value)-1;
           if(kind==='list'){
             const rows=Number(control.page);
@@ -4561,7 +4563,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         const sheetId=current!.sheet.id;
         const select=options.editable&&!current?.sheet.protection?.sheet&&source.selectable===true&&options.axisCommand
           ? (items:number[])=>app.act(()=>{
-            const choices=Array.isArray(source.items)?source.items.map(object):[];
+            const choices=isList(source.items)?source.items.map(object):[];
             const selected=choices.filter(item=>items.includes(numeric(item.index))).map(item=>stringValue(item.key));
             return options.axisCommand?.(source.tableId?{kind:'sheet.setAutoFilterColumn',sheetId,tableId:source.tableId,
               reference:source.reference,columnId:source.columnId,criteria:selected.length===choices.length?null:
@@ -4664,7 +4666,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           if(!textEditable||!changeAxis||node.querySelector('textarea')||!select())return;
           const draft=element('textarea','sheet-shape-edit');
           draft.setAttribute('aria-label',label('编辑对象文字','Edit shape text'));
-          const original=Array.isArray(tree.paragraphs)&&tree.paragraphs.length?
+          const original=isList(tree.paragraphs)&&tree.paragraphs.length?
             tree.paragraphs.map(p=>stringValue(object(p).text)).join('\n'):stringValue(tree.text);
           draft.maxLength=tree.wordArtPreset?160:4096;
           draft.value=letter===undefined?original:original+letter;
@@ -4827,13 +4829,13 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     splitters.paint();
     refreshBackground();
     const review = object(current?.sheet.review);
-    const notes = Array.isArray(review.classicComments) ? review.classicComments.map(value=>{
+    const notes = isList(review.classicComments) ? review.classicComments.map(value=>{
       const note = object(value);
       return [stringValue(note.ref),{kind:'note',id:stringValue(note.id) || undefined,text:stringValue(note.text),
         readOnly:review.layoutReadOnly===true||note.readOnly===true,author:note.threadFallback ? label('批注留存文字（只读）','Saved comment text (read-only)') : stringValue(note.author),
         visible:note.visible===true,anchor:note.anchor as SheetNoteAnchor|undefined}] as const;
     }) : [];
-    const threads = Array.isArray(review.conversations) ? review.conversations.map(value=>{
+    const threads = isList(review.conversations) ? review.conversations.map(value=>{
       const thread = object(value);
       const first = isSheetList(thread.messages) ? object(thread.messages[0]) : {};
       const layout=object(thread.noteLayout);
@@ -6487,7 +6489,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           {...request,view:'selection-region',ranges:[target.cell],columnEntries:true}:
           {...request,view:'validationOptions',pickExisting:true},options.signal);
         if(!same()||!cell.isConnected)return;
-        const entries=Array.isArray(result.entries)?result.entries.map(String):[];
+        const entries=isList(result.entries)?result.entries.map(String):[];
         const index=entries.indexOf(target.original);
         const choose=(value:string)=>{
           if(!same())return;

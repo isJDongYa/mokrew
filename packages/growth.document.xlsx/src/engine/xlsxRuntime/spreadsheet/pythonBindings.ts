@@ -32,7 +32,7 @@ function readPart(entries:Archive,part:Part):RecordPart {
   const root=xmlRoot(entries,part.partPath,uri,'python',uri);
   structure(root,[],['environmentDefinition','pythonScripts','extLst']);
   const env=named(root,'environmentDefinition');
-  let environment;
+  let environment: { id: string; userModified: boolean; } | undefined;
   if(env){
     structure(env,['id'],['initialization','extLst']);
     const id=guid(env,'id'),init=named(env,'initialization');

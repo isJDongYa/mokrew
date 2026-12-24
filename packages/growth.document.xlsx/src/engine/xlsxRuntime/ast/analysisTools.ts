@@ -135,7 +135,7 @@ export function planCategorizedSubtotal(ast: SpreadsheetDataToolView, query: Sub
   const {point}=destinationFor(ast,query);
   const groups=new Map<string,{label:ReturnType<typeof display>;entries:Detail[]}>();
   const details:Detail[]=[];
-  let contiguous=true, prior;
+  let contiguous=true, prior: { label: ReturnType<typeof display>; entries: Detail[]; } | undefined;
   const summaryBelow=sheet.properties?.summaryBelow!==false;
   const excludeHidden=query.excludeHidden===true;
   const code=baseCode+(excludeHidden?100:0);
@@ -246,7 +246,7 @@ export function planMultiRangeConsolidation(ast: SpreadsheetDataToolView,query: 
   if (!isList(query.sources) || query.sources.length<1) throw new Error('Add at least one source range');
   for (const flag of ['useLeftColumn','useTopRow','link'] as const) if (query[flag]!==undefined && typeof query[flag]!=='boolean')
     throw new TypeError('Invalid consolidation option: '+flag);
-  const inputs=[];
+  const inputs: ReturnType<typeof sourceFor>[]=[];
   let total=0;
   for (const from of query.sources) {
     const source=sourceFor(ast,from,formulaEnvironment);
@@ -263,7 +263,7 @@ export function planMultiRangeConsolidation(ast: SpreadsheetDataToolView,query: 
   const rowAxes:Axis=new Map();
   const columnAxes:Axis=new Map();
   const matching=new Map<string,{value:Value;source:string}[]>();
-  let corner;
+  let corner: Value | undefined;
   function indexFor(axes: Axis,label: Value,index: number,useLabel: boolean,source: string) {
     if (useLabel && (label.kind==='blank' || label.kind==='error' || label.kind==='text' && !label.value.trim())) {
       throw new Error('Missing consolidation label at '+source);
@@ -295,7 +295,7 @@ export function planMultiRangeConsolidation(ast: SpreadsheetDataToolView,query: 
   }
   if ((rowAxes.size+Number(top))*(columnAxes.size+Number(left))>maximumCells) throw new RangeError('The consolidation result contains too many cells');
   const columns=[...columnAxes.values()];
-  const matrix=[];
+  const matrix: { kind: string; fields: { value: Value; formula: string | undefined; }[]; }[]=[];
   if (top) matrix.push(item('header',[...(left ? [field(corner ?? blank())] : []),...columns.map(column=>field(column.label))]));
   for (const {index:rowIndex,label} of rowAxes.values()) {
     matrix.push(item('consolidated',[...(left ? [field(label)] : []),...columns.map(({index:colIndex})=>{
@@ -330,7 +330,7 @@ export function planCleanupPreview(ast: SpreadsheetDataToolView,query: Cleanup) 
     }
     return rule;
   });
-  const changes=[];
+  const changes: Array<{cell:string;before:string;after:string|number;type:string}>=[];
   for(let row=range.start.row+Number(query.hasHeader===true);row<=range.end.row;row+=1) for(let i=0;i<width;i+=1) {
     if (columns && !columns.includes(i+1)) continue;
     const cell=ref(row,range.start.column+i);

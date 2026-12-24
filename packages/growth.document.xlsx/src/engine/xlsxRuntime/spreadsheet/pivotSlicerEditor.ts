@@ -277,8 +277,8 @@ function createSlicer(entries:Map<string,Uint8Array>,ast:SpreadsheetSnapshot,com
   const cacheId=uidAttributes(pivotContext(ast).catalog?.pivotLinks?.slicers?.[0]?.partPath,false);
   const viewId=uidAttributes(existingViews[0]?.partPath,true);
   let index=1;
-  let filterPart;
-  let viewPart;
+  let filterPart: string;
+  let viewPart: string;
   do {
     filterPart=path.join(folder,'slicerCaches','mokrewFilter'+index+'.xml');
     viewPart=path.join(folder,'slicers','mokrewSlicer'+index+'.xml');
@@ -440,7 +440,7 @@ export function connectXlsxPivotSlicers(entries: Map<string, Uint8Array>,ast: Sp
   const owner=ast.workbook.sheets.find(s=>s.id===edit.sheetId);
   if(!catalog||!pivot||!owner||sheet?.protection?.sheet||!cache?.extensionCacheId||!isList(edit.connections))
     throw new Error('无法更新报表连接。');
-  const pending=new Map<XlsxSlicerLink,{connected:boolean}>(),filters=[];
+  const pending=new Map<XlsxSlicerLink,{connected:boolean}>(),filters: { field: number; items: number[]; }[]=[];
   const match=(ref:{name?:string;sheetId:number})=>ref.name?.toLowerCase()===pivot.name.toLowerCase()&&ref.sheetId===owner.sheetId;
   const seen=new Set<XlsxSlicerLink>();
   for(const requested of edit.connections){

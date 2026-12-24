@@ -127,7 +127,7 @@ function bindWorkbook(resources: ReadonlyMap<string, Uint8Array>, filePath: stri
     .map((sheet): [string, BoundWorksheet] => {
       const retained = reuse.has(sheet.id) && previous?.worksheets.get(sheet.id);
       if (retained) return [sheet.id, retained];
-      let worksheet;
+      let worksheet: ReturnType<typeof parseXlsxWorksheetModel> | import('../spreadsheet/spreadsheetTypes.js').EmptySheet;
       try {
         worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadataCatalog, {
           workbook: workbookModel, readXmlPart, inspectMissingArray: !previous,
@@ -235,8 +235,8 @@ function bindWorkbook(resources: ReadonlyMap<string, Uint8Array>, filePath: stri
     }
   }
   bindXlsxControlState({workbook,worksheets,sharedStrings,conditionalStyles},worksheets);
-  let preview;
-  let textResources;
+  let preview: SpreadsheetSnapshot['preview'];
+  let textResources: ReturnType<typeof xlsxTextResources> | undefined;
   try {
     textResources = xlsxTextResources(entries);
     preview = options.preview === false

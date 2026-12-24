@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import { attr,children,flag,structure,text,type Element } from './linkedExtension.js';
 import { child,string,uint,x14,x15 } from './sourceExtensionHost.js';
 import { versionSettings } from './pivotVersionSettings.js';
@@ -303,7 +304,7 @@ export function* pivotFieldRows(catalog:{pivotCacheDefinitions?:readonly Owner[]
       const properties:Record<string,unknown>={};
       for(const [k,v] of Object.entries(r)){
         if(v===undefined)continue;
-        if(Array.isArray(v)){properties[k+'Count']=v.length;continue}
+        if(isList(v)){properties[k+'Count']=v.length;continue}
         if(k==='tupleSet'&&r.tupleSet){
           const {headers,rows}=r.tupleSet;
           properties.tupleColumns=headers.length;properties.tupleRows=rows.length;continue;

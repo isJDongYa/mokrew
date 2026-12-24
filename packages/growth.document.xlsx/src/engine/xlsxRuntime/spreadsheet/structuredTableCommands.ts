@@ -207,7 +207,7 @@ export function applyXlsxStructuredTableCommand(entries: Map<string, Uint8Array>
             rewriteWorkbookTables(entries,workbook,sheet,table,original,(sourceSheet,cell)=> (node: Extract<import('./formulaLanguage.js').FormulaExpression,{kind:'structured'}>) => {
                 const item=sheets.find(value=>value.sheet.id===sourceSheet.id);
                 const bounds=resolveXlsxReference(node,item!,cell,context);
-                if (!Array.isArray(bounds) || bounds.length!==1) throw new Error('无法展开结构化引用 '+node.raw);
+                if (!isList(bounds) || bounds.length!==1) throw new Error('无法展开结构化引用 '+node.raw);
                 const {left,right,top,bottom}=bounds[0]!;
                 const absolute=(row: number,column: number)=>address(row,column).replace(/^(\D+)(\d+)$/u,'$$$1$$$2');
                 const a=absolute(top,left);

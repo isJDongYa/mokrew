@@ -81,8 +81,8 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
     const height = vertical ? sum(heights) : Math.max(...heights);
     if (width*height>api.maximumCells) return api.error('#SPILL!');
     const pad = api.error('#N/A');
-    return api.array(vertical ? blocks.flatMap(block=>block.map(row=>[...row,...Array(width-row.length).fill(pad)]))
-      : Array.from({length:height},(_,i)=>blocks.flatMap((block,j)=>block[i] ?? Array(widths[j]!).fill(pad))));
+    return api.array(vertical ? blocks.flatMap(block=>block.map(row=>[...row,...Array<typeof pad>(width-row.length).fill(pad)]))
+      : Array.from({length:height},(_,i)=>blocks.flatMap((block,j)=>block[i] ?? Array<typeof pad>(widths[j]!).fill(pad))));
   }
   if (name === 'EXPAND') {
     const height = Math.trunc(arg(1,rows) ?? NaN);

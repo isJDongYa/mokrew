@@ -1,3 +1,5 @@
+import { isObject } from '@mokrew/contracts/field-values';
+import { isList } from '../spreadsheet/array.js';
 import { dirname, isAbsolute, posix, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -51,7 +53,7 @@ type Edit=Record<string,unknown>;
 export function relocatedCommands(history:readonly Edit[],before:string,after:string):readonly Edit[] {
   let changed=false;
   const mapped=history.map(entry=>{
-    if(entry.kind==='document.batch' && Array.isArray(entry.commands)) {
+    if(entry.kind==='document.batch' && isList(entry.commands) && entry.commands.every(isObject)) {
       const commands=relocatedCommands(entry.commands,before,after);
       if(commands!==entry.commands) {
         changed=true;

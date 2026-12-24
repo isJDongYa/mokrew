@@ -678,7 +678,7 @@ export function rewriteDrawingAnchors(entries: Map<string, Uint8Array>, model: X
         const namespace = root.name.namespaceUri;
         const controls=new Map(model.drawings.filter(d=>d.control && d.drawingPartPath===part)
             .map(d=>[String(d.numericId),d]));
-        let updatedModel;
+        let updatedModel: XlsxWorksheetModel;
         for (const owner of childOoxmlElements(root)) {
             const form=controlChoice(root,owner,controls);
             const choice=form ? undefined : cameraChoice(root,owner);
@@ -754,7 +754,7 @@ export function rewriteTableAxisParts(entries: Map<string, Uint8Array>, model: X
         const xml = readXlsxPartTree(entries, table.partPath);
         const root = xml.children.find(node => node.kind === 'element')!;
         const columns = firstOoxmlElement(root, namespace, 'tableColumns')!;
-        const headers = [];
+        const headers: { cell: string; name: string; }[] = [];
         if (edit.axis === 'column') {
             const nodes = childOoxmlElements(columns, namespace, 'tableColumn');
             if (edit.mutation === 'insert' && edit.start > before.start.column && edit.start <= before.end.column) {

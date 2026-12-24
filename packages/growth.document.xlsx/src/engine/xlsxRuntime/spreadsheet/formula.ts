@@ -205,7 +205,7 @@ export function validateXlsxFormulaEdit(edit: XlsxFormulaEdit, cellReference: st
 }
 export function createXlsxCellFormulaElement(prefix: string, namespaceUri: string, cellReference: string, edit: XlsxFormulaEdit): OoxmlXmlElement {
     validateXlsxFormulaEdit(edit, cellReference);
-    const attributes = [];
+    const attributes: { name: import('@mokrew/document/opc/ooxml/index').OoxmlQualifiedName; value: string; }[] = [];
     if (edit.kind !== 'normal') {
         attributes.push({ name: ooxmlName('', 't', ''), value: edit.kind === 'dynamicArray' ? 'array' : edit.kind });
     }

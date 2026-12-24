@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
 
@@ -8,7 +9,7 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
   apply?:(items:number[])=>void,mode?:SelectionMode):HTMLElement {
   const figure = element('div', 'worksheet-slicer');
   const title = stringValue(source.caption) || stringValue(source.field) || stringValue(source.name);
-  const connected=Array.isArray(source.connectedReports)?source.connectedReports.map(String):[];
+  const connected=isList(source.connectedReports)?source.connectedReports.map(String):[];
   if(connected.length){
     figure.title=local('同步筛选','Filters')+' · '+connected.join('、');
     figure.dataset.reportCount=String(connected.length);

@@ -73,7 +73,7 @@ export function parseXlsxRichString(element: OoxmlXmlElement, namespaceUri: stri
 }
 
 function splitRuns(runs: readonly XlsxRichTextRunEdit[], offset: number): [XlsxRichTextRunEdit[], XlsxRichTextRunEdit[]] {
-    const before = [], after = [];
+    const before: XlsxRichTextRunEdit[] = [], after: XlsxRichTextRunEdit[] = [];
     let cursor = 0;
     for (const run of runs) {
         const end = cursor + run.text.length;

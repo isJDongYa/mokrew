@@ -22,7 +22,7 @@ export function readXlsxFormulaAudit(ast: SpreadsheetReadView, request: Document
             start: formatXlsxCellReference({ row: area.top, column: area.left }), end: formatXlsxCellReference({ row: area.bottom, column: area.right }) };
     };
     if (request.direction === 'errors') {
-        const problems = [];
+        const problems: Target[] = [];
         for (const sheet of allSheets) for (const item of ast.worksheets.get(sheet.id)?.cells ?? []) {
             if (!item.formula || item.content?.kind !== 'error') continue;
             problems.push(describe({ sheetId: sheet.id, top: item.row, bottom: item.row, left: item.column, right: item.column }, { error: item.content.code }));
@@ -88,7 +88,7 @@ function readDefinedNameAudit(ast: SpreadsheetReadView, rawName:string, request:
     if (!definition) throw new Error('找不到定义的名称');
     const { formula, scope, id } = definition;
     const source = { kind: 'defined-name', id, name: definition.name, scope, partPath: ast.workbook.partPath };
-    let syntax;
+    let syntax: ReturnType<typeof inspectXlsxFormula>;
     try { syntax = inspectXlsxFormula(formula); } catch (error) {
         return { source, formula, diagnostic: { kind: 'parse-error', ...xlsxFormulaDiagnostic(formula,error) }, targets: [] };
     }

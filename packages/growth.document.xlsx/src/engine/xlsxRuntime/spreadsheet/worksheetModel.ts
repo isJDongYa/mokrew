@@ -819,7 +819,7 @@ export function xlsxCellDisplayPresentation(content: {kind:string;value?:unknown
     if (content.kind === 'number' && typeof content.value==='number') {
         if (content.preferredFormat !== undefined && /^general$/iu.test(typeof formatCode==='object'?formatCode?.source??'General':formatCode??'General'))
             formatCode = content.preferredFormat;
-        let numberFormatEvaluation;
+        let numberFormatEvaluation: ReturnType<typeof evaluateXlsxNumberFormat> | undefined;
         try {
             numberFormatEvaluation = evaluateXlsxNumberFormat(content.value, formatCode, { dateSystem });
         } catch (error) {
@@ -828,7 +828,8 @@ export function xlsxCellDisplayPresentation(content: {kind:string;value?:unknown
             if (!(error instanceof RangeError) || !/^XLSX date-time serial is outside /u.test(error.message)) throw error;
             numberFormatEvaluation = Object.freeze({kind:'number',sectionIndex:0,text:String(content.value)});
         }
-        let temporal;
+        let temporal: {kind:'time' | 'elapsed' | 'calendar' | 'timeOnly' | 'excel1900LeapDay';
+            dateSystem:'1900' | '1904'; serial:number; value:ReturnType<typeof xlsxSerialToDuration> | ReturnType<typeof xlsxSerialToDateTime>} | undefined;
         if (numberFormatEvaluation.kind === 'dateTime') {
             const style = xlsxTemporalFormatKind(formatCode, numberFormatEvaluation.sectionIndex);
             const value = style === 'elapsed' ? xlsxSerialToDuration(content.value) : xlsxSerialToDateTime(content.value,dateSystem);

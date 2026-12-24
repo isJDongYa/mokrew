@@ -28,7 +28,7 @@ function tableModel(sheet:Fields,t:Label):Table {
   if(!Number.isSafeInteger(height)||!Number.isSafeInteger(width)||height<=0||width<=0||height*width>50000)
     throw new Error(t('表区大小无效','Invalid table dimensions'));
   const data=records(sheet.data),headings=data.filter(c=>c.bold);
-  const values:Scalar[][]=Array.from({length:height},()=>Array(width).fill(null));
+  const values:Scalar[][]=Array.from({length:height},()=>Array<null>(width).fill(null));
   for(const c of data){
     const row=Number(c.row)-1,column=Number(c.column)-1;
     if(!Number.isInteger(row)||!Number.isInteger(column)||row<0||row>=height||column<0||column>=width)

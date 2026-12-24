@@ -51,7 +51,7 @@ export function openTableRecommendations(app:Workbench,host:HTMLElement,source:S
     busy=true;
     for(const control of [quit,next,check,cancel,submit,custom])control.disabled=true;
     layout.inert=true;
-    void apply({kind:'document.batch',commands},target).then(()=>dialog.close()).catch(error=>{
+    void apply({kind:'document.batch',commands},target).then(()=>dialog.close()).catch((error: unknown)=>{
       if(!dialog.isConnected)return;
       status.textContent=error instanceof Error?error.message:String(error);
       busy=false;
@@ -141,7 +141,7 @@ export function openTableRecommendations(app:Workbench,host:HTMLElement,source:S
     status.textContent=String(data.table)+' · '+source.range+' → '+target+'!A3';
     next.hidden=cards.length<=4;
     render();
-  }).catch(error=>{
+  }).catch((error: unknown)=>{
     if(!dialog.isConnected)return;
     status.textContent=error instanceof Error?error.message:String(error);
   });

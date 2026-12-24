@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { openAdvancedFilter } from './sheet-advanced-filter.js';
 import type { RangePicker } from './sheet-page-setup.js';
@@ -135,7 +136,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
       const plan=await read({view:'selection-edit',sheet:selection.sheet,ranges,operation});
       verify(selection);
       const commands=records(plan.commands);
-      if(commands.length!==1||Array.isArray(plan.skipped)&&plan.skipped.length)return preview(operation);
+      if(commands.length!==1||isList(plan.skipped)&&plan.skipped.length)return preview(operation);
       await batch(commands);
     });
     const [round,script,formula,literal,value]=textTools('convert');

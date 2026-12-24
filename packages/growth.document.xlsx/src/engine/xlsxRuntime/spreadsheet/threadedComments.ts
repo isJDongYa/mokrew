@@ -68,7 +68,7 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: {
         reviewOrder(element,['text','mentions','extLst']);
         const text = decodeSpreadsheetText(elementText(firstOoxmlElement(element, XLSX_THREADED_COMMENTS_NAMESPACE, 'text')));
         const list = firstOoxmlElement(element, XLSX_THREADED_COMMENTS_NAMESPACE, 'mentions');
-        const mentions = [];
+        const mentions: Readonly<{ id: string; personId: string; startIndex: number; length: number; }>[] = [];
         if (list) {
             reviewOrder(list,['mention'],'mention');
             for (const mention of childOoxmlElements(list, XLSX_THREADED_COMMENTS_NAMESPACE, 'mention')) {
@@ -114,7 +114,7 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: {
     const seen = new Set<string>();
     const conversations = comments.filter(({ parentId }) => !parentId).map(rootComment => {
         const stack = [rootComment];
-        const messages = [];
+        const messages: Array<typeof rootComment> = [];
         while (stack.length) {
             const item = stack.pop()!;
             seen.add(item.id.toUpperCase());

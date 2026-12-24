@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import type { PivotValue as Member } from '../spreadsheet/gridEdits.js';
 import type { PivotGroupSettings as Group, PivotGrouping } from '../spreadsheet/pivotPlans.js';
 import { requirePivot } from '../spreadsheet/pivotPlans.js';
@@ -28,7 +29,7 @@ export function planMemberGroup(settings:Group,records:Member[][]):PivotGrouping
     }
   }else{
     const name=settings.name?.trim(),members=settings.members;
-    if(!name||name.length>80||!Array.isArray(members)||new Set(members).size<2)throw Error('请选择至少两个不同的行标签并输入组名。');
+    if(!name||name.length>80||!isList(members)||new Set(members).size<2)throw Error('请选择至少两个不同的行标签并输入组名。');
     const values=new Set(raw.map(m=>requirePivot(key(m))));
     if(values.has(name)||members.some(m=>!values.has(m)))throw Error('组名重复或分组项不存在。');
     for(const key of values){

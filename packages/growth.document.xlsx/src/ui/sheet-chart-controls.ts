@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -123,7 +124,7 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
   const selector=tools.select(['当前图表元素','Current chart element'],selected,parts,choose);
   const points:OfficeOption[]=[['',['选择数据点','Select a point']]];
   if(active&&['series','point'].includes(kind)){
-    const count=Math.min(1000,Array.isArray(active.values)?active.values.length:Array.isArray(active.yValues)?active.yValues.length:0);
+    const count=Math.min(1000,isList(active.values)?active.values.length:isList(active.yValues)?active.yValues.length:0);
     for(let i=0;i<count;i++)points.push([String(i),['数据点 '+(i+1),'Point '+(i+1)]]);
   }
   const point=tools.select(['系列数据点','Series point'],kind==='point'?String(drawing.visiblePoint):'',points,

@@ -105,7 +105,7 @@ export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection
       if(!window.mokrew?.saveSheetPictures){status.textContent=t('请在本机桌面版选择输出目录','Open the desktop app to select a destination');return}
       body.inert=save.disabled=cancel.disabled=true;
       try{
-        const batch=[];
+        const batch: { name: string; bytes: Uint8Array<ArrayBuffer>; }[]=[];
         for(const e of entries.filter(e=>e.box.checked)){
           batch.push({name:e.name.textContent!,bytes:await encodeSheetPicture(e.image,format.value as Format|'original')});
         }

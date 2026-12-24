@@ -22,7 +22,7 @@ export function viewRange(value: string) {
 }
 
 export function worksheetSelection(selection: Selection, reading = false) {
-  if (!selection || typeof selection !== 'object' || Array.isArray(selection))
+  if (!selection || typeof selection !== 'object' || isList(selection))
     throw new TypeError('XLSX selection must be an object');
   const {pane = 'topLeft', activeCellId: index = 0, ranges = ['A1']} = selection;
   if (pane!=='topLeft' && pane!=='topRight' && pane!=='bottomLeft' && pane!=='bottomRight')

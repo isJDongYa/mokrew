@@ -68,7 +68,7 @@ export function readDisplayImages(entries:Pick<ReadonlyMap<string,Uint8Array>,'h
 
 export function displayImageBinding(catalog:Catalog|undefined,formula?:{kind:string;text?:string}):DisplayImageBinding|undefined{
   if(formula?.kind!=='normal'||!formula.text||!/\bDISPIMG\s*\(/iu.test(formula.text))return;
-  let call;
+  let call: ReturnType<typeof parseXlsxFormula>;
   try{call=parseXlsxFormula(formula.text);}catch{return;}
   if(call.kind!=='call'||call.name!=='DISPIMG'||call.namespace&&!/^_xlfn\.$/iu.test(call.namespace))return;
   const [key,mode]=call.arguments;

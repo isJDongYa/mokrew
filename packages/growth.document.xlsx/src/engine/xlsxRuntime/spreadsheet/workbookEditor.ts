@@ -174,7 +174,7 @@ function copySheet(entries: Map<string, Uint8Array>, context: WorkbookEditContex
 function assignCopyTableIdentities(entries: Map<string, Uint8Array>, clonedParts: Set<string>, namespace: string) {
     const packageModel = readXlsxPackageGraph(entries);
     const names = new Set();
-    const copied = [];
+    const copied: { part: string; xml: import('@mokrew/document/opc/ooxml/index').OoxmlXmlDocument; root: OoxmlXmlNode; name: string | undefined; displayName: string | undefined; }[] = [];
     let nextId = 0;
     for (const part of entries.keys()) {
         if (ooxmlContentTypeForPart(packageModel.contentTypes, part) !== TABLE_CONTENT_TYPE) continue;
@@ -219,7 +219,7 @@ function rewriteCopiedTableFormula(children: readonly OoxmlXmlNode[], tableNames
     if (!tableNames.size) return;
     for (const child of children) {
         if (child.kind!=='text' && child.kind!=='cdata') continue;
-        let tokens;
+        let tokens: ReturnType<typeof tokenizeXlsxFormula>;
         try { tokens = tokenizeXlsxFormula(child.value) } catch { continue }
         for (let index=tokens.length-2; index>=0; index--) {
             const token = tokens[index]!;

@@ -14,6 +14,9 @@ import { invalidateXlsxCalculationChain } from '../spreadsheet/calculationChain.
 type TrialSheet = CalculationSheet & {id?:string;scenarios?:XlsxScenarioCollectionModel};
 type TrialReader = {workbook:SpreadsheetDataToolView['workbook'];sharedStrings?:StringTable;worksheets:ReadonlyMap<string,TrialSheet>};
 type Variable = readonly [string,number];
+type TableCell = {cell:string;content:Exclude<ScalarLiteral,{kind:'text'}>
+  | {kind:'formulaString';value:string} | {kind:'inlineString';value:{kind:'plain';text:string}};
+  formula?:{kind:'dataTable';range:string;twoDimensional:boolean;rowInput:boolean;inputCell1:string;inputCell2?:string}};
 type NumberInput = number|string;
 type TableRequest = {range?: string;orientation?: string;input1?: string;input2?: string};
 type GoalRequest = {action?:string;input?:string;target?:string;goal?:NumberInput;minimum?:NumberInput;maximum?:NumberInput};
@@ -167,7 +170,7 @@ export function recalculateXlsxWhatIfTables(ast: SpreadsheetDataToolView,selecti
       if (formula?.kind!=='dataTable' || formula.text || !formula.inputCell1 || formula.input1Deleted || formula.input2Deleted) continue;
       const {start,end}=formula.range;
       if (start.row<2 || start.column<2) continue;
-      let result;
+      let result: ReturnType<typeof planXlsxTable> | undefined;
       try {
         result=planXlsxTable(ast,sheet,{
           orientation:formula.twoDimensional?'two':formula.rowInput?'row':'column',
@@ -215,9 +218,9 @@ function planXlsxTable(ast: TrialReader,sheet: TrialSheet,request: Request,formu
       throw new Error('模拟数据表区域不能与合并单元格相交');
   }
   const output = parseXlsxCellRangeReference(coordinate(start.row+1,start.column+1)+':'+coordinate(end.row,end.column));
-  const rows=[];
+  const rows: TableCell[][]=[];
   for (let row=start.row+1;row<=end.row;row++) {
-    const line=[];
+    const line: TableCell[]=[];
     for (let column=start.column+1;column<=end.column;column++) {
       const cell=coordinate(row,column);
       const occupied=index.get(cell);
@@ -259,7 +262,7 @@ function seek(ast: TrialReader,sheet: TrialSheet,request: Request,formulaEnviron
   const current=finite(inputNumber(index.get(input)),'当前输入');
   const goal=finite(request.goal,'目标值');
   const automatic=request.minimum===undefined && request.maximum===undefined && request.action==='seek';
-  let min,max;
+  let min: number | undefined,max: number | undefined;
   if(!automatic){
     min=finite(request.minimum,'下界');max=finite(request.maximum,'上界');
     if(min>=max)throw new RangeError('求解下界须小于上界');

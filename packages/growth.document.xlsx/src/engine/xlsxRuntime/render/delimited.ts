@@ -18,10 +18,10 @@ export function exportDelimited(ast:Workbook,request:ExportRequest) {
   const stale:{cell:string;reason:string}[]=[];
   if(request.resultPolicy!==undefined && !['cached','current'].includes(request.resultPolicy))
     throw new TypeError('Invalid XLSX result policy');
-  const lines=[];
+  const lines: string[]=[];
   for(let row=start.row; row<=end.row;row++){
     request.signal?.throwIfAborted();
-    const fields=[];
+    const fields: string[]=[];
     for(let column=start.column;column<=end.column;column++){
       const cell=cellAt(sheet.cells,{row,column});
       let text='';

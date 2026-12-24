@@ -122,7 +122,7 @@ export async function planPictureExport(read:Read,sheet:string,source:string,sca
   const used=object(model.usedCell),lastRow=Number(used.row)||1,lastCol=Number(used.column)||1;
   let range=source.trim().toUpperCase();
   if(range==='*')range='A1:'+ref(lastRow,lastCol);
-  range=range.replace(/^(\d+):(\d+)$/u,'A$1:XFD$2').replace(/^([A-Z]+):([A-Z]+)$/u,(_m,a,b)=>a+'1:'+b+sheetLimits.rows);
+  range=range.replace(/^(\d+):(\d+)$/u,'A$1:XFD$2').replace(/^([A-Z]+):([A-Z]+)$/u,(_m,a: string,b: string)=>a+'1:'+b+sheetLimits.rows);
   const bounds=sheetRange(range);
   if(!bounds||bounds.sheet)throw new Error(t('请选择当前工作表的连续区域','Select a contiguous area on this sheet'));
   const axis=sheetRangeAxis(bounds);

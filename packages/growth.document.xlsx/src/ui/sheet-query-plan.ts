@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 // Queries operate on a typed, detached preview. Column names survive a
 // different column order on refresh. Missing columns stop the refresh.
 export type QueryValue=string|number|boolean|null;
@@ -61,7 +62,7 @@ function convert(value:QueryValue,type:QueryType):QueryValue {
 }
 
 function headers(row:QueryValue[]|undefined):string[]{
-  if(!Array.isArray(row)||!row.length)throw Error('查询至少需要一列。');
+  if(!isList(row)||!row.length)throw Error('查询至少需要一列。');
   const used=new Set<string>();
   return Array.from(row,value=>{
     if(typeof value!=='string'||!value.trim())throw Error('查询首行需要非空列名。');
@@ -72,11 +73,11 @@ function headers(row:QueryValue[]|undefined):string[]{
   });
 }
 function verify(matrix:QueryMatrix){
-  if(!Array.isArray(matrix))throw Error('无效的查询数据。');
+  if(!isList(matrix))throw Error('无效的查询数据。');
   const fields=headers(matrix[0]);
   for(let i=1;i<matrix.length;i++){
     const row=matrix[i];
-    if(!Array.isArray(row)||row.length!==fields.length)throw Error('第 '+(i+1)+' 行的列数与表头不一致。');
+    if(!isList(row)||row.length!==fields.length)throw Error('第 '+(i+1)+' 行的列数与表头不一致。');
     for(const value of row){
       if(value!==null&&typeof value!=='string'&&typeof value!=='boolean'&&!(typeof value==='number'&&Number.isFinite(value)))
         throw Error('第 '+(i+1)+' 行中存在无效单元格。');
@@ -118,7 +119,7 @@ function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
     return i;
   };
   const select=(columns:string[])=>{
-    if(!Array.isArray(columns)||!columns.length||new Set(columns).size!==columns.length)throw Error('请选择不重复的列。');
+    if(!isList(columns)||!columns.length||new Set(columns).size!==columns.length)throw Error('请选择不重复的列。');
     return columns.map(index);
   };
   const all=names.map((_,i)=>i);

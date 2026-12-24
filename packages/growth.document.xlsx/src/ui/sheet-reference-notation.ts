@@ -25,7 +25,7 @@ export function showR1C1Formula(source: string, origin: Address): string {
   try { tokens = tokenizeXlsxFormula(source) as typeof tokens } catch { return source }
   let output = source;
   for (const token of tokens.toReversed()) {
-    let value;
+    let value: string;
     if (token.type === 'reference') {
       const cell = sheetAddress(token.value.replaceAll('$',''));
       if (!cell) continue;

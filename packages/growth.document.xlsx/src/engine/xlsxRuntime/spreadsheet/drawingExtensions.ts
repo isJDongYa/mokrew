@@ -108,7 +108,7 @@ export function readDrawingExtension(s:Source,choice:Choice,image:ImageReader){
   let fallback:ReturnType<typeof fallbackObject>|undefined;
   const issue=(e:unknown)=>({code:diagram?'XLSX_DIAGRAM_REFERENCE':'XLSX_CHARTEX_REFERENCE',
     partPath:s.owner,message:e instanceof Error?e.message:'Invalid drawing extension'});
-  let fallbackProblem;
+  let fallbackProblem: { code: string; partPath: string; message: string; } | undefined;
   try{if(choice.fallback)fallback=fallbackObject(s,choice.fallback,image)}catch(e){fallbackProblem=issue(e)}
   const compatibility=choice.wrapper&&{wrapper:choice.wrapper,
     ...(fallback&&{fallback:{kind:fallback.kind,relationshipId:fallback.relationshipId,partPath:'resourcePartPath' in fallback?fallback.resourcePartPath:fallback.chartPartPath}})};

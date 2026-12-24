@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {sheetColumn, type SheetLayout} from '@mokrew/document/sheet-layout';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type {SheetOutlineGroup} from './sheet-outline.js';
@@ -31,7 +32,7 @@ function merge(parts:Span[]) {
 export function outlineChange(sheet:Sheet|undefined,command:Command):OutlineChange|undefined {
   if(!sheet)return;
   const changes=(command.kind==='document.batch'?command.commands:[command]) as Command[];
-  if(!Array.isArray(changes)||!changes.length||changes.length>2||
+  if(!isList(changes)||!changes.length||changes.length>2||
     !changes.every(c=>c.kind==='sheet.setOutline' && c.sheetId===sheet.id && c.action===changes[0]!.action))return;
   const hiding:Record<Axis,Span[]>={row:[],column:[]};
   const areas:Record<Axis,Span[]>={row:[],column:[]};

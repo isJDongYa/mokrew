@@ -92,7 +92,7 @@ export function parseXlsxAutoFilter(element: OoxmlXmlElement | undefined, namesp
         const criteriaElements = childOoxmlElements(column);
         if (criteriaElements.length > 1)
             throw new Error(`XLSX filterColumn ${columnId} may contain only one criteria choice`);
-        let criteria;
+        let criteria: XlsxFilterCriteria | undefined;
         if (criteriaElements.length === 1) {
             const criteriaElement = criteriaElements[0]!;
             if (isExtended(criteriaElement) && ['customFilters','iconFilter'].includes(criteriaElement.name.localName)) {
@@ -224,7 +224,7 @@ function parseCriteria(element: OoxmlXmlElement, namespaceUri: string): XlsxFilt
 function parseValuesCriteria(element: OoxmlXmlElement, namespaceUri: string): XlsxFilterCriteria {
     const values: (string | undefined)[] = [];
     const dateGroups: XlsxDateGroupItem[] = [];
-    const extendedIndexes=[];
+    const extendedIndexes: number[]=[];
     let datePhase = false;
     for (const child of childOoxmlElements(element)) {
         if (child.name.namespaceUri !== namespaceUri && !(isExtended(child)&&child.name.localName==='filter'))

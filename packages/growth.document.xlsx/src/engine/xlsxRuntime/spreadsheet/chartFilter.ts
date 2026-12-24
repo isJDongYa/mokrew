@@ -71,7 +71,7 @@ function excludedIndices(full: string,selected: string){
   const count=(down?end.row-start.row:end.column-start.column)+1;
   if(!down&&start.row!==end.row||count<1||count>10000)return;
   const input=selected.startsWith('(')&&selected.endsWith(')')?selected.slice(1,-1):selected;
-  const pieces=[];
+  const pieces: string[]=[];
   let quoted=false,from=0;
   for(let i=0;i<input.length;i++){
     if(input[i]==="'")quoted=!quoted;
@@ -96,8 +96,8 @@ function excludedIndices(full: string,selected: string){
 // logical series the editor uses, on a private parsed view or a writable draft.
 export function importNativeChartFilter(area: OoxmlXmlElement){
   const ns=area.name.namespaceUri,p=area.name.prefix;
-  const hiddenSeries=[];
-  let hiddenCategories,unionHint;
+  const hiddenSeries: number[]=[];
+  let hiddenCategories: number[] | undefined,unionHint: { full: string; excluded: number[]; points: string[]; }[] | undefined;
   for(const plot of childOoxmlElements(area,ns)){
     if(!nameOf(plot))continue;
     const visible=childOoxmlElements(plot,ns,'ser');
@@ -117,7 +117,7 @@ export function importNativeChartFilter(area: OoxmlXmlElement){
       remove(plot,filtered(plot));
     }
     for(const ser of all){
-      const ranges=[];
+      const ranges: { full: string; excluded: number[]; points: string[]; }[]=[];
       for(const type of ['numRef','strRef']){
         for(const ref of findOoxmlElements(ser!,ns,type)){
           const meta=extension(ref).flatMap(ext=>childOoxmlElements(ext).filter(references));
@@ -156,7 +156,7 @@ export function importNativeChartFilter(area: OoxmlXmlElement){
 // selection must never override a valid source range.
 export function resolveChartExclusions(excluded: number[],hint: ReturnType<typeof importNativeChartFilter>['unionHint'],
     read: (formula:string) => unknown,visible: number[] | undefined){
-  if(!hint||hint.length!==2||!Array.isArray(visible)||!excluded?.length)return excluded;
+  if(!hint||hint.length!==2||!isList(visible)||!excluded?.length)return excluded;
   const [a,b]=hint;
   if(!a||!b)return excluded;
   const left=read(a.full),right=read(b.full);

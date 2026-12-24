@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { recordsOf, textFields } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -125,7 +126,7 @@ export function openPivotSlicerInsertion(app:Workbench,anchor:HTMLElement,select
     picker.status.textContent=pivot.fields.length?pivot.name:label(['缓存中没有可用的切片器字段','The cache has no available slicer fields']);
     if(pivot.fields.length)picker.status.classList.add('sheet-slicer-context');
     picker.populate(pivot.fields);
-  }).catch(reason=>{
+  }).catch((reason: unknown)=>{
     if(!picker.signal.aborted)picker.status.textContent=reason instanceof Error?reason.message:String(reason);
   });
 }
@@ -146,7 +147,7 @@ export function openReportConnections(tools:OfficeTools,anchor:HTMLElement,sourc
   const reports=sheets.flatMap(sheet=>records(sheet.pivotReports).flatMap(table=>{
     const item=records(table.connections).find(c=>c.cachePart===source.cachePart);
     if(!item)return [];
-    return [{name:stringValue(table.name),detail:stringValue(sheet.name),checked:Array.isArray(item.refs)&&item.refs.includes(table.name),
+    return [{name:stringValue(table.name),detail:stringValue(sheet.name),checked:isList(item.refs)&&item.refs.includes(table.name),
       sheetId:sheet.id,pivotId:table.id,locked:(sheet.protection as Fields|undefined)?.sheet===true}];
   }));
   const picker=slicerDialog(tools.app,anchor,'slicer-reports',tools.label(['数据透视表连接','PivotTable connections'])+' ('+name+')',
@@ -174,8 +175,8 @@ export function openReportConnections(tools:OfficeTools,anchor:HTMLElement,sourc
 
 export function openFilterConnections(tools:OfficeTools,anchor:HTMLElement,sheetId:string,table:Fields){
   const links=records(table.connections);
-  const options=links.map(link=>({name:stringValue(link.name),detail:Array.isArray(link.refs)?link.refs.join('、'):'',
-    checked:Array.isArray(link.refs)&&link.refs.includes(table.name)}));
+  const options=links.map(link=>({name:stringValue(link.name),detail:isList(link.refs)?link.refs.join('、'):'',
+    checked:isList(link.refs)&&link.refs.includes(table.name)}));
   const picker=slicerDialog(tools.app,anchor,'pivot-connections',tools.label(['筛选器连接','Filter connections'])+' ('+table.name+')',
     async selected=>{
       const connections=options.flatMap((row,index)=>row.checked===selected.includes(index)?[]:

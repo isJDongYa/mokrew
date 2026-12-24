@@ -142,7 +142,7 @@ export function openSheetRecordForm(app: Workbench, anchor: HTMLElement, sheetId
       if (!panel.isConnected) return;
       app.popups.close(true);
       locate(destination);
-    }).catch(error=>{
+    }).catch((error: unknown)=>{
       pending=false;
       submit.disabled=false;
       if (panel.isConnected) status.textContent=error instanceof Error ? error.message : String(error);

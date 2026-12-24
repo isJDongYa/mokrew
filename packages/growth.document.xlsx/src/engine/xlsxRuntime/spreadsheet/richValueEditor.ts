@@ -33,7 +33,7 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 function ensureRichPartLinks(entries: Map<string, Uint8Array>, source: string, {data, structure, relations}: Partial<XlsxRichValueCatalogModel['parts']>) {
     const existing = readXlsxPackageGraph(entries).relationshipSets.find(item => item.sourcePart === source)?.relationships ?? [];
     const ids = existing.map(item => item.id);
-    const upsert = [];
+    const upsert: Array<{id:string;type:string;target:string;targetMode:'Internal'}> = [];
     for (const [part, type, base] of [
         [data, XLSX_RICH_VALUE_RELATIONSHIP, 'rRichValues'],
         [structure, XLSX_RICH_VALUE_STRUCTURE_RELATIONSHIP, 'rRichValueStructures'],
@@ -83,7 +83,7 @@ export function applyXlsxInsertCellImageEdit(entries: Map<string, Uint8Array>, e
     const data = parts.data;
     const part = parts.relations ?? allocateXlsxPartPath(entries, path.posix.dirname(data), 'richValueRel');
     const r = OOXML_NAMESPACE.relationshipAttributes;
-    let document;
+    let document: OoxmlXmlDocument;
     if (parts.relations) document = readXlsxPartTree(entries, part);
     else {
         const xml = `<richValueRels xmlns="${RICH_RELATIONS_NAMESPACE}" xmlns:r="${r}"/>`;

@@ -48,7 +48,7 @@ export function terminalExpression(text:string,row:number) {
     return Object.freeze({kind:'ref' as const,sheet:ref[1]!,column:column(ref[2]!),top:+ref[3]!,bottom:+ref[3]!});
 }
 export function translateRow(text:string, row:number) {
-  return text.replace(/([A-Z]+)\d+/gu,(_,letters)=>letters+row);
+  return text.replace(/([A-Z]+)\d+/gu,(_,letters: string)=>letters+row);
 }
 
 export function indexedGrid(bytes?:Uint8Array,signal?:AbortSignal):PlainGridSource | undefined {
@@ -203,7 +203,9 @@ export class PlainGridSource {
     const text=this.raw(index,index+1);
     rowOpen.lastIndex=0;
     rowOpen.exec(text);
-    const values=[];
+    type GridContent = {kind:'inlineString';value:{kind:'plain';text:string}} | {kind:'boolean';value:boolean}
+      | {kind:'number';value:number;lexical?:string};
+    const values: Array<{row:number;column:number;reference:string;id:string;storageType:string;phonetic:false;content:GridContent;formula?:{kind:'normal';text:string}}>=[];
     let pos=rowOpen.lastIndex;
     while (true) {
       cell.lastIndex=pos;
@@ -211,8 +213,7 @@ export class PlainGridSource {
       if (!m) break;
       pos=cell.lastIndex;
       const reference=m[1]+String(row);
-      const content: {kind:'inlineString';value:{kind:'plain';text:string}} | {kind:'boolean';value:boolean}
-        | {kind:'number';value:number;lexical?:string}=m[3]==='inlineStr' ? {kind:'inlineString',value:Object.freeze({kind:'plain',text:decodeSpreadsheetText(decode(m[6]!))})}
+      const content: GridContent=m[3]==='inlineStr' ? {kind:'inlineString',value:Object.freeze({kind:'plain',text:decodeSpreadsheetText(decode(m[6]!))})}
         :m[3]==='b' ? {kind:'boolean', value:m[5]==='1'}
         :{kind:'number',value:parseXlsxNumberLiteral(m[5]!),lexical:m[5]};
       values.push(Object.freeze({row,column:column(m[1]!),reference,id:id+':cell:'+reference,

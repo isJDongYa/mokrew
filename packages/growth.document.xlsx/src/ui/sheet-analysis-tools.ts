@@ -271,7 +271,7 @@ function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup'
       if(!panel.isConnected) return;
       app.popups.close(true);
       locate(String(edit.destination));
-    }).catch(error=>{
+    }).catch((error: unknown)=>{
       applying=false;
       submit.disabled=false;
       if(panel.isConnected) status.textContent=error instanceof Error ? error.message : String(error);

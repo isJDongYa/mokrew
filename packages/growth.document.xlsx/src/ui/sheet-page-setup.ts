@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { readSheetSettings } from './sheet-inputs.js';
 import { sheetColumn, sheetRange, isSheetPaperSize, sheetPaperDimensions, sheetPaperSizes } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -196,7 +197,7 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     badge.textContent='';
     top.replaceChildren();
     bottom.replaceChildren();
-    if (!record.header && !record.footer && !Array.isArray(data.paperImages)) return;
+    if (!record.header && !record.footer && !isList(data.paperImages)) return;
     headingTimer=window.setTimeout(()=>{
       if (!dialog.isConnected) return;
       void previewTools.pageHeadings(record).then(async result=>{
@@ -352,7 +353,7 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     defined('Print_Titles',[row,col].filter(Boolean),sheet.printTitles);
     defined('Print_Bottom_Titles',footer?[footer]:[],sheet.printBottomTitles);
     ok.disabled=true;
-    void dispatch({kind:'document.batch',commands}).then(()=>{if(cm.some(({key,value})=>Math.abs(value()-Number(margins[key]??0))>1e-8))saveMargins(pageMargins);cancel()}).catch(reason=>{
+    void dispatch({kind:'document.batch',commands}).then(()=>{if(cm.some(({key,value})=>Math.abs(value()-Number(margins[key]??0))>1e-8))saveMargins(pageMargins);cancel()}).catch((reason: unknown)=>{
       error.textContent=String(reason);
       ok.disabled=false;
     });

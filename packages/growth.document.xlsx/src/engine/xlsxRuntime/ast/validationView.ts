@@ -24,6 +24,15 @@ type RemovalSheet = ValidationSheet & Partial<Pick<XlsxWorksheetModel,'condition
   reviewConversations?:readonly {reference?:string;messages:readonly {id:string}[]}[];
 };
 type RemovalRequest = {view?:string;sheet?:string;ranges?:readonly string[];scope?:string};
+type RuleEdit = ReturnType<typeof remainingValidation>
+  | {kind:'sheet.deleteDataValidation';sheetId:string;validationId:string}
+  | {kind:'sheet.deleteConditionalFormattingRule';sheetId:string;ruleId:string}
+  | (NonNullable<RemovalSheet['conditionalFormattingRules']>[number] &
+    {kind:'sheet.setConditionalFormattingRule';sheetId:string;ruleId:string;type:string;ranges:string[];formulas:string[]});
+type RemovalEdit = RuleEdit
+  | {kind:'sheet.setCell';sheet:string;cell:string;value:null}
+  | {kind:'sheet.setRange';sheet:string;startCell:string;values:null[][]}
+  | {kind:string;sheetId:string};
 type Calculation = ReturnType<typeof calculateXlsxModel>;
 const unavailable = new Set<string|undefined>(['list-source-unavailable', 'formula-not-calculated', 'constraint-unavailable']);
 
@@ -108,8 +117,8 @@ export function currentValidationVerdicts(ast:Reader,sheetId: string,cell: strin
 }
 
 export function inspectXlsxDataValidationInputs(ast:Reader, mutations:Iterable<Target>, options: CalculationOptions) {
-  let values;
-  const issues = [];
+  let values: Calculation | undefined;
+  const issues: Array<{cell:string;sheetId:string;ruleId:string;severity:Rule['errorStyle'];title?:string;message?:string;reason:string}> = [];
   for (const { sheet: identifier, cell, originalRules } of mutations) {
     const sheet = ast.workbook.sheets.find(item => item.id === identifier || item.name === identifier);
     if (!sheet) continue;
@@ -168,7 +177,7 @@ export function readXlsxValidationOptions(ast:Reader,request:Query, options: Cal
   if (request.checkCells!==undefined) {
     if (!sheet || !isList(request.checkCells) || request.checkCells.length>4096)
       throw new RangeError('Invalid validation viewport');
-    const invalid=[],unknown=[];
+    const invalid: string[]=[],unknown: string[]=[];
     let values:Calculation|undefined;
     for(const cell of new Set(request.checkCells)) {
       const rules=applicable(sheet,cell);
@@ -234,7 +243,7 @@ export function trimWorksheetRules(sheet: Pick<RemovalSheet,'id'|'dataValidation
   cuts:readonly Rectangle[],scope:string|undefined) {
   const sheetId=sheet.id,all=scope==='all';
   const {format,outside,same}=removalAreas(cuts);
-  const commands=[];
+  const commands: RuleEdit[]=[];
   if(all||scope==='validation'||scope==='duplicatesAllowed'){
     for(const rule of sheet.dataValidations??[]){
       if(scope==='duplicatesAllowed'&&!duplicateValidation(rule))continue;
@@ -274,7 +283,7 @@ export function selectionRemovalPlan(ast:Reader<RemovalSheet>,request:RemovalReq
   const {ref,format,outside,same}=removalAreas(cuts);
   const contains=(cell: string)=>cuts.some((area)=>rangeContains(format(area),parseXlsxCellReference(cell)));
   const scope=request.scope,all=scope==='all';
-  const commands=[];
+  const commands: RemovalEdit[]=[];
   const edit=(kind: string,fields: Record<string, unknown>)=>commands.push({kind:'sheet.'+kind,sheetId,...fields});
   // Freeze or compare original typed results before clearing any precedents.
   const duplicates=scope==='keepFirst'||scope==='keepLast';

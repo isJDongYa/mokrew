@@ -1,3 +1,4 @@
+import type { PivotRevision } from '../spreadsheet/pivotPlans.js';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import type { XlsxReadAst, Worksheet } from './agentView.js';
 import { scalarValue } from './cellDisplay.js';
@@ -97,7 +98,7 @@ export function changedLocalPivots(before:XlsxReadAst,after:XlsxReadAst) {
 // and source-size checks. An unsupported local layout stays readable and
 // loses only its old sync assertion. Never invoke a connection or provider.
 export function applyLocalPivotUpdate(entries:Map<string,Uint8Array>,ast:import('../spreadsheet/spreadsheetTypes.js').SpreadsheetSnapshot,update:Update) {
-  let plan;
+  let plan: PivotRevision | undefined;
   if(update.command){
     try{plan=planXlsxPivotRevision(ast,update.command,undefined)}
     catch(error){

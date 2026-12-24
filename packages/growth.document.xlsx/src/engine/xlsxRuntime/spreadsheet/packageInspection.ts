@@ -81,8 +81,12 @@ export function workbookPackageInspection(physical: readonly WorkbookZipEntry[])
     if (section === undefined || section === 'overview') return { ...report.overview, working };
     const offset = typeof request.offset === 'number' && Number.isSafeInteger(request.offset) ? Math.max(0, request.offset) : 0;
     const term = typeof query === 'string' ? query.slice(0, 512).trim().toLowerCase() : '';
-    function page<Item extends object>(items: readonly Item[], match = (item: Item) =>
-      Object.values(item).some(value => String(value).toLowerCase().includes(term))) {
+    function page<Item extends object>(items: readonly Item[], match = (item: Item) => {
+      for (const key in item) {
+        if (Object.hasOwn(item,key) && String(item[key]).toLowerCase().includes(term)) return true;
+      }
+      return false;
+    }) {
       const rows: Item[] = [];
       let total = 0;
       for (const item of items) {

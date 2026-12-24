@@ -47,7 +47,7 @@ export async function printWorkbook(session: WorkbookOutput, action: SheetPrintA
     const { kind, scope, range = '', parity } = action;
     const selected = scope === 'selection' ? selection : undefined;
     if (scope === 'selection' && !selected) throw new Error(local(['请先选择区域', 'Select a range first']));
-    const records = [];
+    const records: { start: number; count: number; page: (index: number) => Promise<Fields>; }[] = [];
     let total = 0;
     for (const source of scope === 'workbook' ? visible : [current]) {
       const series = await seriesFor(source, signal, selected);

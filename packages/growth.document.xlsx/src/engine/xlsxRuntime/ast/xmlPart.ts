@@ -44,8 +44,10 @@ function snapshot(path: string, tree: XlsxXmlTree, modified: boolean): XlsxXmlPa
   return Object.freeze({ path, tree, modified });
 }
 
-function freezeXml(value: object) {
-  for (const child of Object.values(value)) {
+function freezeXml<T extends object>(value: T) {
+  for (const key in value) {
+    if (!Object.hasOwn(value,key)) continue;
+    const child=value[key];
     if (child && typeof child === 'object' && !Object.isFrozen(child)) freezeXml(child);
   }
   Object.freeze(value);

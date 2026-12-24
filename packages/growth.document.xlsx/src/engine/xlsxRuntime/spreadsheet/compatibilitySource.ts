@@ -72,7 +72,7 @@ export function retainWorkbookCompatibilityLexicals(original: ReadonlyMap<string
       const output = decodeOoxmlXmlSource(bytes);
       if (!output.includes(compatibility) || !marker.test(output)) continue;
       const occurrences = new Map<string, number>();
-      const patched = [];
+      const patched: string[] = [];
       let offset = 0;
       for (const { start, end, key } of sourceSlots(output, part)) {
         const occurrence = occurrences.get(key) ?? 0;

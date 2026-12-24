@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetCellWritable, type SheetProtectionRanges } from '@mokrew/document/sheet-layout';
 import { formatXlsxCellReference as address, parseXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
@@ -66,7 +67,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
   }
   const variableIndex = new Map(variables.map((ref,index)=>[ref,index]));
   const authored = request.constraints;
-  if (!Array.isArray(authored) || authored.length > 120) throw new Error('Solver supports up to 120 constraint rows');
+  if (!isList(authored) || authored.length > 120) throw new Error('Solver supports up to 120 constraint rows');
   const groups: ConstraintGroup[] = [];
   let total = 0;
   for (const item of authored) {
@@ -190,7 +191,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
   }
   function refs(source: string, sheet: SheetContext, limit: number): Ref[] {
     const resolved=resolveXlsxReference(parseXlsxFormula(source),sheet,undefined,referenceContext,new Set(),undefined);
-    if (!Array.isArray(resolved) || !resolved.length) throw new Error(`Enter a valid cell or range: ${source}`);
+    if (!isList(resolved) || !resolved.length) throw new Error(`Enter a valid cell or range: ${source}`);
     return expand(resolved,limit);
   }
   function expand(areas: Area[], limit: number): Ref[] {
@@ -242,7 +243,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     const deriveHere=(child:Formula)=>derive(child,sheet,location,depth+1);
     if (isReferenceExpression.has(node.kind)) {
       const areas=resolveXlsxReference(node,sheet,location,referenceContext,new Set(),undefined);
-      if (Array.isArray(areas) && areas.length) return expand(areas,1_000).map(cellExpression);
+      if (isList(areas) && areas.length) return expand(areas,1_000).map(cellExpression);
       if (node.kind==='name') {
         const scoped=resolveXlsxName(node,sheet,referenceContext);
         if (scoped?.expression && areas===undefined) return derive(scoped.expression,scoped.target,location,depth+1);

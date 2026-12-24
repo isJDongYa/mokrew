@@ -162,10 +162,10 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
   const arraysBySheet = Map.groupBy(calculation.arrayFollowers.values(), follower => follower.sheetId);
   let metadataCatalog=ast.metadataCatalog;
   const metadataEdits:GridEdit[]=[];
-  const structuralChanges = [];
-  const changedParts = [];
+  const structuralChanges: import('../editor/transaction.js').StructuralChange[] = [];
+  const changedParts: string[] = [];
   let omittedSpill = false;
-  let dynamicMetadataPart;
+  let dynamicMetadataPart: string | undefined;
   const application=ast.workbook.documentProperties?.extended?.Application;
   const missingDynamicSection = lostDynamicSection(metadataCatalog,typeof application==='string'?application:undefined);
   const dirty = markXlsxNodeEdited;
@@ -177,7 +177,7 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
     const ranges = new Map<string,ReferenceRange>();
     const recovered = new Map<string,CacheSource>();
     const vacated = new Set<string>();
-    let bindings;
+    let bindings: ReturnType<typeof createMetadataBindingPlanner<ToolCell>> | undefined;
     const whatIfEdits=whatIfTables.get(sheetId);
     const followerEdits = new Map<string,import('../spreadsheet/calculationTypes.js').FormulaValue>([...(whatIfEdits ?? []),...(arraysBySheet.get(sheetId) ?? []).map(entry => [entry.reference, entry.result] as const)]);
     const subset = targeted?.get(sheetId);

@@ -198,7 +198,7 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
       if(!panel.isConnected) return;
       app.popups.close(true);
       locate(target,cell);
-    }).catch(error=>{
+    }).catch((error: unknown)=>{
       busy=false;
       submit.disabled=false;
       if(panel.isConnected) status.textContent=error instanceof Error ? error.message : String(error);

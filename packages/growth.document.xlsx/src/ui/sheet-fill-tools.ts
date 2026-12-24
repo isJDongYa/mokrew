@@ -130,7 +130,7 @@ function openFillDialog(tools:OfficeTools,apply:Apply,title:string,operation?:Op
     if (status.textContent) {entry.focus();return}
     cancel.disabled=ok.disabled=true;
     const options=operation?{mode:'constant',operation,constant:number}:{mode:'blanks',direction,text:entry.value};
-    void apply(options).then(()=>dialog.close()).catch(error=>{
+    void apply(options).then(()=>dialog.close()).catch((error: unknown)=>{
       cancel.disabled=ok.disabled=false;
       status.textContent=error instanceof Error?error.message:String(error);
     });

@@ -248,7 +248,7 @@ export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, st
 
 function applyPrintGrayscale(surface: HTMLElement) {
   const colors = /#[\da-f]{8}\b|#[\da-f]{6}\b|#[\da-f]{3}\b|rgba?\(\s*(\d+)[, ]+\s*(\d+)[, ]+\s*(\d+)(?:\s*[,/]\s*([\d.]+))?\s*\)/giu;
-  const grayscale = (value: string): string => value.replace(colors, (match, first, second, third, opacity) => {
+  const grayscale = (value: string): string => value.replace(colors, (match, first: string, second: string, third: string, opacity: string | undefined) => {
     let channels = [Number(first), Number(second), Number(third)];
     let alpha = opacity === undefined ? 1 : Number(opacity);
     if (match.startsWith('#')) {

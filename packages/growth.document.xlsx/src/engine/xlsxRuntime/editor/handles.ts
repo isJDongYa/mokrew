@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import { isDeepStrictEqual } from 'node:util';
 import { parseXlsxCellReference, parseXlsxCellRangeReference, formatXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { transformXlsxGridItem } from '../spreadsheet/referenceTransform.js';
@@ -18,7 +19,7 @@ export function lookupCell(ast:Grid,addr:Address) {
 export function checkCellConditions(ast:Grid, command:Operation, handles:CellHandles, locator?:(sheetId:string,cell:string)=>string) {
   const conditions = command.preconditions;
   if (conditions === undefined) return;
-  if (!Array.isArray(conditions) || conditions.length > 1000) throw new TypeError('Invalid XLSX preconditions');
+  if (!isList(conditions) || conditions.length > 1000) throw new TypeError('Invalid XLSX preconditions');
   for (const item of conditions) {
     if (!item || typeof item.sheetId !== 'string' || typeof item.cell !== 'string' ||
         !['handle','locator','exists','content','formula'].some(field => Object.hasOwn(item,field)))

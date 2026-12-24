@@ -88,7 +88,7 @@ function assets(s:Source,role:string,path:string,node:Element){
     if((role==='data'||role==='drawing')&&link.type===hyperlink)continue;
     throw new Error('Invalid diagram dependency on '+role);
   }
-  const results=[];
+  const results: { owner: string; kind: string; relationshipId: string; mode: string; part?: string; contentType?: string; }[]=[];
   for(const name of ['blip','hlinkClick','hlinkHover']){
     for(const item of findOoxmlElements(node,s.art,name) as Element[]){
       for(const field of name==='blip'?['embed','link']:['id']){
@@ -114,7 +114,7 @@ export function readDiagram(s:Source,data:Element){
   const refs=children(data,s.diagram,'relIds');
   if(attr(data,'uri')!==s.diagram||refs.length!==1)throw new Error('Invalid diagram graphicData or relIds');
   const parts:Record<string,string>={},relationships:Record<string,string>={};
-  const resources=[];
+  const resources: { owner: string; kind: string; relationshipId: string; mode: string; part?: string; contentType?: string; }[]=[];
   let model:Element|undefined;
   for(const [role,field,kind,type,root] of roles){
     const id=getOoxmlAttribute(refs[0],s.relAttr,field);
@@ -129,7 +129,7 @@ export function readDiagram(s:Source,data:Element){
   // the host drawing, not the data XML's own image relationships.
   const extension=children(child(model,s.diagram,'extLst'),s.art,'ext')
     .filter(ext=>attr(ext,'uri')===vendor).flatMap(ext=>children(ext,vendor,'dataModelExt'));
-  const shapes=[];
+  const shapes: ({ modelId: string | undefined; geometry: string | undefined; })[]=[];
   if(extension.length){
     if(extension.length!==1)throw new Error('Ambiguous diagram layout hint');
     const id=attr(extension[0]!,'relId');

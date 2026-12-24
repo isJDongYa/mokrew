@@ -16,7 +16,7 @@ export function sortPagedRecords(pages:XlsxRowPages,edit:Sort,signal?:AbortSigna
     edit.keys.some(k=>!Number.isSafeInteger(k.column)||k.column<1||k.column>width||
       !['ascending','descending'].includes(k.order)) || new Set(edit.keys.map(k=>k.column)).size!==edit.keys.length)
     throw new TypeError('Invalid XLSX sort key');
-  const records=[];
+  const records: { row: number; values: number[]; }[]=[];
   for(let row=first;row<=end.row;row++){
     if((row&255)===0) signal?.throwIfAborted();
     const cells=pages.read(row);

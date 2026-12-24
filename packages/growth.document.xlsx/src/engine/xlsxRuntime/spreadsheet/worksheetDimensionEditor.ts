@@ -232,7 +232,7 @@ function updateRowChildren(sheetData: OoxmlXmlElement, original: ReturnType<type
     let previous = 0;
     let scanned = 0;
     const lastOriginal = original.at(-1)?.index ?? 0;
-    const children = [];
+    const children: OoxmlXmlElement['children'][number][] = [];
     function append(index: number | null) {
         const row = rowsByIndex.get(index!);
         if (!row) return;
@@ -382,8 +382,8 @@ function validateNullableBooleans(edit: object, names: readonly string[]): void 
         }
     }
 }
-function hasDefinedEdit(edit: object, ignored: readonly string[]): boolean {
-    return Object.entries(edit).some(([key, value]) => !ignored.includes(key) && value !== undefined);
+function hasDefinedEdit(edit: XlsxWorksheetFormatPropertiesEdit, ignored: readonly string[]): boolean {
+    return Object.entries({...edit}).some(([key, value]) => !ignored.includes(key) && value !== undefined);
 }
 function isTrue(value: string): boolean {
     return value === '1' || value === 'true' || value === 'on';

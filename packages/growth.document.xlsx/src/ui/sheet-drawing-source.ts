@@ -8,7 +8,7 @@ type Fields = Record<string, unknown>;
 type GroupCanvas = { x: number; y: number; width: number; height: number };
 
 function applyEffects(node:HTMLElement,source:Fields) {
-  const filter=[];
+  const filter: string[]=[];
   for(const item of records(source.effects)){
     const size=Math.max(0,Math.min(100,numeric(item.amount))),color=stringValue(item.color)||'#31465b';
     if(item.kind==='outerShdw'){

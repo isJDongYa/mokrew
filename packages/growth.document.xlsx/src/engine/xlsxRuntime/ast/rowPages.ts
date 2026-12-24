@@ -18,10 +18,11 @@ const vectors = new WeakSet<object>();
 export const isGridVector = (item:object) => vectors.has(item);
 // Borrow Array methods without allocating or serializing a dense JS array.
 // The index traps below supply the remaining readonly array operations.
+const arrayPrototype=Reflect.getPrototypeOf([]);
 interface GridVector<T> extends ReadonlyArray<T> {}
 class GridVector<T> {
   constructor(length:number) {
-    Reflect.setPrototypeOf(this, Array.prototype);
+    Reflect.setPrototypeOf(this, arrayPrototype);
     Object.defineProperty(this,'length',{value:length});
   }
 }
@@ -31,7 +32,7 @@ function vector<T>(length:number,read:(index:number)=>T) {
   const base=new GridVector<T>(length);
   const arrayKey=(key:PropertyKey):key is keyof GridVector<T> => key in base;
   const result=new Proxy(Object.freeze(base),{
-    get(target,key,receiver) {
+    get(target,key,receiver:GridVector<T>) {
       const at=index(key);
       if(at>=0) return at<length ? read(at) : undefined;
       return arrayKey(key) ? Reflect.get(target,key,receiver) : undefined;
@@ -96,7 +97,7 @@ export class XlsxRowPages {
     this.#shifts=shifts;
     this.modified=!!(edits.size||shifts.length||order||visibility);
     let delta=0,formulas=source.formulas,first=source.first,last=source.last;
-    const diffs=[],extra=[];
+    const diffs: { row: number; delta: number; }[]=[],extra: number[]=[];
     for(const [row,values] of [...edits].sort(([a],[b])=>a-b)) {
       const at=this.physical(row);
       const stored=at>=0?source.offset(at+1)-source.offset(at):0;

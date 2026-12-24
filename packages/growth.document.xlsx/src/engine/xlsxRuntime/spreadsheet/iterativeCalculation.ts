@@ -10,7 +10,7 @@ export function calculateXlsxNumericIterations(
 ) {
   if (!settings?.iterate || !active.length) return;
   const keys = new Set();
-  const order = [];
+  const order: string[] = [];
   // Walk the actual referenced formula graph without consuming the JavaScript call stack.
   for (const root of active) {
     signal?.throwIfAborted();
@@ -28,10 +28,10 @@ export function calculateXlsxNumericIterations(
   }
 
   const seen=new Set();
-  const cycles=[];
+  const cycles: string[][]=[];
   for (const root of order.reverse()) {
     if(seen.has(root)) continue;
-    const group=[];
+    const group: string[]=[];
     const todo=[root];
     seen.add(root);
     while(todo.length) {
@@ -60,7 +60,7 @@ export function calculateXlsxNumericIterations(
       const value=initial.get(key);
       return [key,value?.kind==='number'?value:{kind:'number',value:0}];
     }));
-    let valid=true,converged=false,lastDelta;
+    let valid=true,converged=false,lastDelta: number | undefined;
     for(let iteration=0;iteration<count;iteration++){
       signal?.throwIfAborted();
       const output=new Map<string,NumericValue>();

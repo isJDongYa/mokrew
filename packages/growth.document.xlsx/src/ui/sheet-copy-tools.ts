@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -102,7 +103,7 @@ export async function planSheetCopy(read:Read,sheet:string,request:Request,t:Lab
   const preview=transfers.map(({source,target})=>[address(source),height(source)+' × '+width(source),address(target)]);
   const commands:Fields[]=[],occupied:string[]=[],dimensions:string[]=[];
   const notes=new Set(snapshot.objects.filter(o=>o.kind==='note'||o.kind==='threadedComment').map(o=>o.reference));
-  const validations=records(model.dataValidations).flatMap(v=>Array.isArray(v.ranges)?v.ranges.map(x=>sheetRange(String(x))).filter(a=>!!a):[]);
+  const validations=records(model.dataValidations).flatMap(v=>isList(v.ranges)?v.ranges.map(x=>sheetRange(String(x))).filter(a=>!!a):[]);
   const columnSizes=new Map<number,number>(),rowSizes=new Map<number,number>();
   const digit=layout.columnDigitWidth??7;
   const defaultWidth=layout.defaultColumnWidth??Math.floor(((layout.baseColumnWidth??8)+5/digit)*256)/256;
@@ -237,7 +238,7 @@ export function sheetCopyTools(tools:OfficeTools,selected:()=>SheetSelection|und
         const row=table.insertRow();
         for(const s of line){const c=row.insertCell();c.textContent=c.title=s}
       }
-      const fields=[];
+      const fields: string[]=[];
       if(!plan.commands.length)fields.push(t('当前选项不会更改数据','No changes for these options'));
       if(plan.overlap)fields.push(same.control.checked?t('将用当前值替换源公式','Replace source formulas with values'):t('目标与源区域重叠','Source and destination overlap'));
       if(plan.occupied.length)fields.push(t('目标已有内容 ','Occupied targets ')+plan.occupied.join('、'));

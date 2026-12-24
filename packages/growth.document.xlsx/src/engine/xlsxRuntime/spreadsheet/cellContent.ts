@@ -150,7 +150,7 @@ function isPlainInline(content:Extract<XlsxTypedCellContentEdit,{kind:'inlineStr
     return content.value.kind==='plain';
 }
 export function canonicalXlsxCellContent(content: XlsxTypedCellContentEdit, dateSystem: XlsxDateSystem) {
-    let value;
+    let value: number;
     switch (content.kind) {
         case 'serialDateTime': value = xlsxDateTimeToSerial(content.value, dateSystem); break;
         case 'time': value = xlsxTimeToSerial(content.value); break;

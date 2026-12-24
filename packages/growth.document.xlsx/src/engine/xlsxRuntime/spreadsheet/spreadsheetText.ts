@@ -14,5 +14,5 @@ export function encodeSpreadsheetText(value:string) {
 }
 
 export function decodeSpreadsheetText(value:string) {
-  return validateSpreadsheetText(value.replace(/_x([\da-fA-F]{4})_/gu, (_, hex) => String.fromCharCode(parseInt(hex,16))));
+  return validateSpreadsheetText(value.replace(/_x([\da-fA-F]{4})_/gu, (_, hex: string) => String.fromCharCode(parseInt(hex,16))));
 }

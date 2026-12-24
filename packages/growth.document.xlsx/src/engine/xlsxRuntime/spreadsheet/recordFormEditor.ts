@@ -23,7 +23,7 @@ export function appendXlsxNativeRecordGrid(entries: Map<string, Uint8Array>, edi
     .map(({element,index})=>[index,element]));
   const inColumns = (column: number) => column >= edit.startColumn && column <= edit.endColumn;
   const source = new Map([...rows].map(([row,element]) => {
-    const cells = [];
+    const cells: { cell: OoxmlXmlElement; column: number; }[] = [];
     for (const {element:cell,reference} of resolveXlsxCells(element,row,ns)) {
       setOoxmlAttribute(cell,attr('r'),formatXlsxCellReference(reference));
       if (!inColumns(reference.column)) continue;

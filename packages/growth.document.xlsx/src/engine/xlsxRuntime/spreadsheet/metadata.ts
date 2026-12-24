@@ -155,7 +155,7 @@ export function resolveRichError(content: XlsxCellContentModel|undefined, metada
     if (errorType === 12 && !propagated && typeof typed('field', 'string') !== 'string') return content;
     const target=typed('targetValue','richValueReference');
     if (errorType === 17 && (typeof target!=='object' || target.kind !== 'richValueReference')) return content;
-    let spill;
+    let spill: Readonly<{ rows: number; columns: number; }> | undefined;
     if (errorType === 8 && (!propagated || entries.has('colOffset') || entries.has('rwOffset'))) {
         const columns = typed('colOffset', 'integer'), rows = typed('rwOffset', 'integer');
         if (typeof columns!=='number' || !Number.isInteger(columns) || columns < 0 || columns >= MAX_XLSX_COLUMN
@@ -577,7 +577,7 @@ function validateSupportingPropertyBagReferences(arrays: readonly XlsxSupporting
 function validateRichValueReferences(values: readonly XlsxRichValueModel[], arrays: readonly XlsxRichArrayModel[], bags: readonly XlsxSupportingPropertyBagModel[]): void {
     // MS-XLSX §2.6.157. Arrays can reference earlier arrays only. Compute each
     // transitive bound once, including for arrays shared by several rich values.
-    const maxReference = [];
+    const maxReference: number[] = [];
     for (const array of arrays) {
         let max = -1;
         for (const { value } of array.values) {

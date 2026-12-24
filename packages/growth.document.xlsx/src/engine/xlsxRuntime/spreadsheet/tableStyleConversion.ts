@@ -14,7 +14,7 @@ type IndexedElement = {element: OoxmlXmlElement;index:number};
 function insertMissing(parent: OoxmlXmlElement, existing: readonly IndexedElement[], missing: readonly IndexedElement[]) {
     if (!missing.length) return;
     const indices = new Map(existing.map(({element,index}) => [element,index]));
-    const children = [];
+    const children: OoxmlXmlElement['children'][number][] = [];
     let next = 0;
     for (const child of parent.children) {
         const index = child.kind === 'element' ? indices.get(child) ?? Infinity : -1;
@@ -48,7 +48,7 @@ export function preserveTableAppearance(entries: Map<string, Uint8Array>, sheet:
         for (let c=Math.max(start.column,span.min);c<=Math.min(end.column,span.max);c++) colStyle.set(c,span.styleIndex);
     }
     const formats = new Map<string,number>();
-    const newRows = [];
+    const newRows: { index: number; element: OoxmlXmlElement; }[] = [];
     let changed = false, expanded = false;
     const create = (parent: OoxmlXmlElement,tag: string,r: string) => ooxmlElement(ooxmlName(parent.name.prefix,tag,ns),
         [{name:ooxmlName('','r',''),value:r}]);
@@ -56,7 +56,7 @@ export function preserveTableAppearance(entries: Map<string, Uint8Array>, sheet:
         const line = rowMap.get(row) ?? create(data,'row',String(row));
         const cells = resolveXlsxCells(line,row,ns).map(({element,reference}) => ({index:reference.column,element}));
         const cellMap = new Map(cells.map(({index,element}) => [index,element]));
-        const newCells = [];
+        const newCells: { index: number; element: OoxmlXmlElement; }[] = [];
         for (let column=start.column;column<=end.column;column++) {
             const addr = formatXlsxCellReference({row,column});
             const base = worksheet.cellPresentations.get(addr)?.effectiveStyleIndex

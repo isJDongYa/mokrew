@@ -174,7 +174,7 @@ export function applyXlsxMaterializedGridEdit(entries: Map<string, Uint8Array>, 
   }
   if (!('metadataPlan' in edit) || !edit.metadataPlan) return applyXlsxCommand(entries, edit, options);
   if (edit.kind === 'sheet.unmergeCells') return applyXlsxUnmergeCellsEdit(entries, edit, edit.metadataPlan);
-  let changed;
+  let changed: readonly string[];
   if (edit.kind === 'sheet.mergeCells') changed = applyXlsxMergeCellsEdit(entries, edit, edit.metadataPlan);
   else if (edit.kind === 'sheet.setTypedCell') changed = applyXlsxWorksheetTypedCellEdit(entries, edit, edit.metadataPlan);
   else return applyXlsxCommand(entries, edit, options);

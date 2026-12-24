@@ -141,7 +141,7 @@ function openVml(entries: Map<string, Uint8Array>,ctx: FormContext, create: bool
     }
     if(!create) return;
     const directory=posix.join(posix.dirname(ctx.pack.parts.workbook),'drawings');
-    let suffix=1, part;
+    let suffix=1, part: string;
     do {
         part=posix.join(directory,'vmlDrawing'+suffix+'.vml');
         suffix++;
@@ -402,7 +402,7 @@ export function rebaseXlsxFormControls(entries: Map<string, Uint8Array>, workboo
         const model=(sheet.id===current?.id ? current : parseXlsxWorksheetModel(entries,sheet.id))!;
         for (const {control} of [...model.drawings,...(model.standaloneControls??[])]) {
             if (!control) continue;
-            const edits=[];
+            const edits: Array<{address:string;property:typeof referenceFields[number][1];mirror:typeof referenceFields[number][2]}>=[];
             for (const [field,property,mirror] of referenceFields) {
                 const address=control[field!];
                 if (!address) continue;
@@ -705,7 +705,7 @@ export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: ControlE
     const target=raw ? linkedTarget(ctx,raw) : undefined;
     const write=!fromWorksheet && (!reindex || reindex.value!==undefined) && (bind || !configure || (flag ? edit.checked!==undefined : edit.value!==undefined));
     if(raw && !target && write) throw Error('The form control return value requires one cell of this workbook');
-    let current, checked=edit.checked, value=bind&&radio ? undefined : edit.value;
+    let current: number | boolean | undefined, checked=edit.checked, value=bind&&radio ? undefined : edit.value;
     const booleanLink=type==='checkbox';
     if(target && write) {
         const model=parseXlsxWorksheetModel(entries,target.sheet.id);
@@ -724,7 +724,7 @@ export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: ControlE
             }
         }
     }
-    const peers=[];
+    const peers: { sheetId: string; controlId: string; checked: boolean; }[]=[];
     if(radio && write) {
         if(!bind && typeof checked!=='boolean')throw Error('请指定有效的选中状态。');
         const previous=members!.find(c=>c.checked)?.radioIndex??0;

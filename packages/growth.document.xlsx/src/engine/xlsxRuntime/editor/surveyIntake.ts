@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -92,7 +93,7 @@ export function readXlsxSurveyIntake(workbook:Workbook,request:DocumentFields) {
   const responses=sourceRecords(request.base64,source);
   if(request.action==='responses') return {source:view(source),responses};
   const ids=request.responses;
-  if(request.action!=='import-plan'||!Array.isArray(ids)||!ids.length||new Set(ids).size!==ids.length||ids.length>100)
+  if(request.action!=='import-plan'||!isList(ids)||!ids.length||new Set(ids).size!==ids.length||ids.length>100)
     throw new Error('Select one to 100 complete form responses');
   const selected=responses.filter(item=>ids.includes(item.id));
   if(selected.length!==ids.length||selected.some(item=>item.missing.length)) throw new Error('An incomplete response cannot be imported');

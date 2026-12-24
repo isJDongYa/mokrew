@@ -143,7 +143,7 @@ export function editAllowedRanges(view:SheetWorkbench,anchor:HTMLElement,sheetId
     };
     if(!next){finish();return}
     busy=root.inert=true;
-    void tools.dispatch(next).then(finish,error=>{
+    void tools.dispatch(next).then(finish,(error: unknown)=>{
       busy=root.inert=false;
       status.textContent=error instanceof Error?error.message:String(error);
     });
@@ -247,7 +247,7 @@ export function editAllowedRanges(view:SheetWorkbench,anchor:HTMLElement,sheetId
           verifier=result;
           fresh.value=repeat.value=password.value='';
           done();
-        }).catch(e=>{status.textContent=e instanceof Error?e.message:String(e)})
+        }).catch((e: unknown)=>{status.textContent=e instanceof Error?e.message:String(e)})
           .finally(()=>{busy=body.inert=false});
       };
       screen('confirm',change?t('更改区域密码','Change Range Password'):t('确认密码','Confirm Password'),body,editor);

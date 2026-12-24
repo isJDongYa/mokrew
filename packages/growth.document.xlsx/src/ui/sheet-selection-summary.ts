@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { cursor, element, type Anchor } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -39,7 +40,7 @@ export function sheetSelectionSummary(app:Workbench,container:HTMLElement,storag
   let enabled=new Set(['average','count','sum']);
   try {
     const items:unknown=JSON.parse(localStorage.getItem(storage)??'null');
-    if(Array.isArray(items))enabled=new Set(metrics.map(([id])=>id).filter(id=>items.includes(id)));
+    if(isList(items))enabled=new Set(metrics.map(([id])=>id).filter(id=>items.includes(id)));
   } catch { /* Use fresh preferences for malformed entries. */ }
   let values:Values|undefined,single=false;
   const bar=element('div','worksheet-summary');

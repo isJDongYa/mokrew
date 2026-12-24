@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -150,7 +151,7 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
     source.disabled=true;
     pending.then(values=>{
       if(!source.isConnected)return;
-      const choices=Array.isArray(values[field])?(values[field] as string[]).slice():[];
+      const choices=isList(values[field])?(values[field] as string[]).slice():[];
       if(level.source&&!choices.includes(level.source))choices.unshift(level.source);
       if(!choices.length){
         source.add(new Option(t('无可用项目','No available items'),''));
@@ -169,7 +170,7 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
       };
       source.onchange=swatch;
       swatch();
-    }).catch(reason=>{
+    }).catch((reason: unknown)=>{
       cache.delete(id);
       if(source.isConnected)error.textContent=String(reason);
     });

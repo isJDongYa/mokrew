@@ -33,7 +33,7 @@ export function numericFilterCriteria(lower: string | undefined, upper: string |
       || max !== undefined && !Number.isFinite(Number(max)) || min && max && Number(min) > Number(max)) {
     throw new RangeError('请输入有效的数值区间 / Enter a valid numeric range');
   }
-  const conditions = [];
+  const conditions: { operator: string; value: string; }[] = [];
   if (min) conditions.push({ operator: 'greaterThanOrEqual', value: min });
   if (max) conditions.push({ operator: 'lessThanOrEqual', value: max });
   return { kind: 'custom', and: true, conditions };
@@ -432,7 +432,7 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
       search.disabled = false;
       search.dispatchEvent(new Event('input'));
       if (panel.contains(document.activeElement)) search.focus({preventScroll:true});
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (!lifetime.signal.aborted) status.textContent = error instanceof Error ? error.message : String(error);
     });
   }, glyph, 'worksheet-filter-button');

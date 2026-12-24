@@ -106,7 +106,7 @@ function normalizeRegistry(registry: XlsxSmartTagRegistryEdit | null): XlsxSmart
     if (!registry || typeof registry !== 'object' || !isList(registry.types)) {
         throw new TypeError('XLSX smart tag registry types must be an array');
     }
-    let properties;
+    let properties: Readonly<{ embed: boolean; show: XlsxSmartTagShow; }> | undefined;
     if (registry.properties !== undefined) {
         if (!registry.properties || typeof registry.properties !== 'object') {
             throw new TypeError('XLSX smart tag registry properties must be an object');
@@ -143,7 +143,7 @@ function normalizeCellTags(cells: readonly XlsxCellSmartTagsEdit[] | null, typeC
         if (references.has(reference))
             throw new TypeError(`Duplicate XLSX cell smart tag reference: ${reference}`);
         references.add(reference);
-        if (!Array.isArray(cell.tags) || cell.tags.length === 0) {
+        if (!isList(cell.tags) || cell.tags.length === 0) {
             throw new TypeError(`XLSX cell smart tags ${reference} must contain a non-empty tags array`);
         }
         const tags = cell.tags.map((tag: XlsxCellSmartTagEdit, tagIndex: number) => {

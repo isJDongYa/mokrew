@@ -32,13 +32,13 @@ function renameSelector(node: Structured,renames: Map<string, string>,name: stri
     return (prefix ?? '') + (sections.length || selector.lastColumn ? '['+[...sections,bounds].join(',')+']' : first);
 }
 function rewriteStructured(source: string, table: WorksheetTable, implicit: boolean, transform: Transform) {
-    let tokens;
+    let tokens: ReturnType<typeof tokenizeXlsxFormula>;
     try { tokens=tokenizeXlsxFormula(source); }
     catch (error) {
         if (source.toLocaleLowerCase('und').includes(fold(table.name)+'[')) throw error;
         return source;
     }
-    const changes=[];
+    const changes: { start: number; end: number; replacement: string; }[]=[];
     for (const [index,token] of tokens.entries()) {
         if (token.type!=='structured') continue;
         const previous=tokens[index-1];

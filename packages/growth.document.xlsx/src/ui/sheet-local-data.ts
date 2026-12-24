@@ -67,7 +67,7 @@ function joinRows(matrices:Matrix[],byKey:boolean){
       other.set(key,row.slice(1));
     }
     result[0]!.push(...m[0]!.slice(1));
-    for(const row of result.slice(1))row.push(...(other.get(row[0]??null)??Array(m[0]!.length-1).fill(null)));
+    for(const row of result.slice(1))row.push(...(other.get(row[0]??null)??Array<null>(m[0]!.length-1).fill(null)));
   }
   return result;
 }
@@ -103,7 +103,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     if(!b||b.sheet)throw Error(t('请检查区域。','Check the range.'));
     const width=b.end.column-b.start.column+1,height=b.end.row-b.start.row+1;
     if(width>128||width*height>50000)throw Error('请选择不超过 128 列、50000 个单元格的区域。');
-    const matrix:Matrix=Array.from({length:height},()=>Array(width).fill(null));
+    const matrix:Matrix=Array.from({length:height},()=>Array<null>(width).fill(null));
     for(let start=b.start.row;start<=b.end.row;start+=64){
       const response=await read(source.id,{view:'grid',sheet:sheet.id,rowStart:start,rowCount:Math.min(64,b.end.row-start+1),
         columnStart:b.start.column,columnCount:width});

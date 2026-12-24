@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import type { OoxmlXmlElement, OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { sheetAxes,sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -83,7 +84,7 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:OoxmlXmlDo
 // execute an embedded object, and never delete its preview as a normal image.
 export function removableObjects(ast:Workbook,request:{sheetId:string;ranges:string[];floatingOnly?:boolean}){
   const sheet=ast.worksheets.get(request.sheetId);
-  if(!sheet||sheet.opaqueSource||!Array.isArray(request.ranges)||!request.ranges.length)
+  if(!sheet||sheet.opaqueSource||!isList(request.ranges)||!request.ranges.length)
     throw new Error('请选择工作表内的区域');
   const areas=request.ranges.map(ref=>{
     const area=sheetRange(ref);

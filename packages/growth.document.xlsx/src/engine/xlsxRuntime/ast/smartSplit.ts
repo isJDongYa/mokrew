@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 type Category='digit'|'latin'|'han';
 type SmartSplit={mode:'automatic'|'keyword'|'kind';kinds?:Category[];keywords?:string[];keep?:boolean;before?:boolean;joined?:number[]};
 
@@ -27,7 +28,7 @@ function automatic(text:string){
 
 export function smartSplitter(settings:SmartSplit){
   const {mode,kinds=[],keywords=[],keep=true,before=false,joined=[]}=settings;
-  if(!Array.isArray(joined)||joined.length>16383||joined.some(n=>!Number.isInteger(n)||n<1||n>16383))
+  if(!isList(joined)||joined.length>16383||joined.some(n=>!Number.isInteger(n)||n<1||n>16383))
     throw new TypeError('Invalid smart split boundaries');
   const skip=new Set(joined);
   function grouped(text:string){
@@ -41,7 +42,7 @@ export function smartSplitter(settings:SmartSplit){
   }
   if(mode==='automatic')return grouped;
   if(mode==='kind'){
-    if(!Array.isArray(kinds)||kinds.length>3||kinds.some(v=>!['digit','han','latin'].includes(v)))
+    if(!isList(kinds)||kinds.length>3||kinds.some(v=>!['digit','han','latin'].includes(v)))
       throw new TypeError('Invalid smart split character class');
     return (text:string)=>{
       const tokens:string[]=[];
@@ -59,7 +60,7 @@ export function smartSplitter(settings:SmartSplit){
       return tokens;
     };
   }
-  if(mode!=='keyword'||!Array.isArray(keywords)||keywords.length>5||
+  if(mode!=='keyword'||!isList(keywords)||keywords.length>5||
       keywords.some(v=>typeof v!=='string'||!v.length||v.length>256)||
       typeof keep!=='boolean'||typeof before!=='boolean')throw new TypeError('Invalid smart split keyword options');
   const terms=keywords.slice().sort((a,b)=>b.length-a.length);

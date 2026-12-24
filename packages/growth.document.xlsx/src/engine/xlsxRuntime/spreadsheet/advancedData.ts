@@ -261,7 +261,7 @@ function parsePivotCacheRecords(entries: OoxmlArchiveEntries, inspection: XlsxPa
 // Preserve authored thresholds in the AST for inspection without applying a
 // worksheet predicate to the report or evaluating unrelated criteria.
 function pivotDynamicThresholds(container: OoxmlXmlElement, ns: string) {
-    const rows = [];
+    const rows: Array<Record<'filterId'|'field'|'reference'|'columnId'|'type'|'value'|'maximumValue'|'valueIso'|'maximumValueIso',string | undefined>> = [];
     const attr = (node: OoxmlXmlElement, key: string) => getOoxmlAttribute(node, '', key);
     for (const filter of childOoxmlElements(container, ns, 'filter')) {
         const auto = firstOoxmlElement(filter, ns, 'autoFilter');

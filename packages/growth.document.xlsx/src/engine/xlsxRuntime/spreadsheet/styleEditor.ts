@@ -208,7 +208,7 @@ export function applyXlsxRangeStyleEdit(entries: Map<string, Uint8Array>, edit: 
     if (!sheetData)
         throw new Error(`XLSX worksheet has no sheetData: ${sheet.partPath}`);
     const worksheet = parseXlsxWorksheetModel(entries, sheet.id);
-    let copyStyle;
+    let copyStyle: ((rowOffset: number, columnOffset: number) => number | undefined) | undefined;
     if (edit.source) {
         const sourceSheetId = edit.source.sheetId ?? sheet.id;
         const sourceSheet = sourceSheetId === sheet.id ? worksheet : parseXlsxWorksheetModel(entries, sourceSheetId);
@@ -234,7 +234,7 @@ export function applyXlsxRangeStyleEdit(entries: Map<string, Uint8Array>, edit: 
         .map(style => [style.xfId, style.name]));
     for (const range of ranges) {
         for (let rowIndex = range.start.row; rowIndex <= range.end.row; rowIndex += 1) {
-            let row;
+            let row: OoxmlXmlElement;
             for (let column = range.start.column; column <= range.end.column; column += 1) {
                 const reference = formatXlsxCellReference({ row: rowIndex, column });
                 const presentation = worksheet.cellPresentations.get(reference);
@@ -641,7 +641,7 @@ function normalizedColor(color:Color):Color {
 }
 
 function createFont(prefix: string, namespaceUri: string, font:Font) {
-    const children = [];
+    const children: OoxmlXmlElement[] = [];
     for (const [property, localName] of [['bold', 'b'], ['italic', 'i'], ['strike', 'strike'], ['condense', 'condense'], ['extend', 'extend'], ['outline', 'outline'], ['shadow', 'shadow']] as const) {
         if (font[property!])
             children.push(ooxmlElement(ooxmlName(prefix, localName!, namespaceUri)));
@@ -713,7 +713,7 @@ function createFormat(prefix: string, namespaceUri: string, format:Format) {
         if (format[property!] !== undefined)
             attributes.push(attribute(name, format[property!] ? '1' : '0'));
     }
-    const children = [];
+    const children: OoxmlXmlElement[] = [];
     if (format.alignment)
         children.push(ooxmlElement(ooxmlName(prefix, 'alignment', namespaceUri), objectAttributes(format.alignment)));
     if (format.protection)
@@ -779,7 +779,7 @@ function validateEdit(edit: RangeStyleEdit) {
 }
 
 function validateObject(value: unknown, label: string) {
-    if (!value || typeof value !== 'object' || Array.isArray(value))
+    if (!value || typeof value !== 'object' || isList(value))
         throw new TypeError(`XLSX ${label} must be an object`);
 }
 

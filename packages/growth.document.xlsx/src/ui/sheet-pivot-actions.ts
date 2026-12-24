@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isSheetList } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import {generatePivotReference,togglePivotReference} from './sheet-pivot-reference.js';
@@ -23,7 +24,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const row=b.start.row+Number(loc.firstDataRow),col=b.start.column+Number(loc.firstDataColumn);
   const labels=target.column<col&&target.row>=row;
   const value=target.column>=col&&target.row>=row;
-  const names=Array.isArray(table.names)?table.names.map(String):[];
+  const names=isList(table.names)?table.names.map(String):[];
   const group=labels?object(isSheetList(table.hierarchy)?table.hierarchy[target.row-row]:undefined):{};
   const active=labels?group.field??table.rowField:value||table.columnField===null?table.valueField:table.columnField;
   const fieldName=names[Number(active)]??'';
@@ -274,7 +275,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
 function pivotCalculationMenu(tools:OfficeTools,table:Fields,base:Fields,onMember:boolean){
   const state=object(table.calculations),fields=records(state.fields),items=records(state.items);
   const label=(zh:string,en:string)=>tools.label([zh,en]);
-  const names=Array.isArray(table.names)?table.names.map(String):[];
+  const names=isList(table.names)?table.names.map(String):[];
   const rows=isSheetList(table.rowLabels)?table.rowLabels.filter(n=>n!=null).map(String):[];
   const titles={field:label('计算字段','Calculated field'),item:label('计算项','Calculated item'),
     order:label('求解次序','Solve order'),list:label('列出公式','List formulas')};

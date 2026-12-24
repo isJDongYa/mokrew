@@ -152,7 +152,7 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
         && !namespaceUri.includes('openxmlformats.org/spreadsheetml/')
         && !knownUris.has(namespaceUri))
         .sort();
-    const typeParts = [];
+    const typeParts: string[] = [];
     const activeByPart = new Map<string, XlsxActiveContentModel>();
     for (const partPath of entries.keys()) {
         const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, partPath);

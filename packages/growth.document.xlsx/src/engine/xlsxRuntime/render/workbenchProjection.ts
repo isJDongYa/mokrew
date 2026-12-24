@@ -1,3 +1,5 @@
+import { strings, isObject } from '@mokrew/contracts/field-values';
+import { isList } from '../spreadsheet/array.js';
 import type { WorkbookDisplayWindow } from './workbookTarget.js';
 import { resolveChartExclusions } from '../spreadsheet/chartFilter.js';
 import { chartUnionValues } from '../ast/chartSources.js';
@@ -163,9 +165,9 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: NonNullable<Wor
         const unmasked=chart.pivotSource||chart.plotVisibleOnly===false?undefined:visibleIndices(series.valueFormula??series.yFormula);
         const rawValues=values(series.valueFormula??series.yFormula,series.yValues??series.values);
         const labels=values(series.categoryFormula??series.xFormula,series.xValues??series.categories);
-        const raw=!series.categoryFormula&&!series.xFormula&&(!Array.isArray(labels)||!labels.length)&&Array.isArray(rawValues)
+        const raw=!series.categoryFormula&&!series.xFormula&&(!isList(labels)||!labels.length)&&isList(rawValues)
           ? rawValues.map((_,i)=>i+1) : labels;
-        const indices=unmasked??(Array.isArray(rawValues)?rawValues.map((_,i)=>i):[]);
+        const indices=unmasked??(isList(rawValues)?rawValues.map((_,i)=>i):[]);
         const excluded=new Set(selected);
         const mask=excluded.size?indices.filter(i=>!excluded.has(i)):unmasked;
         const seriesValues=(formula:unknown,cache:readonly unknown[]|undefined)=>{
@@ -175,7 +177,7 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: NonNullable<Wor
         const remap=chart.pointIndicesAreVisible&&mask&&series.pointColors?
           Object.fromEntries(Object.entries(series.pointColors).map(([i,v])=>[mask[Number(i)]??i,v])):undefined;
         return {...series,...(mask?{sourceIndices:mask}:{}),...(remap?{pointColors:remap}:{}),
-          ...(Array.isArray(chart.hiddenSeries)&&chart.hiddenSeries.includes(series.index)?{hidden:true}:{}),
+          ...(isList(chart.hiddenSeries)&&chart.hiddenSeries.includes(series.index)?{hidden:true}:{}),
           availableIndices:indices,rawCategories:raw,rawValues,
           categories:seriesValues(series.categoryFormula,series.xFormula?series.categories:raw), values:seriesValues(series.valueFormula,series.values),
           xValues:seriesValues(series.xFormula,series.xValues),yValues:seriesValues(series.yFormula,series.yValues)};
@@ -469,10 +471,13 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const sheet=String(request.sheet);
     const model=ast.worksheets.get(sheet);
     if (!model || model.opaqueSource) throw new Error('找不到可编辑的工作表');
-    if (request.view==='auto-sum-plan') return {plan:planAutoSum(model,Array.isArray(request.ranges) ? request.ranges : String(request.range),true)};
+    if (request.view==='auto-sum-plan') {
+      if (isList(request.ranges) && !strings(request.ranges)) throw new Error('请检查参数与引用位置');
+      return {plan:planAutoSum(model,strings(request.ranges) ? request.ranges : String(request.range),true)};
+    }
     const cell=String(request.cell);
     if (!sheetAddress(cell) || typeof request.formula!=='string' || request.formula.length>8193 ||
-        !Array.isArray(request.args) || request.args.length>255 || request.args.some(arg=>typeof arg!=='string'||arg.length>8192)) {
+        !strings(request.args) || request.args.length>255 || request.args.some(arg=>arg.length>8192)) {
       throw new Error('请检查参数与引用位置');
     }
     return previewFormula(formulaSnapshot(ast,formulaEnvironment),sheet,cell,request.formula,request.args);
@@ -823,8 +828,9 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const state=request.sortDialog ? (owner
       ? owner.sortState??(owner.filter as DocumentFields|undefined)?.sortState
       : model?.sortState??model?.autoFilter?.sortState) as DocumentFields|undefined : undefined;
-    const saved=state&&Array.isArray(state.conditions)?{
-      ...state,conditions:state.conditions.map((key:DocumentFields)=>{
+    const saved=state&&isList(state.conditions)?{
+      ...state,conditions:state.conditions.map(key=>{
+        if (!isObject(key)) throw new Error('Invalid XLSX sort condition');
         const fill=key.sortBy==='cellColor';
         const rgb=(fill||key.sortBy==='fontColor')&&typeof key.differentialFormatId==='number'
           && xlsxFilterRgb(ast.conditionalStyles[key.differentialFormatId]!,fill);

@@ -120,7 +120,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   function inspectFormula(formula:string):void {
     checkFormula(formula,siblings);
     if ((!portableNames.size && !outsideTables.size) || !formula.trim()) return;
-    let tokens;
+    let tokens: ReturnType<typeof tokenizeXlsxFormula>;
     try { tokens=tokenizeXlsxFormula(formula); } catch { throw new Error('工作表公式包含无法迁移的工作簿名称。'); }
     for (const [index,token] of tokens.entries()) {
       if (token.type!=='identifier') continue;
@@ -233,7 +233,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
 
 export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:DocumentFields):readonly string[] {
   const transfer=command.transfer as WorksheetTransfer | undefined;
-  if (!transfer || !Array.isArray(transfer.parts) || !transfer.parts.length || transfer.parts.length>limits.parts
+  if (!transfer || !isList(transfer.parts) || !transfer.parts.length || transfer.parts.length>limits.parts
       || typeof transfer.name!=='string' || !['1900','1904'].includes(transfer.sourceDateSystem)) throw new Error('缺少有效的原生工作表复制内容。');
   const before = snapshotXlsxPartState(entries);
   const workbook=inspectXlsxPackage(entries);
@@ -241,7 +241,7 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
   let bytes=0;
   for (const part of transfer.parts) {
     if (typeof part.base64!=='string' || !part.name || path.normalize(part.name)!==part.name || part.name.startsWith('../') || path.isAbsolute(part.name)
-        || !Array.isArray(part.relationships)) throw new Error('工作表复制内容包含无效部件。');
+        || !isList(part.relationships)) throw new Error('工作表复制内容包含无效部件。');
     bytes+=Buffer.byteLength(part.base64,'base64');
   }
   if (bytes>limits.bytes*2) throw new Error('工作表及其关联部件超出单次复制大小。');

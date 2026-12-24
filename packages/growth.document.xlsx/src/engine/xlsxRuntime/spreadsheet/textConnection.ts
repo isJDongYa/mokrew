@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 // ECMA-376 P1 §§18.13.10–12 and P4 §15.7.1. The workbook's URI is
 // metadata only. Import is possible only from an explicit byte payload.
 import {createHash} from 'node:crypto';
@@ -58,17 +59,18 @@ function charset(settings:Pick<Settings,'codePage'|'fileType'|'characterSet'>) {
 
 export function setTextEncoding(node:Element|undefined,encoding:unknown,strict:boolean) {
   if (!node) throw new Error('Connection has no textPr');
-  if (!encoding || typeof encoding!=='object' || Array.isArray(encoding) || Object.keys(encoding).length!==1)
-    throw new TypeError('Choose exactly one text encoding');
-  const [key,value]=Object.entries(encoding)[0]!;
+  const entries=isObject(encoding)?Object.entries(encoding):[];
+  const entry=entries[0];
+  if (!entry || entries.length!==1) throw new TypeError('Choose exactly one text encoding');
+  const [key,value]=entry;
   if (!selectorKeys.includes(key)) throw new TypeError('Invalid text encoding selector');
   if (key==='codePage') {
-    if (strict || !Number.isInteger(value) || value<0 || value>0xffff_ffff)
+    if (strict || typeof value!=='number' || !Number.isInteger(value) || value<0 || value>0xffff_ffff)
       throw new RangeError('Invalid or unsupported codePage for this profile');
   } else if (typeof value!=='string' || !value.trim() || key==='fileType'&&!origins.includes(value)) {
     throw new TypeError('Invalid text encoding');
   }
-  if (key==='characterSet') new TextDecoder(value,{fatal:true});
+  else if (key==='characterSet') new TextDecoder(value,{fatal:true});
   for (const k of selectorKeys) setOoxmlAttribute(node,ooxmlName('',k,''),k===key?String(value):undefined);
 }
 

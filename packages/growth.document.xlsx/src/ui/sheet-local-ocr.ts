@@ -1,9 +1,10 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { SheetWorkbench } from './sheet-workbench.js';
 
 export type SheetOcrLine={text:string;rect:[number,number,number,number];confidence:number};
 function rectangle(value: unknown): value is SheetOcrLine['rect'] {
-  return Array.isArray(value) && value.length === 4 && value.every(finite);
+  return isList(value) && value.length === 4 && value.every(finite);
 }
 const readOcr = reader(shape({ content:shape({
   lines:list(shape<SheetOcrLine>({text, rect:rectangle, confidence:finite})),

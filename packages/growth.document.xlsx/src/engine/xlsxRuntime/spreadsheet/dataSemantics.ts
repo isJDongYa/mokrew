@@ -75,7 +75,7 @@ export function evaluateXlsxDataValidation(rule: Partial<Rule>, value: Scalar, c
         const result = context.evaluateFormula((rule.formula1 ?? rule.listText)!, value);
         return result === undefined ? verdict(false, 'formula-not-calculated') : verdict(Boolean(result), 'custom-formula-false');
     }
-    let candidate;
+    let candidate: number;
     if (rule.type === 'textLength')
         candidate = String(value).length;
     else {

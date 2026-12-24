@@ -38,7 +38,7 @@ export function sheetCompressCopy(tools:OfficeTools,read:Read):MenuAction{
         if(!output.base64)throw Error(t('请重新预览','Preview again'));
         downloadSheetCopy(String(output.filename),String(output.base64));
         dialog.close();
-      }).catch(e=>{status.textContent=String(e);body.inert=false});
+      }).catch((e: unknown)=>{status.textContent=String(e);body.inert=false});
     },undefined,'primary-button');
     const refresh=async()=>{
       const id=++ticket;
@@ -94,7 +94,7 @@ export function sheetCompressCopy(tools:OfficeTools,read:Read):MenuAction{
     };
     const update=()=>{
       const id=ticket+1;
-      void refresh().catch(e=>{if(id===ticket)status.textContent=String(e)});
+      void refresh().catch((e: unknown)=>{if(id===ticket)status.textContent=String(e)});
     };
     for(const control of [mode,preset,limit,quality,scale])control.oninput=update;
     body.append(info,...[mode,preset,limit,quality,scale].map(ctrl=>field(ctrl.ariaLabel!,ctrl)),details,status,

@@ -84,7 +84,7 @@ function equalBytes(left: Uint8Array | undefined, right: Uint8Array | undefined)
 export function xlsxCompileReport(original: ReadonlyMap<string,Uint8Array>, output: ReadonlyMap<string,Uint8Array>,
   planned:ReadonlySet<string>, mode:'incremental'|'full') {
   const digest = (bytes:Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-  const parts = [];
+  const parts: Array<{path:string;expected:boolean;status:'unchanged'|'created'|'modified'|'removed';bytes:number;before?:string|boolean;after?:string|boolean;reason?:string}> = [];
   let reusedBytes = 0;
   for (const path of [...new Set([...original.keys(), ...output.keys(), ...planned])].sort()) {
     const resource=unchangedOoxmlResource(original,output,path);

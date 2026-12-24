@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isSheetList } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import {sheetColumn, sheetRange} from '@mokrew/document/sheet-layout';
@@ -207,7 +208,7 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
       try{
         const result=await read({view:'duplicateRows',...fields});
         if(generation!==version||!panel.isConnected)return;
-        showNames(Array.isArray(result.headers)?result.headers:[]);
+        showNames(isList(result.headers)?result.headers:[]);
         const removed=Number(result.removed),retained=Number(result.retained);
         status.textContent=t('找到 '+removed+' 条重复项，删除后将保留 '+retained+' 条唯一项',
           removed+' duplicates found, '+retained+' unique records will remain.');

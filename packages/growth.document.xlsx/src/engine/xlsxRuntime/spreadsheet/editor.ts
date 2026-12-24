@@ -153,7 +153,7 @@ function mutationValue(content: XlsxTypedCellContentEdit) {
 // Insert at the shallowest boundary between the active neighbours. Only
 // descend into a wrapper if both neighbours are inside that same wrapper.
 function insertActive(parent: OoxmlXmlElement, parents: WeakMap<OoxmlXmlElement, OoxmlXmlElement>, positions: Map<number, OoxmlXmlElement>, index: number, namespace: string, kind: string, address: string) {
-    let before, after, low = -1, high = Infinity;
+    let before: OoxmlXmlElement | undefined, after: OoxmlXmlElement | undefined, low = -1, high = Infinity;
     for (const [key, node] of positions) {
         if (key < index && key > low) { low = key; before = node; }
         if (key > index && key < high) { high = key; after = node; }
@@ -201,7 +201,7 @@ function ensureSheetData(root: OoxmlXmlElement, namespaceUri: string): OoxmlXmlE
 function mergeGridElements<T>(parent: OoxmlXmlElement, namespace: string, tag: string, positions: Map<OoxmlXmlElement, number>, updates: ReadonlyMap<number,T>,
     address: (key:number)=>string, apply:(node:OoxmlXmlElement|undefined,update:T,key:number)=>OoxmlXmlElement|undefined) {
     const pending = [...updates.keys()].sort((a,b) => a-b);
-    const output = [];
+    const output: OoxmlXmlElement['children'][number][] = [];
     let index = 0;
     let previous = 0;
     function emit(key: number, element?: OoxmlXmlElement) {
@@ -255,7 +255,7 @@ function writeScalarGrid(data: OoxmlXmlElement, namespace: string, mutations: re
 function applyCellMutation(sheetData: OoxmlXmlElement, namespace: string, mutation: XlsxCellMutation, dateSystem: XlsxDateSystem, active: ReturnType<typeof activeGrid>) {
     const reference = formatXlsxCellReference(mutation.reference);
     const { row: index, column } = mutation.reference;
-    let row, existing, cell;
+    let row: OoxmlXmlElement, existing: OoxmlXmlElement | undefined, cell: OoxmlXmlElement;
     if (active) {
         row = active.rows.get(index) ?? insertActive(sheetData, active.parents, active.rows, index, namespace, 'row', String(index));
         if (!active.columns.has(index)) active.columns.set(index, new Map());

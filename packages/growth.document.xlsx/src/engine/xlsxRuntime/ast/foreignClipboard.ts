@@ -64,7 +64,7 @@ function translateForeignFormula(formula:string,row:number,column:number):string
 }
 
 function object(value: unknown): DocumentFields {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as DocumentFields : {};
+  return value && typeof value === 'object' && !isList(value) ? value as DocumentFields : {};
 }
 
 function rgb(color: unknown): DocumentFields | undefined {
@@ -74,7 +74,7 @@ function rgb(color: unknown): DocumentFields | undefined {
 
 export function xlsxPortableCellStyle(resolved: DocumentFields): DocumentFields {
   const font=object(resolved.font),fill=object(resolved.fill),border=object(resolved.border);
-  const stops = Array.isArray(fill.stops) ? fill.stops.map(value=>{
+  const stops = isList(fill.stops) ? fill.stops.map(value=>{
     const stop=object(value);
     return {position:stop.position,color:rgb(stop.color)};
   }) : undefined;
@@ -262,7 +262,7 @@ export function planForeignClipboardPaste(dateSystem: DateSystem,request: Docume
   const target=typeof request.cell==='string' ? sheetAddress(request.cell):undefined;
   const sheet=request.sheet;
   const copied=request.source as Transfer | undefined;
-  if (!target || typeof sheet!=='string' || !copied || !copied.start || !Array.isArray(copied.cells)
+  if (!target || typeof sheet!=='string' || !copied || !copied.start || !isList(copied.cells)
     || [copied.height,copied.width,copied.start.row,copied.start.column].some(value=>!Number.isSafeInteger(value)||value<1)
     || copied.width*copied.height>maximumCells || copied.cells.length!==copied.width*copied.height
     || !['1900','1904'].includes(copied.dateSystem)) throw new RangeError('Invalid cross-workbook clipboard range');

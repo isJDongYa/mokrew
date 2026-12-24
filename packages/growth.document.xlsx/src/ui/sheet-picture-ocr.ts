@@ -169,7 +169,7 @@ export function sheetPictureOcr(view:SheetWorkbench,selected:()=>SheetSelection|
     function task(action:()=>Promise<void>){
       if(busy)return;
       status.textContent='';busy=true;sync();
-      void action().catch(error=>{if(dialog.open)status.textContent=error instanceof Error?error.message:String(error)})
+      void action().catch((error: unknown)=>{if(dialog.open)status.textContent=error instanceof Error?error.message:String(error)})
         .finally(()=>{busy=writing=false;sync()});
     }
     async function load(){

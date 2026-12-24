@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAddress, sheetCellWritable, sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import type { SheetProtectionRanges } from '@mokrew/document/sheet-layout';
@@ -48,7 +49,7 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
   if (request.sheet !== undefined && (!start || start.outline.state === 'hidden' || start.outline.state === 'veryHidden')) {
     throw new Error('找不到查找范围内的可见工作表。');
   }
-  const ranges = Array.isArray(request.ranges) ? request.ranges.map(range => typeof range === 'string' ? sheetRange(range) : undefined) : [];
+  const ranges = isList(request.ranges) ? request.ranges.map(range => typeof range === 'string' ? sheetRange(range) : undefined) : [];
   if (ranges.some(range => !range || !start || range.sheet && range.sheet.toLowerCase() !== start.outline.name.toLowerCase())) {
     throw new Error('请输入当前工作表内有效的查找选区。');
   }

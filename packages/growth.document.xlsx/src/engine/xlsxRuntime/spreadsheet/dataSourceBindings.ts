@@ -253,7 +253,7 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
   const byPath = new Map(parts.map(p=>[p.path,p.element]));
   const info = parts.find(p=>p.role==='xmlMaps');
   const maps = xmlMapBindingValidator(info?.element,info?.path??'');
-  const validate = [];
+  const validate: { path: string; contentType: string | undefined; }[] = [];
   const input = new Map<string,Binding>();
   for (const part of parts) {
     const {role,path,owner,element} = part;

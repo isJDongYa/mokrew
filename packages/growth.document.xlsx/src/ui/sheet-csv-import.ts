@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
@@ -222,12 +223,12 @@ function showImport(view: SheetWorkbench, bytes: Uint8Array, filename: string, s
         targetDigest=result.targetDigest;
         const count=Number(result.collisionCount);
         if(count){
-          const addresses=Array.isArray(result.collisions)?result.collisions.slice(0,10).join(', '):'';
+          const addresses=isList(result.collisions)?result.collisions.slice(0,10).join(', '):'';
           review.textContent=local(['将覆盖 '+count+' 个单元格','Will overwrite '+count+' cells'])+' · '+addresses;
           permission.hidden=false;
         }
         accept.disabled=busy||!!count;
-      }).catch(error=>{
+      }).catch((error: unknown)=>{
         if(revision!==generation||!dialog.open)return;
         review.textContent=error instanceof Error?error.message:String(error);
       });

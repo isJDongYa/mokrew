@@ -86,11 +86,11 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
     throw new Error('Invalid joined delimiters');
   const joined=new Set(edit.joinAfter);
   const target = parseXlsxCellReference(edit.destination || range.startCell);
-  const raw = [];
+  const raw: { ref: string; tokens: string[]; }[] = [];
   let fieldCount = 0;
   for (let row = range.start.row; row <= range.end.row; row += 1) {
     const ref = address(row, range.start.column);
-    let tokens;
+    let tokens: string[];
     const cell=cells.get(ref);
     const text=cell?String(scalarValue(cell,ast.sharedStrings)??''):'';
     try {
@@ -146,7 +146,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
     });
     return { ref, fields };
   });
-  const dateRanges=[],textRanges=[];
+  const dateRanges: string[]=[],textRanges: string[]=[];
   for (const [column,index] of outputIndexes.entries()) {
     // A column explicitly set to Text must remain text on later edits.
     // Don't reformat implicit string columns in older agent commands.
@@ -155,7 +155,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
       textRanges.push(first===last?first:first+':'+last);
     }
     if (types[index]!=='date'&&!(edit.detectDates&&types[index]==='auto')) continue;
-    let first;
+    let first: string | undefined;
     for (let row=0;row<=rows.length;row++) {
       const field=rows[row]?.fields[column];
       if(field&&field.content.kind!=='blank'&&(field.date||types[index]==='date')){first??=field.cell;continue}
@@ -171,7 +171,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
 
 function tokenize(value: string, separators: ReadonlySet<string|undefined> | undefined, qualifier: string|undefined, collapse: boolean) {
   const characters = Array.from(value);
-  const tokens = [];
+  const tokens: string[] = [];
   let current = '';
   let quoted = false;
   let closed = false;
@@ -203,7 +203,7 @@ function tokenize(value: string, separators: ReadonlySet<string|undefined> | und
 function orderedDate(token: string, order: string) {
   const text=token.trim();
   const match=/^(\d{1,4})([-/.])(\d{1,4})\2(\d{1,4})$/u.exec(text);
-  let parts;
+  let parts: (string | undefined)[];
   if(match)parts=[match[1],match[3],match[4]];
   else if(/^\d{8}$/u.test(text)) {
     let pos=0;

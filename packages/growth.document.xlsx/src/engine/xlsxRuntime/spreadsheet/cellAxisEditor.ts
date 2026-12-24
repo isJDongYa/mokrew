@@ -118,7 +118,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   if (!grid) throw new Error('工作表缺少单元格网格。');
   retainXlsxRuleIdentities(root as Parameters<typeof retainXlsxRuleIdentities>[0], remaining);
   rebaseDeletedRuleOrigins(root as Parameters<typeof rebaseDeletedRuleOrigins>[0],shift);
-  const moving = [];
+  const moving: { element: OoxmlXmlElement; row: OoxmlXmlElement; after: Point; }[] = [];
   for (const row of resolveXlsxRows(grid,ns)) {
     if (getOoxmlAttribute(row.element,undefined,'r')===undefined) setOoxmlAttribute(row.element,key('r'),String(row.index));
     for (const cell of resolveXlsxCells(row.element,row.index,ns)) {

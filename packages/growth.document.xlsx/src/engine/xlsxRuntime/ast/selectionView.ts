@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import { NumericSum } from './accumulator.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
@@ -21,7 +22,7 @@ type StyleSheet = {
 const inheritedColumnStyles = new WeakMap<StyleSheet,Int32Array>();
 
 export function selectionRanges(value: unknown): Range[] {
-  if (!Array.isArray(value) || !value.length || value.length > 64) throw new RangeError('Invalid spreadsheet selection');
+  if (!isList(value) || !value.length || value.length > 64) throw new RangeError('Invalid spreadsheet selection');
   return value.map(ref => {
     const range = typeof ref === 'string' ? sheetRange(ref) : undefined;
     if (!range || range.sheet !== undefined) throw new RangeError('Invalid spreadsheet selection range');
@@ -356,8 +357,8 @@ export function locateXlsxSelection(rows: readonly Row[], axes: SheetAxes, reque
   const mode = request.mode;
   if (!['data','constants','formulas','blanks','visible','different-row','different-column'].includes(String(mode))) throw new RangeError('Invalid worksheet selection condition');
   const result: Range[] = [];
-  const types=Array.isArray(request.valueTypes)?request.valueTypes:request.valueType?[request.valueType]:[];
-  if(types.some(type=>!['number','text','boolean','error'].includes(type)))throw new RangeError('Invalid selection value type');
+  const types=isList(request.valueTypes)?request.valueTypes:request.valueType?[request.valueType]:[];
+  if(types.some(type=>typeof type!=='string'||!['number','text','boolean','error'].includes(type)))throw new RangeError('Invalid selection value type');
   const different=mode==='different-row'||mode==='different-column';
   const origin=typeof request.basis==='string'?sheetAddress(request.basis):undefined;
   const values=new Map<string,Value>();

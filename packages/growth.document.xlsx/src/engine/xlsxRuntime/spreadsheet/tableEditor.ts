@@ -204,7 +204,7 @@ export function applyXlsxAddTableEdit(entries: Map<string, Uint8Array>, edit: Ta
     const numericId = Math.max(0, ...allTables.map(({ numericId }) => numericId)) + 1;
     const tablePart = allocateTablePart(entries, context.inspection.parts.workbook);
     const relationshipId = allocateRelationshipId(context.relationships);
-    let queryName;
+    let queryName: string | undefined;
     if(edit.localQuery!==undefined){
         const taken=new Set(context.workbook.definedNames.filter(n=>n.scope.kind==='workbook'||n.scope.sheetId===edit.sheetId)
             .map(n=>n.name.toLowerCase()));
@@ -375,7 +375,7 @@ export function applyXlsxUpdateTableEdit(entries: Map<string, Uint8Array>, edit:
     const columns = edit.columns === undefined
         ? table.columns.map((column) => ({ ...column }))
         : normalizeTableColumns(edit.columns, retained);
-    if (!Array.isArray(columns) || columns.length !== width)
+    if (!isList(columns) || columns.length !== width)
         throw new Error(`XLSX table columns must contain exactly ${width} names`);
     if (new Set(columns.map(({ name: column }) => column.toLocaleLowerCase('und'))).size !== columns.length)
         throw new Error('XLSX table column names must be unique');
@@ -626,7 +626,7 @@ function normalizeTableColumns(values: readonly unknown[], current: readonly (Co
 }
 function normalizeTableColumn(value: unknown, current: Column | undefined):ColumnEdit {
     const column = typeof value === 'string' ? { name: value } : value;
-    if (!column || typeof column !== 'object' || Array.isArray(column))
+    if (!column || typeof column !== 'object' || isList(column))
         throw new TypeError('XLSX table column must be a name or column object');
     const name='name' in column ? column.name : undefined;
     validateColumnName(name);
@@ -667,7 +667,7 @@ function normalizedTableFormula(column: object, current: Column | undefined, fie
     const array = formula && typeof formula==='object' && 'array' in formula ? formula.array : undefined;
     if (formula === null)
         return undefined;
-    if (!formula || typeof formula !== 'object' || Array.isArray(formula)
+    if (!formula || typeof formula !== 'object' || isList(formula)
         || !('text' in formula) || typeof formula.text !== 'string'
         || (array !== undefined && typeof array !== 'boolean'))
         throw new TypeError(`XLSX table column ${field} must be a formula object or null`);
@@ -677,7 +677,7 @@ function normalizedTableFormula(column: object, current: Column | undefined, fie
 function validateTableStyleEdit(style: TableStyle | null | undefined) {
     if (style === undefined || style === null)
         return;
-    if (!style || typeof style !== 'object' || Array.isArray(style))
+    if (!style || typeof style !== 'object' || isList(style))
         throw new TypeError('XLSX table style must be an object or null');
     if (style.name !== undefined && style.name !== null
         && (typeof style.name !== 'string' || !style.name || style.name.length > 255))

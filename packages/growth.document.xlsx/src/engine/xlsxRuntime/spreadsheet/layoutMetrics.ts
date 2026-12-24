@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type { XlsxCellValue, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxCellRangeReference } from './cellReference.js';
@@ -155,7 +156,7 @@ function sheetMeasure(metrics: LayoutMetrics) {
 }
 
 function validateAutoFitRange(edit: AutoFitEdit, axis: 'column'|'row', limit: number) {
-    if (!edit || typeof edit !== 'object' || Array.isArray(edit) || typeof edit.sheetId !== 'string' || !edit.sheetId)
+    if (!edit || typeof edit !== 'object' || isList(edit) || typeof edit.sheetId !== 'string' || !edit.sheetId)
         throw new TypeError(`XLSX auto-fit ${axis} edit requires a sheetId`);
     const maximum = axis === 'column' ? 16_384 : 1_048_576;
     integerInRange(edit.min, 1, maximum, `${axis} minimum`);

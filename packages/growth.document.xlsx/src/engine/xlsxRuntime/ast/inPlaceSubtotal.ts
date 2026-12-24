@@ -109,7 +109,7 @@ function readRows(source: Source,below: boolean) {
     if (!label || formulas.length+1!==fields.length || fields.length!==data.length ||
         data.some((c)=>metadata(c)||c.formulaMembership)) throw conflict();
     const title=display(value(label.reference));
-    let code;
+    let code: number | undefined;
     for(const cell of formulas) {
       const match=/^SUBTOTAL\((\d+),([A-Z]+)(\d+)(?::\2(\d+))?\)$/iu.exec(cell.formula!.text);
       if (!match || match[2]!.toUpperCase()!==cell.reference.replace(/\d+$/u,'') ||
@@ -271,7 +271,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetDataToolView,query: Subtotal
   for(const row of out) if (!row.summary) commands.push({kind:'sheet.setRowProperties',sheetId,row:row.target,outlineLevel:row.level||null});
   const [suffix,grandName,en]=labels[operation];
   const english=query.language==='en';
-  const bold=[];
+  const bold: string[]=[];
   for(const row of fresh){
     const rowIndex=row.target;
     const donor=below?row.last.target:row.first.target;

@@ -48,7 +48,7 @@ export function pageObjects(page:Page,axes:Axes,drawings:readonly Drawing[]){
   const rows=fragments(page.rows,axes.rows,page.scale);
   const left=(point:Point)=>axes.columns.offset(point.column)+(point.columnOffset??0);
   const top=(point:Point)=>axes.rows.offset(point.row)+(point.rowOffset??0);
-  const result=[];
+  const result: Array<Pick<Drawing,'tree'|'chart'|'id'|'name'|'kind'|'resourceId'|'crop'> & {left:number;top:number;width:number;height:number;sourceWidth:number;sourceHeight:number;clipX:number;clipY:number}>=[];
   for(const drawing of drawings){
     const anchor=drawing.anchor as Anchor|undefined;
     if(!anchor || !printable(drawing)) continue;

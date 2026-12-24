@@ -230,7 +230,7 @@ function movedA1Areas(endpoints: DecoratedA1Reference[], move: Move, previousPre
         return area(nextPrefix,first!.row+move.rowDelta,first!.column+move.columnDelta,end!.row+move.rowDelta,end!.column+move.columnDelta);
     }
     const movedRange:[number, number, number, number] = [movedTop+move.rowDelta,movedLeft+move.columnDelta,movedBottom+move.rowDelta,movedRight+move.columnDelta];
-    const pieces=[];
+    const pieces: string[]=[];
     const append=(r1: number,c1: number,r2: number,c2: number)=>{
         if (r1>r2 || c1>c2) return;
         const nr1=Math.max(r1,movedRange[0]),nc1=Math.max(c1,movedRange[1]);

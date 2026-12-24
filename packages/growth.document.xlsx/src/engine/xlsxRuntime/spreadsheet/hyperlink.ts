@@ -102,7 +102,7 @@ export function formulaXlsxHyperlink(target: string, sourcePath: string | undefi
         return location ? { kind: 'internal', location, activation: 'allowed' } : undefined;
     }
     const policy = classifyXlsxHyperlinkTarget(destination);
-    let localPath;
+    let localPath: string | undefined;
     if (policy.activation === 'confirmation-required') {
         try {
             if (policy.scheme === 'file') localPath = localHyperlink(destination);

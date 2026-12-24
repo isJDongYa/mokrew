@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isSheetList, isNumberList } from './sheet-inputs.js';
 
 import { button, element, input, field } from '@mokrew/workbench/ui/elements';
@@ -281,7 +282,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
     const current=plots.find(plot=>records(plot.series).some(s=>s.index===scope.index));
     const supportsAxis=elementKey==='series'&&['bar','line','area'].includes(stringValue(current?.type))&&current?.direction!=='bar';
     const smooth=supportsAxis&&current?.type==='line'?check(label('平滑线','Smoothed line'),scope.smooth===true,options):undefined;
-    const ids=Array.isArray(current?.axisIds)?current.axisIds:[];
+    const ids=isList(current?.axisIds)?current.axisIds:[];
     const secondary=records(chart.axes).some(a=>a.position==='right'&&ids.includes(a.id));
     const axis=element('select');
     if(supportsAxis){
@@ -507,7 +508,7 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
     header.checked=!numeric(start.row)&&numeric(start.row+1);
     fields.oninput=update;
     update();
-  }).catch(error=>{status.textContent=String(error)});
+  }).catch((error: unknown)=>{status.textContent=String(error)});
 }
 
 /** Use the same series and cached values for both the preview and the portable PNG. */
@@ -587,7 +588,7 @@ export function changeChartGallery(tools:OfficeTools,anchor:HTMLElement,chart:Fi
   const update=()=>{
     const kind=type.value;
     const valid=kind==='pie'?series.length===1:kind==='combo'?series.length===2:kind==='stock'?series.length===3:
-      kind!=='scatter'||series.every(s=>Array.isArray(s.rawCategories)&&s.rawCategories.some(n=>typeof n==='number')&&s.rawCategories.every(n=>n==null||typeof n==='number'));
+      kind!=='scatter'||series.every(s=>isList(s.rawCategories)&&s.rawCategories.some(n=>typeof n==='number')&&s.rawCategories.every(n=>n==null||typeof n==='number'));
     save.disabled=!valid;
     note.textContent=valid?'':kind==='scatter'?label('散点图需要数值分类。','Scatter requires numeric categories.'):
       label('此类型所需系列数为 ','Required number of series ')+({pie:1,combo:2,stock:3} as Record<string,number>)[kind];

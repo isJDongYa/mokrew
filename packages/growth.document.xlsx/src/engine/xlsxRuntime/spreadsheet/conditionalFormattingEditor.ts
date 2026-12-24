@@ -26,7 +26,7 @@ export function applyXlsxSetConditionalFormattingRuleEdit(entries: Map<string, U
     if (newStyle) appendXlsxConditionalStyle(entries, 'dxfId' in edit ? edit.dxfId : undefined, newStyle);
     const context = resolveContext(entries, edit.sheetId);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
-    let copy;
+    let copy: { binding: NonNullable<ReturnType<ReturnType<typeof linkedDataBars>['get']>>; previous: Visual; id: string; } | undefined;
     if (source?.rule.linkedDataBarId && !edit.ruleId) {
         const original = source.sheetId === edit.sheetId ? worksheet.root :
             openWorksheet(entries, resolveContext(entries, source.sheetId).sheet.partPath, context.spreadsheetNamespace).root;
@@ -77,7 +77,7 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
         if (!reserved.has(priority)) slots.push(priority);
     }
     const insertion = slots.findIndex(priority => priority >= (edit.priority ?? 1));
-    let invalid;
+    let invalid: XlsxSetConditionalFormattingRuleEdit | XlsxConditionalFormattingRuleModel | undefined;
     if (existing && !existing.type) {
         if (!deletion && !edit.type) invalid = existing;
     } else if (model.conditionalFormattingRules.some(rule => !rule.type)) {
@@ -119,7 +119,7 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
     const ranges = parseXlsxSequenceOfReferences(edit.ranges.join(' '));
     const pivot = edit.pivot ?? existing?.pivot ?? false;
     const retainGroup = target && (target.rules.length === 1 || (existing!.pivot === pivot && existing!.ranges.join(' ') === ranges.join(' ')));
-    let container;
+    let container: OoxmlXmlElement;
     if (retainGroup) {
         container = target.container;
         setOoxmlAttribute(container, ooxmlName('', 'sqref', ''), ranges.join(' '));

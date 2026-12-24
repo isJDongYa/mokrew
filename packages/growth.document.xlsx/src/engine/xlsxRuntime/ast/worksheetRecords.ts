@@ -1,3 +1,5 @@
+import { isObject } from '@mokrew/contracts/field-values';
+import { isList } from '../spreadsheet/array.js';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
@@ -8,7 +10,7 @@ type Projected={outline:{kind?:string};byIndex:ReadonlyMap<number,{cells:Cell[]}
 
 export function planWorksheetRecords(sheets:readonly Sheet[], views:ReadonlyMap<string,Projected>, request:DocumentFields) {
   const compare=request.view==='selection-compare';
-  if (!Array.isArray(request.sources) || request.sources.length<2 || request.sources.length>(compare?2:100))
+  if (!isList(request.sources) || !request.sources.every(isObject) || request.sources.length<2 || request.sources.length>(compare?2:100))
     throw new RangeError('请至少选择两处数据来源。');
   const sources=request.sources.map((entry:DocumentFields)=>{
     const view=views.get(String(entry.sheet));

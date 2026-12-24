@@ -307,7 +307,7 @@ export function convertXlsxConformance(entries: Map<string, Uint8Array>, target:
     // Re-resolve the transformed graph (date formatting may have created a
     // stylesheet). Check the edited trees before the transaction can publish.
     // Package serialization belongs to the compiler.
-    let converted, result;
+    let converted: OoxmlPackageModel, result: XlsxPackageInspection;
     try {
         converted = readXlsxPackageGraph(entries);
         result = inspectXlsxPackage(entries,converted);

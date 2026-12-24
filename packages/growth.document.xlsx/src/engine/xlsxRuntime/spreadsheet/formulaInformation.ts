@@ -91,7 +91,7 @@ function selectedPresentation(code: string) {
 }
 
 function absoluteAddress(row: number, column: number): string {
-  return formatXlsxCellReference({ row, column }).replace(/^([A-Z]+)([0-9]+)$/u, (_, letters, digits) => '$' + letters + '$' + digits);
+  return formatXlsxCellReference({ row, column }).replace(/^([A-Z]+)([0-9]+)$/u, (_, letters: string, digits: string) => '$' + letters + '$' + digits);
 }
 
 export function xlsxCellInformation(category: string, cell: CellDetails): import('./calculationTypes.js').FormulaValue {

@@ -34,7 +34,7 @@ function local(value:string,sheetName:string,t:Label):Area {
 function absolute(sheetName:string,ref:string) {
   if(!ref)return '';
   const sheet=/^[\p{L}_][\p{L}\p{N}_.]*$/u.test(sheetName)?sheetName:"'"+sheetName.replaceAll("'","''")+"'";
-  return sheet+'!'+ref.replace(/([A-Z]+)(\d+)/gu,(_,column,row)=>'$'+column+'$'+row);
+  return sheet+'!'+ref.replace(/([A-Z]+)(\d+)/gu,(_,column: string,row: string)=>'$'+column+'$'+row);
 }
 
 // The clipboard AST projection returns at most 500 cells per request, including empty cells.

@@ -275,7 +275,7 @@ export function applyXlsxRemoveDuplicatesEdit(entries: Map<string, Uint8Array>, 
     const changed=new Set([sheet!.partPath]);
     if(plan.edit.tablePart)changed.add(plan.edit.tablePart);
     for(const rule of edits){
-        let paths;
+        let paths: readonly string[];
         if (rule.kind==='sheet.deleteConditionalFormattingRule') paths=applyXlsxDeleteConditionalFormattingRuleEdit(entries,rule);
         else if (rule.kind==='sheet.deleteDataValidation') paths=applyXlsxDeleteDataValidationEdit(entries,rule);
         else if (rule.kind==='sheet.setConditionalFormattingRule') {
@@ -333,9 +333,9 @@ function dataContext(entries: OoxmlArchiveEntries, edit: Target, allowFormulas =
 }
 function scalarMatrix(context: ReturnType<typeof dataContext>) {
     const byReference = new Map(context.model.cells.map((cell) => [cell.reference, cell]));
-    const rows = [];
+    const rows: (string | number | boolean | null)[][] = [];
     for (let row = context.range.start.row; row <= context.range.end.row; row += 1) {
-        const values = [];
+        const values: (string | number | boolean | null)[] = [];
         for (let column = context.range.start.column; column <= context.range.end.column; column += 1) {
             values.push(scalarValue(byReference.get(formatXlsxCellReference({ row, column }))?.content, context.sharedStrings));
         }

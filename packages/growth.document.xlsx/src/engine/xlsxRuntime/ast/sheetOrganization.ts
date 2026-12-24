@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import { sheetAddress, sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { cellAt } from './gridIndex.js';
 
@@ -62,7 +63,7 @@ export function worksheetOrganization(ast:Workbook,request:{destination?:string;
       if(!sheet||sheet.opaqueSource||kind!=='worksheet')return {id,name,visible,unavailable:true};
       const protectedSheet=!!sheet.protection?.sheet;
       const blank=visible&&!sheet.cells.length&&!sheet.rows.length&&!sheet.columnRanges.length&&!protectedSheet&&!sheet.autoFilter&&!owners.has(partPath)&&!scoped.has(id)
-        &&!preserved.some(key=>Array.isArray(sheet[key])&&sheet[key].length);
+        &&!preserved.some(key=>isList(sheet[key])&&sheet[key].length);
       return {id,name,visible,blank,protectedSheet,
         ...(visible&&back&&{backConflict:occupied(sheet,back,1)}),
         ...(id===request.destination&&start&&{outputConflict:occupied(sheet,start,count)})};

@@ -45,7 +45,7 @@ export function openSheetFormulaFreeze(app:Workbench,anchor:HTMLElement,ranges:r
     table.tHead!.append(head);
     values.replaceChildren(table);
     commit.disabled=!result.values.length;
-  }).catch(error=>{
+  }).catch((error: unknown)=>{
     if(!controller.signal.aborted)status.textContent=error instanceof Error?error.message:String(error);
   });
 

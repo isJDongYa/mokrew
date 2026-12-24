@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetRange, sheetColumn } from '@mokrew/document/sheet-layout';
@@ -13,8 +14,8 @@ type Options = {
 function savedSeries(key: string): string[][] {
   try {
     const entries: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
-    if (Array.isArray(entries)) return entries.filter((entry): entry is string[] =>
-      Array.isArray(entry) && entry.length > 1 && entry.every(value => typeof value === 'string'));
+    if (isList(entries)) return entries.filter((entry): entry is string[] =>
+      isList(entry) && entry.length > 1 && entry.every(value => typeof value === 'string'));
   } catch { /* Start with an empty list when there are no readable local settings. */ }
   return [];
 }

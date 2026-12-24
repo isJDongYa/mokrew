@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import type { XlsxPackageInspection } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
@@ -105,7 +106,7 @@ export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: 
         throw new TypeError('Enter a workbook color scheme name of 1 to 64 characters');
     }
     const colors = command.colors;
-    if (colors !== undefined && (!colors || typeof colors !== 'object' || Array.isArray(colors))) {
+    if (colors !== undefined && (!colors || typeof colors !== 'object' || isList(colors))) {
         throw new TypeError('Workbook theme colors must be keyed by DrawingML color slot');
     }
     const updates = Object.entries(colors ?? {}).map(([role, color]) => {
@@ -192,7 +193,7 @@ function createThemePart(entries: Map<string, Uint8Array>, inspection: XlsxPacka
     const directory = posix.dirname(workbook);
     const ns = inspection.profile.drawingml;
     let suffix = 1;
-    let path;
+    let path: string;
     do path = posix.join(directory, 'theme', `theme${suffix++}.xml`); while (entries.has(path));
     const colors = COLOR_ROLES.map(role => `<a:${role}><a:srgbClr val="${DEFAULT_THEME_COLORS[role]!.rgb.slice(-6)}"/></a:${role}>`).join('');
     const fonts = ['major', 'minor'].map(role => `<a:${role}Font><a:latin typeface="${DEFAULT_THEME_FONTS[role as keyof typeof DEFAULT_THEME_FONTS].latin}"/><a:ea typeface=""/><a:cs typeface=""/></a:${role}Font>`).join('');

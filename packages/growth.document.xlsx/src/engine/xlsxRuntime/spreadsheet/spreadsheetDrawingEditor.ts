@@ -549,7 +549,7 @@ export function applyXlsxCreatePivotChartEdit(entries: Map<string, Uint8Array>, 
     const valuesFormula = sourceFormula(dataColumn);
     const captured = chartData(entries, context, categoriesFormula, valuesFormula);
     let lastCategory: string | number = '';
-    const categories = [], values = [];
+    const categories: (string | number)[] = [], values: number[] = [];
     for (const [index, value] of (captured.values ?? []).entries()) {
         lastCategory = captured.categories?.[index] ?? lastCategory;
         if (groupRows.has(index) && typeof value === 'number') {
@@ -1245,7 +1245,7 @@ function drawingStyleOperations(art: string,prefix: string){
         put(list,[name],node,order.slice(order.indexOf(name)+1));
     }
     function paint(owner: OoxmlXmlElement,v: Paint,media: ((source:ImageSource)=>ImageLink)|undefined,after: string[]){
-        let node;
+        let node: OoxmlXmlElement;
         if(v.kind==='gradient'){
             const stop=(pos: number,c: string)=>make('gs',{pos},[rgb(c)]);
             node=make('gradFill',{},[make('gsLst',{},[stop(0,v.color),stop(100000,v.end)]),
@@ -1716,8 +1716,8 @@ function createAnchor(drawing: Pick<Drawing,'root'>, edit: DrawingAnchor, object
     validateAnchor(edit);
     const ns = drawing.root.name.namespaceUri;
     const prefix = drawing.root.name.prefix;
-    let localName;
-    let geometry;
+    let localName: string;
+    let geometry: OoxmlXmlElement[];
     if (edit.kind === 'twoCell') {
         localName = 'twoCellAnchor';
         geometry = [marker(prefix, ns, 'from', edit.from), marker(prefix, ns, 'to', edit.to)];
@@ -1923,7 +1923,7 @@ function chartReferenceReader(entries: OoxmlArchiveEntries, context: Context) {
             models.set(sheet.id, model);
         }
         const width = range.end.column - range.start.column + 1;
-        const result: (string | number | undefined)[] = Array(count).fill(undefined);
+        const result: (string | number | undefined)[] = Array<string | number | undefined>(count).fill(undefined);
         for (const cell of model.cells) {
             if (cell.row < range.start.row || cell.row > range.end.row || cell.column < range.start.column || cell.column > range.end.column) continue;
             const content = cell.content;
@@ -2049,7 +2049,7 @@ function projectSelectedPoints(series: OoxmlXmlElement,ns: string,excluded: Set<
     if(remaining.length===data.count)return;
     if(!remaining.length)throw new Error('请保留至少一个图表类别。');
     const positions=new Map(remaining.map((i,k)=>[i,k]));
-    const runs=[];
+    const runs: { start: number; end: number; }[]=[];
     for(const i of remaining){
         if(runs.length&&runs.at(-1)!.end===i-1)runs.at(-1)!.end=i;
         else runs.push({start:i,end:i});
@@ -2144,7 +2144,7 @@ function editChartSelection({root,area,ns,prefix}: Omit<ChartParts,'context'>,ed
     }
     if(edit.seriesOrder!==undefined){
         const order=edit.seriesOrder;
-        if(!Array.isArray(order)||order.length!==ids.length||new Set(order).size!==ids.length||
+        if(!isList(order)||order.length!==ids.length||new Set(order).size!==ids.length||
             new Set(ids).size!==ids.length||order.some(id=>!Number.isInteger(id)||!ids.includes(id)))
             throw new Error('请按显示顺序指定全部系列，不能遗漏或重复。');
         if(firstOoxmlElement(root,ns,'pivotSource')||findOoxmlElements(root,ns,'legendEntry').length)
@@ -2153,7 +2153,7 @@ function editChartSelection({root,area,ns,prefix}: Omit<ChartParts,'context'>,ed
         // moving across plots would also change the series type and axes.
         const byId=new Map(ids.map((id,i)=>[id,series[i]]));
         let cursor=0;
-        const plan=[];
+        const plan: { plot: OoxmlXmlElement; slots: number[]; sorted: (OoxmlXmlElement | undefined)[]; }[]=[];
         for(const plot of childOoxmlElements(area,ns)){
             const group=childOoxmlElements(plot,ns,'ser');
             if(!group.length)continue;

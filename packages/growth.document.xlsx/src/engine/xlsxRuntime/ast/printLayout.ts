@@ -120,7 +120,7 @@ function bands(range: Band, axis: Axis, budget: number, breaks: ManualBreaks | u
   return result;
 }
 function sizes(axis: Axis, band: Band, scale: number, repeat?: Band,footer?:Band): { index: number; size: number }[] {
-  const items = [];
+  const items: { index: number; size: number; }[] = [];
   const ranges = repeat && repeat.first < band.first ? [{ first: repeat.first, last: Math.min(repeat.last, band.first - 1) }, band] : [band];
   if(footer)ranges.push(footer);
   for (const range of ranges) {

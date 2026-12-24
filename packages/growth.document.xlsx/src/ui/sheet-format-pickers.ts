@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { readSheetSettings, isSheetRecord } from './sheet-inputs.js';
 import { sheetInstalledFonts, sheetFontMatch, sheetThemeFonts, sheetPinnedFonts } from './sheet-font-catalog.js';
 import { splitTool } from './sheet-style-actions.js';
@@ -324,7 +325,7 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
   const recent = ():Color[] => {
     try {
       const value:unknown = JSON.parse(localStorage.getItem(paletteKey) ?? '[]');
-      return Array.isArray(value) ? value.filter((hex):hex is string=>typeof hex==='string').flatMap(hex=>explicitColor(hex) ?? []).slice(0,10) : [];
+      return isList(value) ? value.filter((hex):hex is string=>typeof hex==='string').flatMap(hex=>explicitColor(hex) ?? []).slice(0,10) : [];
     } catch { return [] }
   };
   function open(): void {

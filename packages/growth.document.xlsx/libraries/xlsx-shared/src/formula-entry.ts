@@ -125,7 +125,7 @@ export function cycleXlsxFormulaReference(formula: string, start: number, end: n
   let replacement = formula.slice(span.start, span.end);
   if (first.type === 'axisRange') {
     const absolute = first.value.startsWith('$');
-    const expression = formula.slice(first.start, first.end).replace(/\$?([A-Za-z]{1,3}|[1-9]\d*)/gu, (_, axis) => (absolute ? '' : '$') + axis);
+    const expression = formula.slice(first.start, first.end).replace(/\$?([A-Za-z]{1,3}|[1-9]\d*)/gu, (_, axis: string) => (absolute ? '' : '$') + axis);
     replacement = replacement.slice(0, first.start - span.start) + expression;
   } else {
     const absoluteColumn = first.value.startsWith('$');
@@ -134,7 +134,7 @@ export function cycleXlsxFormulaReference(formula: string, start: number, end: n
     const nextRow = absoluteColumn === absoluteRow;
     for (const operand of operands.toReversed()) {
       const value = formula.slice(operand.start, operand.end).replace(/^\$?([A-Za-z]+)\$?(\d+)$/u,
-        (_, column, row) => (nextColumn ? '$' : '') + column + (nextRow ? '$' : '') + row);
+        (_, column: string, row: string) => (nextColumn ? '$' : '') + column + (nextRow ? '$' : '') + row);
       replacement = replacement.slice(0, operand.start - span.start) + value + replacement.slice(operand.end - span.start);
     }
   }

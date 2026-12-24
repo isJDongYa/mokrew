@@ -593,7 +593,7 @@ export function pivotSelections(entries:ReadonlyMap<string,Uint8Array>,inspectio
         if(!owners.has(report.sourcePart))owners.set(report.sourcePart,new Map());
         owners.get(report.sourcePart)!.set(report.relationshipId,report);
     }
-    const result=[];
+    const result: Array<{sourcePart:string;workbookViewId:number;relationshipId?:string;report?:string;properties:Declaration['attributes'];area?:Declaration}>=[];
     for(const [path,targets] of owners){
         const root=inspectXlsxPartTree(entries,path).children.find((n:{kind:string})=>n.kind==='element') as Element|undefined;
         if(root?.name.localName!=='worksheet')continue;

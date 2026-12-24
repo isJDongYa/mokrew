@@ -235,7 +235,7 @@ export function assertGridBranchEdit(ast:BranchBook,input:GridInput) {
 type Difference={cell:string;branch:number|'fallback';reason:'different'|'active-only'|'alternative-only'};
 export function branchSummary(part:XlsxXmlPart|undefined) {
   if(!part)return;
-  let match;
+  let match: Selection | null | undefined;
   try { match=locate(part) } catch { return }
   if(!match || match.container<0)return;
   const {container,branch,selected,requires,safe,unavailable,mirrors,competing,choices}=match;
@@ -324,7 +324,7 @@ export function synchronizeGridBranch(part:XlsxXmlPart, draft:()=>XlsxXmlTree):X
   const path=part.path;
   const sourceRoot=(part.tree.children as Element[]).find((n:Element)=>n.kind==='element');
   if(sourceRoot?.name.localName!=='worksheet'||!elements(sourceRoot).some(e=>mc(e,'AlternateContent')))return;
-  let baseline;
+  let baseline: Selection | null | undefined;
   try{ baseline=locate(part) }catch{ return }
   if(!baseline?.mirrors?.length || baseline.competing)return;
   const tree=draft();

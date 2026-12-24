@@ -37,7 +37,7 @@ export function sharedFormulaChangeCells(before: FormulaSource,after: FormulaSou
   if(sheet===undefined)return targets;
   if(targets.some(target=>target.sheet!==sheet)) return targets;
   const direct=new Set(targets.map(target=>target.cell));
-  let result;
+  let result: Map<string, FormulaTarget> | undefined;
   for(const ast of [before,after]) {
     const model=ast.worksheets.get(sheet);
     if(!model) continue;
@@ -207,7 +207,7 @@ export function addXlsxSharedFollowers(grid: OoxmlXmlElement,ns: string,sheet: F
     throw new Error('改变共享公式范围会覆盖已有内容、合并区域或其他公式组。');
   const marker=(name: string,value: string)=>({name:ooxmlName('',name,''),value});
   for(let row=range.start.row;row<=range.end.row;row++) {
-    let parent;
+    let parent: OoxmlXmlElement;
     for(let column=range.start.column;column<=range.end.column;column++) {
       const point={row,column};
       const address=formatXlsxCellReference(point);

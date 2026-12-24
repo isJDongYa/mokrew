@@ -449,7 +449,7 @@ function readSpreadsheetPaperImages(pkg: PreviewPackage, worksheet: string, work
 }
 
 function drawingDescendants(root: XmlNode | null): XmlNode[] {
-    const output = [];
+    const output: XmlNode[] = [];
     for (const child of getChildren(root)) output.push(child, ...drawingDescendants(child));
     return output;
 }
@@ -458,6 +458,7 @@ function drawingDescendants(root: XmlNode | null): XmlNode[] {
 type TableArea = Omit<Parameters<typeof tableStyleCascade>[1], 'totalsRowShown'> & { range: string; totalsRowShown?: boolean };
 type StyleRegions = ReturnType<typeof resolveXlsxTableStyle>;
 type Pivot = Workbook['advancedData']['pivotTables'][number];
+type TableSample = {index:number;cells:{column:number;styleId?:string|number;value:string;style:ReturnType<typeof previewCellStyle>}[]};
 type RowStyle = {index: number; cells: (Pick<OfficeSpreadsheetCell, 'column' | 'style'> & {styleId?: string | number})[]};
 interface SampleRow { cells: readonly {column: number; styleId?: number | string; value?: unknown}[] }
 export function tableStyleSample(table: TableArea, name: string, rows: ReadonlyMap<number, SampleRow>, resources: import('./styles.js').StyleResources) {
@@ -466,10 +467,10 @@ export function tableStyleSample(table: TableArea, name: string, rows: ReadonlyM
     const styleRegions = resolveXlsxTableStyle(styles,theme,name,false);
     if (!range || !styleRegions) return {rows:[]};
     const {startRow,startColumn,endRow,endColumn} = range;
-    const sample = [];
+    const sample: TableSample[] = [];
     for (let index=startRow; index<=Math.min(startRow+4,endRow); index++) {
         const source = rows.get(index)?.cells ?? [];
-        const cells = [];
+        const cells: TableSample['cells'] = [];
         for (let column=startColumn; column<=Math.min(startColumn+3,endColumn); column++) {
             const cell=source.find(c=>c.column===column);
             cells.push({column,styleId:cell?.styleId,value:String(cell?.value??'').slice(0,60),

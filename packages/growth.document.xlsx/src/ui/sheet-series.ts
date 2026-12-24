@@ -135,7 +135,7 @@ export function seriesTools({tools,selected,grouped,read}:Options) {
         preview.textContent=items.length?items.map(item=>item.cell+' '+item.value).join(' · '):
           result.written?t('填充 ','Fill ')+result.written+t(' 格',' cells'):t('请选择更多单元格或指定终止值。','Extend the selection or enter a stop value.');
         ok.disabled=!plan.length;
-      }).catch(e=>{if(current===generation)error.textContent=e instanceof Error?e.message:String(e)});
+      }).catch((e: unknown)=>{if(current===generation)error.textContent=e instanceof Error?e.message:String(e)});
     };
     form.oninput=refresh;
     const initial=read({view:'sheet-organization'}).then(

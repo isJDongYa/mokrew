@@ -18,7 +18,10 @@ export function compatibilityPage(ast:Workbook,query:Query,signal?:AbortSignal){
   const {scope,offset=0,limit=32,scanLimit=16384,sheetId,...other}=query;
   if(Object.keys(other).length||![offset,limit,scanLimit].every(Number.isSafeInteger)||offset<0||limit<1||limit>100||
     scanLimit<1||scanLimit>16384||sheetId!==undefined&&!ast.worksheets.has(sheetId))throw new TypeError('Invalid XLSX compatibility query');
-  const items=[];
+  const items: Array<NonNullable<ReturnType<typeof worksheetBranchRisk>>
+    | (ReturnType<typeof pivotRisks> extends Generator<infer T> ? T : never)
+    | {sheetId:string;cell:string;kind?:string;source?:string;messages?:number;
+      issues:readonly {risk:string;name?:string;severity?:string;reason?:string}[];unparsed?:boolean}>=[];
   let scanned=0,start=0,incomplete=false;
   for(const [id,sheet] of ast.worksheets){
     if(sheetId!==undefined&&sheetId!==id)continue;

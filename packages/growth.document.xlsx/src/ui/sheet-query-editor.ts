@@ -310,7 +310,7 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
     }finally{busy=false;editor.inert=false}
   }
   const newSheet=button(t('输出到新工作表','Load to new worksheet'),()=>{
-    hideOutput();void output([]).catch(error=>{status.textContent=explain(error)});
+    hideOutput();void output([]).catch((error: unknown)=>{status.textContent=explain(error)});
   });
   outputMenu.append(newSheet,button(t('其他输出方式','Other output options'),()=>{
     hideOutput();
