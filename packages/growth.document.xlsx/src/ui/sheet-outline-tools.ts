@@ -1,17 +1,17 @@
+import type { SourceCommand, SpreadsheetEdit, SheetSelection } from './sheet-workbench.js';
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { SheetSelection } from './sheet-workbench.js';
 import {sheetRange, sheetRangeAxis} from '@mokrew/document/sheet-layout';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type {SheetOutlineGroup} from './sheet-outline.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Axis = SheetOutlineGroup['axis'];
-type Command = Record<string,unknown>;
+type Command = SourceCommand<'sheet.setOutline'>;
 type GroupEdit = 'group'|'ungroup';
 
 export function sheetOutlineActions(app:Workbench, selection:SheetSelection|undefined,
     groups:readonly SheetOutlineGroup[], protection:Record<string,unknown>|undefined,
-    dispatch:(command:Command)=>Promise<void>) {
+    dispatch:(command:SpreadsheetEdit)=>Promise<void>) {
   const t=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
   const area=selection && sheetRange(selection.range);
   const full=area && sheetRangeAxis(area);
@@ -24,10 +24,10 @@ export function sheetOutlineActions(app:Workbench, selection:SheetSelection|unde
     (g.first<=area.end[g.axis] && g.last>=area.start[g.axis]
       || g.summary===area.start[g.axis] && g.summary===area.end[g.axis]);
   const local=groups.filter(matches);
-  const command=(axis:Axis,action:string,fields:Command={})=>
-    ({kind:'sheet.setOutline',sheetId:selection?.sheet,axis,action,...fields});
+  const command=(axis:Axis,action:Command['action'],fields:Pick<Command,'first'|'last'|'level'>={}):Command=>
+    ({kind:'sheet.setOutline',sheetId:selection?.sheet??'',axis,action,...fields});
   const submit=(changes:Command[])=>{
-    if (changes.length) app.act(()=>dispatch(changes.length===1 ? itemAt(changes, 0) : {kind:'document.batch',commands:changes}));
+    if (selection && changes.length) app.act(()=>dispatch(changes.length===1 ? itemAt(changes, 0) : {kind:'document.batch',commands:changes}));
   };
   const layer=(title:string,alert=false)=>{
     const panel=element('div','menu sheet-outline-dialog');

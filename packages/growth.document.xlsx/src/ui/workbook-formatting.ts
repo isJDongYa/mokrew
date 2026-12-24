@@ -1,9 +1,8 @@
 import { readNumberPreview } from './sheet-action-results.js';
 import { object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
-import type { WorkbookContext } from './sheet-workbench.js';
+import type { WorkbookContext, SheetSelection } from './sheet-workbench.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { sheetRange } from '@mokrew/document/sheet-layout';
-import type { SheetSelection } from './sheet-workbench.js';
 import { openSheetNumberFormat } from './sheet-number-format.js';
 import { openSheetCellFormat } from './sheet-cell-format.js';
 import { type SheetPalette } from './sheet-format-pickers.js';
@@ -40,7 +39,7 @@ export function createCellFormatting(shared: WorkbookContext) {
       const {mergeCells,...patch}=style;
       const command=Object.keys(patch).length?styleRanges(selection,patch):undefined;
       if (typeof mergeCells==='boolean'&&!reason) {
-        const commands=command?.kind==='document.batch'?list(command.commands):command?[command]:[];
+        const commands=command?.kind==='document.batch'?[...command.commands]:command?[command]:[];
         commands.push({kind:mergeCells?'sheet.mergeCells':'sheet.unmergeCells',sheetId:selection.sheet,
           range:merge?text(merge.reference):selection.range,...(mergeCells?{discardCoveredContent:false}:{})});
         return shared.dispatch({kind:'document.batch',commands});

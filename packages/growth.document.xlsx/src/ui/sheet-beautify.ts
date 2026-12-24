@@ -1,4 +1,4 @@
-import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
+import type { SingleEdit, SourceCommand, SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -158,11 +158,11 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
     function presentation(b:Area){
       const [,,accent,pale]=itemAt(palettes, draft.palette);
       const header=itemAt(templates, draft.style)[2];
-      const rgb=(hex:string)=>({kind:'rgb',rgb:'FF'+hex});
-      const style=(row:number,last:number,hex:string,font?:string)=>({kind:'sheet.setRangeStyle',sheetId,
+      const rgb=(hex:string)=>({kind:'rgb' as const,rgb:'FF'+hex});
+      const style=(row:number,last:number,hex:string,font?:string):SourceCommand<'sheet.setRangeStyle'>=>({kind:'sheet.setRangeStyle',sheetId,
         range:sheetColumn(b.start.column)+row+':'+sheetColumn(b.end.column)+last,style:{
           fill:{pattern:'solid',foreground:rgb(hex)},...(font?{font:{bold:true,color:rgb(font)}}:{})}});
-      const commands:Fields[]=[style(b.start.row,b.start.row,header===0?accent:header===1?pale:'FFFFFF',header===0?'FFFFFF':accent)];
+      const commands:SingleEdit[]=[style(b.start.row,b.start.row,header===0?accent:header===1?pale:'FFFFFF',header===0?'FFFFFF':accent)];
       if(headingRow)commands.push(style(headingRow,headingRow,accent,'FFFFFF'));
       if(b.end.row>b.start.row)commands.push(style(b.start.row+1,b.end.row,'FFFFFF'));
       if(stripe.checked)for(let r=b.start.row+1;r<=b.end.row;r+=2)commands.push(style(r,r,pale));
@@ -174,7 +174,7 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
         for(let row=b.start.row;row<=b.end.row;row++)commands.push({kind:'sheet.setRowProperties',sheetId,row,height:size[2]});
       }
       if(grid.checked!==gridlines)commands.push({kind:'sheet.setViewState',sheetId,
-        workbookViewId:native.workbookViewId??0,showGridLines:grid.checked});
+        workbookViewId:Number(native.workbookViewId??0),showGridLines:grid.checked});
       return commands;
     }
     async function write(){

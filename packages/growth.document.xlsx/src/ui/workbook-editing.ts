@@ -1,3 +1,5 @@
+import { readPasteEdits } from './sheet-planned-edits.js';
+import type { SheetOfficeView, SheetSelection, SheetWorkbench, WorkbookContext } from './sheet-workbench.js';
 import { readSheetLayout } from './sheet-grid-results.js';
 import { readXmlExport, readXmlImport, readXmlMaps } from './workbook-package-results.js';
 import { numericTarget } from './sheet-value-entry.js';
@@ -5,16 +7,14 @@ import { optionalField, numeric as number, object as obj, records as list, strin
 import { decodeBase64, encodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
-import type { SheetSelection, SheetWorkbench, WorkbookContext } from './sheet-workbench.js';
 import type { createSheetSelectionActions } from './sheet-selection-actions.js';
 import { captureSheetCamera, cameraPage } from './sheet-camera.js';
 import { createSheetClipboard } from './sheet-clipboard.js';
 import { worksheetPicture } from './sheet-copy-picture.js';
 import { createSheetRtdFeed } from './sheet-rtd-feed.js';
 
-export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
+export function createWorkbookEditing(shared: WorkbookContext, view: SheetOfficeView,
     sheetActions: ReturnType<typeof createSheetSelectionActions>, readOfficeFile: SheetWorkbench['localData']['file']) {
   const { app, tab, scope, sheets, pictureUrl, scheduleRibbon } = shared;
   const local = (caption: Caption) => officeLabel(app, caption);
@@ -135,7 +135,7 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
       return worksheetPicture(view,pictureUrl,signal,choice.bitmap);
     },
     exportSource: async (sheet,range,tableAppearance) => (await shared.read({view:'foreign-clipboard',sheet,range,tableAppearance},shared.signal)).content.content,
-    foreignPaste: async fields => list((await shared.read({view:'foreign-paste',...fields},shared.signal)).content.commands),
+    foreignPaste: async fields => readPasteEdits((await shared.read({view:'foreign-paste',...fields},shared.signal)).content.commands),
     dispatch: (command,area) => shared.write(command,{
       sheet:area.sheet, active:area.active, origin:area.start, extent:area.end, additional:area.additional ?? [], ...optionalField('pane', shared.grid?.selectionAnchor()?.pane),
       ...optionalField('visibleRange', area.visibleRange),

@@ -1,3 +1,4 @@
+import type { SingleEdit } from './sheet-workbench.js';
 import { sheetColumn, sheetAddress, sheetRange, sheetLimits } from '@mokrew/document/sheet-layout';
 import { parseXlsxFormula, visitXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { xlsxSerialToDateTime } from '@mokrew/xlsx-shared/date-serial';
@@ -17,7 +18,7 @@ export type FormulaRequest={
   kind:Operation;range:string;target:string;mode?:string;option?:string;second?:string;
   separator?:string;rules?:Rule[];fallback?:string;columns?:number[];
 };
-export type FormulaPlan={commands:Fields[];preview:string[][];warnings:string[];written:number;occupied:number};
+export type FormulaPlan={commands:SingleEdit[];preview:string[][];warnings:string[];written:number;occupied:number};
 const reference=(row:number,column:number)=>sheetColumn(column)+row;
 const overlaps=(a:Area,b:Area)=>a.start.row<=b.end.row&&a.end.row>=b.start.row&&a.start.column<=b.end.column&&a.end.column>=b.start.column;
 const nonempty=(c:Cell)=>c.formula||c.value!==null&&c.value!=='';
@@ -116,7 +117,7 @@ function lookup(source:Grid,target:Grid,request:FormulaRequest,sheet:string,t:La
   if(key==null||from==null||match==null||to==null||[key,from,match,to].some((n,i)=>n==null||!Number.isInteger(n)||n<0||n>=itemAt((i<2?source:target).rows, 0).length)
     ||key===from||match===to||overlaps(source.area,target.area))
     throw new Error(t('请选择不重叠的两表，并为键和内容选择不同列','Use separate tables and distinct key and value columns'));
-  const commands:Fields[]=[],warnings:string[]=[],preview:string[][]=[];
+  const commands:SingleEdit[]=[],warnings:string[]=[],preview:string[][]=[];
   const values=new Map<string,Cell>(),repeated=new Set<string>();
   const id=(v:Value)=>text(v).trim().toLowerCase();
   for(const row of source.rows.slice(1)){
@@ -157,7 +158,7 @@ export async function planFormulaTool(read:Read,sheet:string,request:FormulaRequ
   const output=inserted?{column:area.end.column+1,row:area.start.row}:overwrite?area.start:sheetAddress(request.target);
   if(!output)throw new Error(t('请选择一个输出首格','Select one output cell'));
   const startCell=reference(output.row,output.column);
-  const commands:Fields[]=[],preview:string[][]=[],warnings:string[]=[];
+  const commands:SingleEdit[]=[],preview:string[][]=[],warnings:string[]=[];
   let values:Value[][]=[],formulas:string[]=[];
   if(kind==='condition'||kind==='stats'){
     const rules=request.rules??[];

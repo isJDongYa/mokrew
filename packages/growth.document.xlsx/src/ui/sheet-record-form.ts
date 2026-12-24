@@ -1,3 +1,4 @@
+import type { SpreadsheetEdit } from './sheet-workbench.js';
 import { isStringList, isSheetList, isSheetRecord, recordsOf, textFields, optionalText } from './sheet-inputs.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -18,7 +19,7 @@ function recordOutput(value: Fields): value is RecordOutput {
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 
 export function openSheetRecordForm(app: Workbench, anchor: HTMLElement, sheetId: string, range: string,
-  read: (query:Fields,signal:AbortSignal)=>Promise<Fields>, apply:(command:Fields)=>Promise<void>, locate:(address:string)=>void):void {
+  read: (query:Fields,signal:AbortSignal)=>Promise<Fields>, apply:(command:SpreadsheetEdit)=>Promise<void>, locate:(address:string)=>void):void {
   const local = (zh:string,en:string) => app.language.startsWith('zh') ? zh : en;
   const title=local('录入记录单','Data form');
   const panel=element('div','menu form-popover sheet-data-tool sheet-record-form');

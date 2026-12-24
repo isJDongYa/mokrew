@@ -1,11 +1,11 @@
+import { readCellEdits, readCellBatch, readFillEdits } from './sheet-planned-edits.js';
+import type { SingleEdit, SpreadsheetEdit, SelectionHost, SheetWrite, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './sheet-workbench.js';
 import { list as checkList, optional, reader, shape, strings } from '@mokrew/contracts/response-checks';
 import { readSheetLayout } from './sheet-grid-results.js';
-import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { longDigitString, numericTarget } from './sheet-value-entry.js';
 import { createSheetAudit } from './sheet-audit.js';
-import type { SelectionHost, SheetWrite, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './sheet-workbench.js';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
-import { object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { sheetAddress, sheetCellWritable, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange,
   type SheetProtectionRanges } from '@mokrew/document/sheet-layout';
@@ -29,7 +29,12 @@ export function createSheetSelectionActions(context: SelectionHost) {
     if (plan.document.revision !== revision || context.document?.revision !== revision) throw new Error(local([
       '工作簿已修改，请重新选择后重试','The workbook changed. Select the cells and try again.',
     ]));
-    const commands = list(plan.content.commands);
+    if(fields.view==='selection-fill'){
+      const commands=readFillEdits(plan.content.commands ?? []);
+      if(commands.length)await write({kind:'document.batch',commands});
+      return;
+    }
+    const commands = readCellEdits(plan.content.commands ?? []);
     if (fields.view==='selection-edit' && fields.operation!=='insert-text') {
       const skipped=isList(plan.content.skipped)?plan.content.skipped:[];
       const cells=commands.map(item=>text(item.cell)+' → '+String(item.value));
@@ -71,7 +76,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
       if(!spans.length)throw new Error(local(['没有相邻的相同值','No adjacent equal values']));
       const apply=async(extend:boolean)=>{
         if(!current())return;
-        const commands:Fields[]=spans.map((reference,index)=>({kind:'sheet.mergeCells',sheetId:selection.sheet,
+        const commands:SingleEdit[]=spans.map((reference,index)=>({kind:'sheet.mergeCells',sheetId:selection.sheet,
           range:extend&&index===spans.length-1?text(content.extended):reference,discardCoveredContent:true}));
         if(variant==='join'&&content.count)commands.push(
           {kind:'sheet.setCell',sheet:selection.sheet,cell:keep,value:text(content.joined)},
@@ -98,9 +103,9 @@ export function createSheetSelectionActions(context: SelectionHost) {
     const merge = (discardCoveredContent: boolean) => {
       if (!current()) return;
       const bounds=selectionRange(range);
-      const command={kind:'sheet.mergeCells',sheetId:selection.sheet,range,discardCoveredContent};
+      const command:SingleEdit={kind:'sheet.mergeCells',sheetId:selection.sheet,range,discardCoveredContent};
       if(variant==='all')return context.dispatch(command);
-      const commands=variant==='center'?
+      const commands:SingleEdit[]=variant==='center'?
         [command,{kind:'sheet.setRangeStyle',sheetId:selection.sheet,range,style:{alignment:{horizontal:'center',vertical:'center'}}}]:
         Array.from({length:bounds.end.row-bounds.start.row+1},(_,index)=>{
           const row=bounds.start.row+index;
@@ -134,8 +139,8 @@ export function createSheetSelectionActions(context: SelectionHost) {
     const source = sheetPainter;
     if (!source || !sheetSelectionStyle(selection,sheetProtection(selection.sheet),{})) return;
     if (!source.persistent) setSheetPainter();
-    const apply=(ranges:string[])=>{
-      const commands=ranges.map(range=>({
+    const apply=(ranges:string[]):SpreadsheetEdit=>{
+      const commands=ranges.map<SingleEdit>(range=>({
         kind:'sheet.setRangeStyle',sheetId:selection.sheet,range,
         source:{sheetId:source.sheetId,cell:source.cell,range:source.range},
       }));
@@ -177,10 +182,10 @@ export function createSheetSelectionActions(context: SelectionHost) {
     const current = () => context.document?.id === sourceDocument && context.document.revision === revision && context.document.mode === 'edit'
       && context.selection?.sheet === sheet && context.selection.range === source;
     const transfer = {
-      kind:copy ? 'sheet.copyRange' : 'sheet.moveRange', sourceSheetId:sheet,destinationSheetId:sheet,
+      kind:copy ? 'sheet.copyRange' as const : 'sheet.moveRange' as const, sourceSheetId:sheet,destinationSheetId:sheet,
       range:source,destinationCell:from,
     };
-    const place = (command:Fields = transfer) => {
+    const place = (command:SpreadsheetEdit = transfer) => {
       if (!current()) return;
       return write(command,{ sheet,active:destination,origin:destination,extent:end,additional:[],
         ...optionalField('pane', context.grid?.selectionAnchor()?.pane) });
@@ -188,9 +193,9 @@ export function createSheetSelectionActions(context: SelectionHost) {
     if (reorder) {
       const {axis,before} = reorder;
       const bounds = selectionRange(source);
-      return place({ kind:axis==='row' ? 'sheet.moveRows' : 'sheet.moveColumns',sheetId:sheet,before,
-        [axis==='row' ? 'startRow' : 'startColumn']:bounds.start[axis], count:bounds.end[axis]-bounds.start[axis]+1,
-      });
+      const count=bounds.end[axis]-bounds.start[axis]+1;
+        return place(axis==='row'?{kind:'sheet.moveRows',sheetId:sheet,before,startRow:bounds.start.row,count}:
+        {kind:'sheet.moveColumns',sheetId:sheet,before,startColumn:bounds.start.column,count});
     }
     if (insert) {
       const bounds = selectionRange(source);
@@ -267,7 +272,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
           suggestFirst:true,accepted:proposals},context.signal);
         if(projected.revision!==revision||context.document?.revision!==revision||!content.command||list(content.skipped).length)
           throw new Error(local(['工作簿已更改，请重新预览','The workbook changed. Open the preview again.']));
-        await write(obj(content.command));
+        await write(readCellBatch(content.command));
         return context.document?.revision !== revision;
       },
       locate: cell=>{ context.grid?.locate(selection.sheet,cell) },
@@ -285,7 +290,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
     if (plan.document.revision !== revision || context.document?.revision !== revision) throw new Error(local([
       '工作簿已修改，请重新选择后重试','The workbook changed. Select the cells and try again.',
     ]));
-    const commands = list(plan.content.commands);
+    const commands = readFillEdits(plan.content.commands ?? []);
     const range = sheetRange(text(plan.content.range));
     if (!commands.length || !range) return;
     const interaction = transaction?.id ?? crypto.randomUUID();
@@ -314,11 +319,11 @@ export function createSheetSelectionActions(context: SelectionHost) {
     const signal = context.signal;
     if (source?.format !== 'xlsx' || source.mode !== 'edit' || signal?.aborted) return 'cancelled';
     const dateSystem = context.workbook.dateSystem === '1904' ? '1904' : '1900';
-    function entryCommands(target: string, format: Pick<SheetInputChange,'numberFormat'|'textOnly'|'richTextEdits'>): Fields[] | Promise<Fields[]> {
+    function entryCommands(target: string, format: Pick<SheetInputChange,'numberFormat'|'textOnly'|'richTextEdits'>): SingleEdit[] | Promise<SingleEdit[]> {
       if (format.richTextEdits?.length) return [{kind:'sheet.setCell',sheet:target,cell,value:value || null,
         ...(value ? {richTextEdits:format.richTextEdits} : {})}];
-      const asNumber = (numberValue: number, implicitFormat?: string) => {
-        const command = {kind:'sheet.setCell',sheet:target,cell,value:numberValue};
+      const asNumber = (numberValue: number, implicitFormat?: string):SingleEdit[] => {
+        const command: SingleEdit = {kind:'sheet.setCell',sheet:target,cell,value:numberValue};
         return implicitFormat && (!format.numberFormat || format.numberFormat.toLowerCase()==='general') ? [command,
           {kind:'sheet.setRangeStyle',sheetId:target,range:cell,style:{numberFormat:implicitFormat}},
         ] : [command];
@@ -338,13 +343,13 @@ export function createSheetSelectionActions(context: SelectionHost) {
       }
       const input = explicitText ? value.slice(1) : formula || value === '' ? null : format.textOnly || multiline ? value
         : /^(?:true|false)$/i.test(value) ? /^true$/i.test(value) : value;
-      const fallback = [{kind:'sheet.setCell',sheet:target,cell,value:input,...(formula ? {formula:{kind:'normal',text:formula}} : {})}];
+      const fallback: SingleEdit[] = [{kind:'sheet.setCell',sheet:target,cell,value:input,...(formula ? {formula:{kind:'normal',text:formula}} : {})}];
       if (!interpret || value.length>128 || !/\p{Nd}/u.test(value)
           || !/\p{Sc}|(?<!\p{L})[A-Za-z]{3}(?!\p{L})/u.test(value)) return fallback;
       return get({view:'number-format',action:'currency-entry',sheet:target,cell,input:value,locale:app.language},signal).then(currency=>
         typeof currency.content.value==='number' ? [{kind:'sheet.setCell',sheet:target,cell,value:currency.content.value}] : fallback);
     }
-    async function groupedEntry(target: string): Promise<Fields[]> {
+    async function groupedEntry(target: string): Promise<SingleEdit[]> {
       const peer = sheets().find(item=>item.id===target);
       const address = sheetAddress(cell);
       if (!peer || !address) throw new Error(local(['工作表组已变更，请重新选择。','The worksheet group changed. Select it again.']));
@@ -377,7 +382,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
     for (const target of change.groupedSheets ?? []) commands.push(...await groupedEntry(target));
     if (source.id !== context.document?.id || signal?.aborted) return 'cancelled';
     const input: SheetWrite = { ...change };
-    const command = commands.length===1 ? itemAt(commands, 0) : {kind:'document.batch',commands};
+    const command: SpreadsheetEdit = commands.length===1 ? itemAt(commands, 0) : {kind:'document.batch',commands};
     await write(command, undefined, input);
     return input.result ?? 'cancelled';
   }

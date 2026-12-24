@@ -1,6 +1,6 @@
+import type { SheetTools } from './sheet-workbench.js';
 import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Rows=(string|number|boolean|null)[][];
 export type ImportItem={
@@ -153,7 +153,7 @@ function preview(t:Translate,rows:Rows,choice:Choice,merge:boolean,changed:()=>v
   return region;
 }
 
-export function openQueryImport(tools:OfficeTools,options:Options):void{
+export function openQueryImport(tools:SheetTools,options:Options):void{
   const t:Translate=(zh,en)=>tools.label([zh,en]);
   const dialog=element('dialog','sheet-settings sheet-query-import');
   const items=[...options.items];

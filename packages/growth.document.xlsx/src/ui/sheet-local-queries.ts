@@ -1,7 +1,7 @@
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import { errorText } from '@mokrew/contracts/schema';
 import { readPathListing } from '@mokrew/contracts/action-results';
 import { finite, flag, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
-import type { SheetSelection } from './sheet-workbench.js';
 import { reserveWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import {sheetAddress,sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import type {WorkbookDataSourceRecord as RecordRow} from '@mokrew/contracts/spreadsheet-package';
@@ -9,7 +9,7 @@ import { element, button, field, input } from '@mokrew/workbench/ui/elements';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import type {DataContext} from './sheet-local-data.js';
 import { optionalField, itemAt, records, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import {openQueryEditor,type QueryItem,type QueryResult} from './sheet-query-editor.js';
 import {openTextConnection} from './sheet-text-connection.js';
@@ -22,7 +22,7 @@ const readQueryStatus = reader(shape({
   revision:finite, version:optional(text), dirty:flag, sourceState:optional(text),
 }), 'query source status');
 type Host={
-  tools:OfficeTools;context:DataContext;locked:boolean;current:()=>Book;
+  tools:SheetTools;context:DataContext;locked:boolean;current:()=>Book;
   selected:()=>SheetSelection|undefined;book:(path:string)=>Promise<Book>;
   records:()=>Promise<RecordRow[]>;grid:(b:Book,s:Fields,r:string)=>Promise<{matrix:QueryMatrix}>;
   read:(id:string,fields:Fields)=>Promise<{document:{revision:number};content:Fields}>;
@@ -205,7 +205,7 @@ export function localQueries(host:Host){
       guard(initial);
       const names=new Set(initial.sheets.map(s=>title(s).toLowerCase()));
       const existing=new Set((await host.records()).map(row=>row.connection));
-      const commands:Fields[]=[],paths=new Map<string,string[]>();
+      const commands:SingleEdit[]=[],paths=new Map<string,string[]>();
       let destination:{sheet:string;ref:string}|undefined;
       for(const result of results){
         const input=replace?.input??itemAt(inputs, result.index);
@@ -221,7 +221,7 @@ export function localQueries(host:Host){
           // Release and recreate the output in the same AST transaction. Keep the
           // existing connection ID and do not grant a second source permission.
           commands.push({kind:'sheet.deleteTable',sheetId:replace.sheetId,queryRelease:{
-            part:replace.row.part,...reuse,range:replace.row.reference,confirmed:true,spec:serialized}});
+            part:replace.row.part,connectionId:Number(replace.row.connection),range:replace.row.reference??'',confirmed:true,spec:serialized}});
           if(result.onlyConnection)continue;
         }
         if(input.path)paths.set(serialized,[...paths.get(serialized)??[],input.path]);
@@ -245,10 +245,10 @@ export function localQueries(host:Host){
           const target=sheets.find(s=>s.id===sheetId);
           if(!point||!target||object(target.protection).sheet)throw Error('目标区域不可用。');
           const review=(await host.read(scope.id,{view:'delimitedTarget',sheetId,startCell,rowCount:matrix.length,columnCount:itemAt(matrix, 0).length})).content;
-          if(review.collisionCount||!review.targetDigest)throw Error('目标区域含有数据或不可写，请选取空白区域。');
+          if(review.collisionCount||typeof review.targetDigest!=='string'||!review.targetDigest)throw Error('目标区域含有数据或不可写，请选取空白区域。');
           const end=sheetColumn(point.column+itemAt(matrix, 0).length-1)+(point.row+matrix.length-1);
           commands.push({kind:'sheet.setRange',sheet:sheetId,startCell,values:matrix,delimitedTarget:{targetDigest:review.targetDigest,allowOverwrite:false}},
-            {kind:'sheet.addTable',sheetId,range:startCell+':'+end,columns:matrix[0],localQuery});
+            {kind:'sheet.addTable',sheetId,range:startCell+':'+end,columns:itemAt(matrix,0),localQuery});
           destination={sheet:title(target),ref:startCell};
         }else{
           commands.push({kind:'workbook.importDelimitedSheet',name,values:matrix,localQuery});
@@ -426,8 +426,8 @@ export function localQueries(host:Host){
     const target=sheets.find(s=>s.name===row.sheet),b=sheetRange(row.reference??'');
     if(!target||!b||object(target.protection).sheet)throw Error('目标不可编辑。');
     guard(version);
-    await tools.dispatch({kind:'sheet.setRange',sheet:target.id,startCell:sheetColumn(b.start.column)+(b.start.row+1),values,
-      queryRefresh:{part:row.part,range:row.reference,connectionId:Number(row.connection),path,fields,
+    await tools.dispatch({kind:'sheet.setRange',sheet:stringValue(target.id),startCell:sheetColumn(b.start.column)+(b.start.row+1),values,
+      queryRefresh:{part:row.part,range:row.reference??'',connectionId:Number(row.connection),path,fields:fields.map(stringValue),
         ...(spec?{sourceKind:spec.kind}:{}),...(nextSpec?{nextSpec}:{})}});
   }
 

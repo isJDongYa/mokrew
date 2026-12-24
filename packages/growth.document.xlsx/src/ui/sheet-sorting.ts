@@ -1,14 +1,14 @@
-import { itemAt, strings } from '@mokrew/contracts/field-values';
+import type { EditOf } from './sheet-workbench.js';
+import { itemAt, strings, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type DialogSort = {
   preview:(range:string)=>(()=>void)|undefined;
   sheetId:string; range:string; tableId?:string; hasHeader:boolean; headers:string[]; saved:Fields;
   palette:(column:number,hasHeader:boolean)=>Promise<Fields>;
-  dispatch:(command:Fields)=>Promise<unknown>;
+  dispatch:(command:EditOf<'sheet.sortRange'>)=>Promise<unknown>;
 };
 type Level = {column:string; order:string; basis:string; source:string; list:string};
 type Label = (zh:string,en:string)=>string;
@@ -250,19 +250,21 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
     if(saving)return;
     error.textContent='';
     const names=new Set<string>();
-    const keys:Fields[]=[];
+    type SortKey=EditOf<'sheet.sortRange'>['keys'][number];
+    const keys:SortKey[]=[];
     for(const [i,level] of levels.entries()){
       const reject=(msg:string)=>{highlight(i);list.children[i]?.querySelector('select')?.focus();error.textContent=msg};
       if(!level.column||names.has(level.column)){
         reject(t('排序引用无效。请选择关键字，排序列不能重复。','Choose a column for every level without duplicates.'));return;
       }
       names.add(level.column);
-      const key:Fields={column:Number(level.column)-first+1,order:level.order,sortBy:level.basis};
+      const key:SortKey={column:Number(level.column)-first+1,order:level.order==='descending'?'descending':'ascending',
+        sortBy:level.basis==='cellColor'||level.basis==='fontColor'||level.basis==='icon'?level.basis:'value'};
       if(level.basis!=='value'){
         if(!level.source){reject(t('请选择颜色或图标。','Select a color or icon.'));return}
         if(level.basis==='icon'){
           const [set,id]=level.source.split(':');
-          key.iconSet=set;key.iconId=Number(id);
+          if(set)key.iconSet=set;key.iconId=Number(id);
         }else key.color=level.source;
       }
       if(level.list||list.children[i]?.querySelector('input')){
@@ -276,7 +278,7 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
     try{
       await options.dispatch({kind:'sheet.sortRange',sheetId:options.sheetId,range:options.range,keys,
         ...(options.tableId&&{tableId:options.tableId}),hasHeader:header.target.checked,
-        ...(settings.caseSensitive&&{caseSensitive:true}),...(settings.sortMethod!=='none'&&{sortMethod:settings.sortMethod})});
+        ...(settings.caseSensitive&&{caseSensitive:true}),...((settings.sortMethod==='pinYin'||settings.sortMethod==='stroke')&&{sortMethod:settings.sortMethod})});
       modal.dismiss();
     }catch(reason){error.textContent=reason instanceof Error?reason.message:String(reason)}
     finally{saving=false;submit.disabled=false}

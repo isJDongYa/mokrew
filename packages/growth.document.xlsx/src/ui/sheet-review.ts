@@ -1,9 +1,9 @@
+import type { SpreadsheetEdit } from './sheet-workbench.js';
 import { sheetAddress } from '@mokrew/document/sheet-layout';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { Fields } from '@mokrew/contracts/field-values';
-import { optionalField, omitUndefined, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export type SheetReviewRequest = 'view' | 'editThread' | 'newThread' | 'newNote' | 'previous' | 'next';
 type Target = { sheet: string; cell: string };
@@ -17,7 +17,7 @@ type Entry = {
 };
 type ReviewOptions = {
   sheets(): Fields[]; editable(): boolean; author(): Author;
-  locate(target: Target): boolean; write(command: Fields): Promise<void>;
+  locate(target: Target): boolean; write(command: SpreadsheetEdit): Promise<void>;
 };
 
 function annotations(sheets: Fields[]): Entry[] {
@@ -97,7 +97,7 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
     form = undefined;
     render();
   }
-  async function write(command: Fields,dismiss=false) {
+  async function write(command: SpreadsheetEdit,dismiss=false) {
     if (pending) return;
     pending = true;
     panel.setAttribute('aria-busy', 'true');
@@ -197,7 +197,7 @@ export function openSheetReview(app: Workbench, anchor: Anchor, initial: Target,
       card.append(element('p', '', note.text));
       body.append(card);
       if (canWrite && !form) actions.append(action(local('编辑备注','Edit note'),'note'),
-        button(local('删除备注','Delete note'),()=>app.act(()=>write({kind:'sheet.deleteComment',sheetId:target.sheet,cell:target.cell,noteId:note.id}))));
+        button(local('删除备注','Delete note'),()=>app.act(()=>write({kind:'sheet.deleteComment',sheetId:target.sheet,cell:target.cell,...optionalField('noteId',note.id)}))));
     }
     if (thread) {
       const list = element('div', 'sheet-review-thread');

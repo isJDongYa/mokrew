@@ -1,18 +1,15 @@
-import { isObject, list, reader } from '@mokrew/contracts/response-checks';
-import { optionalField, itemAt } from '@mokrew/contracts/field-values';
-import type { SheetSelection } from './sheet-workbench.js';
+import type { SingleEdit, SpreadsheetEdit, SheetSelection } from './sheet-workbench.js';
+
+import { optionalField, itemAt, type Fields } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { sheetFindConditions } from './sheet-find-conditions.js';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-
-const readReplacementBatch = reader(list(isObject), 'replacement commands');
 
 export type SheetFindHit = { sheet: string; name: string; ref: string; text: string; formula: boolean;
   replacement?: string; issue?: 'protected' | 'formula-syntax' | 'unsupported' | 'unchanged' | 'validation';
-  detail?: string; command?: Fields };
+  detail?: string; command?: SpreadsheetEdit };
 type SheetSearch = {
   initial?: string;
   special:(mode:string,types:string[])=>void;
@@ -20,7 +17,7 @@ type SheetSearch = {
   selection?: SheetSelection;
   search: (criteria: Fields) => Promise<{ revision: number; matches: SheetFindHit[]; truncated: boolean;wrapped?:boolean }>;
   locate: (sheet: string, cell: string) => void;
-  write: (revision: number, commands: Fields[]) => Promise<boolean>;
+  write: (revision: number, commands: SingleEdit[]) => Promise<boolean>;
 };
 export type SheetFindSnapshot = {
   replace:boolean; selection?:SheetSelection; query:string; replacement:string; mode:string; scope:string;
@@ -267,7 +264,7 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
   async function write(multiple: boolean): Promise<void> {
     if (pending || (multiple ? all.disabled : one.disabled)) return;
     const commands = (multiple ? current : selected ? [selected] : []).flatMap(hit=>
-      hit.command?.kind==='document.batch'?readReplacementBatch(hit.command.commands):hit.command?[hit.command]:[]);
+      hit.command?.kind==='document.batch'?[...hit.command.commands]:hit.command?[hit.command]:[]);
     if (!commands.length) return;
     pending = true;
     sync();

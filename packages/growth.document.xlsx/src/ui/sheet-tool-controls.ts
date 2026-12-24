@@ -1,10 +1,10 @@
+import { readVerifier, openProtectionDialog, rangePasswordVerifier } from './sheet-protection.js';
 import { isStringList } from './sheet-inputs.js';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import {sheetRange} from '@mokrew/document/sheet-layout';
-import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type {RangePicker} from './sheet-page-setup.js';
-import {openProtectionDialog,rangePasswordVerifier} from './sheet-protection.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function gridPickButton(app:Workbench, panel:HTMLElement, control:HTMLInputElement|HTMLTextAreaElement, pick:RangePicker, single=false) {
@@ -115,7 +115,7 @@ export function editAllowedRanges(view:SheetWorkbench,anchor:HTMLElement,sheetId
   const status=element('div','sheet-protection-error');
   status.setAttribute('role','alert');
   const draft=items.map(({name,ranges,verifier,securityDescriptors,source})=>({
-    name:stringValue(name),ranges:isStringList(ranges)?[...ranges]:[],verifier,securityDescriptors,source}));
+    name:stringValue(name),ranges:isStringList(ranges)?[...ranges]:[],verifier:verifier?readVerifier(verifier):undefined,securityDescriptors:isStringList(securityDescriptors)?securityDescriptors:undefined,source}));
   const original=JSON.stringify(draft);
   const title=t('允许用户编辑区域','Allow Users to Edit Ranges');
   const heading=element('strong','allowed-heading',title);
@@ -136,7 +136,7 @@ export function editAllowedRanges(view:SheetWorkbench,anchor:HTMLElement,sheetId
     if(busy)return;
     if(locked){app.popups.close(true);return}
     const next=JSON.stringify(draft)===original?undefined:
-      {kind:'sheet.setProtectedRanges',sheetId,ranges:draft.length?draft:null};
+      {kind:'sheet.setProtectedRanges' as const,sheetId,ranges:draft.length?draft.map(item=>omitUndefined(item)):null};
     const finish=()=>{
       if(panel.isConnected)app.popups.close(true);
       if(protect)openProtectionDialog(view,sheetId,position);

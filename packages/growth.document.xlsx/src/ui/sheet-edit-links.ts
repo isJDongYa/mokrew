@@ -1,7 +1,8 @@
+import type { SheetTools } from './sheet-workbench.js';
 import type {WorkbookDataSourceRecord as Link} from '@mokrew/contracts/spreadsheet-package';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type {DataContext} from './sheet-local-data.js';
@@ -24,7 +25,7 @@ function directory(path:string) {
 }
 const issue=(e:unknown)=>e instanceof Error?e.message:String(e);
 
-export function openEditLinks(tools:OfficeTools,context:DataContext,initial:Link[],load:()=>Promise<Link[]>,
+export function openEditLinks(tools:SheetTools,context:DataContext,initial:Link[],load:()=>Promise<Link[]>,
     extensions:string[],search:(query:string)=>Promise<Fields>){
   const {app}=tools;
   const {workspace}=context.scope;

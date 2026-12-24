@@ -67,7 +67,7 @@ export type SourceOptions = {
 };
 type RangeTransfer = {
     sourceSheetId:string; destinationSheetId:string; destinationCell:string; range:string;
-    paste?:XlsxCellPasteKind|'column-widths'; transpose?:boolean; skipBlanks?:boolean;
+    paste?:XlsxCellPasteKind|'column-widths'|'comments'; transpose?:boolean; skipBlanks?:boolean;
 };
 type ImportSheet = {
     name:string; values:readonly (readonly XlsxCellValue[])[];
@@ -140,7 +140,9 @@ type Payloads = {
     'sheet.deleteComment': Parameters<typeof applyXlsxDeleteCommentEdit>[1];
     'sheet.setDataValidation': Parameters<typeof applyXlsxSetDataValidationEdit>[1];
     'sheet.deleteDataValidation': Parameters<typeof applyXlsxDeleteDataValidationEdit>[1];
-    'sheet.setConditionalFormattingRule': import('./spreadsheetTypes.js').XlsxSetConditionalFormattingRuleEdit;
+    'sheet.setConditionalFormattingRule': import('./spreadsheetTypes.js').XlsxSetConditionalFormattingRuleEdit & {
+        format?:{bold?:boolean;italic?:boolean;strike?:boolean;fill?:string;color?:string;underline?:'none'|'single'|'double'};
+    };
     'sheet.deleteConditionalFormattingRule': Parameters<typeof applyXlsxDeleteConditionalFormattingRuleEdit>[1];
     'sheet.setSparklineGroup': Parameters<typeof applyXlsxSetSparklineGroupEdit>[1];
     'sheet.insertSparkline': Parameters<typeof applyXlsxInsertSparklineEdit>[1];

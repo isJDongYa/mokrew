@@ -1,7 +1,8 @@
+import type { SingleEdit, SheetTools } from './sheet-workbench.js';
 import { sheetColumn,sheetLimits,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, input, icon } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, object, records, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { gridPickButton } from './sheet-tool-controls.js';
 import type { RangePicker } from './sheet-page-setup.js';
 
@@ -9,13 +10,13 @@ type Scalar=string|number|boolean|null;
 type Point={row:number;column:number};
 type Area={start:Point;end:Point};
 type Options={
-  tools:OfficeTools;anchor:HTMLElement;sheetId:string;sheetName:string;reference:string;tableId:unknown;
-  prior:Fields[];pick:RangePicker;read:(request:Fields)=>Promise<Fields>;scalar:(cell:Fields)=>Scalar;
-  verify:()=>void;batch:(commands:Fields[])=>Promise<void>;
+  tools:SheetTools;anchor:HTMLElement;sheetId:string;sheetName:string;reference:string;tableId:unknown;
+  prior:SingleEdit[];pick:RangePicker;read:(request:Fields)=>Promise<Fields>;scalar:(cell:Fields)=>Scalar;
+  verify:()=>void;batch:(commands:SingleEdit[])=>Promise<void>;
 };
 type Label=(zh:string,en:string)=>string;
 type Draft={list:string;condition:string;out:string;unique:boolean;copy:boolean;expand:boolean};
-const remembered=new WeakMap<OfficeTools['app'],{document?:string;sheet:string;reference:string;condition:string;out:string}>();
+const remembered=new WeakMap<SheetTools['app'],{document?:string;sheet:string;reference:string;condition:string;out:string}>();
 const point=(p:Point)=>sheetColumn(p.column)+p.row;
 const range=(a:Area)=>point(a.start)+(point(a.end)===point(a.start)?'':':'+point(a.end));
 const width=(a:Area)=>a.end.column-a.start.column+1;
@@ -90,7 +91,7 @@ function criterion(columnId:number,condition:Scalar) {
     const d=Number.isFinite(number)?Number(v)-number:collator.compare(String(v??''),value);
     return op==='<'?d<0:op==='>'?d>0:op==='<='?d<=0:op==='>='?d>=0:op==='<>'?d!==0:d===0;
   };
-  return {columnId,condition:{operator:operators[op||'='],value},match};
+  return {columnId,condition:{operator:operators[op||'=']??'equal',value},match};
 }
 
 async function plan(options:Options,draft:Draft,t:Label,current:()=>boolean) {
@@ -115,7 +116,7 @@ async function plan(options:Options,draft:Draft,t:Label,current:()=>boolean) {
   });
   const offsets=[0,...selected.flatMap((keep,i)=>keep?[i+1]:[])];
   const result={list:range(list),condition:test?range(test):'',total:rows.length,count:offsets.length-1,out:''};
-  const commands:Fields[]=[];
+  const commands:SingleEdit[]=[];
   if(draft.copy){
     if(!draft.out)throw new Error(t('请选择复制位置','Choose a copy destination'));
     const target=local(draft.out,sheetName,t),{start}=target;
@@ -132,7 +133,7 @@ async function plan(options:Options,draft:Draft,t:Label,current:()=>boolean) {
       const first=i++;
       while(i<offsets.length&&offsets[i]===itemAt(offsets, i-1)+1)i++;
       const block={start:{...list.start,row:list.start.row+itemAt(offsets, first)},end:{...list.end,row:list.start.row+itemAt(offsets, i-1)}};
-      for(const paste of ['values','formats'])commands.push({kind:'sheet.copyRange',sourceSheetId:sheetId,destinationSheetId:sheetId,
+      for(const paste of ['values','formats'] as const)commands.push({kind:'sheet.copyRange',sourceSheetId:sheetId,destinationSheetId:sheetId,
         range:range(block),destinationCell:point({column:start.column,row:start.row+first}),paste});
     }
     if(commands.length>1000)throw new Error(t('筛选结果过于分散，请缩小列表区域','Too many separate results. Narrow the list.'));
@@ -143,7 +144,7 @@ async function plan(options:Options,draft:Draft,t:Label,current:()=>boolean) {
   // predicate only fall back to a value set if it selects exactly the same rows.
   const filters=alternatives.flat();
   const column=filters[0]?.columnId;
-  const command={kind:'sheet.setAutoFilterColumn',sheetId,reference:result.list,...(tableId?{tableId}:{})};
+  const command={kind:'sheet.setAutoFilterColumn' as const,sheetId,reference:result.list,...(typeof tableId==='string'?{tableId}:{})};
   if(!draft.unique&&column!==undefined&&filters.length<=2&&filters.every(f=>f.columnId===column)&&alternatives.every(line=>line.length)){
     commands.push({...command,columnId:column,criteria:{kind:'custom',conditions:filters.map(f=>f.condition),and:alternatives.length===1&&filters.length===2}});
   }else if(result.count!==result.total){
@@ -154,7 +155,7 @@ async function plan(options:Options,draft:Draft,t:Label,current:()=>boolean) {
     });
     if(columnId===undefined||!keep.length)throw new Error(t('该结果无法用单列筛选表示，请使用复制模式','Use copy mode for this result'));
     const values=[...new Set(keep.map(row=>String(row[columnId]??'')))];
-    commands.push({...command,columnId,criteria:{kind:'values',values:values.filter(Boolean),blank:values.includes('')}});
+    commands.push({...command,columnId,criteria:{kind:'values',dateGroups:[],values:values.filter(Boolean),blank:values.includes('')}});
   }
   return {...result,commands:[...prior,...commands]};
 }

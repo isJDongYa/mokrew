@@ -1,14 +1,13 @@
-import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
-import type { SheetSelection } from './sheet-workbench.js';
+import { readRemovalEdits, readCellEdits } from './sheet-planned-edits.js';
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
+import { optionalField, itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { openAdvancedFilter } from './sheet-advanced-filter.js';
 import type { RangePicker } from './sheet-page-setup.js';
 import { sheetTextTools } from './sheet-text-tools.js';
 import { sheetFillTools } from './sheet-fill-tools.js';
 import { sheetAddress,sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Read=(request:Fields)=>Promise<Fields>;
 type Operation='rank'|'count'|'markDuplicate'|'markUnique'|'extractDuplicate'|'extractUnique';
@@ -30,7 +29,7 @@ function freshSheet(sheets:Fields[],base:string){
   return name;
 }
 
-export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],selected:()=>SheetSelection|undefined) {
+export function rangeOperations(tools:SheetTools,read:Read,sheets:Fields[],selected:()=>SheetSelection|undefined) {
   const label=(zh:string,en:string)=>tools.label([zh,en]);
   const active=()=>{
     const selection=selected();
@@ -43,7 +42,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
       JSON.stringify(target.ranges)!==JSON.stringify(selection.ranges))
       throw new Error(label('选区已更改，请重试','Selection changed. Try again.'));
   };
-  const batch=async(commands:Fields[])=>{
+  const batch=async(commands:SingleEdit[])=>{
     if(commands.length)await tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});
   };
   const source=async(sheet:string,range:string)=>{
@@ -57,7 +56,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     const selection=active();
     const result=await read({view:'selection-remove',sheet:selection.sheet,ranges:area?[area]:selection.ranges??[selection.range],scope});
     verify(selection);
-    await batch(records(result.commands));
+    await batch(readRemovalEdits(result.commands ?? []));
   });
   const textTools=sheetTextTools(tools,active,read,batch);
   const fillTools=sheetFillTools(tools,active,read,batch);
@@ -106,7 +105,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
 
   const toLinks=()=>tools.app.act(async()=>{
     const selection=active();
-    const commands:Fields[]=[];
+    const commands:SingleEdit[]=[];
     for(const range of selection.ranges??[selection.range]){
       for(const {ref,value,formula} of await source(selection.sheet,range)){
         if(formula||typeof value!=='string')continue;
@@ -135,7 +134,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         (operation==='to-number'&&selection.value.replace(/[^0-9]/gu,'').length>15))return preview(operation);
       const plan=await read({view:'selection-edit',sheet:selection.sheet,ranges,operation});
       verify(selection);
-      const commands=records(plan.commands);
+      const commands=readCellEdits(plan.commands ?? []);
       if(commands.length!==1||isList(plan.skipped)&&plan.skipped.length)return preview(operation);
       await batch(commands);
     });
@@ -359,10 +358,10 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     async function apply(){
       if(!ready||confirm.disabled||submitting)return;
       verify(selection);
-      const commands:Fields[]=[];
+      const commands:SingleEdit[]=[];
       const {values,ranges}=analyze();
       if(marking){
-        const style={fill:{pattern:'solid',foreground:{kind:'rgb',rgb:'FF'+color.value.slice(1).toUpperCase()}}};
+        const style={fill:{pattern:'solid' as const,foreground:{kind:'rgb' as const,rgb:'FF'+color.value.slice(1).toUpperCase()}}};
         // Coalesce adjacent rows so a long run of matches remains one undoable format change.
         let previous:ReturnType<typeof sheetRange>;
         for(const ref of ranges){
@@ -370,7 +369,8 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
           if (!area) throw new Error('Invalid worksheet command range');
           if(previous&&previous.end.row+1===area.start.row&&previous.start.column===area.start.column&&previous.end.column===area.end.column){
             previous.end=area.end;
-            itemAt(commands,commands.length-1).range=sheetColumn(previous.start.column)+previous.start.row+':'+sheetColumn(area.end.column)+area.end.row;
+            const prior=itemAt(commands,commands.length-1);
+              if(prior.kind==='sheet.setRangeStyle')prior.range=sheetColumn(previous.start.column)+previous.start.row+':'+sheetColumn(area.end.column)+area.end.row;
           }else{
             commands.push({kind:'sheet.setRangeStyle',sheetId:list.id,range:ref,style});
             previous=area;
@@ -396,10 +396,10 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
           if(!titleName||existing.has(titleName.toLowerCase()))throw new Error(label('请输入未使用的工作表名','Enter an unused sheet name'));
           commands.push({kind:'workbook.addSheet',name:titleName});
         }
-        commands.push({kind:'sheet.setRange',sheet:create?book.nextSheetId:sheet,startCell:start,values});
+        commands.push({kind:'sheet.setRange',sheet:create?stringValue(book.nextSheetId):sheet,startCell:start,values});
         if(create&&op==='count'&&values.length>1){
           const prefix="'"+titleName.replaceAll("'","''")+"'!";
-          commands.push({kind:'sheet.addChart',sheetId:book.nextSheetId,name:title,title,chartType:'pie',
+          commands.push({kind:'sheet.addChart',sheetId:stringValue(book.nextSheetId),name:title,title,chartType:'pie',
             categoriesFormula:prefix+'$A$2:$A$'+values.length,valuesFormula:prefix+'$B$2:$B$'+values.length,
             seriesName:label('次数','Count'),anchor:{kind:'oneCell',from:{row:2,column:4},width:320,height:210}});
         }
@@ -437,7 +437,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     return tools.action(traditional?['简转繁','Traditional Chinese']:['繁转简','Simplified Chinese'],'languages',()=>tools.app.act(async()=>{
       if(!service)return;
       const selection=active();
-      const commands:Fields[]=[];
+      const commands:SingleEdit[]=[];
       let after=0;
       do {
         const page=await read({view:'selection-spelling',sheet:selection.sheet,ranges:selection.ranges??[selection.range],after});
@@ -445,8 +445,8 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         if(plain.length){
           const values=await service(plain.map(c=>stringValue(c.text)),traditional);
           plain.forEach((c,index)=>{
-            if(c.text!==values[index])commands.push({kind:'sheet.setTypedCell',sheetId:selection.sheet,cell:c.cell,
-              content:{kind:'inlineString',value:{kind:'plain',text:values[index]}}});
+            if(c.text!==values[index])commands.push({kind:'sheet.setTypedCell',sheetId:selection.sheet,cell:stringValue(c.cell),
+              content:{kind:'inlineString',value:{kind:'plain',text:itemAt(values,index)}}});
           });
         }
         after=Number(page.next??0);
@@ -455,7 +455,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
       await batch(commands);
     }),{disabled:!service||!selected()});
   }
-  function advanced(anchor:HTMLElement,reference:string,tableId:unknown,prior:Fields[],pick:RangePicker){
+  function advanced(anchor:HTMLElement,reference:string,tableId:unknown,prior:SingleEdit[],pick:RangePicker){
     const selection=active(),sheetId=selection.sheet;
     const sheetName=stringValue(sheets.find(s=>s.id===sheetId)?.name);
     openAdvancedFilter({tools,anchor,sheetId,sheetName,reference,tableId,prior,pick,read,scalar,

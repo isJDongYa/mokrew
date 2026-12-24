@@ -1,10 +1,10 @@
+import { readCellContent } from './sheet-planned-edits.js';
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import { readSheetLayout } from './sheet-grid-results.js';
-import { itemAt, isList } from '@mokrew/contracts/field-values';
-import type { SheetSelection } from './sheet-workbench.js';
+import { itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import type { RangePicker } from './sheet-page-setup.js';
 import { annotationObjects } from './sheet-annotation-tools.js';
 
@@ -102,7 +102,7 @@ export async function planSheetCopy(read:Read,sheet:string,request:Request,t:Lab
   const overlap=transfers.some(({target})=>areas.some(source=>overlaps(target,source)));
   if(!multi&&overlap)throw new Error(t('目标与源区域重叠，请选其他位置以保留源数据','Choose a destination outside the source'));
   const preview=transfers.map(({source,target})=>[address(source),height(source)+' × '+width(source),address(target)]);
-  const commands:Fields[]=[],occupied:string[]=[],dimensions:string[]=[];
+  const commands:SingleEdit[]=[],occupied:string[]=[],dimensions:string[]=[];
   const notes=new Set(snapshot.objects.filter(o=>o.kind==='note'||o.kind==='threadedComment').map(o=>o.reference));
   const validations=records(model.dataValidations).flatMap(v=>isList(v.ranges)?v.ranges.map(x=>sheetRange(String(x))).filter(a=>!!a):[]);
   const columnSizes=new Map<number,number>(),rowSizes=new Map<number,number>();
@@ -132,7 +132,7 @@ export async function planSheetCopy(read:Read,sheet:string,request:Request,t:Lab
           if(c.unavailable)throw new Error(t('公式尚未计算','Some formulas have not been calculated'));
           const content=object(c.content);
           const frozen=content.kind==='formulaString'?{kind:'inlineString',value:{kind:'plain',text:content.value}}:content;
-          commands.push({kind:'sheet.setTypedCell',sheetId:sheet,cell:sheetColumn(Number(c.column))+c.row,content:frozen});
+          commands.push({kind:'sheet.setTypedCell',sheetId:sheet,cell:sheetColumn(Number(c.column))+c.row,content:readCellContent(frozen)});
         }
       }
       continue;
@@ -171,7 +171,7 @@ export async function planSheetCopy(read:Read,sheet:string,request:Request,t:Lab
 }
 type Plan=Awaited<ReturnType<typeof planSheetCopy>>;
 
-export function sheetCopyTools(tools:OfficeTools,selected:()=>SheetSelection|undefined,read:Read,batch:(commands:Fields[])=>Promise<void>,pick?:RangePicker):MenuAction[] {
+export function sheetCopyTools(tools:SheetTools,selected:()=>SheetSelection|undefined,read:Read,batch:(commands:SingleEdit[])=>Promise<void>,pick?:RangePicker):MenuAction[] {
   const t:Label=(zh,en)=>tools.label([zh,en]);
   const commands:readonly [Mode,string,string][]=[
     ['multi','多区域复制','Copy multiple ranges'],['visible','复制可见区域到','Copy visible cells to'],

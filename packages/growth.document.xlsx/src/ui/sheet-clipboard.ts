@@ -1,11 +1,10 @@
+import type { SingleEdit, SpreadsheetEdit, SheetSelection } from './sheet-workbench.js';
 import { longDigitString } from './sheet-value-entry.js';
 import { encodeBase64 } from '@mokrew/workbench/ui/values';
-import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { omitUndefined, optionalField, itemAt, object, records } from '@mokrew/contracts/field-values';
-import type { Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, object, records, type Fields } from '@mokrew/contracts/field-values';
 import { choosePicture, type PictureChoice } from './sheet-copy-picture.js';
 import { showPasteSpecial } from './sheet-paste-special.js';
 import type { PasteSpecialSettings, SpecialPasteMode } from './sheet-paste-special.js';
@@ -43,8 +42,8 @@ type Model = {
   picture:(sheet:string,range:string,choice:PictureChoice)=>Promise<Record<string,Blob>>;
   numericTargets: (sheet:string,start:Range['start'],rows:number,columns:number) => Promise<ReadonlySet<string>>;
   exportSource: (sheet: string, range: string, tableAppearance?:boolean) => Promise<unknown>;
-  foreignPaste: (request: Fields) => Promise<Fields[]>;
-  dispatch: (command: Fields, area: PasteArea) => Promise<void>;
+  foreignPaste: (request: Fields) => Promise<SingleEdit[]>;
+  dispatch: (command: SpreadsheetEdit, area: PasteArea) => Promise<void>;
   offerChoice: (choice: SheetPasteChoice) => void;
   changed: () => void;
   message: (zh: string, en: string) => string;
@@ -326,7 +325,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
     const transpose = mode==='transpose' || special?.transpose===true;
     const skipBlanks = special?.skipBlanks===true;
     if (!matchesSelection()) throw new Error(model.message('目标选区已更改，请重新粘贴','The destination changed. Paste again.'));
-    const write = async (command: Fields, area: PasteArea) => {
+    const write = async (command: SpreadsheetEdit, area: PasteArea) => {
       if (!matchesSelection()) throw new Error(model.message('目标选区已更改，请重新粘贴','The destination changed. Paste again.'));
       const hidden = sheetHiddenDimensions(model.layout(area.sheet),area.start,area.end);
       const hiddenRows = mode === 'column-widths' ? 0 : hidden.rows;
@@ -406,6 +405,8 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       if (copied.source!==target.id) throw new Error(model.message('请在源工作簿内粘贴整行列，或复制实际单元格区域。',
         'Paste whole rows or columns in the source workbook, or copy a cell range.'));
       const area = axisPasteArea(selection,selected,copied,mode,transpose);
+      if(mode!=='all'&&mode!=='values'&&mode!=='formulas'&&mode!=='formats'&&mode!=='comments'&&mode!=='validation'&&mode!=='column-widths')
+        throw new Error(model.message('请选择适用于整行列的粘贴选项。','Choose a valid whole-axis paste option.'));
       const range = sheetColumn(copied.range.start.column)+copied.range.start.row
         +':'+sheetColumn(copied.range.end.column)+copied.range.end.row;
       await write({kind:'sheet.copyRange',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,range,
@@ -497,7 +498,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
     const width = end.column-start.column+1;
     const area = transpose ? areaFor(width,height) : areaFor(height,width);
     const portable=records(object(copied.portable).cells);
-    const appendAppearance=(commands:Fields[])=>{
+    const appendAppearance=(commands:SingleEdit[])=>{
       for (const [index,cell] of portable.entries()) {
         if (!cell.tableStyle) continue;
         const range=sheetColumn(address.column+index%width)+(address.row+Math.floor(index/width));
@@ -506,7 +507,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
     };
     if ((mode === 'all' || mode==='comments') && !skipBlanks && !transpose) {
       const range = sheetColumn(start.column)+start.row+':'+sheetColumn(end.column)+end.row;
-      const full:Fields[]=[{kind:'sheet.copyRange',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,
+      const full:SingleEdit[]=[{kind:'sheet.copyRange',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,
         range,destinationCell:reference,paste:mode}];
       if (keepFormatting) appendAppearance(full);
       await write(full.length===1 ? itemAt(full, 0) : {kind:'document.batch',commands:full},area);
@@ -514,7 +515,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       return;
     }
     const last = area.end;
-    const commands: Fields[] = [];
+    const commands: SingleEdit[] = [];
     if (mode === 'column-widths') {
       if (width > 1_000) throw new RangeError(model.message('粘贴列数过多','Too many columns to paste in one operation'));
       copied.widths.forEach((width,index)=>{
@@ -545,14 +546,14 @@ export function createSheetClipboard(app: Workbench, model: Model) {
         const sourceCell=sheetColumn(start.column+column)+(start.row+row);
         const destinationCell=sheetColumn(address.column+(transpose?row:column))+(address.row+(transpose?column:row));
         const paste=mode==='transpose'||except?'all':mode==='formula-number'?'formulas':mode==='value-number'?'values':mode;
-        const transfer={sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,destinationCell,paste};
-        commands.push(mode==='comments' ? {kind:'sheet.copyRange',...transfer,range:sourceCell+':'+sourceCell} :
-          {kind:'sheet.copyCell',...transfer,sourceCell});
+        const transfer={sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,destinationCell};
+        commands.push(mode==='comments' ? {kind:'sheet.copyRange',...transfer,paste:mode,range:sourceCell+':'+sourceCell} :
+          {kind:'sheet.copyCell',...transfer,paste:paste==='comments'||paste==='text'?'all':paste,sourceCell});
         if (numeric || except) {
           const style=object(portable[index]?.style);
           const prior=previous[transpose?column*height+row:index];
           commands.push({kind:'sheet.setRangeStyle',sheetId:selection.sheet,range:destinationCell,
-            style:except?{...style,border:object(prior?.style).border??{}}:{numberFormat:style.numberFormat??'General'},
+            style:except?{...style,border:object(object(prior?.style).border)}:{numberFormat:typeof style.numberFormat==='string'?style.numberFormat:'General'},
             ...(except?{replace:true}:{})});
         }
       }

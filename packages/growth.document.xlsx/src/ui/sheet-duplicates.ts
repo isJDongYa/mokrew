@@ -1,17 +1,17 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { readCellMatrix, readRemovalEdits } from './sheet-planned-edits.js';
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
+import { itemAt, isList, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { isSheetList } from './sheet-inputs.js';
-import type { SheetSelection } from './sheet-workbench.js';
 import {sheetColumn, sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import type {RangePicker} from './sheet-page-setup.js';
 import {gridPickButton} from './sheet-tool-controls.js';
 
 type Method='highlight'|'clearHighlight'|'count'|'restrict'|'clearRestriction'|'remove';
 type Read=(fields:Fields)=>Promise<Fields>;
 type Options={
-  tools:OfficeTools; selected:()=>SheetSelection|undefined; read:Read; pick:RangePicker;
+  tools:SheetTools; selected:()=>SheetSelection|undefined; read:Read; pick:RangePicker;
   preview:(range:string)=>(()=>void)|undefined; sheets:Fields[]; locked:boolean;
 };
 function option(label:string,checked=false) {
@@ -41,7 +41,7 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
     const now=selected();
     return now?.sheet===before.sheet && now.range===before.range && now.cell===before.cell && (now.ranges?.length??1)===1;
   };
-  async function dispatch(selection:SheetSelection,book:Fields,commands:Fields[]) {
+  async function dispatch(selection:SheetSelection,book:Fields,commands:SingleEdit[]) {
     await read({view:'sheet-organization',expected:book.expected});
     if(!matches(selection))throw new Error(t('选区已变化，请重新打开。','Selection changed. Please reopen.'));
     if(commands.length)await tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});
@@ -63,7 +63,7 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
     const english=!app.language.startsWith('zh');
     const plan=(range:string,exact=false)=>read({view:'duplicateCells',action,range,sheetId:sheet,exact,english});
     if(action==='clearHighlight'||action==='clearRestriction'){
-      return dispatch(selection,book,records((await plan(range)).commands));
+      return dispatch(selection,book,readRemovalEdits((await plan(range)).commands ?? []));
     }
     const count=action==='count',restrict=action==='restrict';
     const title=count?t('统计重复次数','Count duplicates'):restrict?t('拒绝重复输入','Reject duplicate entries'):
@@ -118,7 +118,7 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
         const result=await plan(reference(area),exact.box.checked);
         if(!panel.isConnected)return;
         if(restrict&&result.replace&&!replacing){showWarning(true);return}
-        const commands=records(result.commands);
+        const commands:SingleEdit[]=readRemovalEdits(result.commands ?? []);
         if(count){
           if(!isSheetList(result.values)||!result.values.length||!result.values.every(isSheetList)){
             feedback.textContent=t('没有找到重复项。','No duplicates found.');return;
@@ -127,8 +127,8 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
           const base=t('重复项统计','Duplicate counts');
           let name=base;
           for(let i=2;names.has(name.toLocaleLowerCase());i++)name=base+'('+i+')';
-          const values=[[t('重复项','Value'),t('重复计数','Count')],...result.values];
-          const id=book.nextSheetId;
+          const values=[[t('重复项','Value'),t('重复计数','Count')],...readCellMatrix(result.values)];
+          const id=stringValue(book.nextSheetId);
           let width=14;
           for(const row of values){
             if(width>=48)break;
@@ -186,7 +186,7 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
     form.append(element('span','',t('请选择一个或多个包含重复项的列','Choose columns to compare')),source,labels.row,list,status,actions);
     panel.append(form);
     let version=0,busy=false;
-    let ready:{fields:Fields;removed:number;retained:number}|undefined;
+    let ready:{fields:{sheetId:string;range:string;hasHeader:boolean;columns:number[]};removed:number;retained:number}|undefined;
     const showNames=(titles:unknown[])=>columns.forEach((entry,i)=>{
       const letter=sheetColumn(area.start.column+i);
       const name=labels.box.checked&&stringValue(titles[i])||t('列 ','Column ')+letter;

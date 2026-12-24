@@ -1,3 +1,4 @@
+import type { SelectedDrawing, SheetOfficeView, WorkbookContext } from './sheet-workbench.js';
 import { createWorkbookFiles } from './workbook-files.js';
 import { button } from '@mokrew/workbench/ui/elements';
 import { createWorkbookInput } from './workbook-input.js';
@@ -9,13 +10,12 @@ import { createSheetInspector } from './sheet-inspector.js';
 import { createWorkbookTransactions } from './workbook-transactions.js';
 import { optionalField, object, records, type Fields } from '@mokrew/contracts/field-values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+
 import { createSheetSelectionActions } from './sheet-selection-actions.js';
 import { createSheetTransfer } from './sheet-transfer.js';
 import { createSheetSearch } from './sheet-search.js';
 import { createWorkbookEditing } from './workbook-editing.js';
 import { createWorkbookRibbon } from './workbook-ribbon.js';
-import type { WorkbookContext } from './sheet-workbench.js';
 import { createSheetCompanion } from './sheet-companion.js';
 import { clearSheetSelection, editSheetHyperlink, sheetCellMenu, sheetQuickFormat, type SheetMenuExtras } from './sheet-edit-controls.js';
 import { sheetPictureContext } from './sheet-picture-import.js';
@@ -31,7 +31,7 @@ type Host = Parameters<typeof connectWorkbookSession>[1] & Parameters<typeof cre
   center: HTMLElement;
   mode: HTMLElement;
   renderInspector(): void;
-  view: OfficeView;
+  view: SheetOfficeView;
   file: Parameters<typeof createWorkbookEditing>[3];
   search: Parameters<typeof createSheetSearch>[1];
   workspace: HTMLElement;
@@ -76,7 +76,7 @@ export function createWorkbookSurface(host: Host) {
   const { review, tabs, pivot, palette, format } = createWorkbookRibbon(shared, view, actions, search, clipboard);
   let grouped: string[] = [];
   let beforeDrawing: string | undefined;
-  let drawing: Fields | undefined;
+  let drawing: SelectedDrawing | undefined;
   let toggleFilter: (() => void) | undefined;
   let extras: SheetMenuExtras | undefined;
 
@@ -108,7 +108,12 @@ export function createWorkbookSurface(host: Host) {
     if (!editing) actions.reset();
   }
 
-  function selectDrawing(value?: Fields) {
+  function identifiedDrawing(value: Fields): value is SelectedDrawing {
+    return typeof value.id === 'string';
+  }
+
+  function selectDrawing(source?: Fields) {
+    const value = source && identifiedDrawing(source) ? source : undefined;
     if (drawing === value) return;
     const same = drawing?.id === value?.id;
     if (value && !drawing) beforeDrawing = officeRibbon.current();

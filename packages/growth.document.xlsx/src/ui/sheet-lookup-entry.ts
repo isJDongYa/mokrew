@@ -1,7 +1,8 @@
+import type { SheetTools } from './sheet-workbench.js';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import type {RangePicker} from './sheet-page-setup.js';
 import {defaultFields,fieldTitle,lookupTables,planEntry,type LookupTable,type Mode,type Pair} from './sheet-lookup-plan.js';
 
@@ -52,7 +53,7 @@ function absolute(name:string,ref:string) {
   return '='+prefix+'!'+cell(area.start)+':'+cell(area.end);
 }
 
-export function openLookupEntry(tools:OfficeTools,sheetId:string,sheets:Fields[],pick:RangePicker,read:(fields:Fields)=>Promise<Fields>){
+export function openLookupEntry(tools:SheetTools,sheetId:string,sheets:Fields[],pick:RangePicker,read:(fields:Fields)=>Promise<Fields>){
   const {app}=tools;
   const t:Label=(zh,en)=>tools.label([zh,en]);
   const current=stringValue(sheets.find(s=>s.id===sheetId)?.name);
