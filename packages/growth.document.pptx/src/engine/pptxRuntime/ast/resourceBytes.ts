@@ -20,7 +20,7 @@ const staged = {
   textPictureAssets:true, pictureAssets:true, attachmentAssets:true,
   transitionSoundAssets:true, importedSlideAssets:true, clipboardAssets:true,
 } satisfies Record<keyof ResourceSnapshot, true>;
-const collections = Object.keys(staged) as (keyof ResourceSnapshot)[];
+const collections = Object.keys(staged).filter((key): key is keyof ResourceSnapshot => Object.hasOwn(staged, key));
 export const hasPptxStagedResources = (ast:ResourceSnapshot) => collections.some(key=>!!ast[key]);
 
 export function readPptxResourceBytes(ast: ResourceSnapshot, sourceEntries: ReadonlyMap<string, Uint8Array> | undefined,

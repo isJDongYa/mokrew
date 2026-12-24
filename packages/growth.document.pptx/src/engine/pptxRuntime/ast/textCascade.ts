@@ -42,7 +42,7 @@ export function pptxTextCascade(layers: readonly Layer[], fonts: Fields = {}) {
   if (Object.keys(roles).length) {
     values.fontRoles = Object.freeze(roles);
     const primary = roleNames.find(role => role !== 'symbol' && roles[role] !== undefined);
-    if (primary) {
+    if (primary && roles[primary] !== undefined) {
       values.fontFamily = roles[primary];
       const source = sources['fontRoles.' + primary];
       if (source !== undefined) sources.fontFamily = source;

@@ -11,7 +11,7 @@ const x14=ns.spreadsheet2010DataValidation,xm=ns.excel2006Main;
 export const ids={protectedRanges:'{FC87AEE6-9EDD-4A0A-B7FB-166176984837}',ignoredErrors:'{01252117-D84E-4E92-8308-4BE1C098FCBB}'};
 type Kind=keyof typeof ids;
 const minimumRefs=8192;
-const errorFlags:readonly string[]=XLSX_IGNORED_ERROR_BOOLEAN_FIELDS;
+const errorFlags=XLSX_IGNORED_ERROR_BOOLEAN_FIELDS;
 const make=(prefix:string,key:string,uri:string)=>ooxmlElement(ooxmlName(prefix,key,uri));
 const plain=(key:string)=>ooxmlName('',key,'');
 const attr=(item:Element,key:string):string|undefined=>getOoxmlAttribute(item,'',key);
@@ -139,7 +139,6 @@ export function x14ReviewData(root:Element,sheetId:string,baseRanges:readonly Pr
   return {protectedRanges:Object.freeze([...baseRanges,...added]),ignoredErrors:Object.freeze([...baseErrors,...more])};
 }
 
-
 function ensureContainer(root:Element,kind:Kind) {
   const main=root.name.namespaceUri;
   const current=locate(root,kind);
@@ -160,13 +159,12 @@ function cleanup(root:Element,kind:Kind) {
   remove(list,ext);
   if(!nodes(list).length)remove(root,list);
 }
-type RecordEdit = {source?:string;ranges:string[];name?:string;securityDescriptors?:string[];
-  verifier?:{kind:string;hash:string;algorithm?:string;salt?:string;spinCount?:number}|null;misleadingFormat?:boolean;
-  [field:string]:unknown};
+type RecordEdit = Partial<import('./spreadsheetTypes.js').XlsxProtectedRangeEdit> &
+    import('./spreadsheetTypes.js').XlsxIgnoredErrorEdit & {source?:string;misleadingFormat?:boolean};
 
 // The two public commands replace a collection. Match existing entries by
 // their native identity, never by array position, when preserving XML flags.
-export function partitionReviewEdit(root:Element,kind:Kind,input:RecordEdit[]|null) {
+export function partitionReviewEdit<T extends RecordEdit>(root:Element,kind:Kind,input:readonly T[]|null) {
   const prior=locate(root,kind).container;
   const records=nodes(prior,x14,kind==='protectedRanges'?'protectedRange':'ignoredError');
   const originals=new Map<string,Element[]>();
@@ -176,7 +174,7 @@ export function partitionReviewEdit(root:Element,kind:Kind,input:RecordEdit[]|nu
     if(!originals.has(key))originals.set(key,[]);
     originals.get(key)?.push(item);
   }
-  const ordinary:RecordEdit[]=[];
+  const ordinary:T[]=[];
   const replacements:Element[]=[];
   for(const edit of input??[]){
     const ranges=parseRefs(edit.ranges.join(' ').trim());

@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { pictureExportNames } from '@mokrew/document/drawing/picture-export';
 import { pictureRewrite } from '../presentation/pictureRewrite.js';
 import { writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -32,8 +32,8 @@ export function exportPptxPictureSelection(ast: Snapshot, sourceEntries: Readonl
   }) : resolvePptxPictureSelection(ast,request);
   const format = request.format ?? 'source';
   const filenames = pictureExportNames(pictures.map(picture => ({
-    part: pptxSelectedPictureSource(picture).part, name: picture.name,
-  })), { format, names: request.names, prefix: request.prefix, start: request.start, interval: request.interval });
+    part: pptxSelectedPictureSource(picture).part, ...optionalField('name', picture.name),
+  })), { format, ...optionalField('names', request.names), ...optionalField('prefix', request.prefix), ...optionalField('start', request.start), ...optionalField('interval', request.interval) });
   const rewrite = request.adjustment === undefined ? undefined : pictureRewrite(request.adjustment);
   if (rewrite && format !== 'image/png') throw new TypeError('Adjusted picture exports require PNG');
   const output = new Map<string, Uint8Array>();
@@ -70,7 +70,7 @@ export function exportPptxPictureSelection(ast: Snapshot, sourceEntries: Readonl
     const filename = filenames[index];
     if (!filename) throw new Error('Missing picture export filename');
     output.set(filename, bytes);
-    members.push({ ...(positions ? { slideId:positions[index]?.slideId } : {}), filename, mime, shapeId: picture.id, resourceId: part, ...(correction === undefined ? {} : { correction }) });
+    members.push({ ...(positions ? { ...optionalField('slideId', positions[index]?.slideId) } : {}), filename, mime, shapeId: picture.id, resourceId: part, ...(correction === undefined ? {} : { correction }) });
   }
   const only = members.length === 1 ? members[0] : undefined;
   const bytes = only ? output.get(only.filename) : writeOoxmlArchive(output);

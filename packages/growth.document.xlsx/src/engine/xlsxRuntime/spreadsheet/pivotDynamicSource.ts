@@ -86,7 +86,7 @@ export function rewritePivotInput(entries:Parameters<typeof writeXlsxPartTree>[0
     input:PivotDynamicSource|undefined,rewrite:(formula:string)=>string){
   if(!input||input.kind==='empty')return;
   const doc=readXlsxPartTree(entries,path);
-  const root=childOoxmlElements(doc,undefined,'pivotCacheDefinition')[0] as Element;
+  const root=itemAt(childOoxmlElements(doc,undefined,'pivotCacheDefinition'), 0);
   const main=root.name.namespaceUri;
   const parent=input.host==='cacheSource'?children(root,main,'cacheSource')[0]:root;
   const list=parent&&children(parent,main,'extLst')[0];

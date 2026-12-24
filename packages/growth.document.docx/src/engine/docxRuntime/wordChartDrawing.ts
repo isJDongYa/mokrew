@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -39,6 +39,7 @@ export function wordChartReferenceIssue(placement:Element|undefined,ref:Element,
   if (!data || one(data,chart,'chart')!==ref || attr(data,'uri')!==chart) return 'chart-host';
   if (!getOoxmlAttribute(ref,relations,'id') || elements(ref).length) return 'chart-reference';
   if (type && type!==relations+'/chart') return 'chart-relationship-type';
+  return undefined;
 }
 
 export function chartDrawingLink(root:Element) {
@@ -118,6 +119,7 @@ function tableModel(frame:Element,main:string):Table|undefined {
     rows.push({...row,cells});
   }
   if (rows.length) return {grid,table,columns,rows};
+  return undefined;
 }
 
 function tableSummary(model:Table,main:string) {
@@ -140,7 +142,7 @@ function editTable(model:Table,main:string,request:TableChange) {
   const replace=(node:Element,key:string,value:number)=>setOoxmlAttribute(node,ooxmlName('',key,''),String(value));
   const duplicate=(axis:Axis,kind:keyof typeof tableIds)=>{
     if (axis.extent<2) throw new Error('Not enough space to divide the table');
-    const copy=cloneOoxmlNode(axis.node) as Element;
+    const copy=cloneOoxmlNode(axis.node);
     const next=tableAxis(copy,main,kind);
     const taken=new Set([...columns,...rows].map(e=>e.id));
     let id=1;
@@ -197,9 +199,9 @@ function drawingProjection(root:Element,namespace:string,resolve?:ResolveInk){
     if (!original) throw new Error('Missing chart drawing source');
     return original;
   };
-  const selected=projected.children[0] as Element;
-  if (!selected) throw new Error('Missing active chart drawing');
-  return {root:selected,view:{native,resolve}};
+  const selected=projected.children[0];
+  if (selected?.kind !== 'element') throw new Error('Missing active chart drawing');
+  return {root:selected,view:{native,...optionalField('resolve', resolve)}};
 }
 
 function chartContent(node:Element,parent:Element,namespace:string,view:Projection):Content {
@@ -335,6 +337,7 @@ function point(marker:Element|undefined,namespace:string) {
   };
   const x=value('x'),y=value('y');
   if (x>=0 && x<=1 && y>=0 && y<=1) return {x,y};
+  return undefined;
 }
 
 function parts(root:Element,namespace:string,resolve?:ResolveInk) {

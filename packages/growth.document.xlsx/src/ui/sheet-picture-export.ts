@@ -82,7 +82,7 @@ export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection
       list=element('div','sheet-local-body'),status=element('div','muted'),footer=element('div','sheet-settings-actions');
     dialog.style.inlineSize='min(510px,94vw)';dialog.setAttribute('aria-label',itemAt(captions, index));
     list.style.maxHeight='35vh';list.style.overflow='auto';
-    const format=selectField(t('导出格式','Format'),[['original',t('原格式','Original')],...['PNG','JPG','BMP'].map(v=>[v.toLowerCase(),v] as [string,string])],index===1?'png':'original');
+    const format=selectField(t('导出格式','Format'),[['original',t('原格式','Original')],['png','PNG'],['jpg','JPG'],['bmp','BMP']],index===1?'png':'original');
     const prefix=input(t('名称前缀','File prefix'),t('图片 ','Picture ')),first=input(t('起始序号','Start'),'1','number'),step=input(t('序列间隔','Step'),'1','number');
     first.min='0';step.min='1';
     const original=input(t('保留原名','Keep names'),'','checkbox');
@@ -108,7 +108,7 @@ export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection
       try{
         const batch: { name: string; bytes: Uint8Array<ArrayBuffer>; }[]=[];
         for(const e of entries.filter(e=>e.box.checked)){
-          batch.push({name:e.name.textContent,bytes:await encodeSheetPicture(e.image,format.value as Format|'original')});
+          batch.push({name:e.name.textContent,bytes:await encodeSheetPicture(e.image,format.selectedValue())});
         }
         const result=await window.mokrew.saveSheetPictures(batch);
         if(!result)return;

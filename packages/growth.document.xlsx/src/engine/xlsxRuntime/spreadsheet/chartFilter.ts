@@ -7,9 +7,9 @@ import { childOoxmlElements,firstOoxmlElement,findOoxmlElements,getOoxmlAttribut
 
 export const chart2012='http://schemas.microsoft.com/office/drawing/2012/chart';
 const filterUri='{02D57815-91ED-43cb-92C2-25804820EDAC}';
-const types={bar:'Bar',line:'Line',area:'Area',pie:'Pie',doughnut:'Pie',scatter:'Scatter',bubble:'Bubble',
+const types:Readonly<Record<string,string>>={bar:'Bar',line:'Line',area:'Area',pie:'Pie',doughnut:'Pie',scatter:'Scatter',bubble:'Bubble',
   radar:'Radar',surface:'Surface',stock:'Line',ofPie:'Pie'};
-const nameOf=(plot: OoxmlXmlElement)=>types[plot.name.localName.replace(/(?:3D)?Chart$/u,'') as keyof typeof types];
+const nameOf=(plot: OoxmlXmlElement)=>types[plot.name.localName.replace(/(?:3D)?Chart$/u,'')];
 const child=(node: OoxmlXmlElement | undefined,name: string)=>node&&firstOoxmlElement(node,node.name.namespaceUri,name);
 const text=(node: OoxmlXmlElement | undefined)=>node?.children.filter(c=>c.kind==='text'||c.kind==='cdata').map(c=>c.value).join('');
 const attr=(name: string,value: string)=>({name:ooxmlName('',name,''),value:String(value)});
@@ -47,9 +47,9 @@ function remove(owner: OoxmlXmlElement,match: (node:OoxmlXmlElement)=>boolean){
 export function clearNativeSeriesFilter(plot: OoxmlXmlElement){remove(plot,filtered(plot))}
 export function appendFilteredSeries(plot: OoxmlXmlElement,series: OoxmlXmlNode,prefix: string){
   const kind=nameOf(plot);
-  if(!kind)return;
+  if(!kind||series.kind!=='element')return;
   const wrapper=ooxmlElement(ooxmlName(prefix,'filtered'+kind+'Series',chart2012),[],[
-    ooxmlElement(ooxmlName(prefix,'ser',chart2012),(series as OoxmlXmlElement).attributes,(series as OoxmlXmlElement).children),
+    ooxmlElement(ooxmlName(prefix,'ser',chart2012),series.attributes,series.children),
   ]);
   const ext=itemAt(extension(plot,true), 0);
   ext.children.push(wrapper);
@@ -112,8 +112,8 @@ export function importNativeChartFilter(area: OoxmlXmlElement){
     const all=[...visible,...hidden];
     if(hidden.length){
       const at=plot.children.indexOf(itemAt(visible, 0));
-      const series=new Set(visible);
-      plot.children=plot.children.filter(n=>!series.has(n as OoxmlXmlElement));
+      const series=new Set<OoxmlXmlNode>(visible);
+      plot.children=plot.children.filter(n=>!series.has(n));
       plot.children.splice(at,0,...all.sort((a,b)=>val(a,'order')-val(b,'order')));
       remove(plot,filtered(plot));
     }

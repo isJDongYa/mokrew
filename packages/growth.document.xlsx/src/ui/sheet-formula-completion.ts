@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { functions, functionHint, functionName } from './sheet-function-catalog.js';
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
@@ -30,7 +30,7 @@ function formulaPrefix(input: HTMLTextAreaElement): Prefix | undefined {
       const rest = /^[^\[\]()\r\n]*\]/u.exec(value.slice(caret))?.[0] ?? '';
       const currentRow = part.startsWith('@');
       return { name:fold(currentRow ? part.slice(1) : part),start:open,end:caret+rest.length,caret,
-        sheet:qualifier?.scope?.sheet,column:{table,currentRow} };
+        ...optionalField('sheet', qualifier?.scope?.sheet),column:{...optionalField('table', table),currentRow} };
     }
     const words: readonly FormulaToken[] = tokenizeXlsxFormula(value.slice(0,caret));
     const token = words.at(-2);
@@ -42,7 +42,7 @@ function formulaPrefix(input: HTMLTextAreaElement): Prefix | undefined {
     const address=/^[A-Z]{1,3}\$?[1-9]\d*(?![\p{L}\p{M}\p{N}_.\\?])/iu.exec(value.slice(token.start))?.[0];
     if (address && token.start+address.length>caret && !/^LOG10$/iu.test(address) && sheetAddress(address)) return;
     const suffix = /^[\p{L}\p{M}\p{N}_.\\?]*/u.exec(value.slice(caret))?.[0] ?? '';
-    return {name:fold(token.value),start:token.start,end:caret+suffix.length,caret,sheet:before?.scope?.sheet};
+    return {name:fold(token.value),start:token.start,end:caret+suffix.length,caret,...optionalField('sheet', before?.scope?.sheet)};
   } catch { return }
 }
 

@@ -1,4 +1,5 @@
-import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
+import { type WordAuxiliary } from '../ast/wordPackage.js';
+import { optionalField } from '@mokrew/contracts/field-values';
 import { characteristicNamespace } from '../ast/propertyValues.js';
 import { posix } from 'node:path';
 import { mimeOf } from '@mokrew/contracts/mime';
@@ -54,6 +55,7 @@ function switchValue(node: Element, name: string): boolean | undefined {
 export function webSettingsNamespace(owner: string, relationship: string) {
   if (owner === wordprocessingml && relationship === relationshipAttributes + '/webSettings') return owner;
   if (owner === strictWordprocessingml && relationship === strictRelationshipAttributes + '/webSettings') return owner;
+  return undefined;
 }
 
 export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: string,
@@ -72,7 +74,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
     const links = id ? set?.relationships.filter(item => item.id === id) : undefined;
     const linked = links?.length === 1 ? links[0] : undefined;
     const relationshipPart = set?.relationshipPart ?? posix.join(posix.dirname(part), '_rels', posix.basename(part) + '.rels');
-    const result: Reference = { id, part, sourceSpan: positions.get(node), relationshipPart, target: linked ? linked.target : undefined };
+    const result: Reference = { ...optionalField('id', id), part, ...optionalField('sourceSpan', positions.get(node)), relationshipPart, ...optionalField('target', linked ? linked.target : undefined) };
     if (!linked) diagnostics.push({ ...result, kind, reason: 'missing-relationship' });
     else if (linked.type !== namespace + '/' + kind || linked.targetMode !== 'External') {
       diagnostics.push({ ...result, kind, reason: 'invalid-relationship' });
@@ -83,7 +85,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
 
   function compatible(xml: string | undefined, part: string, native?: DocxXmlPart): Document {
     const locations = native ? docxXmlPartLocations(native) : new WeakMap<Element, Span>();
-    const tree = native?.tree ?? parseOoxmlXml(xml ?? '', part, { locations });
+    const tree = native?.tree ?? parseOoxmlXml(xml ?? '', part, { ...optionalField('locations', locations) });
     return processMarkupCompatibility(tree, SUPPORTED_DOCX_NAMESPACES, {
       onElement(source: Element, projected: Element) {
         const span = locations?.get(source);
@@ -94,7 +96,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
 
   const subdocuments: Reference[] = [];
   const isSubdocument = (node: Element) => wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'subDoc';
-  const documentXml = mainPart ? undefined : readArchiveText(entries as OoxmlArchiveEntries, documentPart);
+  const documentXml = mainPart ? undefined : readArchiveText(entries, documentPart);
   let hasSubdocument = documentXml !== undefined && /\bsubDoc[\s/>]/u.test(documentXml);
   if (mainPart) {
     visitOoxmlElements(mainPart.tree, (node: Element) => { hasSubdocument ||= isSubdocument(node); });
@@ -110,20 +112,20 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
   function frames(node: Element, part: string): FrameSet {
     const splitter = child(node, 'framesetSplitbar');
     return {
-      kind: 'frameset', title: value(node, 'title'), layout: value(node, 'frameLayout') ?? 'none', size: value(node, 'sz'),
-      splitter: splitter && { width: value(splitter, 'w'), color: value(splitter, 'color'),
-        noBorder: switchValue(splitter, 'noBorder'), flatBorders: switchValue(splitter, 'flatBorders') },
+      kind: 'frameset', ...optionalField('title', value(node, 'title')), layout: value(node, 'frameLayout') ?? 'none', ...optionalField('size', value(node, 'sz')),
+      ...(splitter && {splitter: { ...optionalField('width', value(splitter, 'w')), ...optionalField('color', value(splitter, 'color')),
+        ...optionalField('noBorder', switchValue(splitter, 'noBorder')), ...optionalField('flatBorders', switchValue(splitter, 'flatBorders')) }}),
       children: children(node).flatMap<Frame | FrameSet>(item => {
         if (item.name.localName === 'frameset') return [frames(item, part)];
         if (item.name.localName !== 'frame') return [];
         const source = child(item, 'sourceFileName');
         const description = child(item, 'longDesc');
         return [{
-          kind: 'frame', name: value(item, 'name'), title: value(item, 'title'), size: value(item, 'sz'),
-          marginWidth: value(item, 'marW'), marginHeight: value(item, 'marH'), scrollbar: value(item, 'scrollbar'),
-          noResize: switchValue(item, 'noResizeAllowed'), linkedToFile: switchValue(item, 'linkedToFile'),
-          reference: source && reference(part, source, 'frame'),
-          description: description && reference(part, description, 'hyperlink'),
+          kind: 'frame', ...optionalField('name', value(item, 'name')), ...optionalField('title', value(item, 'title')), ...optionalField('size', value(item, 'sz')),
+          ...optionalField('marginWidth', value(item, 'marW')), ...optionalField('marginHeight', value(item, 'marH')), ...optionalField('scrollbar', value(item, 'scrollbar')),
+          ...optionalField('noResize', switchValue(item, 'noResizeAllowed')), ...optionalField('linkedToFile', switchValue(item, 'linkedToFile')),
+          ...(source && {reference: reference(part, source, 'frame')}),
+          ...(description && {description: reference(part, description, 'hyperlink')}),
         }];
       }),
     };
@@ -135,7 +137,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
     && ooxmlContentTypeForPart(contentTypes, web.resolvedTarget)
       === 'application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml') {
     const current = entries.peekXmlTree?.(web.resolvedTarget);
-    const xml = current ? undefined : readArchiveText(entries as OoxmlArchiveEntries, web.resolvedTarget);
+    const xml = current ? undefined : readArchiveText(entries, web.resolvedTarget);
     if (current || xml && /\bframeset[\s/>]/u.test(xml)) {
       const settings = compatible(xml, web.resolvedTarget, readXmlPart?.(web.resolvedTarget)).children.find((node): node is Element =>
         node.kind === 'element' && wordNamespaces.has(node.name.namespaceUri) && node.name.localName === 'webSettings');
@@ -149,7 +151,7 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
     }
   }
 
-  const characteristics: Array<{ part: string; key: string; value: string; relation: string; vocabulary?: string }> = [];
+  const characteristics: WordAuxiliary['characteristics'] = [];
   for (const relationship of main) {
     if (relationship.targetMode !== 'Internal' || !typeSuffix(relationship, 'customXml') && !typeSuffix(relationship, 'customXmlData')) continue;
     const part = relationship.resolvedTarget;
@@ -157,11 +159,11 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
     let document: Document;
     try {
       const native = entries.peekXmlTree?.(part);
-      if (native) document = native as Document;
+      if (native) document = native;
       else {
-        const xml = readArchiveText(entries as OoxmlArchiveEntries, part);
+        const xml = readArchiveText(entries, part);
         if (!/\badditionalCharacteristics[\s/>]/u.test(xml)) continue;
-        document = readXmlPart?.(part).tree as Document ?? parseOoxmlXml(xml, part);
+        document = readXmlPart?.(part).tree ?? parseOoxmlXml(xml, part);
       }
     } catch { continue }
     const root = document.children.find((node): node is Element => node.kind === 'element');

@@ -7,14 +7,18 @@ const components: Record<RecentColor['kind'], readonly string[]> = {
   schemeClr:['val'], sysClr:['val','lastClr'], prstClr:['val'],
 };
 
+function isRecentColor(kind: string): kind is RecentColor['kind'] {
+  return Object.hasOwn(components, kind);
+}
+
 export function readRecentColors(settings: Element | undefined, profile: { presentationml:string; drawingml:string }) {
   if (!settings) return undefined;
   const list = childOoxmlElements(settings, profile.presentationml, 'clrMru')[0];
   if (!list) return undefined;
   const colors: RecentColor[] = [];
-  for (const node of childOoxmlElements(list,profile.drawingml,undefined) as Element[]) {
-    const kind = node.name.localName as RecentColor['kind'];
-    if (!Object.hasOwn(components,kind)) continue;
+  for (const node of childOoxmlElements(list,profile.drawingml,undefined)) {
+    const kind = node.name.localName;
+    if (!isRecentColor(kind)) continue;
     const fields: Record<string,string> = {};
     for (const key of components[kind]) {
       const raw = getOoxmlAttribute(node,'',key);

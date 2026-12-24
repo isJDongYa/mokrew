@@ -1,4 +1,4 @@
-import { isList, itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isList, itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { localPptxFileAction } from '../ast/drawingAction.js';
 import { randomUUID } from 'node:crypto';
@@ -51,21 +51,25 @@ export function editPptxMediaResource(ast: PresentationSnapshot, command: Presen
   if (!group) return undefined;
 
   const { field, change } = group;
-  const properties: Partial<PresentationDrawing> = group.properties;
+  const properties = group.properties;
+  const after = group.field === 'resourceId' ? group.properties.resourceId
+    : group.field === 'externalSource' ? group.properties.externalSource
+      : group.field === 'posterResourceId' ? group.properties.posterResourceId
+        : group.properties.mediaCaptions;
   const asset = 'asset' in group ? group.asset : undefined;
   const nodeId = `pptx:shape:${slide.id}:${current.id}`;
   const meta = createNodeMeta({ ...ast.meta, dirtyState: 'modified' });
   const targetMeta = createNodeMeta({
     nodeId, ...current.meta, dirtyState: inserted || current.meta?.dirtyState === 'created' ? 'created' : 'modified',
   });
-  const elements = placement ? putPptxContentDrawing(slide.elements, Object.freeze({ ...current, ...properties, meta: targetMeta }), placement)
+  const elements = placement ? putPptxContentDrawing(slide.elements, Object.freeze(omitUndefined({ ...current, ...properties, meta: targetMeta })), placement)
     : editElementList(slide.elements, current.id, properties, targetMeta);
-  const direct = placement ? putPptxContentDrawing(slide.directElements ?? slide.elements, Object.freeze({ ...current, ...properties }), placement)
+  const direct = placement ? putPptxContentDrawing(slide.directElements ?? slide.elements, Object.freeze(omitUndefined({ ...current, ...properties })), placement)
     : editElementList(slide.directElements ?? slide.elements, current.id, properties);
   const slides = [...ast.presentation.slides];
   slides[index] = Object.freeze({ ...slide, elements, directElements: direct });
-  const changes = Object.freeze({ ...pending, ...change, ...(inserted ? { inserted: slide.elements.length } : {}),
-    ...(placeholder ? { placeholder } : {}) });
+  const changes = Object.freeze(omitUndefined({ ...pending, ...change, ...(inserted ? { inserted: slide.elements.length } : {}),
+    ...(placeholder ? { placeholder } : {}) }));
   const mediaResourceChanges = Object.freeze({
     ...ast.mediaResourceChanges,
     [slide.id]: Object.freeze({ ...ast.mediaResourceChanges?.[slide.id], [current.id]: changes }),
@@ -97,7 +101,7 @@ export function editPptxMediaResource(ast: PresentationSnapshot, command: Presen
       ? { kind: 'property', nodeId, property: 'type', before: 'shape', after: current.type }
       : inserted
       ? { kind: 'insert', nodeId, parentNodeId: changedNodeIds[0], position: slide.elements.length }
-      : { kind: 'property', nodeId, property: field, before: current[field], after: properties[field] })]),
+      : { kind: 'property', nodeId, property: field, before: current[field], after })]),
     inverse: Object.freeze(inserted && !placeholder ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: current.id }
       : { kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
@@ -138,8 +142,8 @@ function editSource(ast: PresentationSnapshot, slide: PresentationSlide, shape: 
   if (shape.resourceId === asset.path && shape.mimeType === command.mimeType) return undefined;
   const roles: {legacyRelationshipId?:string;extensionRelationshipId?:string} = pending.source ?? (inserted ? { legacyRelationshipId: reserveRelationship(occupied, shape.id, 'Source') }
     : replacementRoles(info, shape, occupied));
-  const source = Object.freeze({ legacyRelationshipId:roles.legacyRelationshipId,
-    extensionRelationshipId:roles.extensionRelationshipId, resourceId:asset.path });
+  const source = Object.freeze({ ...optionalField('legacyRelationshipId', roles.legacyRelationshipId),
+    ...optionalField('extensionRelationshipId', roles.extensionRelationshipId), resourceId:asset.path });
   const legacyRelationshipId = source.legacyRelationshipId ?? shape.mediaLegacyRelationshipId;
   const extensionRelationshipId = source.extensionRelationshipId ?? shape.mediaExtensionRelationshipId;
   const relationshipId = legacyRelationshipId ?? extensionRelationshipId;
@@ -177,8 +181,8 @@ function replacementRoles(info: import('../presentation/presentationModel.js').S
     ? id : reserveRelationship(occupied, shape.id, role);
   const legacyRelationshipId = takeLegacy ? reserve(legacyId, 'Source') : undefined;
   return {
-    legacyRelationshipId,
-    extensionRelationshipId: takeExtension ? (shared ? legacyRelationshipId : reserve(extensionId, 'Extension')) : undefined,
+    ...optionalField('legacyRelationshipId', legacyRelationshipId),
+    ...optionalField('extensionRelationshipId', takeExtension ? (shared ? legacyRelationshipId : reserve(extensionId, 'Extension')) : undefined),
   };
 }
 
@@ -319,14 +323,17 @@ function findShape(elements: readonly PresentationDrawing[], id: string | undefi
     const found = shape.children && findShape(shape.children, id);
     if (found) return found;
   }
+  return undefined;
 }
 
-function editElementList(elements: readonly PresentationDrawing[], id: string, properties: Record<string, unknown>, meta?: ReturnType<typeof createNodeMeta>): readonly PresentationDrawing[] {
+type MediaProperties = NonNullable<ReturnType<typeof editSource | typeof editPoster | typeof editTrackOrder | typeof editCaption>>['properties'];
+
+function editElementList(elements: readonly PresentationDrawing[], id: string, properties: MediaProperties, meta?: ReturnType<typeof createNodeMeta>): readonly PresentationDrawing[] {
   let changed = false;
   const next = elements.map(shape => {
     if (shape.id === id) {
       changed = true;
-      return Object.freeze({ ...shape, ...properties, ...(meta ? { meta } : {}) });
+      return Object.freeze(omitUndefined({ ...shape, ...properties, ...(meta ? { meta } : {}) }));
     }
     if (!shape.children) return shape;
     const children = editElementList(shape.children, id, properties, meta);

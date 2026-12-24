@@ -273,7 +273,9 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
           let width=image.naturalWidth,height=image.naturalHeight;
           if(output.format.value!=='source'){
             const canvas=clipped(image,output.visible.checked?cropOf(row.item):blank,1);
-            const url=output.draw(canvas);next.raster=url.split(',')[1];
+            const url=output.draw(canvas), raster=url.split(',')[1];
+          if(raster!==undefined)next.raster=raster;
+          else delete next.raster;
             row.thumbnail.src=url;width=canvas.width;height=canvas.height;
           }
           row.description.textContent=name+' · '+width+' × '+height+' px';

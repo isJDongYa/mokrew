@@ -4,7 +4,7 @@ import { sheetColumn, sheetRange, isSheetPaperSize, sheetPaperDimensions, sheetP
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { object, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
-import { printHeading, type PrintRuns } from './sheet-print-view.js';
+import { printHeading, readPrintRuns } from './sheet-print-view.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export const worksheetPaperSizes = [9, 8, 11, 13, 1, 5, 3].flatMap(id => sheetPaperSizes.filter(row => row[0] === id));
@@ -18,6 +18,7 @@ export function previousMargins(): Fields|undefined {
     const pairs=['left','right','top','bottom','header','footer'].map(key=>[key,stored[key]] as const);
     if(pairs.every(([,value])=>typeof value==='number' && value>=0 && value<=40)) return Object.fromEntries(pairs);
   } catch { /* A stale preference is not a document error. */ }
+  return undefined;
 }
 export type RangePicker = (change:(value:string)=>void)=>void|(()=>void);
 
@@ -210,7 +211,7 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
       if (!dialog.isConnected) return;
       void previewTools.pageHeadings(record).then(async result=>{
         if (attempt!==generation||!dialog.isConnected) return;
-        const rows=[result.header,result.footer] as PrintRuns[];
+        const rows=[readPrintRuns(result.header),readPrintRuns(result.footer)];
         const resources=new Set(rows.flatMap(row=>Object.values(row).flatMap(runs=>runs.flatMap(run=>run.image?[run.image.resourceId]:[]))));
         const images=new Map(await Promise.all([...resources].map(async id=>[id,await previewTools.pictureUrl(id).catch(()=>'')] as const)));
         if (attempt!==generation||!dialog.isConnected) return;

@@ -8,7 +8,7 @@ import { mountWordTableBorderTool, type WordTableBorderMode } from './word-table
 import { mountWordTableHandles } from './word-table-handles.js';
 import { wordDisplayedInsets } from './word/render/word-paragraph-width.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
-import { itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
@@ -26,9 +26,9 @@ type PaperTools = {
   wordActions: ReturnType<typeof createWordSelectionCommands>;
   wordTablePen: WordTablePen;
   marks: ReturnType<typeof wordMarkOptions>;
-  readonly borderMode?: WordTableBorderMode;
-  readonly story?: WordPageStoryEdit;
-  readonly section?: string;
+  readonly borderMode: WordTableBorderMode | undefined;
+  readonly story: WordPageStoryEdit | undefined;
+  readonly section: string | undefined;
   readonly drawing: boolean;
   showingMarks(): boolean;
   snap: Parameters<typeof mountWordFloatingMove>[2]['snap'];
@@ -151,7 +151,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
   const refreshMarks = editable || bookmarkMarks.missing.size ? mountWordFormattingMarks(documentRoot, signal, {
     enabled: () => editable && ops.showingMarks(), filter: ops.marks, label: local, bookmarks: bookmarkMarks,
     select: target => context.place({ start: target, end: target }, true),
-    removeBreak: structural() ? removePaperBreak : undefined,
+    ...optionalField('removeBreak', structural() ? removePaperBreak : undefined),
   }) : undefined;
 
   let refreshRulers: (() => void) | undefined;
@@ -222,7 +222,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
       const maximum = anchor.value + Math.min(...targets.map(target => Math.max(0, target.max - target.value)));
       return {
         direction: anchor.direction, base: anchor.base, value: anchor.value, minimum, maximum,
-        scope: targets.length > 1 ? local([targets.length + ' 个段落', targets.length + ' paragraphs']) : undefined,
+        ...optionalField('scope', targets.length > 1 ? local([targets.length + ' 个段落', targets.length + ' paragraphs']) : undefined),
         mixed: targets.some(target => target.value !== anchor.value || target.base !== anchor.base || target.direction !== anchor.direction),
         commit: value => {
           const commands = targets.map(target => ({ kind: 'word.setParagraphFormat', paragraphId: target.id,
@@ -230,7 +230,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
           app.act(() => context.write({ command: commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands } },
             selection && { before: selection, after: selection }));
         },
-        preview: kind === 'first' ? value => {
+        ...(kind === 'first' ? {preview:value => {
           const restore = targets.flatMap(target => {
             if (!target.node) return [];
             const { style } = target.node;
@@ -239,7 +239,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
             return [() => { style.textIndent = original }];
           });
           return () => { for (const reset of restore) reset() };
-        } : undefined,
+        }} : {}),
       };
     }, { horizontal: local(['水平标尺', 'Horizontal ruler']), vertical: local(['垂直标尺', 'Vertical ruler']),
       indents: {
@@ -259,7 +259,7 @@ export function mountWordPaperTools(context: WordEditingContext, wordEditing: Re
       const format = obj(paragraph?.paragraphFormat);
       const authored = list(obj(paragraph?.directParagraphFormat).tabStops);
       const stops = list(format.tabStops).filter(stop => stop.alignment !== 'clear')
-        .map(stop => ({ position: number(stop.position), alignment: text(stop.alignment), leader: text(stop.leader) || undefined }));
+        .map(stop => ({ position: number(stop.position), alignment: text(stop.alignment), ...optionalField('leader',text(stop.leader) || undefined) }));
       return { stops, direction: format.bidi === true ? 'rtl' : 'ltr',
         commit: (from, to) => {
           const next = authored.filter(stop => stop.position !== from?.position && stop.position !== to?.position);

@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPresentationTable, type PresentationCell, type PresentationRow, type PresentationDrawing } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -65,7 +65,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
       kind: 'presentation.pasteTableRange',
       slideId: slide.id,
       shapeId: table.id,
-      startCellId: command.startCellId,
+      ...optionalField('startCellId', command.startCellId),
       values: Object.freeze(previousValues.map((row) => Object.freeze(row))),
     }),
   });

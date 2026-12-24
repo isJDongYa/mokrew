@@ -4,7 +4,7 @@ import { wordLigatures } from '@mokrew/docx-shared/open-type';
 import { wordTextIndent } from './word/render/word-paragraph-width.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { attachWordFontFields } from './word-font-fields.js';
-import { itemAt, type Fields, numeric, object, records, stringValue, solidColor } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, type Fields, numeric, object, records, stringValue, solidColor } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { type Field, type Page, type WordSettingsSwitch, changes, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
@@ -68,9 +68,9 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
     const restore = view.holdWordColorTarget?.();
     const samples=fontSamples(selection,sample);
     const ink:{color?:string;themeColor?:string;underlineColor?:string}={
-      color:uniform('color')&&!solidColor(format.color)?'auto':undefined,
-      underlineColor:uniform('underlineColor')&&!solidColor(format.underlineColor)?'auto':undefined,
-      themeColor:stringValue(read('themeColor')) || undefined,
+      ...optionalField('color', uniform('color')&&!solidColor(format.color)?'auto':undefined),
+      ...optionalField('underlineColor', uniform('underlineColor')&&!solidColor(format.underlineColor)?'auto':undefined),
+      ...optionalField('themeColor', stringValue(read('themeColor')) || undefined),
     };
     const defaultStyles=records(word.styles).filter(s=>s.default===true&&s.type==='paragraph');
     const defaultStyle=defaultStyles.length===1?defaultStyles[0]:undefined;
@@ -579,6 +579,7 @@ export function wordParagraphSettings(view:WordWorkbench, paragraphs:Fields[],
         return d['delete'+i] === 'true' || !position ? [] : [{position,alignment:d['align'+i],leader:d['leader'+i]}];
       });
       if (Object.keys(result).length) return apply(result);
+      return undefined;
     },(node,d,dirty)=>{
       node.textContent = stringValue(first?.text).slice(0,120) || tools.label(['示例段落','Sample paragraph']);
       const inset=(side:string)=>Math.max(0,Math.min(100,12+numeric(Number(d[side]))*(d[side+'Unit']==='chars'?size:1)*4/3))+'px';

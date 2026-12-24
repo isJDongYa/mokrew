@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { compactPptxFields } from './dictionary.js';
 import type { PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlPackageRelationship, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -212,8 +213,8 @@ export function projectPptxTransitionMarkup(markup: TransitionMarkup | undefined
   const active = effectivePptxSlideTransition(markup);
   const fallback = pptxTransitionSlots({ children: markup.containers }, markup.rootName.namespaceUri).find(slot => slot.fallback)?.node;
   return {
-    transition: projectedTransition(active, markup, addResource),
-    ...(fallback && active ? { transitionFallback: projectedTransition(fallback, markup, addResource) } : {}),
+    ...optionalField('transition', projectedTransition(active, markup, addResource)),
+    ...(fallback && active ? { ...optionalField('transitionFallback', projectedTransition(fallback, markup, addResource)) } : {}),
   };
 }
 

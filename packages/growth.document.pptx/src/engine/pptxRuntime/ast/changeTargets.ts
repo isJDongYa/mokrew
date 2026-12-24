@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { PptxOpaqueMarkup } from './opaqueMarkup.js';
 
 type Target = {
@@ -173,7 +173,7 @@ export function inspectPptxChangeTargets(ast: Snapshot, request: { section?: str
     doc.masterChanges?.forEach((master,i)=>visit(key+'/master/'+i,'master',master,p.masters.filter(m=>m.id===master.target?.masterId)));
     doc.commentAuthorChanges?.forEach((change,i)=>{
       const authors = p.commentAuthors.filter(a=>Number(a.id)===change.target?.authorId);
-      emit(key+'/author/'+i,'author',change,{status:status(authors.length),part:authors[0]?.partPath});
+      emit(key+'/author/'+i,'author',change,{status:status(authors.length),...optionalField('part', authors[0]?.partPath)});
     });
   }));
   for (const ref of p.changesInfo?.slideBaseMonikers ?? []) {

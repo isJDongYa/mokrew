@@ -1,3 +1,4 @@
+import { documentElement } from './xmlNodes.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -14,7 +15,7 @@ const parts:Record<string,string[]>={
   queryTable:['queryTableRefresh'],queryTableRefresh:['sortState'],
   pivotTableDefinition:['filters'],filters:['filter'],filter:['autoFilter']
 };
-type Pick={selected:number|'fallback'|null;choices:{requires:{namespace?:string}[]}[]};
+type Pick = Parameters<NonNullable<NonNullable<Parameters<typeof processMarkupCompatibility>[2]>['onAlternate']>>[0];
 type Item={partPath:string;host:string;element:string;fallback:string|null;selected:number;reference?:string;columnId?:number};
 export type FilterBranches={items:readonly Item[];issues:readonly Issue[]};
 
@@ -27,7 +28,7 @@ export function isExtendedFilterNode(node:Element) {
 export function selectedFilterChild(root:Element,source:Element|undefined):Element|undefined {
   if(!source)return;
   const doc=processMarkupCompatibility({kind:'document',children:[{...root,children:[source]}]},SUPPORTED_XLSX_NAMESPACES);
-  return children(itemAt(doc.children, 0) as Element)[0];
+  return children(documentElement(doc))[0];
 }
 
 // Inspect only the host paths from MS-XLSX 2.2.4.5, .7, .10 and .12.
@@ -47,8 +48,8 @@ export function inspectFilterAlternates(partPath:string,root:Element,main:string
   const active=new Set<Element>();
   const tree=focus(root,main);
   try{
-    const doc={kind:'document',children:[tree]};
-    const projected=processMarkupCompatibility(doc as OoxmlXmlDocument,SUPPORTED_XLSX_NAMESPACES,{
+    const doc:OoxmlXmlDocument={kind:'document',children:[tree]};
+    const projected=processMarkupCompatibility(doc,SUPPORTED_XLSX_NAMESPACES,{
       validateOrder:true,
       onAlternate:(pick:Pick,node:Element)=>picks.set(node,pick),
       onElement:(node:Element)=>active.add(node)
@@ -110,12 +111,12 @@ export function inspectFilterAlternates(partPath:string,root:Element,main:string
       else if(node.name.localName==='sortState')parseXlsxSortState(node,main,partPath);
       else for(const c of children(node,main))parse(c);
     }
-    parse(itemAt(projected.children, 0) as Element);
+    parse(documentElement(projected));
     if(items.length){
       const legacy=new Set<string>(SUPPORTED_XLSX_NAMESPACES);
       legacy.delete(x14);
-      const fallback=processMarkupCompatibility(doc as OoxmlXmlDocument,legacy,{opaqueSpreadsheetExtensions:true,ignorePreservation:true});
-      parse(itemAt(fallback.children, 0) as Element);
+      const fallback=processMarkupCompatibility(doc,legacy,{opaqueSpreadsheetExtensions:true,ignorePreservation:true});
+      parse(documentElement(fallback));
     }
   }catch(e){problem(e instanceof Error?e.message:String(e));}
   return {items,issues};

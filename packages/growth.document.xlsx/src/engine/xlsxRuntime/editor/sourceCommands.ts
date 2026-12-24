@@ -1,6 +1,7 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { XlsxExternalReferenceModel, XlsxConnectionModel, XlsxPivotCacheModel, XlsxCustomWorkbookViewModel } from '../spreadsheet/spreadsheetTypes.js';
 import type { CalculationContext, SpreadsheetSnapshot, XlsxDefinedNameEdit } from '../spreadsheet/spreadsheetTypes.js';
-import type { OoxmlDraftEntries } from '@mokrew/document/opc/ooxml/index';
+
 import { prepareXlsxFormControl } from '../ast/formControlLinks.js';
 import { planXlsxPivotRevision } from '../ast/pivotRevision.js';
 import { layoutQueryOutput } from '../ast/queryOutput.js';
@@ -182,7 +183,7 @@ export function xlsxSourceEdit(command: import('./commands.js').SingleEdit, file
   };
   if (command.kind === 'workbook.renameSheet') return {
     nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'name',
-    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command, { workbookName: String(filePath).split(/[\\/]/u).at(-1) }),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command, { ...optionalField('workbookName', String(filePath).split(/[\\/]/u).at(-1)) }),
   };
   if (matchesKind(command,'workbook.importDelimitedSheet', 'workbook.importWorksheet', 'workbook.createChartDashboard')) return {
     nodeId: 'xlsx:workbook:structure', property: 'worksheets',
@@ -215,11 +216,11 @@ export function xlsxSourceEdit(command: import('./commands.js').SingleEdit, file
     property: 'style', apply: (entries: Map<string, Uint8Array>) => applyXlsxRangeStyleEdit(entries, command),
   };
   if(command.kind==='workbook.setFinal')return {
-    nodeId:'xlsx:workbook:document-properties',property:'final',apply:(entries: OoxmlDraftEntries)=>{
+    nodeId:'xlsx:workbook:document-properties',property:'final',apply:(entries: Map<string,Uint8Array>)=>{
       if(typeof command.final!=='boolean')throw new TypeError('定稿状态无效');
       // Resolve relationships from the current trees, including unsaved changes to content types.
       return applyOoxmlCustomPropertyCommand(entries,{name:'_MarkAsFinal',valueType:'bool',value:true,remove:!command.final},
-        {model:readXlsxPackageGraph(entries),xmlParts:xlsxPartDrafts(entries)});
+        {model:readXlsxPackageGraph(entries),...optionalField('xmlParts', xlsxPartDrafts(entries))});
     },
   };
   if (command.kind === 'workbook.setThemeColors') return {
@@ -246,7 +247,7 @@ export function xlsxSourceEdit(command: import('./commands.js').SingleEdit, file
     nodeId: `xlsx:worksheet:${command.sheetId}:control:${command.controlId}`,
     property: command.kind === 'sheet.setFormControlLink' ? 'linkedCell' :
       command.kind === 'sheet.setFormCheckboxState' ? 'checked' : 'control',
-    form:true, apply: (entries: Map<string, Uint8Array>,stageFormCell?: (cell: ControlCell) => void) => applyXlsxCommand(entries,prepareXlsxFormControl(workbook,command),{stageFormCell}),
+    form:true, apply: (entries: Map<string, Uint8Array>,stageFormCell?: (cell: ControlCell) => void) => applyXlsxCommand(entries,prepareXlsxFormControl(workbook,command),{...optionalField('stageFormCell', stageFormCell)}),
   };
   if (matchesKind(command,'sheet.setHyperlink','sheet.deleteHyperlink')) return {
     nodeId: `xlsx:worksheet:${command.sheetId}:link:${command.range}`, property:'hyperlink', apply: (entries: Map<string, Uint8Array>)=>applyXlsxCommand(entries,command),
@@ -285,7 +286,7 @@ export function xlsxSourceEdit(command: import('./commands.js').SingleEdit, file
     nodeId: 'drawingId' in command && command.drawingId ? `xlsx:${command.drawingId}` : `xlsx:worksheet:${command.sheetId}`,
     property: command.kind.startsWith('sheet.setChart') ? command.kind.slice('sheet.setChart'.length, 'sheet.setChart'.length + 1).toLowerCase()
       + command.kind.slice('sheet.setChart'.length + 1) : 'drawingId' in command && command.drawingId ? 'series' : 'drawings',
-    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command, { workbookName: String(filePath).split(/[\\/]/u).at(-1) }),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command, { ...optionalField('workbookName', String(filePath).split(/[\\/]/u).at(-1)) }),
   };
   if (matchesKind(command,'workbook.upsertDefinedName','workbook.deleteDefinedName') && command.scopeSheetId && /^_xlnm\.(?:Print_Area|Print_Titles)$/u.test(command.name ?? '')) {
     const edit: XlsxDefinedNameEdit = command.kind === 'workbook.deleteDefinedName' ? {...command,kind:'deleteDefinedName'} : {...command,kind:'upsertDefinedName'};

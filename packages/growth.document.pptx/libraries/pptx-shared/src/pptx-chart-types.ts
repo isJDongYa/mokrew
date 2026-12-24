@@ -54,6 +54,7 @@ export function pptxChartRestriction(chart: Fields, target: PptxChartType): Char
     if (target === 'bubble' && (columns.length !== 2 || !sizes
       || sizes.some(v => v < 0) || !sizes.some(v => v > 0))) return 'bubble';
   }
+  return undefined;
 }
 
 // Keep workbook ownership, expressions, cache records, axis identifiers and

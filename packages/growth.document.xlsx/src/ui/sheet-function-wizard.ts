@@ -38,6 +38,7 @@ function outerCall(source:string) {
       }
     }
   } catch { return }
+  return undefined;
 }
 
 export function openSheetFunctionWizard(options:Options) {
@@ -75,7 +76,7 @@ export function openSheetFunctionWizard(options:Options) {
       event.preventDefault();
       event.stopImmediatePropagation();
       endPick(event.key==='Escape');
-    } else if (dialog.contains(event.target as Node) && event.key==='Enter' && !(event.target instanceof HTMLButtonElement)) {
+    } else if (event.target instanceof Node && dialog.contains(event.target) && event.key==='Enter' && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       if (!ok.disabled) accept?.();
     }

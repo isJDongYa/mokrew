@@ -1,3 +1,4 @@
+import type { XlsxDateSystem } from '@mokrew/xlsx-shared/date-serial';
 import { XLSX_DYNAMIC_FILTER_TYPES } from './filter.js';
 import { xlsxSerialToDateTime, xlsxIsoDateSerial } from './dateSerial.js';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -77,8 +78,8 @@ export function convertSpreadsheetAliases(element:Element, sourceNamespace:strin
   }
 }
 
-function isoBound(serial:number, dateSystem:string) {
-  const value = xlsxSerialToDateTime(serial,dateSystem as Parameters<typeof xlsxSerialToDateTime>[1]);
+function isoBound(serial:number, dateSystem:XlsxDateSystem) {
+  const value = xlsxSerialToDateTime(serial,dateSystem);
   if (value.kind!=='calendar') throw new Error('dynamicFilter bound is not an ISO calendar date: '+serial);
   const pad = (n:number)=>String(n).padStart(2,'0');
   const fraction = value.nanosecond ? '.'+String(value.nanosecond).padStart(9,'0').replace(/0+$/u,'') : '';
@@ -91,7 +92,7 @@ function isoBound(serial:number, dateSystem:string) {
 // P4 §15.4.2.1 gives an authored ISO bound precedence over its serial
 // counterpart. Monthly/quarterly categories have no stored range. The
 // above/below-average threshold is a number, never a serial calendar day.
-export function convertDynamicFilter(element:Element, dateSystem:string) {
+export function convertDynamicFilter(element:Element, dateSystem:XlsxDateSystem) {
   const read = (key:string) => getOoxmlAttribute(element,'',key);
   const type = read('type');
   if (!type || !XLSX_DYNAMIC_FILTER_TYPES.includes(type)) throw new Error('invalid dynamicFilter type '+(type ?? '<missing>'));

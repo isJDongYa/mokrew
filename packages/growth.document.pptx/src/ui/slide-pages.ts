@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -16,6 +17,7 @@ function storedSlideViewport(key: string | undefined): SlideViewport | undefined
     if (typeof slideId === 'string' && typeof x === 'number' && Number.isFinite(x)
       && typeof y === 'number' && Number.isFinite(y)) return { slideId, x, y };
   } catch { /* Use the initial page for a damaged view preference. */ }
+  return undefined;
 }
 
 type SlidePages = PageStackOptions & {
@@ -47,7 +49,7 @@ export function mountSlidePages(app: Workbench, viewport: HTMLElement, toolbar: 
   const scroll = trackPageScroll(viewport, pages, options.signal, {
     continuous: () => mode === 'continuous',
     beforeMeasure: restoreResizePosition,
-    afterScroll: viewportKey ? rememberViewport : undefined,
+    ...optionalField('afterScroll', viewportKey ? rememberViewport : undefined),
     select(index) {
       // Resizing may make every slide fit, clamping scrollTop to zero.
       if (viewport.scrollHeight > viewport.clientHeight + 1) choosePage(index);
@@ -211,9 +213,11 @@ export function mountSlidePages(app: Workbench, viewport: HTMLElement, toolbar: 
       for (const mounted of Array.from(stack.children)) {
         if (mounted === view || !(mounted instanceof HTMLElement)) continue;
         if (mounted.contains(viewport.ownerDocument.activeElement)) viewport.focus({ preventScroll: true });
-        const page = options.slideWorkspace ? mounted.firstElementChild as HTMLElement : mounted;
-        observer.unobserve(page);
-        cancel(page, true);
+        const page = options.slideWorkspace ? mounted.firstElementChild : mounted;
+        if (page instanceof HTMLElement) {
+          observer.unobserve(page);
+          cancel(page, true);
+        }
         mounted.remove();
       }
       if (view && view.parentElement !== stack) stack.append(view);

@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { fontEmbeddingRights } from '@mokrew/contracts/pdf-font-embedding';
 import { basename, extname } from 'node:path';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -69,7 +69,7 @@ function nameNotices(table: Buffer | undefined): FontNotice {
       if (value) text.set(id,{ value,score });
     } catch { /* A damaged localized name is not a license declaration. */ }
   }
-  return { copyright:text.get(0)?.value,license:text.get(13)?.value,licenseUrl:text.get(14)?.value };
+  return { ...optionalField('copyright', text.get(0)?.value),...optionalField('license', text.get(13)?.value),...optionalField('licenseUrl', text.get(14)?.value) };
 }
 
 function fontPermission(font: ReturnType<typeof readPptxEmbeddedFont>, source: Uint8Array) {
@@ -82,9 +82,9 @@ function fontPermission(font: ReturnType<typeof readPptxEmbeddedFont>, source: U
   const flags = tables.map(table => fontEmbeddingRights(table.readUInt16BE(8), table.readUInt16BE(0)));
   const notices = faces.map(face => nameNotices(face?.get('name')));
   const notice = {
-    copyright:[...new Set(notices.map(face => face.copyright).filter(Boolean))].join('\n') || undefined,
-    license:[...new Set(notices.map(face => face.license).filter(Boolean))].join('\n') || undefined,
-    licenseUrl:[...new Set(notices.map(face => face.licenseUrl).filter(Boolean))].join('\n') || undefined,
+    ...optionalField('copyright', [...new Set(notices.map(face => face.copyright).filter(Boolean))].join('\n') || undefined),
+    ...optionalField('license', [...new Set(notices.map(face => face.license).filter(Boolean))].join('\n') || undefined),
+    ...optionalField('licenseUrl', [...new Set(notices.map(face => face.licenseUrl).filter(Boolean))].join('\n') || undefined),
   };
   const wrapper = font.encoding === 'sfnt' ? undefined : Buffer.from(source.buffer,source.byteOffset,source.byteLength);
   const restrictions = wrapper?.readUInt32LE(12) ?? 0;
@@ -101,6 +101,7 @@ function mediaCategory(mimeType: string): Dependency['category'] | undefined {
   if (mimeType.startsWith('audio/')) return 'audio';
   if (mimeType.startsWith('video/')) return 'video';
   if (mimeType === 'text/vtt') return 'caption';
+  return undefined;
 }
 
 const fileName = (name: string, fallback: string) => name.normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1F\x7F]/gu,'_')
@@ -181,8 +182,8 @@ export function previewPptxDependencies(ast: PresentationSnapshot,
       const state = !source ? { status:'missing' as const } : fontPermission(font || undefined,source);
       items.push({ asset:{ ...state,id,name:(family.typeface || basename(id))+' '+style,category:'font',
         bytes:data?.length ?? 0,mimeType:font ? font.mimeType : 'application/octet-stream',
-        digest:state.status==='confirm-rights' && data ? sha256Hex(data) : undefined,
-      },data });
+        ...optionalField('digest', state.status==='confirm-rights' && data ? sha256Hex(data) : undefined),
+      },...optionalField('data', data) });
     }
   }
   for (const [id,entry] of Object.entries(resources)) {

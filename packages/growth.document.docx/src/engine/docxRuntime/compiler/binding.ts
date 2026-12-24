@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { changedDocxXmlPart, createDocxXmlPartDraft, type DocxXmlPart } from '../ast/xmlPart.js';
 import { docxStage } from '../diagnostics.js';
 import { docxXmlPartBytes } from '../opc/xmlPartBytes.js';
@@ -26,7 +27,7 @@ export function compileBindingChanges(before: Document, candidate: Document, cha
     if (part.tree === prior?.tree) return;
     docxStage('compile-binding');
     compiled = true;
-    return { bytes: docxXmlPartBytes(part), before: prior, incremental: part };
+    return { bytes: docxXmlPartBytes(part), ...optionalField('before', prior), incremental: part };
   }, {
     readPart(path) {
       const part = parts.get(path);
@@ -39,4 +40,5 @@ export function compileBindingChanges(before: Document, candidate: Document, cha
     },
   });
   if (compiled) return { parts: [...parts.values()], owners };
+  return undefined;
 }

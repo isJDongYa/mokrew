@@ -20,6 +20,7 @@ function setFields(target:Value, pairs:Value[], api:Runtime):Value {
     if (!name || name.length>255 || ['sparse','lambda'].includes(field.kind)) return api.error('#VALUE!');
     fields.set(name.toLowerCase(),field);
     fieldNames.set(name.toLowerCase(),name);
+    return undefined;
   };
   for(let i=0;i<pairs.length;i+=2) {
     const names=itemAt(pairs, i), values=itemAt(pairs, i+1);

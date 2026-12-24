@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { connectionOnlyMap, nonIgnorableFilter } from '../compatibility/source.js';
@@ -70,7 +70,7 @@ function bindings(entries: Entries, graph: Graph, {profile,parts}: Inspection): 
           throw new Error('XLSX '+role+' content type must be '+expected+': '+path);
       }
       const tree = processMarkupCompatibility(inspectXlsxPartTree(entries,path),SUPPORTED_XLSX_NAMESPACES);
-      const element = tree.children.find((node: {kind:string})=>node.kind==='element') as Element | undefined;
+      const element = tree.children.find(node => node.kind === 'element');
       if (element?.name.namespaceUri!==profile.spreadsheetml || element.name.localName!==(roots.get(role)??role))
         throw new Error('Invalid XLSX '+role+' root: '+path);
       result.push({owner:sourcePart,path,role,element,id:link.id});
@@ -219,7 +219,7 @@ function schemaInput(entries: Entries, {role,path,element}: Binding, graph:Graph
   const projectFilter = nonIgnorableFilter(child(element,'autoFilter'));
   if (!projectFilter && !tableFormulas(element).some(f=>readXlsxFormulaSpace(f)!==undefined)) return original;
   const tree = structuredClone(original);
-  const root = tree.children.find((node: {kind:string})=>node.kind==='element') as Element | undefined;
+  const root = tree.children.find(node => node.kind === 'element');
   if (!root) return original;
   const filter = child(root,'autoFilter');
   if (projectFilter && filter) filter.attributes = filter.attributes.filter(a=>a.name.namespaceUri!==projectFilter.namespace || a.name.localName!==projectFilter.name);
@@ -254,7 +254,7 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
   const byPath = new Map(parts.map(p=>[p.path,p.element]));
   const info = parts.find(p=>p.role==='xmlMaps');
   const maps = xmlMapBindingValidator(info?.element,info?.path??'');
-  const validate: { path: string; contentType: string | undefined; }[] = [];
+  const validate: { path: string; contentType?: string; }[] = [];
   const input = new Map<string,Binding>();
   for (const part of parts) {
     const {role,path,owner,element} = part;
@@ -291,7 +291,7 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
     }
     if (roots.has(role) || role==='table') {
       input.set(path,part);
-      validate.push({path,contentType:ooxmlContentTypeForPart(graph.contentTypes,path)});
+      validate.push({path,...optionalField('contentType', ooxmlContentTypeForPart(graph.contentTypes,path))});
     }
   }
   if (!validate.length) return;

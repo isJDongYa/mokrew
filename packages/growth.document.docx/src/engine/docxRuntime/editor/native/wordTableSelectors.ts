@@ -11,20 +11,13 @@ import { requireTable } from './wordDocumentEditor.part04.js';
 import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
 import { directWordChild, ensureWordChild, removeNode, wordElement, wordName } from './wordDocumentEditor.part09.js';
 
-type Context = {
-    wordPrefix: string;
-    wordNamespace: string;
-    partChanges: { tableSettings?: {
-        officeSettings?: { differentiateMultirowTableHeaders?: boolean };
-        documentProtection?: { enforcement?: boolean };
-    } };
-};
-type Edit = {kind: string; tableId?: string; startCellId?: string; properties?: Record<string, unknown>};
+type Context = import('../../wordTypes.js').WordAstContext;
+type Edit = import('../../wordTypes.js').WordDocumentEditCommand;
 const gridEdits = new Set(['word.insertTableRow', 'word.deleteTableRow', 'word.insertTableColumn', 'word.deleteTableColumn',
     'word.mergeTableCells', 'word.splitTableCell', 'word.splitTable', 'word.reorderTableBand', 'word.reshapeTable', 'word.sortTableRows']);
 const keys = tableSelectors.map(([, key]) => key);
 const regionFlags: readonly string[] = tableSelectors.map(([flag]) => flag);
-const child = (node: Element | undefined, name: string): Element | undefined => (node && directWordChild(node, name)) as Element;
+const child = (node: Element | undefined, name: string): Element | undefined => (node && directWordChild(node, name));
 const value = (node: Element | undefined, name: string) => node && getOoxmlAttribute(node,node.name.namespaceUri,name);
 const pending = (props: Element | undefined) => props && (child(props,props.name.localName+'Change')
     || child(props,'ins') || child(props,'del') || child(props,'cellIns') || child(props,'cellDel') || child(props,'cellMerge'));
@@ -47,7 +40,7 @@ function derived(node: Element, expected: string, paragraph: boolean) {
 
 type Selection = {properties: string; mask: string};
 function selections(context: Context, table: Element) {
-    const parents = tableStyleDefinitions(context as Parameters<typeof tableStyleDefinitions>[0],table) as Element[] | undefined;
+    const parents = tableStyleDefinitions(context,table);
     if (!parents) return;
     const result = new Map<Element,Selection>();
     if (!parents.length) return result;
@@ -81,7 +74,7 @@ function selections(context: Context, table: Element) {
             // column and corner flags. Only maintain existing paragraph flags.
             const mask = keys.map((_,i) => rowMask[i]==='1'?'0':all[i]).join('');
             result.set(cell,{properties:'tcPr',mask});
-            for (const p of childOoxmlElements(cell,context.wordNamespace,'p') as Element[]) {
+            for (const p of childOoxmlElements(cell,context.wordNamespace,'p')) {
                 const pp = child(p,'pPr');
                 if (child(pp,'cnfStyle') && !pending(pp)) result.set(p,{properties:'pPr',mask:all});
             }
@@ -110,13 +103,13 @@ function sync(context: Context, before: Map<Element,Selection>, table: Element, 
                 continue;
             }
         }
-        const node = old ?? wordElement(context as Parameters<typeof wordElement>[0],'cnfStyle');
-        if (!old) insertWordPropertyChild(context as Parameters<typeof insertWordPropertyChild>[0],props ?? ensureWordChild(context as Parameters<typeof ensureWordChild>[0],member,properties,0),node);
+        const node = old ?? wordElement(context,'cnfStyle');
+        if (!old) insertWordPropertyChild(context,props ?? ensureWordChild(context,member,properties,0),node);
         if (context.wordNamespace === OOXML_NAMESPACE.wordprocessingml && (!old || value(old,'val') !== undefined))
-            setOoxmlAttribute(node,wordName(context as Parameters<typeof wordName>[0],'val'),mask);
+            setOoxmlAttribute(node,wordName(context,'val'),mask);
         if (!old || value(old,'firstRow') !== undefined) {
             regionFlags.forEach((key,index) => {
-                if (prior?.[index] !== mask[index] || !old) setOoxmlAttribute(node,wordName(context as Parameters<typeof wordName>[0],key),mask.charAt(index));
+                if (prior?.[index] !== mask[index] || !old) setOoxmlAttribute(node,wordName(context,key),mask.charAt(index));
             });
         }
     }
@@ -125,13 +118,13 @@ function sync(context: Context, before: Map<Element,Selection>, table: Element, 
 // Keep the old positions keyed by the draft nodes, so a move/split or an
 // inserted row cannot transfer another member's opt-out to a new position.
 export function editTableSelectors(context: Context, command: Edit) {
-    if (!command.tableId || context.partChanges.tableSettings?.documentProtection?.enforcement) return;
+    if (!('tableId' in command) || !command.tableId || context.partChanges.tableSettings?.documentProtection?.enforcement) return;
     const apply = command.kind === 'word.setTableProperties' &&
         (command.properties?.look !== undefined || command.properties?.styleId !== undefined);
     if (!apply && !gridEdits.has(command.kind)
         && !(command.kind==='word.setTableRowProperties' && command.properties?.repeatHeader!==undefined)
         && !(command.kind==='word.pasteTable' && command.startCellId)) return;
-    const table = requireTable(context as Parameters<typeof requireTable>[0],command.tableId);
+    const table = requireTable(context,command.tableId);
     const before = selections(context,table);
     if (!before) return;
     return (split?: Element) => {

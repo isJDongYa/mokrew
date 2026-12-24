@@ -1,4 +1,4 @@
-import { object, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object, type Fields } from '@mokrew/contracts/field-values';
 import type { SlideEditorCursor } from './slide-editor-host.js';
 import type { SceneBindings } from './slide-scene.js';
 import { mountSlideAdjustmentHandles, mountSlideResizeHandles } from './slide-canvas-controls.js';
@@ -87,7 +87,7 @@ export function createSlideGeometryEditing(cursor: SlideEditorCursor, host: Host
       }, { once: true });
       const target = path;
       mountSlidePathPoints(app, node, vector, shape, signal, {
-        selection: target?.selection,
+        ...optionalField('selection', target?.selection),
         remember: selection => { if (target) target.selection = selection },
         commit: async change => {
           await cursor.pendingMutation;

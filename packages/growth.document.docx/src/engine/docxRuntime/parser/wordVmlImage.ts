@@ -39,6 +39,7 @@ export function wordVmlImage(element: Element, links: ReadonlyMap<string, Link>,
   if (displayed) return displayed;
   const alternate = alternateImage(element);
   if (alternate !== undefined && alternate !== primary) return resolveImage(alternate, links, context, part, role);
+  return undefined;
 }
 
 function resolveImage(id: string, links: ReadonlyMap<string, Link>, context: Context, part: string, role: string) {

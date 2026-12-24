@@ -1,6 +1,6 @@
 import { readWordPreference, wordValues } from './word-values.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { itemAt, isList, object, records, strings, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, isList, object, records, strings, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeField, OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { alignments } from '@mokrew/document/ui/office-workbench';
@@ -41,6 +41,7 @@ function deletionReason(word:Fields,styles:Fields[],item:Fields):Caption|undefin
   if ([...stories,...records(word.footnotes),...records(word.endnotes),...records(word.comments)].some(s=>used(s.blocks))) {
     return ['页眉、页脚、注释或批注正在使用此样式','Used in a header, footer, note or comment'];
   }
+  return undefined;
 }
 const fold=(value:string)=>value.trim().normalize('NFKC').toLocaleLowerCase();
 export function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:string,source:()=>WordStyleSource|undefined) {
@@ -53,6 +54,7 @@ export function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:
     if (!name || name.length>253 || /[\u0000-\u001f\u007f]/u.test(name)) return tools.label(['请输入 1 到 253 个字符的样式名称','Enter a style name of 1 to 253 characters']);
     if (styles.some(style=>style.type==='paragraph' && fold(stringValue(style.name??style.id))===fold(name)))
       return tools.label(['已存在同名段落样式','This paragraph style name already exists']);
+    return undefined;
   };
   return tools.form(['新建样式','New style'],'plus',[
     {id:'name',label:['样式名称','Style name']},
@@ -120,7 +122,7 @@ export function wordStyleControls(tools: OfficeTools, word: Fields, currentStyle
   const edit = tools.action(['修改样式', 'Modify style'], 'pencil', anchor => {
     tools.app.popups.menu(anchor, sorted.map(style => ({ label: displayName(style), run: () => {
       const fields = editFields(style, definitions);
-      tools.app.form(anchor, fields.map(field => ({ ...field, label: tools.label(field.label),
+      tools.app.form(anchor, fields.map(field => omitUndefined({ ...field, label: tools.label(field.label),
         step: field.id === 'priority' ? '1' : field.type === 'number' ? 'any' : undefined,
         options: field.options?.map(([value, label]) => ({ value, label: tools.label(label) })),
       })), values => tools.dispatch(styleUpdate(style, fields, values)), undefined, form => {
@@ -317,6 +319,7 @@ export function wordStyleTemplates(tools:OfficeTools,word:Fields) {
         ...(existing?{}:{name:ids[i],styleType:'paragraph',quickFormat:true}),runFormat}];
     });
     if(commands.length)return {kind:'document.batch',commands};
+    return undefined;
   }
   const names=targets.map((style,i)=>style?.id??ids[i]);
   const sample=(block:Fields,formats:Fields[])=>{

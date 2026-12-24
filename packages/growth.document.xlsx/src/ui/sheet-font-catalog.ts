@@ -5,14 +5,17 @@ import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 interface LocalFonts {
   queryLocalFonts?():Promise<{family:string}[]>;
 }
+declare global {
+  interface Permissions { query(descriptor: {name:'local-fonts'}):Promise<PermissionStatus> }
+}
 let installed:string[]|undefined;
 
 // Font enumeration is optional. A browser without permission keeps workbook and portable families.
 export async function sheetInstalledFonts():Promise<string[]> {
   if (installed) return installed;
-  const api = window as LocalFonts;
+  const api: Window & LocalFonts = window;
   try {
-    if (!api.queryLocalFonts || (await navigator.permissions.query({name:'local-fonts' as PermissionName})).state !== 'granted') return [];
+    if (!api.queryLocalFonts || (await navigator.permissions.query({name:'local-fonts'})).state !== 'granted') return [];
     const families = (await api.queryLocalFonts()).map(font=>font.family.trim()).filter(Boolean);
     return installed = [...new Set(families)].sort((a,b)=>a.localeCompare(b));
   } catch { return [] }

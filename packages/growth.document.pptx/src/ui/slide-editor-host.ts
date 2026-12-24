@@ -19,7 +19,7 @@ export type SlideEditorDocument = NonNullable<OutputHost['document']> & {
 export type SlideEditorHost = OutputHost & {
   tab: Tab;
   scope: { id: string; session?: string; workspace: Tab['workspaceId'] };
-  readonly document?: SlideEditorDocument;
+  readonly document: SlideEditorDocument | undefined;
   readonly pending: Promise<void>;
   readonly switchingMode: boolean;
   readonly loading: boolean;

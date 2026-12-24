@@ -1,7 +1,7 @@
 import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxDeleteHyperlinkEdit, XlsxSetHyperlinkEdit, XlsxWorksheetModel } from './spreadsheetTypes.js';
-import type { OoxmlRelationshipUpdate, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
@@ -73,11 +73,11 @@ export function applyXlsxSetHyperlinkEdit(entries: Map<string, Uint8Array>, edit
         ? [existing.relationshipId]
         : [];
     updateOoxmlRelationships(entries, context.sheet.partPath, {
-        ...(relationshipId && !relationships.some(({ id }) => id === relationshipId) ? {
-            upsert: [{ id: relationshipId, type: relationshipType, target: target, targetMode: 'External' }],
+        ...(relationshipId && target !== undefined && !relationships.some(({ id }) => id === relationshipId) ? {
+            upsert: [{ id: relationshipId, type: relationshipType, target, targetMode: 'External' }],
         } : {}),
         ...(removeIds.length > 0 ? { removeIds } : {}),
-    } as OoxmlRelationshipUpdate, xlsxPartDrafts(entries));
+    }, xlsxPartDrafts(entries));
     removeEmptyRelationshipPart(entries, context.sheet.partPath);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));

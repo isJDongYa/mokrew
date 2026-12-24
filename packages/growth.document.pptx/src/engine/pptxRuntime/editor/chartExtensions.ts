@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing } from '../presentationTypes.js';
 import type { Series } from './chartSeries.js';
 
@@ -11,7 +12,7 @@ export function editChartExtension(drawing: Chart, command: Command) {
   const matches=drawing.chartFields.filter(field=>field.id===fieldId);
   if(matches.length!==1 || !matches[0]) throw new Error('Missing or ambiguous chart extension');
   const field=matches[0];
-  const edit=Object.freeze({kind:'chartExtension',slideId,shapeId,action,fieldId,formatCode});
+  const edit=Object.freeze({kind:'chartExtension',slideId,shapeId,action,fieldId,...optionalField('formatCode', formatCode)});
   if (action==='setFormat') {
     if(!['numFmt','@formatcode2','formatcode2'].includes(field.name) || typeof formatCode!=='string' || !formatCode
       || formatCode.length>32767 || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(formatCode))

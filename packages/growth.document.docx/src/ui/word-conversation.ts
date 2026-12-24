@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OfficeAnchor } from '@mokrew/contracts/references';
 import type { WordSelection } from './word-workbench.js';
 import type { createWordReview } from './word-review.js';
@@ -24,9 +25,9 @@ export function wordConversationAnchor(target: Element, documentRoot: HTMLElemen
   if (start && end) {
     anchor = { format: 'docx', start, end };
   } else if (cells && table === selectionState.table?.id) {
-    anchor = { format: 'docx', tableId: table, nodes: [cells.startCellId, cells.endCellId] };
+    anchor = { format: 'docx', ...optionalField('tableId', table), nodes: [cells.startCellId, cells.endCellId] };
   } else if (node) {
-    anchor = { format: 'docx', nodes: [node], tableId: table };
+    anchor = { format: 'docx', nodes: [node], ...optionalField('tableId', table) };
   } else return;
   if (projection !== 'markup') anchor.reviewMode = projection;
   return anchor;

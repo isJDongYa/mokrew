@@ -33,6 +33,7 @@ function localRange(ast:XlsxReadAst,source:Source):Selection|undefined {
   }
   const area = typeof source.reference==='string' && sheetRange(source.reference);
   if (sheet && area) return {sheet,area};
+  return undefined;
 }
 
 // Compare sparse, effective values in the affected rectangle. Comments,

@@ -1,13 +1,13 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import { canInsertProcessNode as canAppendWordProcessNode } from '@mokrew/document/drawing/process-diagram';
 import { readDiagramHierarchy as readWordDiagramHierarchy } from '@mokrew/document/drawing/hierarchy-diagram';
 
 const diagramDrawing = 'http://schemas.microsoft.com/office/drawing/2008/diagram';
-type XmlElement = { kind: 'element'; name: { localName: string; namespaceUri: string }; children: XmlNode[] };
-type XmlNode = XmlElement | Exclude<import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode, {kind: 'element'}>;
+type XmlElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
 const local = (node?: XmlElement) => node?.name.localName;
-const children = (parent?: XmlElement): XmlElement[] => parent ? childOoxmlElements(parent, undefined, undefined) as XmlElement[] : [];
+const children = (parent?: XmlElement): XmlElement[] => parent ? childOoxmlElements(parent, undefined, undefined) : [];
 const child = (node: XmlElement | undefined, name: string, namespace?: string) => children(node).find(item =>
   local(item) === name && (!namespace || item.name.namespaceUri === namespace));
 const attr = (node: XmlElement | undefined, name: string): string | undefined => getOoxmlAttribute(node, undefined, name);
@@ -19,12 +19,8 @@ const bounded = (value: number | undefined) => value !== undefined && Math.abs(v
 const directText = (item?: XmlElement) => item?.children.flatMap(node => node.kind === 'text' ? [node.value] : []).join('') ?? '';
 
 export type Relation = { id: string; type: string; target: string; targetMode?: string; resolvedTarget?: string };
-type Package = {
-  readText(path: string): string | undefined;
-  hasPart(path: string): boolean;
-  readXmlPart?(path: string): { tree: { children: XmlNode[] } };
-  relationshipsBySource?: ReadonlyMap<string, readonly Relation[]>;
-};
+type Package = Pick<import('@mokrew/document/opc/ooxml/index').OfficePackage,
+  'readText' | 'readXmlPart' | 'hasPart' | 'relationshipsBySource' | 'peekXmlTree' | 'resolvePartPath'>;
 type Rect = { x: number; y: number; width: number; height: number };
 type Transform = Rect & { rotation: number; flipH: boolean; flipV: boolean };
 type DiagramText = { text: string; color?: string; bold?: boolean; fontSize?: number; alignment: string; frame?: Rect };
@@ -38,7 +34,7 @@ export function readWordDrawingPartRoot(pkg: Package, partPath: string): XmlElem
     return pkg.readXmlPart(partPath).tree.children.find((node): node is XmlElement => node.kind === 'element');
   }
   const xml = pkg.readText(partPath);
-  return xml ? (parseOoxmlXml(xml, partPath).children as XmlNode[]).find((node: XmlNode) => node.kind === 'element') as XmlElement : undefined;
+  return xml ? parseOoxmlXml(xml, partPath).children.find(node => node.kind === 'element') : undefined;
 }
 
 function internalPart(item: Relation | undefined, kind: string, pkg: Package) {
@@ -57,14 +53,14 @@ export function readWordDiagramCache(pkg: Package, dataPart: string, dataModel: 
   const storyCache = internalPart(storyRelationships.get(cacheId), 'diagramDrawing', pkg);
   const partPath = storyCache ?? internalPart(pkg.relationshipsBySource
     ? pkg.relationshipsBySource.get(dataPart)?.find(item => item.id === cacheId)
-    : parseRelationships(pkg as Parameters<typeof parseRelationships>[0], dataPart).get(cacheId), 'diagramDrawing', pkg);
+    : parseRelationships(pkg, dataPart).get(cacheId), 'diagramDrawing', pkg);
   if (!partPath) return undefined;
   try {
     const root = readWordDrawingPartRoot(pkg, partPath);
     const tree = child(root, 'spTree', diagramDrawing);
-    if (!tree) return { partPath };
+    if (!root || !tree) return { partPath };
     const drawing = shapeList(tree, theme, 0, { remaining: 2_000 });
-    return { partPath, drawing, canAppendNode: canAppendWordProcessNode(dataModel as Parameters<typeof canAppendWordProcessNode>[0], root as Parameters<typeof canAppendWordProcessNode>[1]), hierarchy: readWordDiagramHierarchy(dataModel, root, size) };
+    return { partPath, drawing, canAppendNode: canAppendWordProcessNode(dataModel, root), hierarchy: readWordDiagramHierarchy(dataModel, root, size) };
   } catch {
     return { partPath };
   }
@@ -102,9 +98,9 @@ function shapeList(tree: XmlElement, theme: Record<string, string>, depth: numbe
     const line = child(properties, 'ln');
     const label = parseLabel(node, theme);
     const paths = line && properties && child(properties, 'noFill') ? strokePaths(properties, box) : [];
-    return [{ ...box, kind: 'shape', modelId: attr(node, 'modelId'),
+    return [{ ...box, kind: 'shape', ...optionalField('modelId', attr(node, 'modelId')),
       geometry: attr(child(properties, 'prstGeom'), 'prst') ?? '',
-      fill: paint(properties, theme), stroke: paint(line, theme), strokeWidth: Math.max(0, bounded(numberAttr(line, 'w'))),
+      ...optionalField('fill', paint(properties, theme)), ...optionalField('stroke',paint(line,theme)), strokeWidth: Math.max(0, bounded(numberAttr(line, 'w'))),
       ...(paths.length ? { vectorPaths: paths } : {}),
       ...(label ? { label } : {}), }];
   });
@@ -145,7 +141,7 @@ export function parseLabel(node: XmlElement, theme: Record<string, string>): Dia
   const alignment = attr(pPr, 'algn') ?? 'ctr';
   const fontReference = child(child(node, 'style'), 'fontRef');
   const color = paint(runProperties, theme) ?? paint(defaults, theme) ?? diagramColor(children(fontReference)[0], theme);
-  return { text, color,
+  return { text, ...optionalField('color', color),
     bold: ['true', '1'].includes(attr(runProperties, 'b') ?? attr(defaults, 'b') ?? ''),
     alignment, ...(fontSize && { fontSize: Math.min(96, fontSize / 100) }),
     ...(frame?.width && frame.height ? { frame } : {}) };

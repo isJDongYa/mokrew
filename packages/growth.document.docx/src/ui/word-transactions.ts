@@ -1,4 +1,4 @@
-import { object as obj, records as list, stringValue as text, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, stringValue as text, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 import { wordLogicalRevisions } from '@mokrew/docx-shared/revision-selection';
 import { wordPaperSelection } from './word-paper-input.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
@@ -75,7 +75,7 @@ export function createWordTransactions(context: WordEditingContext, closePaste: 
           // caret belongs between the two breaks, not after the second one.
           const id = text(mutation.paragraphId);
           const offset = number(mutation.offset) + 1;
-          selection = { before: beforeSelection, after: wordParagraphSelection(id, offset, offset) };
+          selection = { ...optionalField('before', beforeSelection), after: wordParagraphSelection(id, offset, offset) };
         }
         commandData={...commandData,beforeSelection,afterSelection:selection?.after};
       }
@@ -133,7 +133,7 @@ export function createWordTransactions(context: WordEditingContext, closePaste: 
         function afterRender() {
           paperChange?.committed(update.revision);
           const placed = focus(update.revision, movedWordCursor, !!selection);
-          if (placed) selection = { before: beforeSelection, after: placed };
+          if (placed) selection = { ...optionalField('before', beforeSelection), after: placed };
           if (movedWordCursor) {
             if (!data.direction && !reviewBefore) revisions.discardFrom(update.cursor);
             if (reviewBefore && !data.direction) {
@@ -146,7 +146,7 @@ export function createWordTransactions(context: WordEditingContext, closePaste: 
               const visible = new Set(wordLogicalRevisions(list(context.model.revisions)).filter(context.review.visible).map(item => item.id));
               const after = resolved ? undefined : candidates.find(item => visible.has(item.id));
               const resolvedIndex = resolved ? index : undefined;
-              revisions.record(update.cursor, { id: reviewBefore.resolved }, { id: after && text(after.id), resolvedIndex });
+              revisions.record(update.cursor, { id: reviewBefore.resolved }, { ...optionalField('id', after && text(after.id)), ...optionalField('resolvedIndex', resolvedIndex) });
               if (reviewBefore.active === context.review.activeId) context.locateReview(after && text(after.id), undefined, resolvedIndex);
             } else if (data.direction) {
               const location = revisions.restore(data.direction, previousCursor, update.cursor);
@@ -174,7 +174,7 @@ export function createWordTransactions(context: WordEditingContext, closePaste: 
         if (pendingWordSize === sizeEdit) pendingWordSize = undefined;
       };
       void task.then(release, () => {
-        if (sizeEdit) sizeEdit.committed = undefined;
+        if (sizeEdit) delete sizeEdit.committed;
         release();
       });
     }

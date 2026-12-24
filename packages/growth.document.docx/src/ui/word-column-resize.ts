@@ -139,6 +139,7 @@ function edgeCell(event: PointerEvent, target: Element): HTMLTableCellElement | 
       }
     }
   }
+  return undefined;
 }
 
 function tableEdge(event: PointerEvent): WordTableResizeEdge | undefined {

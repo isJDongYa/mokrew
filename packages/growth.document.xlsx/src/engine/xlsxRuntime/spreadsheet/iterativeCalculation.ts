@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { CalculationIssue, FormulaValue, Graph, FormulaBinding, NumericValue } from './calculationTypes.js';
 
 const maximumFormulaPasses=200_000;
@@ -84,7 +84,7 @@ export function calculateXlsxNumericIterations(
     }
     if(valid && !converged) diagnose?.({kind:'iteration-limit',cell:itemAt(group, 0),
       code:count<maxIteration?'XLSX_ITERATION_BUDGET':'XLSX_ITERATION_LIMIT',
-      iterations:count,delta:lastDelta,tolerance,members:group.length});
+      iterations:count,...optionalField('delta', lastDelta),tolerance,members:group.length});
     if(valid) for(const [key,value] of previous) commit(key,value);
   }
 }

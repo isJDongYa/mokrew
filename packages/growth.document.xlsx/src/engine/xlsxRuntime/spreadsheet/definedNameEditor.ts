@@ -35,8 +35,8 @@ export function applyXlsxDefinedNameEdit(entries: Map<string, Uint8Array>, edit:
             throw new Error('不能使用保留名称');
         const previous = getOoxmlAttribute(existing, undefined, 'name');
         if (previous === edit.newName) return Object.freeze([]);
-        const target = model.definedNames.find(n => (n.scope as { sheetId: string | undefined }).sheetId === edit.scopeSheetId && n.name === previous);
-        if (model.definedNames.some(n => n !== target && (n.scope as { sheetId: string | undefined }).sheetId === edit.scopeSheetId && fold(n.name) === fold(edit.newName)))
+        const target = model.definedNames.find(n => (n.scope.kind === 'sheet' ? n.scope.sheetId : undefined) === edit.scopeSheetId && n.name === previous);
+        if (model.definedNames.some(n => n !== target && (n.scope.kind === 'sheet' ? n.scope.sheetId : undefined) === edit.scopeSheetId && fold(n.name) === fold(edit.newName)))
             throw new Error(`目标作用域中已有名称：${edit.newName}`);
         setOoxmlAttribute(existing, ooxmlName('', 'name', ''), edit.newName);
         writeXlsxPartTree(entries, partPath, document);
@@ -144,8 +144,9 @@ function replaceElementText(element: OoxmlXmlElement, value: string): void {
 
 const fold = (value: string) => value.toLocaleLowerCase('und');
 function renameConsumers(entries: Map<string, Uint8Array>, model: ReturnType<typeof parseXlsxWorkbookModel>, target: {name: string; formula: string; scope: {kind?:string; sheetId?:string}}, newName: string, workbookPart: string) {
-    const owners = new Map<string, string | undefined>(model.sheets.map((sheet) => [sheet.partPath, sheet.id]));
-    for (const [part, owner] of relatedFormulaOwners(entries, owners as Map<string, string>)) owners.set(part,owner);
+    const sheets = new Map<string, string>(model.sheets.map((sheet) => [sheet.partPath, sheet.id]));
+    const owners = new Map<string, string | undefined>(sheets);
+    for (const [part, owner] of relatedFormulaOwners(entries, sheets)) owners.set(part,owner);
     owners.set(workbookPart,undefined);
     const updated = new Set([workbookPart]);
     const byName = new Map(model.sheets.map((sheet) => [fold(sheet.name),sheet.id]));
@@ -164,7 +165,7 @@ function renameConsumers(entries: Map<string, Uint8Array>, model: ReturnType<typ
         let changed = false;
         visitFormulaElements(document, element => {
             const { localName, namespaceUri } = element.name;
-            if (localName === 'table' && ([OOXML_NAMESPACE.spreadsheetml,OOXML_NAMESPACE.strictSpreadsheetml] as readonly string[]).includes(namespaceUri)) {
+            if (localName === 'table' && ([OOXML_NAMESPACE.spreadsheetml,OOXML_NAMESPACE.strictSpreadsheetml]).some(uri=>uri===namespaceUri)) {
                 if (['displayName','name'].some(key => fold(getOoxmlAttribute(element,undefined,key) ?? '') === fold(newName)))
                     throw new Error('名称与表格名称冲突');
             }

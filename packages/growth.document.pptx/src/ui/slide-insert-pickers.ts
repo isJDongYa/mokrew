@@ -91,7 +91,8 @@ export function openSlideImportPicker(app: Workbench, options: {
     for (const entry of entries) {
       if (!entry.isIntersecting || lifetime.signal.aborted) continue;
       observer.unobserve(entry.target);
-      const card = entry.target as HTMLButtonElement;
+      const card = entry.target;
+      if (!(card instanceof HTMLButtonElement)) continue;
       const frame = card.querySelector<HTMLElement>('.office-slide-sorter-card-preview');
       if (frame) options.render(Number(card.dataset.importSlideNumber) - 1, frame, lifetime.signal);
     }

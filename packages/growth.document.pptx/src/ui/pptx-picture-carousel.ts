@@ -1,7 +1,7 @@
 import { pictureCarousel, pictureCarouselSpeeds } from '@mokrew/pptx-shared/pptx-picture-effects';
 import type { PictureCarouselOptions } from '@mokrew/pptx-shared/pptx-picture-effects';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, object } from '@mokrew/contracts/field-values';
+import { hasKey, itemAt, numeric, object } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { playSlideEffect } from './slide-animation-playback.js';
@@ -71,7 +71,7 @@ export function openPictureCarousel(app: Workbench, page: {width:number;height:n
   controls.append(choices(label('分类','Category'),[['stack',label('叠压','Stacked')],['row',label('水平','Horizontal')]],'stack',showGroup),
     gallery,choices(label('速度','Speed'),[['verySlow',label('很慢','Very slow')],['slow',label('慢','Slow')],
       ['normal',label('正常','Normal')],['fast',label('快','Fast')]],'normal',value=>{
-      settings.durationMs=pictureCarouselSpeeds[value as keyof typeof pictureCarouselSpeeds];
+      if (hasKey(pictureCarouselSpeeds, value)) settings.durationMs=pictureCarouselSpeeds[value];
     }),choices(label('切换','Advance'),[['afterPrevious',label('自动','Automatic')],['onClick',label('手动','Manual')]],
       settings.trigger,value=>{settings.trigger=value==='onClick'?'onClick':'afterPrevious'}),
     choices(label('轮播次数','Cycles'),[1,2,5,10].map(n=>[String(n),n+label(' 次','×')]),'1',
@@ -125,8 +125,11 @@ export function openPictureCarousel(app: Workbench, page: {width:number;height:n
     stop.disabled=false;
     preview.disabled=true;
     status.textContent=label('正在预览','Playing');
-    const active=cards.flatMap((card,i)=>playSlideEffect(stage.children[i] as HTMLElement,stage,
-      {...settings,presetClass:'path',motionPath:card.motionPath},0,false,'preview'));
+    const active=cards.flatMap((card,i)=>{
+      const node = stage.children[i];
+      return node instanceof HTMLElement ? playSlideEffect(node,stage,
+      {...settings,presetClass:'path',motionPath:card.motionPath},0,false,'preview') : [];
+    });
     running=active;
     void Promise.allSettled(active.map(animation=>animation.finished)).then(()=>{if(active===running)reset()});
   }

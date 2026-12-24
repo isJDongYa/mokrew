@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -27,7 +28,7 @@ export function wordMergeActions(context: WordEditingContext,
     pickSource(revision, accept) {
       let source: Fields;
       openPathPicker(app, {
-        kind: 'file', workspace: scope.workspace, extensions: ['csv','tsv','xlsx'],
+        kind: 'file', ...optionalField('workspace', scope.workspace), extensions: ['csv','tsv','xlsx'],
         title: officeLabel(app, ['选择 CSV、TSV 或 XLSX 收件人文件', 'Select a CSV, TSV or XLSX recipient file']),
         accept: app.tr('confirm'),
         confirm: async ([path]) => {
@@ -39,7 +40,7 @@ export function wordMergeActions(context: WordEditingContext,
             source = { sourceName: data.name, dataBase64: data.base64 };
           }
         },
-        accepted: () => { if (!lifetime.aborted) return accept(source) },
+        accepted: () => { if (!lifetime.aborted) return accept(source); return undefined; },
       });
     },
     worksheet,
@@ -47,10 +48,10 @@ export function wordMergeActions(context: WordEditingContext,
       const signal = context.paintSignal;
       if (!signal || signal.aborted) return;
       openPathPicker(app, {
-        kind: 'directory', workspace: scope.workspace,
+        kind: 'directory', ...optionalField('workspace', scope.workspace),
         title: officeLabel(app, ['合并到不同新文档', 'Merge to separate files']),
         accept: officeLabel(app, ['合并', 'Merge']),
-        initialDirectory: context.document?.path?.replace(/[\\/][^\\/]+$/u, ''),
+        ...optionalField('initialDirectory', context.document?.path?.replace(/[\\/][^\\/]+$/u, '')),
         confirm: async ([path]) => {
           await context.commitInline();
           signal.throwIfAborted();

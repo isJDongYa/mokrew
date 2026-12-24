@@ -1,3 +1,4 @@
+import { either, finite, flag, list, nullable, optional, shape, text } from '@mokrew/contracts/response-checks';
 import { isList } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
@@ -43,7 +44,20 @@ export const booleanFields = (value: Fields, ...keys: string[]) =>
 export const optionalText = (value: unknown) => value === undefined || typeof value === 'string';
 export const nullableNumber = (value: unknown) => value === null || typeof value === 'number';
 
-export function analysisRows(rows: unknown) {
-  return recordsOf(rows, row => typeof row.kind === 'string' && recordsOf(row.fields,
-    item => typeof item.cell === 'string' && 'value' in item && optionalText(item.formula)));
+export const analysisValue = nullable(either(text, finite, flag));
+export const analysisRows = list(shape({
+  kind: text,
+  fields: list(shape({cell: text, value: analysisValue, formula: optional(text)})),
+}));
+
+// HTMLSelectElement.value is a string even for a finite set of choices.
+// Read the key from the rendered option list before constructing an edit.
+export function choiceSelect<T extends string>(control: HTMLSelectElement, choices: readonly (readonly [T, string])[]) {
+  return Object.assign(control, {
+    selectedValue(): T {
+      const option = choices.find(([key]) => key === control.value);
+      if (!option) throw new Error(control.ariaLabel ?? 'Missing workbook choice');
+      return option[0];
+    },
+  });
 }

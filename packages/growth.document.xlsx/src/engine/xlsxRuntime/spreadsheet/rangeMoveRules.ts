@@ -39,6 +39,7 @@ function intersect(a: Rectangle, b: Rectangle): Rectangle | undefined {
   const start = { row: Math.max(a.start.row,b.start.row), column: Math.max(a.start.column,b.start.column) };
   const end = { row: Math.min(a.end.row,b.end.row), column: Math.min(a.end.column,b.end.column) };
   if (start.row <= end.row && start.column <= end.column) return { start, end };
+  return undefined;
 }
 export function subtractXlsxRectangle(range: Rectangle, area: Rectangle): Rectangle[] {
   const inside = intersect(range, area);

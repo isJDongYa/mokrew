@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 // Lossless index for the flat, unstyled subset of SpreadsheetML. Every
 // character is consumed by the grammar. Anything outside it, including an
 // extension, style, protected range or relationship, uses the normal reader.
@@ -47,6 +47,7 @@ export function terminalExpression(text:string,row:number) {
   const ref=/^([A-Za-z_][A-Za-z_0-9]{0,30})!([A-Z]{1,3})([1-9]\d{0,6})$/u.exec(text);
   if(ref?.[1] && ref[2] && ref[3] && +ref[3]<=1048576 && column(ref[2])<=16384)
     return Object.freeze({kind:'ref' as const,sheet:ref[1],column:column(ref[2]),top:+ref[3],bottom:+ref[3]});
+  return undefined;
 }
 export function translateRow(text:string, row:number) {
   return text.replace(/([A-Z]+)\d+/gu,(_,letters: string)=>letters+row);
@@ -219,7 +220,7 @@ export class PlainGridSource {
       const reference=m[1]+String(row);
       const content: GridContent=m[3]==='inlineStr' ? {kind:'inlineString',value:Object.freeze({kind:'plain',text:decodeSpreadsheetText(decode(m[6]??''))})}
         :m[3]==='b' ? {kind:'boolean', value:m[5]==='1'}
-        :{kind:'number',value:parseXlsxNumberLiteral(m[5]??''),lexical:m[5]};
+        :{kind:'number',value:parseXlsxNumberLiteral(m[5]??''),...optionalField('lexical', m[5])};
       values.push(Object.freeze({row,column:column(m[1]),reference,id:id+':cell:'+reference,
         storageType:m[3]??'n',phonetic:false,content:Object.freeze(content),
         ...(m[4] && {formula:Object.freeze({kind:'normal',text:row===this.number(index)?m[4]:translateRow(m[4],row)})})}));

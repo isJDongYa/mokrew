@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { DrawingNode as Node } from './drawingExtensions.js';
@@ -14,7 +14,7 @@ const rules=new Map<string,{ns:string;required:readonly string[];fallback:string
     return [name,{ns:uri,required:[uri],fallback:kind==='summary'?'grpSp':'pic'}] as const;
   }),
 ]);
-const children=(item?:Node,namespace?:string,name?:string):Node[]=>item ? childOoxmlElements(item,namespace,name) as Node[] : [];
+const children=(item?:Node,namespace?:string,name?:string):Node[]=>item ? childOoxmlElements(item,namespace,name) : [];
 const only=(items:Node[])=>items.length===1?items[0]:undefined;
 const one=(owner:Node|undefined,namespace:string,name:string)=>only(children(owner,namespace,name));
 const attr=(node:Node|undefined,name:string,namespace=''):string|undefined=>node && getOoxmlAttribute(node,namespace,name);
@@ -33,6 +33,7 @@ export function pairedModelBranch(wrapper: Node) {
   const data = one(one(frame,a,'graphic'),a,'graphicData');
   const model = one(data,'http://schemas.microsoft.com/office/drawing/2017/model3d','model3d');
   if (model && attr(data,'uri') === model.name.namespaceUri) return { wrapper, choice, picture, frame, model };
+  return undefined;
 }
 
 export function modelPerspectiveLens(model: Node) {
@@ -43,12 +44,12 @@ export function modelPerspectiveLens(model: Node) {
 
 // Require a single recognized choice and a single native preview. MCE has
 // already resolved Requires against all in-scope declarations, including aliases.
-export type ChoiceInfo={selected:number|'fallback'|null;choices:{requires:{namespace?:string}[]}[]};
+export type ChoiceInfo={selected:number|'fallback'|null;choices:{requires:{namespace:string|undefined}[]}[]};
 export function matchedAlternative(info:ChoiceInfo,wrapper:Node) {
   if(info.selected!=='fallback'||info.choices.length!==1||children(wrapper).length!==2)return;
   const selected=only(children(one(wrapper,ns.markupCompatibility,'Choice')));
   const picture=only(children(one(wrapper,ns.markupCompatibility,'Fallback')));
-  if(!selected||!picture||!([ns.presentationml,ns.strictPresentationml] as readonly string[]).includes(picture.name.namespaceUri))return;
+  if(!selected||!picture||![ns.presentationml,ns.strictPresentationml].some(uri=>uri===picture.name.namespaceUri))return;
   const rule=rules.get(selected.name.localName);
   const required=itemAt(info.choices, 0).requires.map(entry=>entry.namespace);
   if(!rule||rule.fallback!==picture.name.localName||rule.ns!==selected.name.namespaceUri
@@ -91,11 +92,11 @@ export function parsePptxZoom(selected:Node):PptxZoom|undefined {
     const blip=one(fill,ns.drawingml,'blip')??one(fill,ns.strictDrawingml,'blip');
     const flag=(key:string)=>!['0','false'].includes(attr(properties,key)??'true');
     const creation=attr(source,'cId');
-    return [Object.freeze({id,slideId:attr(source,'sldId'),sectionId:attr(source,'sectionId'),
+    return [Object.freeze(omitUndefined({id,slideId:attr(source,'sldId'),sectionId:attr(source,'sectionId'),
       ...(creation!==undefined?{creationId:Number(creation)}:{}),
       returnToParent:flag('returnToParent'),showBackground:flag('showBg'),imageType:attr(properties,'imageType')??'preview',
       transitionDuration:attr(properties,'transitionDur'),title:attr(source,'title'),description:attr(source,'descr'),
-      relationshipId:attr(blip,'embed',ns.relationshipAttributes)??attr(blip,'embed',ns.strictRelationshipAttributes)})];
+      relationshipId:attr(blip,'embed',ns.relationshipAttributes)??attr(blip,'embed',ns.strictRelationshipAttributes)}))];
   });
   const layout=children(selected,uri).find(node=>['gridLayout','fixedLayout'].includes(node.name.localName))?.name.localName;
   return Object.freeze({kind,items:Object.freeze(items),...(layout?{layout}:{})});

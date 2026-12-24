@@ -99,7 +99,9 @@ export function createSlideProjection(session: SlideEditorHost, cursor: SlideEdi
           return;
         }
         if (next) replaceFonts(next);
-        source.astRevision = latest.astRevision ?? (typeof content.revision === 'number' ? content.revision : undefined);
+        const revision = latest.astRevision ?? (typeof content.revision === 'number' ? content.revision : undefined);
+        if (revision === undefined) delete source.astRevision;
+        else source.astRevision = revision;
         if (changed) media.resources.reset();
         return { changed, restore: pages.prepareReload(value) };
       };

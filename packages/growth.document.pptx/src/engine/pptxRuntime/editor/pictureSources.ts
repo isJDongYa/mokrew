@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
   PresentationSnapshot,
@@ -65,7 +65,7 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
     const blip = ooxmlElement(ooxmlName('a', 'blip', profile.drawingml));
     writePptxPictureSourceMarkup(blip, profile, itemAt(sources, 0).relationshipId, sources[1]?.relationshipId);
     syntax = freezePptxTextMarkup(createPptxPictureMarkup(profile, {
-      id, bounds, crop, name: nonemptyString(command.name, 'name'), description: command.alt ? string(command.alt, 'alt') : undefined,
+      id, bounds, ...optionalField('crop', crop), name: nonemptyString(command.name, 'name'), ...optionalField('description', command.alt ? string(command.alt, 'alt') : undefined),
     }, blip));
     picture = projectInsertedPicture(syntax, slide, sources, profile);
   } else {
@@ -118,7 +118,7 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
   const preserved = withoutPptxPlaceholderShapeEdits(ast, slide.id, placement);
   const dirtyFields = preserved.dirtyFields ?? ast.dirtyFields;
   const event = Object.freeze({ kind: insertion ? 'insertPicture' : painted ? 'paintPicture' : 'replacePicture',
-    slideId: slide.id, shapeId: id, syntax, sources, ...(preserveOriginal ? { preserveOriginal } : {}), ...(placeholder ? { placeholder } : {}) });
+    slideId: slide.id, shapeId: id, ...optionalField('syntax', syntax), sources, ...(preserveOriginal ? { preserveOriginal } : {}), ...(placeholder ? { placeholder } : {}) });
   return Object.freeze({
     ast: Object.freeze({ ...ast, ...preserved, meta, presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
       pictureAssets: Object.freeze({ ...ast.pictureAssets, ...Object.fromEntries(sources.map(source => [source.partPath, source])) }),
@@ -135,8 +135,8 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
       ? { kind: 'property', nodeId, property: 'type', before: 'shape', after: 'image' }
       : insertion
       ? { kind: 'insert', nodeId, parentNodeId, position: slide.elements.length }
-      : painted ? { kind: 'property', nodeId, property: command.paint?.channel, before: current?.pictureSources, after: picture.pictureSources }
-        : { kind: 'property', nodeId, property: 'resourceId', before: current?.resourceId, after: picture.resourceId })]),
+      : painted ? { kind: 'property', nodeId, ...optionalField('property', command.paint?.channel), ...optionalField('before', current?.pictureSources), ...optionalField('after', picture.pictureSources) }
+        : { kind: 'property', nodeId, property: 'resourceId', ...optionalField('before', current?.resourceId), ...optionalField('after', picture.resourceId) })]),
     inverse: Object.freeze(insertion && !placeholder ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: id }
       : { kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
@@ -209,6 +209,7 @@ function prepareSources(ast: PresentationSnapshot, id: string, asset: PictureInp
       }
       if (prior && Buffer.from(prior).toString('base64') === dataBase64) return path;
     }
+    return undefined;
   };
   const store = (dataBase64: string, byteLength: number, mimeType: string, extension: string, suffix: string) => {
     const partPath = identical(dataBase64,byteLength,mimeType) ?? allocatePart(usedParts, directory, 'image', '.' + extension);
@@ -248,6 +249,7 @@ function findDrawing(elements: readonly PresentationDrawing[], id: string | unde
     const child = item.children && findDrawing(item.children, id);
     if (child) return child;
   }
+  return undefined;
 }
 
 function replacePicture(elements: readonly PresentationDrawing[], picture: PresentationDrawing): readonly PresentationDrawing[] {
@@ -271,14 +273,14 @@ export function pictureReplacementEdits(ast: PresentationSnapshot, { slideId, sh
   if (replacementMode === 'retain') return [];
   const slide = ast.presentation.slides.find((slide: PresentationSlide) => slide.id === slideId);
   const image = slide && findDrawing(slide.elements, shapeId);
-  if (!image) throw new Error('Missing PPTX image: ' + shapeId);
+  if (!image || !slide) throw new Error('Missing PPTX image: ' + shapeId);
   const { bounds, naturalSize } = image;
   if (!naturalSize || ![bounds.width,bounds.height,naturalSize.width,naturalSize.height].every(v=>Number.isFinite(v) && v>0)) {
     throw new Error('无法确定替换图像的原始比例。');
   }
-  const ref = { slideId, shapeId };
-  const edits: ({ fillMode: string; slideId: string | undefined; shapeId: string | undefined; kind: string } | { crop: {
-    left: number; top: number; right: number; bottom: number }; slideId: string | undefined; shapeId: string | undefined;
+  const ref = { slideId: slide.id, shapeId: image.id };
+  const edits: ({ fillMode: string; slideId: string; shapeId: string; kind: string } | { crop: {
+    left: number; top: number; right: number; bottom: number }; slideId: string; shapeId: string;
     kind: string })[] = [];
   if (image.fillMode !== 'stretch') edits.push({ kind:'presentation.setImageFillMode', ...ref, fillMode:'stretch' });
   const crop = { left:0, top:0, right:0, bottom:0 };

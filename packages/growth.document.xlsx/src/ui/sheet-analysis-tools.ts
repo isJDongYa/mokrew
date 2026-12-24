@@ -1,4 +1,5 @@
-import { analysisRows, isSheetList, isStringList, numericFields, recordsOf, textFields } from './sheet-inputs.js';
+import { analysisRows, analysisValue } from './sheet-inputs.js';
+import { either, finite, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { openConsolidation, type ConsolidationContext } from './sheet-consolidate.js';
 import { openInPlaceSubtotal } from './sheet-subtotal.js';
@@ -8,20 +9,16 @@ import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 type Fields=Record<string,unknown>;
 export type SheetAnalysisTool='subtotal'|'consolidate'|'cleanup';
 type Source={id:string;name:string};
-type Row={kind:string;fields:{cell:string;value:unknown;formula?:string}[]};
-type Result={
-  rows?:Row[]; schema?:unknown[]; rowCount?:number; groups?:number; sources?:number; destination?:string;
-  blockers?:string[]; collisions?:string[]; collisionCount?:number; totalChanges?:number;
-  changes?:{cell:string;before:string;after:unknown;type:string}[];
-};
-
-function analysisResult(input: Fields): input is Result {
-  if (input.changes !== undefined) return numericFields(input,'totalChanges')
-    && recordsOf(input.changes, item => textFields(item,'cell','before','type') && 'after' in item);
-  return analysisRows(input.rows) && isSheetList(input.schema)
-    && numericFields(input,'groups','rowCount','collisionCount') && typeof input.destination === 'string'
-    && isStringList(input.blockers) && isStringList(input.collisions);
-}
+const readSubtotal = reader(shape({
+  rows:analysisRows, schema:list(analysisValue), rowCount:finite, destination:text,
+  blockers:strings, collisions:strings, collisionCount:finite, groups:optional(finite),
+}), 'worksheet subtotal preview');
+const readCleanup = reader(shape({
+  changes:list(shape({cell:text, before:text, after:either(text,finite), type:text})),
+  totalChanges:finite,
+}), 'worksheet cleanup preview');
+type Subtotal = ReturnType<typeof readSubtotal>;
+type Result = Subtotal | ReturnType<typeof readCleanup>;
 
 export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:SheetAnalysisTool, sheetId:string, range:string,
   sheets: Source[], read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,locate:(cell:string,end?:string)=>void,
@@ -78,7 +75,7 @@ function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup'
   const find=textField(local('查找文本','Find text'),'');
   const replacement=textField(local('替换为','Replace with'),'');
   const selectedColumns=textField(local('指定列序号（可选）','Column numbers (optional)'),'');
-  let schema:unknown[]=[];
+  let schema:Subtotal['schema']=[];
   let groups=new Set([2]);
   let applying=false;
   let pending:AbortController|undefined;
@@ -125,7 +122,7 @@ function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup'
     item.append(control,element('span','',label));
     return {control,item};
   }
-  function selectableFields(headers:unknown[]) {
+  function selectableFields(headers:Subtotal['schema']) {
     if (JSON.stringify(headers)===JSON.stringify(schema)) return;
     schema=headers;
     const prior=Number(grouping.control.value);
@@ -168,11 +165,11 @@ function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup'
       ...(schema.length ? {columns:[...groups]} : {}),...(excludeHidden.control.checked ? {excludeHidden:true} : {})};
   };
   function render(result:Result) {
-    if (result.schema && mode==='subtotal') selectableFields(result.schema);
+    if ('schema' in result && mode==='subtotal') selectableFields(result.schema);
     const table=element('table');
     const body=element('tbody');
     table.append(body);
-    if (result.changes) {
+    if ('changes' in result) {
       const head=element('tr');
       head.append(...[local('单元格','Cell'),local('清理前','Before'),local('清理后','After')].map(name=>element('th','',name)));
       body.append(head);
@@ -188,7 +185,7 @@ function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup'
       output.replaceChildren(table);
       return;
     }
-    for (const row of result.rows ?? []) {
+    for (const row of result.rows) {
       const tr=element('tr');
       tr.dataset.analysisKind=row.kind;
       for (const {cell,value,formula} of row.fields) {
@@ -220,8 +217,8 @@ function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup'
     output.replaceChildren();
     status.textContent=local('正在预览…','Preparing preview…');
     try {
-      const result=await read(fields,request.signal);
-      if (!analysisResult(result)) throw new Error('Invalid worksheet analysis result');
+      const raw=await read(fields,request.signal);
+      const result=mode==='cleanup'?readCleanup(raw):readSubtotal(raw);
       if (request.signal.aborted) return;
       current=result;
       command=fields;
@@ -241,7 +238,7 @@ function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup'
   });
   form.addEventListener('change',event=>{
     if(event.target===overwrite.control) {
-      submit.disabled=!current || Boolean(current.blockers?.length || current.collisionCount && !overwrite.control.checked);
+      submit.disabled=!current || !('blockers' in current) || Boolean(current.blockers.length || current.collisionCount && !overwrite.control.checked);
       return;
     }
     if (event.target===source.control) {

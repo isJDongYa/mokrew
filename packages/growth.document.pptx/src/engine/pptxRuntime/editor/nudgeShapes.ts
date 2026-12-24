@@ -1,4 +1,4 @@
-import { strings, isList } from '@mokrew/contracts/field-values';
+import { optionalField, strings, isList } from '@mokrew/contracts/field-values';
 import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import type { PptxPresentationSnapshot } from '../ast/model.js';
 import {
@@ -78,7 +78,7 @@ function drawingPlacements(ast: PptxPresentationSnapshot<{ slides: readonly Slid
       if (!first || !last) continue;
       const x = shape.bounds.x + Math.round(last.x - first.x);
       const y = shape.bounds.y + Math.round(last.y - first.y);
-      placements.push({ shapeId: shape.id, parentId: frame.group, bounds: { ...shape.bounds, x, y } });
+      placements.push({ shapeId: shape.id, ...optionalField('parentId', frame.group), bounds: { ...shape.bounds, x, y } });
     }
   }
   visit(slide.elements, pageFrame);

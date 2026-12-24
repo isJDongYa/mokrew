@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OfficeSpreadsheetCell, OfficeSpreadsheetComment, OfficeSpreadsheetConditionalFormattingRule, OfficeSpreadsheetDataValidation, OfficeSpreadsheetHyperlink, OfficeSpreadsheetSparklineGroup, XlsxSparklineColor, XlsxWorksheetCellModel, XlsxWorksheetModel, XlsxWorksheetDrawing, XlsxCellPresentation, XlsxSharedStringItemModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, Relationship, XmlNode } from '@mokrew/document/opc/ooxml/index';
 import { missingArrayIssue } from './missingArray.js';
@@ -71,8 +71,8 @@ function drawingSource(tree: DrawingTree, addResource: RegisterImage): DrawingPr
     if(tree.children)return {...tree,children:tree.children.map(child=>drawingSource(child,addResource))};
     if(!tree.image)return tree;
     const {image,...member}=tree;
-    return {...member,crop:image.crop,...('resourceDiagnostic' in image && image.resourceDiagnostic ? {resourceDiagnostic:image.resourceDiagnostic}
-        : image.resourcePartPath?{resourceId:addResource(image.resourcePartPath)}:{})};
+    return {...member,...optionalField('crop', image.crop),...('resourceDiagnostic' in image && image.resourceDiagnostic ? {resourceDiagnostic:image.resourceDiagnostic}
+        : image.resourcePartPath?optionalField('resourceId', addResource(image.resourcePartPath)):{})};
 }
 
 export type ProjectedSheet = ReturnType<typeof parseWorksheet>;
@@ -164,7 +164,7 @@ export function parseWorksheet(pkg: PreviewPackage, worksheetPartPath: string, o
         const source:import('./styles.js').Color|undefined = color.rgb !== undefined ? { kind: 'rgb', rgb: color.rgb }
             : color.theme !== undefined && color.theme < 12 ? { kind: 'theme', index: color.theme }
             : color.indexed !== undefined ? { kind: 'indexed', index: color.indexed } : undefined;
-        return source && resolveXlsxStyleColor({ ...source, tint: color.tint },
+        return source && resolveXlsxStyleColor({ ...source, ...optionalField('tint', color.tint) },
             options.textResources?.theme, options.textResources?.styles?.colors).rgb;
     };
     const semanticSparklines = options.worksheetModel?.sparklines ?? [];
@@ -233,7 +233,7 @@ export function parseWorksheet(pkg: PreviewPackage, worksheetPartPath: string, o
     const tables = (options.worksheetModel?.tables ?? []).map(table => ({
         id: table.id, name: table.name, displayName: table.displayName, range: table.range,
         headerRowCount: table.headerRowCount, totalsRowCount: table.totalsRowCount, totalsRowShown: table.totalsRowShown,
-        autoFilter: table.autoFilter, filter: table.filter, sortState: table.sortState, columns: table.columns.map((column) => ({ ...column })),
+        autoFilter: table.autoFilter, ...optionalField('filter', table.filter), ...optionalField('sortState', table.sortState), columns: table.columns.map((column) => ({ ...column })),
         ...(table.style ? { style: { ...table.style }, styleRegions: resolveXlsxTableStyle(options.textResources.styles,
             options.textResources.theme, table.style.name, false) } : {}),
     }));
@@ -271,7 +271,7 @@ export function parseWorksheet(pkg: PreviewPackage, worksheetPartPath: string, o
         name: options.name,
         position: options.position,
         state: options.state,
-        kind: options.kind,
+        ...optionalField('kind', options.kind),
         ...(options.tabColor ? { tabColor: options.tabColor,
             tabColorRgb: resolveXlsxStyleColor(options.tabColor, options.textResources.theme, options.textResources.styles.colors).rgb } : {}),
         partPath: worksheetPartPath,
@@ -282,7 +282,7 @@ export function parseWorksheet(pkg: PreviewPackage, worksheetPartPath: string, o
         ...(options.worksheetModel?.layout ? {
             layout: {
                 defaultRowHeight: options.worksheetModel.layout.defaultRowHeight,
-                defaultColumnWidth: options.worksheetModel.layout.defaultColumnWidth,
+                ...optionalField('defaultColumnWidth', options.worksheetModel.layout.defaultColumnWidth),
                 baseColumnWidth: options.worksheetModel.layout.baseColumnWidth,
                 rows: [...options.worksheetModel.layout.rows.values()].map((row) => ({ ...row })),
                 columns: options.worksheetModel.columnRanges.map((column) => ({ ...column })),
@@ -376,9 +376,9 @@ export function parseWorksheet(pkg: PreviewPackage, worksheetPartPath: string, o
             ...(options.strict ? {layoutReadOnly:true} : {}),
             classicComments: comments,
             conversations: (options.worksheetModel?.reviewConversations ?? []).map((conversation) => ({
-                id: conversation.id, reference: conversation.reference, done: conversation.done,
-                ...(threadLayouts.has(itemAt(conversation.messages, 0).id.toUpperCase())
-                    ? {noteLayout: threadLayouts.get(itemAt(conversation.messages, 0).id.toUpperCase())} : {}),
+                id: conversation.id, ...optionalField('reference', conversation.reference), done: conversation.done,
+                ...optionalField('noteLayout', threadLayouts.get(itemAt(conversation.messages, 0).id.toUpperCase())),
+
                 messages: conversation.messages.map((message) => ({
                     id: message.id, text: message.text, done: message.done,
                     ...(message.parentId ? { parentId: message.parentId } : {}),
@@ -410,7 +410,7 @@ function readSpreadsheetPaperImages(pkg: PreviewPackage, worksheet: string, work
         if (!resourceId) return;
         images.push({ position: match[1] === 'L' ? 'left' : match[1] === 'R' ? 'right' : 'center',
             section: match[2] === 'H' ? 'header' : 'footer', variant: match[3] === 'E' ? 'even' : match[3] === 'F' ? 'first' : 'odd',
-            identity, partPath, imagePartPath: relation.target, resourceId, width, height, consumesPictureToken });
+            ...optionalField('identity', identity), partPath, imagePartPath: relation.target, resourceId, ...optionalField('width', width), ...optionalField('height', height), consumesPictureToken });
     }
     for (const [element, legacy] of [['drawingHF', false], ['legacyDrawingHF', true]] as const) {
         const reference = findDescendant(worksheetDocument, element);
@@ -476,7 +476,7 @@ export function tableStyleSample(table: TableArea, name: string, rows: ReadonlyM
         const cells: TableSample['cells'] = [];
         for (let column=startColumn; column<=Math.min(startColumn+3,endColumn); column++) {
             const cell=source.find(c=>c.column===column);
-            cells.push({column,styleId:cell?.styleId,value:String(cell?.value??'').slice(0,60),
+            cells.push({column,...optionalField('styleId', cell?.styleId),value:String(cell?.value??'').slice(0,60),
                 style:previewCellStyle(resolveXlsxStyle(styles,theme,Number(cell?.styleId??0)),undefined)});
         }
         sample.push({index,cells});
@@ -586,7 +586,7 @@ function parseSpreadsheetCell(cellNode: XmlNode, options: SheetOptions, fallback
             style: previewCellStyle(cellPresentation.resolvedStyle, format),
         } : {}),
         ...(cellPresentation?.effectiveStyleIndex !== undefined ? { styleId: String(cellPresentation.effectiveStyleIndex) }
-            : getAttribute(cellNode, 's') ? { styleId: getAttribute(cellNode, 's') } : {}),
+            : optionalField('styleId', getAttribute(cellNode, 's') || undefined)),
     };
 }
 export function xlsxTextResources(entries: OoxmlArchiveEntries) {

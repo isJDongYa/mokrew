@@ -3,7 +3,7 @@ import { wordFieldTarget } from '@mokrew/docx-shared/bookmark-fields';
 import { captionReferenceParts, referenceNumber } from '@mokrew/docx-shared/reference-number';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordMissingReferences } from './word-formatting-marks.js';
-import { itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { changes, flag, openWordSettings, opt, type Values } from './word-settings.js';
@@ -200,14 +200,14 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
         options:opt(['dot','……','……'],['hyphen','----','----'],['underscore','____','____'],['none','无','None']),
         disabled:v=>v.pages!=='true'||v.right!=='true'},
       flag('links',['使用超链接','Use hyperlinks'],options.hyperlinks!==false),
-    ],options:useFigureOptions?{name:['选项…','Options…'],title:['图表目录选项','Table of figures options'],footer:true,fields:[
+    ],...(useFigureOptions ? {options:{name:['选项…','Options…'],title:['图表目录选项','Table of figures options'],footer:true,fields:[
       {...flag('fromStyle',['样式','Style'],!!options.styleOnly),link:(d):Values=>d.fromStyle==='true'?{fromEntry:'false'}:{}},
       {key:'figureStyle',title:['题注样式','Caption style'],options:styles.map(s=>[stringValue(s.id),labelOf(stringValue(s.name??s.id))]),
         value:styles.find(s=>mappings.some(m=>m.name===s.name)||s.id==='Caption')?.id??styles[0]?.id,disabled:d=>d.fromStyle!=='true'},
       {...flag('fromEntry',['目录项域','Table entry fields'],!!options.entryId),link:(d):Values=>d.fromEntry==='true'?{fromStyle:'false'}:{}},
       {key:'entryId',title:['标识符','Identifier'],value:options.entryId??'A',disabled:d=>d.fromEntry!=='true',
         options:[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(v=>[v,labelOf(v)])},
-    ]}:undefined},
+    ]}} : {})},
     ...useFigureOptions?[]:[{name:['样式映射','Style mapping'] as const,fields:styles.map(style=>({key:'style-'+style.id,title:labelOf(stringValue(style.name??style.id)),
       value:mappings.find(item=>item.name===(style.name??style.id))?.level??'',options:styleLevels,disabled:(v:Values)=>!!v.caption}))}],
   ],values=>settle({...(table?{kind:'word.updateHeadingContents',tableId:table.id,scope:'all'}:
@@ -249,6 +249,7 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
 function referenceTarget(instruction: unknown) {
   const target = wordFieldTarget(instruction);
   if (target && ['REF','PAGEREF','NOTEREF'].includes(target.command)) return target.name.toLowerCase();
+  return undefined;
 }
 
 export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,locate?: (id:string)=>void) {
@@ -353,7 +354,7 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
     if (b.type!=='paragraph'||b.id===paragraphId) continue;
     const id=stringValue(b.id),text=stringValue(b.text).trim();
     const number=referenceNumber(b, sources.get(paragraphId), 'n');
-    const base={id,title:text.slice(0,110),text,number};
+    const base={id,title:text.slice(0,110),text,...optionalField('number', number)};
     if (typeof b.outlineLevel==='number'&&b.outlineLevel<9&&text) add({...base,kind:'heading'});
     if (b.listMarker && b.listType!=='bullet' && object(b.listMarker).numberFormat!=='bullet' && text) add({...base,kind:'list',title:[number,base.title].filter(Boolean).join(' ')});
     const label=captionLabel(b);

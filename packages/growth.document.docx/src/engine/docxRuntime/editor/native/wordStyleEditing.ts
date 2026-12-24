@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand, WordPartChanges } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { bandDefaults } from '../../compatibility/tableBands.js';
@@ -67,8 +67,8 @@ export function editWordStyles(entries: OoxmlDraftEntries, context: WordAstConte
     }
     if (name !== undefined && [...graph].some(([other, node]) => other !== id && value(node, 'type') === type
         && fold(childValue(node, 'name') ?? other) === fold(name))) throw new Error(`DOCX style name already exists: ${name}`);
-    const summaries = new Map([...graph].map(([id, node]) => [id, { type: value(node, 'type'), basedOn: childValue(node, 'basedOn') }]));
-    summaries.set(id, { type, basedOn: command.basedOn === undefined ? childValue(selected, 'basedOn') : command.basedOn ?? undefined });
+    const summaries = new Map([...graph].map(([id, node]) => [id, {type:value(node,'type'),...optionalField('basedOn',childValue(node,'basedOn'))}]));
+    summaries.set(id, {type,...optionalField('basedOn',command.basedOn === undefined ? childValue(selected,'basedOn') : command.basedOn ?? undefined)});
     checkRelations(graph, summaries, id, type, command);
     validateFormat(type, command);
 
@@ -153,6 +153,7 @@ export function tableStyleDefinitions(context: WordAstContext, table: OoxmlXmlEl
     if (!id) return [];
     const root = childOoxmlElements(context.partChanges.inspect(path), context.wordNamespace, 'styles')[0];
     if (root) return tableStylePath(styleIndex(root),id);
+    return undefined;
 }
 
 function commitStylePart(part: StylePart) {
@@ -344,7 +345,7 @@ export function ensureTableStyleBands(context: WordAstContext, table: OoxmlXmlEl
     // An explicit band selection may make the implicit one-row/column
     // default portable. It must never change another table or derived style.
     if (styleReference(context.entries, context.partChanges, parts, id, childValue(primary.nodes.get(id),'name'),
-        {document:context.document,partPath:context.partPath,ref})) return;
+        {document:context.document,partPath:context.partPath,...optionalField('ref', ref)})) return;
     for (const {part,style,field,period} of pending) {
         const props = ensureWordChild(part.context,style,'tblPr');
         reorderStyleChild(style,'tblPr');
@@ -385,4 +386,5 @@ function styleReference(entries: OoxmlDraftEntries, changes: WordPartChanges, pa
             return `DOCX style is referenced by a field: ${id}`;
         }
     }
+    return undefined;
 }

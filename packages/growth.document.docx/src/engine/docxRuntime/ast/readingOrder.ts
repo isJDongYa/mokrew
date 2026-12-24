@@ -35,7 +35,7 @@ type Item = Record<string, unknown>;
 
 // Traverse original story order. Physical header copies and ID ordering do not
 // participate. Each note is visited once at its first referring paragraph.
-export function *docxReadingOrder(word: Word, signal?: AbortSignal): Generator<Item, void, void> {
+export function *docxReadingOrder(word: Word, signal?: Pick<AbortSignal,'throwIfAborted'>): Generator<Item, void, void> {
   const levels = new Map(word.outline?.map(h => [h.paragraphId, h.level]));
   const notes = new Map<string,Note>();
   for (const note of word.footnotes ?? []) notes.set('footnote:' + note.id, note);

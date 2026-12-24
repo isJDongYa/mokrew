@@ -1,4 +1,4 @@
-import { itemAt, object, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, isList } from '@mokrew/contracts/field-values';
 import type { BibliographySource, WordBibliography } from '../wordBibliography.js';
 import { fieldDependencies } from './fieldDependencies.js';
 
@@ -89,7 +89,7 @@ type LocatedDrawing = DocxAgentDrawing & { paragraphId?: string };
 function *wordDrawings(blocks: readonly Block[]): Generator<LocatedDrawing, void, void> {
   for (const block of blocks) {
     for (const { image } of block.runs ?? []) {
-      if (image) yield { ...image, paragraphId: block.id };
+      if (image) yield { ...image, ...optionalField('paragraphId', block.id) };
     }
     for (const row of block.rows ?? []) for (const cell of row.cells) yield* wordDrawings(cell.blocks);
   }
@@ -280,6 +280,7 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
             slot++;
             return point.value;
           }
+          return undefined;
         };
       });
       const end = Math.min(total, offset + limit);

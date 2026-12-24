@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPresentationTable } from '../presentationTypes.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { refreshPptxSlideNumbers } from './textRange.js';
@@ -312,7 +312,7 @@ function applyOne(working: Draft, command: PresentationEdit, options: Transactio
   const candidate = retainPptxNodeIdentities(working.ast, pruned);
   const revised = revisePptxDrawings(candidate, native.changedNodeIds, options.allocateModification);
   const { ast, changedParts, affectedSlideIds } = planPptxEdit(working.ast, revised, command, native, collectAffectedSlides);
-  return { ...working, ast, affectedSlideIds, result: { ...native, changedParts } };
+  return omitUndefined({ ...working, ast, affectedSlideIds, result: { ...native, changedParts } });
 }
 
 function editSnapshot({ ast, sourceEntries }: Draft, command: PresentationEdit, options: TransactionOptions): (Change & {ast:PresentationSnapshot}) | undefined {
@@ -325,7 +325,7 @@ function editSnapshot({ ast, sourceEntries }: Draft, command: PresentationEdit, 
   if (isPptxMediaResourceEdit(command.kind)) return editPptxMediaResource(ast, command);
   if (command.kind === 'presentation.setShapePictureFill') {
     if (!command.slideId || !command.shapeId) throw new TypeError('Picture fill needs a slide and shape');
-    return editPptxShapePictureFill(ast, {slideId:command.slideId,shapeId:command.shapeId,fill:command.fill});
+    return editPptxShapePictureFill(ast, {slideId:command.slideId,shapeId:command.shapeId,...optionalField('fill', command.fill)});
   }
   if (isPptxConnectorAnchorEdit(ast, command)) {
     const applied = editPptxConnectorAnchors(ast, command);
@@ -412,8 +412,8 @@ function mergeChangeResults(command: PresentationEdit, results: readonly Change[
     changedParts: unique(changed.flatMap(({ changedParts = [] }) => changedParts)),
     changedNodeIds: unique(changed.flatMap(({ changedNodeIds = [] }) => changedNodeIds)),
     structuralChanges: Object.freeze(changed.flatMap(({ structuralChanges = [] }) => structuralChanges)),
-    inverse: command.kind === 'document.batch' || changed.length > 1
+    ...optionalField('inverse', command.kind === 'document.batch' || changed.length > 1
       ? Object.freeze({ kind: 'document.batch', commands: Object.freeze(changed.flatMap(({ inverse }) => inverse ? [inverse] : []).reverse()) })
-      : changed[0]?.inverse,
+      : changed[0]?.inverse),
   });
 }

@@ -198,7 +198,7 @@ export function parseXlsxSortState(element: OoxmlXmlElement | undefined, namespa
         return rich ? richSortFields(condition,key,columnSort,record) : Object.freeze(record);
     };
     const parsedConditions = conditions.map((condition,index)=>parseCondition(condition,index));
-    const richConditions = extensionSeen ? richSortEntries(children.at(-1) as Parameters<typeof richSortEntries>[0]).map(({item},index)=>parseCondition(item,index,true)) : [];
+    const richConditions = extensionSeen ? richSortEntries(itemAt(children,children.length-1)).map(({item},index)=>parseCondition(item,index,true)) : [];
     return Object.freeze({
         id: stableId,
         reference,

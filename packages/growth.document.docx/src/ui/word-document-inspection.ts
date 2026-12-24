@@ -1,6 +1,6 @@
 import { readPath } from './word-action-results.js';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -77,7 +77,7 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
             openPathPicker(app,{
               kind:'save',title,accept:title,notice:note,path:sourceFile.path,
               name:name.replace(/\.docx$/iu,suffix+'.docx'),
-              workspace:typeof scope.workspace==='string'?scope.workspace:undefined,
+              ...optionalField('workspace', typeof scope.workspace==='string'?scope.workspace:undefined),
               async confirm([path]){
                 if(path===sourceFile.path)throw new Error(local(['请另选新文件名以保留原稿。','Choose a new name to keep the source.']));
                 const result=await app.api('document.save',

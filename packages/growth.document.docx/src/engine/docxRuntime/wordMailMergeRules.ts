@@ -30,6 +30,7 @@ export function wordMergeField(source: string) {
     const fallback = switchValue(field,'e');
     return {kind:'greeting' as const, ...(fallback === undefined ? {} : {fallback})};
   }
+  return undefined;
 }
 
 export function greetingWithFallback(instruction: string, fallback: unknown) {

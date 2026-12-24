@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { StructuralChange } from './structuralChange.js';
 import type { BindingPlan, CalculationCell, CalculationSheet, FormulaValue } from '../spreadsheet/calculationTypes.js';
 import type { RecalculationOptions, RecalculationSelection } from './pagedWorkbook.js';
@@ -114,7 +115,7 @@ function sourceCache(key: string, cell: ToolCell, edit: FormulaCacheEdit|undefin
   }
   if (cell.formulaResultSource || !cell.content || (cell.content.kind!=='boolean' && cell.content.kind!=='error'
       && cell.content.kind!=='number' && cell.content.kind!=='formulaString')) return;
-  return Object.freeze({ key, formula: cell.formula, content: cell.content, storageType: cell.storageType });
+  return Object.freeze({ key, formula: cell.formula, content: cell.content, ...optionalField('storageType', cell.storageType) });
 }
 
 export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: RecalculationSelection, options: RecalculationOptions) {
@@ -149,7 +150,7 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
       sourceFallbacks.set(key, saved);
       return saved.content;
     },
-    bindingPlan: plan, captureBindings: (next) => { plan = next; },
+    ...optionalField('bindingPlan', plan), captureBindings: (next) => { plan = next; },
     skipDataTables: (selection.automatic || selection.references !== undefined) && ast.workbook.calculation?.mode === 'autoNoTable',
   });
   if (plan) dependencyPlans.set(ast,plan);
@@ -214,7 +215,7 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
           const result=calculation.results.get(key);
           if(result) cells.set(cell.reference,scalarResult(result,key));
           structuralChanges.push(Object.freeze({ kind: 'property', nodeId,
-            property: 'formulaCache', before: cell.content, after: saved.content }));
+            property: 'formulaCache', ...optionalField('before', cell.content), ...optionalField('after', saved.content) }));
         }
         continue;
       }
@@ -278,7 +279,7 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
       cells.set(cell.reference, sameCache && errorContent?.fallbackCode ? errorContent : result);
       if (changedRange) {
         ranges.set(cell.reference, range);
-        structuralChanges.push(Object.freeze({ kind: 'property', nodeId, property: 'spillRange', before: oldRange, after: dynamicRange }));
+        structuralChanges.push(Object.freeze({ kind: 'property', nodeId, property: 'spillRange', ...optionalField('before', oldRange), ...optionalField('after', dynamicRange) }));
       }
       // Replacing an extended error with a genuine #VALUE! must not
       // resurrect the previous rich error on reopen. Retain unrelated cm and vm records.
@@ -293,7 +294,7 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
         records.valueMetadata=records.valueMetadata.filter((r)=>r.type.name!==XLSX_RICH_VALUE_METADATA_NAME);
         bindings.update(cell.reference,cell,records);
       }
-      if (!sameCache) structuralChanges.push(Object.freeze({ kind: 'property', nodeId, property: 'formulaCache', before: cell.content, after: content }));
+      if (!sameCache) structuralChanges.push(Object.freeze({ kind: 'property', nodeId, property: 'formulaCache', ...optionalField('before', cell.content), after: content }));
     }
     if (!cells.size) continue;
     const binding=bindings?.result();
@@ -314,8 +315,8 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
         const cell = binding?.cells.get(source.reference) ?? source;
         const saved = recovered.get(cell.reference);
         if (saved) {
-          const { formulaResultSource, ...rest } = cell;
-          originals[index] = Object.freeze({ ...rest, content: saved.content, storageType: saved.storageType });
+          const { formulaResultSource, storageType: _storageType, content: _content, ...rest } = cell;
+          originals[index] = Object.freeze({ ...rest, ...optionalField('content', saved.content), ...optionalField('storageType', saved.storageType) });
           return;
         }
         const range = ranges.get(cell.reference);
@@ -326,7 +327,9 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
         }
         const storageType = value.kind==='text' ? 'str' : value.kind==='error' ? 'e' : value.kind==='boolean' ? 'b' : undefined;
         const member=calculation.arrayFollowers.get(sheetId+'!'+cell.reference);
-        const next:MutableCell={...cell,content,storageType,formulaResultSource:'calculated',...(formula?{formula}:{})};
+        const next:MutableCell={...cell,formulaResultSource:'calculated',...(formula?{formula}:{})};
+        if (content === undefined) delete next.content; else next.content = content;
+        if (storageType === undefined) delete next.storageType; else next.storageType = storageType;
         if (cell.formula && (!cell.displayImage || cell.displayImage.derived)) {
           const image = calculatedDisplayImage(ast.workbook.displayImages,value);
           if (image) next.displayImage = image;
@@ -398,8 +401,13 @@ export function recalculateXlsxAst(ast: SpreadsheetSnapshot, selection: Recalcul
       value = result.value ? 'TRUE' : 'FALSE';
       rawValue = result.value ? '1' : '0';
     }
-    const next:PreviewCell = { ...cell, value, rawValue, occupied: result.kind !== 'blank', textKind: result.kind,
-      ...(calculation.arrayFollowers.has(model.id + '!' + cell.ref) ? { formulaBarValue: String(value), richText: undefined, ...(result.kind === 'blank' ? { hyperlink: undefined, cellImage: undefined } : {}) } : {}) };
+    const next:PreviewCell = { ...cell, value, ...optionalField('rawValue', rawValue), occupied: result.kind !== 'blank', textKind: result.kind };
+      if (rawValue === undefined) delete next.rawValue;
+    if (calculation.arrayFollowers.has(model.id + '!' + cell.ref)) {
+      next.formulaBarValue = String(value);
+      delete next.richText;
+      if (result.kind === 'blank') { delete next.hyperlink; delete next.cellImage; }
+    }
     if (ast.workbook.displayImages && (cell.cellImage?.displayMode!==undefined || result.kind==='text')) {
       const slot=cellOffset(model.cells,parseXlsxCellReference(cell.ref));
       const binding=model.cells[slot]?.displayImage;

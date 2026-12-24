@@ -1,5 +1,5 @@
 import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
   PresentationSnapshot, PresentationTheme, TextStyle, TextSettings, TextBullet,
@@ -441,7 +441,7 @@ function setParagraphProperties(map: Pick<TextMap, 'paragraphs'>, range: Range |
     if (tabs) replaceParagraphChoice(properties, tabStopListElement(tabs, profile), ['tabLst'], ['defRPr', 'extLst'], profile);
     if (bullet) {
       // Omitting startAt on subsequent list items allows the consumer to continue the numbering.
-      const next = bulletElement(index ? { ...bullet, startAt: undefined } : bullet, profile);
+      const next = bulletElement(index ? omitUndefined({ ...bullet, startAt: undefined }) : bullet, profile);
       replaceParagraphChoice(properties, next, bullets, afterBullet, profile);
     }
     if (!isDeepStrictEqual(paragraph, before)) changed = true;
@@ -719,7 +719,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
     changedParagraphs = replaceEditableCharacters(body, nativeSlide, profile, command.replacements, true);
   } else if (updateSyntax) updateSyntax(body, profile);
   else if (command.kind !== 'presentation.setTextHyperlink') mutatePptxTextMarkup(body, context, command, formatting,
-    pictureBullet ? {kind:'picture',relationshipId:picture.prepared?.kind === 'image' ? picture.prepared.relationshipId : undefined} : undefined);
+    pictureBullet ? {kind:'picture',...optionalField('relationshipId', picture.prepared?.kind === 'image' ? picture.prepared.relationshipId : undefined)} : undefined);
   if (isDeepStrictEqual(body, beforeMarkup)) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
@@ -750,9 +750,9 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({
     ...slide,
-    elements: updateTextShape(slide.elements, element.id, current => Object.freeze({
+    elements: updateTextShape(slide.elements, element.id, current => Object.freeze(omitUndefined({
       ...current, text: textBody.text, textBody, meta: current.meta && dirtyMeta(current.meta),
-    })),
+    }))),
     directElements: updateTextShape(slide.directElements, element.id, current => Object.freeze({
       ...current, text: direct.text, textBody: direct,
     })),
@@ -817,8 +817,8 @@ function projectTextBodyMarkup(body: OoxmlXmlElement, nativeSlide: Partial<Nativ
   if (!nativeSlide?.scope?.length || !nativeSlide.rootName) return body;
   const root = ooxmlElement(nativeSlide.rootName, [...nativeSlide.scope], [body]);
   const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_PPTX_NAMESPACES,
-    { onElement: sourceNodes && ((source, effective) => { sourceNodes.set(effective, source); }),
-      onAlternate: inactive && inactivePptxBranches(inactive) });
+    { ...optionalField('onElement', sourceNodes && ((source: OoxmlXmlElement, effective: OoxmlXmlElement) => { sourceNodes.set(effective, source); })),
+      ...optionalField('onAlternate', inactive && inactivePptxBranches(inactive)) });
   const effective = firstOoxmlElement(itemAt(projected.children, 0), body.name.namespaceUri, 'txBody');
   if (!effective) throw new Error('PPTX text body is unavailable after markup selection');
   return effective;
@@ -897,6 +897,7 @@ function findTextShape(elements: readonly PresentationDrawing[], id: string | un
     const nested = element.children && findTextShape(element.children, id);
     if (nested) return nested;
   }
+  return undefined;
 }
 
 function updateTextShape(elements: readonly PresentationDrawing[], id: string, update: (element:PresentationDrawing) => PresentationDrawing): readonly PresentationDrawing[] {
@@ -904,7 +905,7 @@ function updateTextShape(elements: readonly PresentationDrawing[], id: string, u
   const next = elements.map(element => {
     if (element.id === id) return update(element);
     const children = element.children && updateTextShape(element.children, id, update);
-    return children === element.children ? element : Object.freeze({ ...element, children });
+    return children === element.children ? element : Object.freeze({ ...element, ...optionalField('children', children) });
   });
   return next.every((element: unknown, index: number) => element === elements[index]) ? elements : Object.freeze(next);
 }

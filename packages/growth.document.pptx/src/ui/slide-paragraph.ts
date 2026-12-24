@@ -39,7 +39,8 @@ export function applySlideParagraphStyle(line: HTMLElement, paragraph: Fields, p
 // to every line and shift the anchor of the whole text body.
 export function matchFixedLineFont(line: HTMLElement, paragraph: Fields): void {
   if (obj(paragraph.lineSpacing).kind !== 'points') return;
-  const family = (line.firstElementChild as HTMLElement | null)?.style.fontFamily;
+  const first = line.firstElementChild;
+  const family = first instanceof HTMLElement && first.style.fontFamily;
   if (!family) return;
   for (const child of line.children) {
     if (!(child instanceof HTMLElement) || child.style.fontFamily !== family || child.hasAttribute('data-slide-font-missing')) return;

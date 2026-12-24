@@ -1,6 +1,8 @@
 // Native DrawingML field and child names used by DOCX. Only these typed
 // slots are editable. Definitions and attributes use expanded names.
-export type DrawingField = readonly [type:string, initial?:string|null, readOnly?:boolean];
+export type DrawingField =
+  | readonly [type:string, initial?:string|null, readOnly?:boolean]
+  | readonly [type:string, initial:undefined, readOnly:true];
 export type DrawingType = {attributes?:Record<string,DrawingField>; children?:Record<string,string>};
 const lockFlags={
       noGrp:['boolean','false'],

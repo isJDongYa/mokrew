@@ -1,4 +1,4 @@
-import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { SheetTabAction } from '@mokrew/contracts/workbook-window';
 import { button, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -45,7 +45,7 @@ export function createWorkbookFiles(shared: WorkbookContext & { current: number 
     const grid = shared.grid;
     await printWorkbook({
       app, previews: printPreviews, signal: lifetime, name, revision, sheets: sheets(),
-      index: shared.current, target: shared.selection, resource: pictureUrl, read: shared.read,
+      index: shared.current, ...optionalField('target', shared.selection), resource: pictureUrl, read: shared.read,
       valid: () => !lifetime.aborted && shared.document?.id === id && shared.document.revision === revision,
       focus() { if (!lifetime.aborted && shared.grid === grid) grid?.focus() },
       locate(sheetId, cell) { if (!lifetime.aborted && shared.grid === grid) grid?.locate(sheetId, cell) },
@@ -58,21 +58,23 @@ export function createWorkbookFiles(shared: WorkbookContext & { current: number 
   }
   const printActive = () => app.act(() => print({ kind: 'print', scope: 'sheet' }));
   const quickSheetPdf=button(local(['导出 PDF','Export PDF']),event=>{
-    app.form(event.currentTarget as HTMLElement,[
+    if (!(event.currentTarget instanceof HTMLElement)) return;
+    app.form(event.currentTarget,[
       {id:'scope',value:'sheet',label:local(['导出范围','Export range']),options:[
         {value:'sheet',label:local(['当前工作表','Active sheet'])},
         {value:'workbook',label:local(['整个工作簿','Entire workbook'])},
         ...(shared.selection?[{value:'selection',label:local(['所选区域','Selection'])}]:[]),
       ]},
       {id:'pages',label:local(['页码（留空导出全部，例 1,3-5）','Pages (blank for all, e.g. 1,3-5)'])},
-    ],v=>print({ kind: 'pdf', scope: v.scope ?? 'sheet', range: v.pages }),local(['导出','Export']));
+    ],v=>print({ kind: 'pdf', scope: v.scope ?? 'sheet', ...optionalField('range', v.pages) }),local(['导出','Export']));
   },'file-down');
   const previewSheet = button(app.tr('printPreview'), preview, 'file-search');
   const newSheetFile = button(local(['新建', 'New']), () => newWorkbook(app, tab), 'file-plus');
   const openSheetFile = button(local(['打开', 'Open']), () => chooseWorkbook(app, tab), 'folder-open');
   const directPrint = button(local(['直接打印', 'Quick print']), printActive, 'printer-check');
   const manualDuplex = button(local(['手动双面打印', 'Manual duplex printing']), event => {
-    app.form(event.currentTarget as HTMLElement, [{ id: 'parity', label: local(['当前工作表页码', 'Active worksheet pages']),
+    if (!(event.currentTarget instanceof HTMLElement)) return;
+    app.form(event.currentTarget, [{ id: 'parity', label: local(['当前工作表页码', 'Active worksheet pages']),
       value: 'odd', options: [
         { value: 'odd', label: local(['第一遍 · 打印奇数页', 'First pass · Odd pages']) },
         { value: 'even', label: local(['翻面后 · 打印偶数页', 'After turning paper · Even pages']) },
@@ -116,7 +118,7 @@ export function createWorkbookFiles(shared: WorkbookContext & { current: number 
     showSheetFiles(app, tab, anchor, [...actions, {
       label: local(['表格偏好设置', 'Spreadsheet preferences']), icon: 'settings', run: afterInput(({ revision }) => {
         openSheetPreferences(tools, {
-          target: shared.selection, calculation: object(shared.workbook.calculation), signal: lifetime,
+          ...optionalField('target', shared.selection), calculation: object(shared.workbook.calculation), signal: lifetime,
           valid: () => !lifetime.aborted && shared.document?.revision === revision, versions: () => run('versions'),
         });
       }),

@@ -61,10 +61,12 @@ export function readWordBookmarks(body:Node, ids:WeakMap<Node,string>,
     active.delete(id);
     const {mark,start} = open;
     const collapsed = start.at === item.at && !item.paragraphId;
-    mark.endParagraphId = collapsed ? mark.startParagraphId : item.paragraphId ?? paragraphs[item.at-1];
-    if (!mark.endParagraphId) continue;
-    mark.endOffset = collapsed ? mark.startOffset : item.offset ??
+    const endParagraphId = collapsed ? mark.startParagraphId : item.paragraphId ?? paragraphs[item.at-1];
+    if (!endParagraphId) continue;
+    mark.endParagraphId = endParagraphId;
+    const endOffset = collapsed ? mark.startOffset : item.offset ??
       bookmarkLocations(blocks).byId.get(mark.endParagraphId)?.length;
+    if(endOffset!==undefined)mark.endOffset=endOffset;
     const colFirst = attr(start.marker,'colFirst'), colLast = attr(start.marker,'colLast');
     if (colFirst === undefined && colLast === undefined) continue;
     if (colFirst === undefined || colLast === undefined) {

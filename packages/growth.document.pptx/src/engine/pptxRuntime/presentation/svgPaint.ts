@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -24,7 +24,7 @@ function validatedPaint(value: unknown): Paint {
   if (width !== undefined && (value.channel !== 'stroke' || typeof width !== 'number' || !Number.isFinite(width) || width <= 0 || width > 10_000)) {
     throw new RangeError('PPTX SVG stroke width must be a positive SVG length of at most 10000');
   }
-  return { channel: value.channel, color: value.color.toLowerCase(), width };
+  return { channel: value.channel, color: value.color.toLowerCase(), ...optionalField('width', width) };
 }
 
 function editableSvgNodes(root: SvgElement) {

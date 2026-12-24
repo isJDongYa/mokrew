@@ -1,4 +1,3 @@
-import type { XlsxCellPasteKind } from './spreadsheetTypes.js';
 import { diffXlsxPartState, snapshotXlsxPartState } from '../opc/partTrees.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { applyAssociatedCommentTransfer, applyXlsxCopyCellEdit, conditionalFormattingTransfer, dataValidationEdit } from './cellTransferEditor.js';
@@ -21,6 +20,7 @@ const intersection = (a: Rectangle, b: Rectangle): Rectangle | undefined => {
   const start = { row: Math.max(a.start.row,b.start.row), column: Math.max(a.start.column,b.start.column) };
   const end = { row: Math.min(a.end.row,b.end.row), column: Math.min(a.end.column,b.end.column) };
   if (start.row <= end.row && start.column <= end.column) return { start,end };
+  return undefined;
 };
 const complete = (bounds: Rectangle, part: Rectangle) => intersection(bounds,part)
   && bounds.start.row <= part.start.row && bounds.start.column <= part.start.column
@@ -35,8 +35,9 @@ const rangeText = ({start,end}:Rectangle) => {
 export function applyXlsxRangeCopy(entries: Map<string,Uint8Array>, command: Record<string,unknown>): readonly string[] {
   const transfer = xlsxRangeMoveBounds(command);
   const { sourceSheetId,destinationSheetId,source,destination,height,width,axis } = transfer;
-  const paste = (command.paste ?? 'all') as XlsxCellPasteKind | 'comments' | 'column-widths';
-  if (!['all','values','formulas','formats','validation','column-widths','comments'].includes(String(paste))) {
+  const paste = (['all','values','formulas','formats','validation','column-widths','comments'] as const)
+    .find(mode=>mode===(command.paste??'all'));
+  if (!paste) {
     throw new Error('请选择适用于整行列的粘贴选项。');
   }
   const same = sourceSheetId === destinationSheetId;

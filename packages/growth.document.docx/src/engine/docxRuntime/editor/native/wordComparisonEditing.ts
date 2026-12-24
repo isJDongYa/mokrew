@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements } from '@mokrew/document/opc/ooxml/index';
@@ -18,7 +19,7 @@ export function writeWordComparisonEdits(context: WordAstContext, edits: WordCom
     const permission = (node: OoxmlXmlElement) => word('permStart')(node) || word('permEnd')(node);
     const editableParagraph = (paragraph: OoxmlXmlElement,keepPermissions=false) => childOoxmlElements(paragraph).every(node =>
         word('pPr')(node) && !childOoxmlElements(node).some(word('sectPr')) || textOnly(node) || keepPermissions && permission(node));
-    const date = trackChanges ? validatedRevisionMetadata({ author: revisionAuthor, date: revisionDate }) : undefined;
+    const date = trackChanges ? validatedRevisionMetadata({ ...optionalField('author', revisionAuthor), ...optionalField('date', revisionDate) }) : undefined;
     const ids = trackChanges ? usedWordRevisionIds(context) : undefined;
     const revision = (kind: 'ins'|'del', children: OoxmlXmlElement[] = []) => {
         if (!ids || !date) throw new Error('Tracked DOCX comparison requires revision metadata');
@@ -87,7 +88,7 @@ export function writeWordComparisonEdits(context: WordAstContext, edits: WordCom
         }
         if (edit.kind === 'run-format') {
             formatWordRunRange(context, paragraph, {
-                startOffset: edit.start, endOffset: edit.end, format: edit.format, revisionAuthor, revisionDate,
+                startOffset: edit.start, endOffset: edit.end, format: edit.format, ...optionalField('revisionAuthor', revisionAuthor), ...optionalField('revisionDate', revisionDate),
             }, trackChanges);
             continue;
         }
@@ -109,7 +110,7 @@ export function writeWordComparisonEdits(context: WordAstContext, edits: WordCom
     for (const { edit, paragraph, before, after } of targets) {
         if (edit.kind === 'paragraph-format') {
             if (!paragraph) throw new Error('DOCX comparison paragraph changed');
-            if (trackChanges) patchTrackedParagraphFormat(context, paragraph, edit.format, { author: revisionAuthor, date: revisionDate });
+            if (trackChanges) patchTrackedParagraphFormat(context, paragraph, edit.format, { ...optionalField('author', revisionAuthor), ...optionalField('date', revisionDate) });
             else patchParagraphFormat(context, paragraph, edit.format);
         } else if (edit.kind === 'insert-paragraph' || edit.kind === 'move-paragraph') {
             let created: OoxmlXmlElement;

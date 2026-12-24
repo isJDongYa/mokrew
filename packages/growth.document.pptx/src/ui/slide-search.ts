@@ -1,4 +1,4 @@
-import { itemAt, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { locateDocumentMatch, selectMatch } from '@mokrew/document/ui/document-search';
 import type { SlideEditorCursor } from './slide-editor-host.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -150,7 +150,7 @@ export function createSlideSearch(context: SlideEditorCursor) {
     if (!matches.length) { app.alert(app.tr('noMatch')); return }
     const choose = (index: number) => {
       if (!current() || !matchesVersion(found)) return;
-      slideFindCycle = { query, page, index, revision: found.document.revision, id: found.document.id };
+      slideFindCycle = { query, ...optionalField('page', page), index, revision: found.document.revision, id: found.document.id };
       context.found(query);
       return locateSlideMatch(itemAt(matches, index), query);
     };

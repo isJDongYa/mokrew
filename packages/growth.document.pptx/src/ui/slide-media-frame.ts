@@ -1,5 +1,6 @@
+import { shape as checkShape, finite, flag } from '@mokrew/contracts/response-checks';
 import { element, button, icon } from '@mokrew/workbench/ui/elements';
-import { itemAt, object as obj, records as list, stringValue as text, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, object as obj, records as list, stringValue as text, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
@@ -8,6 +9,8 @@ import { createSlideResources, type SlideAssetScope, type SlideResources } from 
 import { createSlideEditorMediaControls, mountSlideMediaPlayback, slideMediaReady, type slideShowAudio, mountSlideFade } from './office-slide-media.js';
 import { resumeSlideMedia, type SlideMediaPosition } from './slide-show-history.js';
 import type { SlideShowSource } from './slide-show-source.js';
+
+const isMediaPosition = checkShape<SlideMediaPosition>({ time: finite, paused: flag, rate: finite, volume: finite, muted: flag });
 
 type PresentationMediaHost = SlideResources & {
   app: Workbench;
@@ -245,11 +248,11 @@ export function createPresentationMedia(host: PresentationMediaHost) {
               }, { ...events, capture: true });
             }
             if (presenting) region.dispatchEvent(new CustomEvent(slideMediaReady, { detail: { media, signal: lifetime } }));
-            const range = {
+            const range = omitUndefined({
               startMs: number(trim.startMs), endMs: number(trim.endMs), loop: Boolean(playback.loop),
               repeatTimes: typeof playback.repeatTimes === 'number' ? playback.repeatTimes : undefined,
               repeatDurationMs: typeof playback.repeatDurationMs === 'number' ? playback.repeatDurationMs : undefined,
-            };
+            });
             mountSlideMediaPlayback(media, range, lifetime, decodeFailed);
             const fade = obj(shape.mediaFade);
             mountSlideFade(media,range,number(fade.inMs),number(fade.outMs),lifetime);
@@ -326,7 +329,8 @@ export function createPresentationMedia(host: PresentationMediaHost) {
         });
       }
       if (presenting) region.addEventListener(resumeSlideMedia, event => {
-        restored = (event as CustomEvent<SlideMediaPosition>).detail;
+        if (!('detail' in event) || !isMediaPosition(event.detail)) return;
+        restored = event.detail;
         requestPlayback(false, true);
       }, { signal: mounted, once: true });
       if (presenting && playback.showWhenStopped === false) {

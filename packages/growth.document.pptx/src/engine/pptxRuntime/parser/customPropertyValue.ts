@@ -9,11 +9,11 @@ type Element = {
   children: { kind: string; value?: string }[];
 };
 const elements = (node: Element, namespace?: string, name?: string) =>
-  childOoxmlElements(node, namespace, name) as Element[];
+  childOoxmlElements(node, namespace, name);
 
 export function parsePptxPropertyValue(node: Element): PptxPropertyValue {
   const {localName:type,namespaceUri} = node.name;
-  const attr = (name:string) => getOoxmlAttribute(node,'',name) as string | undefined;
+  const attr = (name:string) => getOoxmlAttribute(node,'',name);
   const optional = (name:string) => attr(name)===undefined ? {} : {[name]:attr(name)};
   const numeric = (name:string) => attr(name)===undefined ? {} : {[name]:Number(attr(name))};
   if (type==='vector' || type==='array' || type==='variant') {

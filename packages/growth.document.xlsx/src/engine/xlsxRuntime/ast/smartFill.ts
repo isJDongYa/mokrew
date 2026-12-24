@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {isList} from '../spreadsheet/array.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { cellOffset, rowOffset } from './gridIndex.js';
@@ -30,7 +30,7 @@ function previewXlsxSmartFill(byIndex: ReadonlyMap<number, { cells: readonly Gri
     if (!inputs.some(Boolean) || target?.formula) continue;
     const example = target?.occupied || target?.value !== undefined && target.value !== ''
       ? String(target.value ?? '') : undefined;
-    if (example || example === undefined && usable(row,column)) rows.push({row,inputs,example});
+    if (example || example === undefined && usable(row,column)) rows.push({row,inputs,...optionalField('example', example)});
   }
   const examples = rows.filter((row): row is CandidateRow & { example: string } => row.example !== undefined);
   const blanks = rows.filter(row => row.example === undefined);
@@ -146,7 +146,7 @@ export function planXlsxSmartFill(ast:Omit<import('./agentView.js').XlsxReadAst,
         unavailable.set(ref,'occupied');
         break;
       }
-      cells.push({column:cell.column,occupied,formula:formula?'=':undefined,value:formattedXlsxValue(ast,sheet,cell)});
+      cells.push({column:cell.column,occupied,...optionalField('formula', formula?'=':undefined),value:formattedXlsxValue(ast,sheet,cell)});
     }
     if (!unavailable.has(ref)) rows.set(row,{cells});
   }

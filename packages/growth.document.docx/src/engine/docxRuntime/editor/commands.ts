@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { WordRun, WordDrawing } from '../ast/wordModel.js';
 import type { WordPageLayout, ParagraphProperties } from '../ast/wordFormatting.js';
 import type { WordFieldChange } from '../wordCommandInputs.js';
@@ -150,7 +150,8 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
         throw new Error('图表墨迹缺失、锁定或不可编辑');
     }
     const change = reparseWordChange(ast, command, `docx:drawing:${command.drawingId}`, 'replace');
-    return Object.freeze({...change, writeCommand: {...command, [selectedChartRelationship]:active[0]?.relationshipId}});
+    const relationshipId=active[0]?.relationshipId;
+    return Object.freeze({...change, writeCommand: {...command, ...(relationshipId!==undefined ? {[selectedChartRelationship]:relationshipId} : {})}});
 
   }
   if ((command.kind === 'word.updateDiagram' || command.kind === 'word.refreshDiagramDrawing' || command.kind === 'word.insertDiagramNode' || command.kind === 'word.deleteDiagramNode' || command.kind === 'word.changeDiagramLevel')) {
@@ -521,7 +522,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     const style = ast.word.styleSheet?.styles.find(style => style.id === found.paragraph.styleId && style.type === 'paragraph');
     const next = style?.nextStyle;
     const nextParagraphStyle = next && next !== style.id && command.endOffset === found.paragraph.text.length ? next : undefined;
-    return Object.freeze({ ...change, writeCommand: { ...command, nextParagraphStyle } });
+    return Object.freeze({ ...change, writeCommand: omitUndefined({ ...command, nextParagraphStyle }) });
   }
   if (isWordTableContentEdit(command)) {
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before reorganizing DOCX table content');
@@ -672,7 +673,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     }, { fieldIds: requested }) : { writes: [], unresolved: [] };
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),
       diagnostics: Object.freeze(updates.unresolved.map(id => ({ id, reason: 'field-value-unavailable' }))),
-      writeCommand: bindDerivedPlan(ast, { kind: 'word.applyBibliographyStyle', style, source:change?.source,
+      writeCommand: bindDerivedPlan(ast, { kind: 'word.applyBibliographyStyle', style, ...optionalField('source', change?.source),
         stores: change?[]:bibliography.stores.map(({ partPath }) => partPath), edits: nativeWordFieldEdits(updates.writes) }),
     });
   }
@@ -684,7 +685,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
       throw new TypeError('Conflicting citation source selections');
     if (citation && !command.sources && command.sourceTag === undefined) throw new TypeError('A DOCX citation requires a source tag');
     const instruction = citation ? citationInstruction(command.sources === undefined
-      ? [{ tag: command.sourceTag ?? '', pages: command.pages }] : command.sources) : bibliographyInstruction(command.sourceTags);
+      ? [{ tag: command.sourceTag ?? '', ...optionalField('pages', command.pages) }] : command.sources) : bibliographyInstruction(command.sourceTags);
     const result = evaluateWordBibliography(ast.word.bibliography, instruction);
     if (result === undefined) throw new Error('DOCX citation or bibliography could not be resolved with the selected style');
     return Object.freeze({ ...reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'insert'),
@@ -809,7 +810,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     const excluded = new Set(source.excludedRecords);
     if (include) excluded.delete(ordinal); else excluded.add(ordinal);
     const writeCommand = bindDerivedPlan(ast, { kind: 'word.writeMailMergeRecipientRules', source,
-      excluded: Object.freeze([...excluded].sort((first, second) => (first as number) - (second as number))) });
+      excluded: Object.freeze([...excluded].sort((first, second) => (first) - (second))) });
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'), writeCommand });
   }
   if (command.kind === 'word.setMailMergeSource' || command.kind === 'word.setMailMergeMappings') {
@@ -843,7 +844,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     return reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'insert');
   }
   if (command.kind === 'word.refreshFields') {
-    const { writes, unresolved, problems } = evaluateWordFieldResults(ast, { ...command, filePath: fieldContext.filePath, sourceByteLength: fieldContext.sourceByteLength });
+    const { writes, unresolved, problems } = evaluateWordFieldResults(ast, { ...command, filePath: fieldContext.filePath, ...optionalField('sourceByteLength', fieldContext.sourceByteLength) });
     assertWordFieldPermissions(ast.word,ast.container.documentPart,writes,command.fieldIds);
     const skipped = command.report === true && new Set(unresolved);
     const targets = command.report === true && command.fieldIds && new Set(command.fieldIds);
@@ -914,7 +915,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
         } else if (!validFormText(form, value)) throw new Error('Invalid DOCX text form type or length');
         if (form.calcOnExit && field.result !== value) {
           const {writes} = evaluateLegacyFormExit(ast,{
-            filePath:fieldContext.filePath,sourceByteLength:fieldContext.sourceByteLength,
+            filePath:fieldContext.filePath,...optionalField('sourceByteLength', fieldContext.sourceByteLength),
           },field.id,value);
           edits.push(...refreshedFieldEdits(ast,writes));
         }
@@ -983,9 +984,9 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     changed: true,
     changedNodeIds: Object.freeze(changedNodeIds),
     structuralChanges: Object.freeze(changedNodeIds.map((nodeId) => Object.freeze({ kind: 'replace', nodeId }))),
-    inverse: inverseCommands.length === 1
+    ...optionalField('inverse', inverseCommands.length === 1
       ? inverseCommands[0]
-      : Object.freeze({ kind: 'document.batch', commands: Object.freeze(inverseCommands.reverse()) }),
+      : Object.freeze({ kind: 'document.batch', commands: Object.freeze(inverseCommands.reverse()) })),
   });
 }
 
@@ -1023,14 +1024,14 @@ function editWordCaption(ast: WordSessionSnapshot, command: WordCommand<'word.in
     if (!['full','number','labelNumber','description'].includes(part) || command.hyperlink !== undefined && typeof command.hyperlink !== 'boolean')
       throw new Error('Invalid DOCX caption reference options');
     const parts = captionReferenceParts(source.runs,field.id);
-    const result = part === 'number' ? field.result : part === 'full' ? source.text : parts?.[part as keyof typeof parts];
+    const result = part === 'number' ? field.result : part === 'full' ? source.text : parts?.[part];
     if (part === 'description' && (!result || !source.text.endsWith(result))) throw new Error('The selected DOCX caption has no description');
     if (!result || field.hiddenByParent || field.preserveReason) throw new Error('The selected DOCX caption number is unavailable');
     const bookmark = part === 'full' && ast.word.bookmarks.find(item => item.startParagraphId === source.id && item.endParagraphId === source.id
       && item.startOffset === 0 && item.endOffset === source.text.length && /^[a-z_][a-z0-9_]{0,39}$/iu.test(item.name));
     return Object.freeze({ ...reparseWordChange(ast, command, found.meta.nodeId, 'insert'),
       writeCommand: bindDerivedPlan(ast, { kind: 'word.writeCaptionReference', sourceParagraphId: source.id, paragraphId: found.id,
-        offset: command.offset, bookmark: bookmark ? bookmark.name : undefined, result, hyperlink: command.hyperlink !== false,
+        offset: command.offset, ...optionalField('bookmark',bookmark ? bookmark.name : undefined), result, hyperlink: command.hyperlink !== false,
         ...(part === 'description' ? {descriptionStart:source.text.length-result.length} : {}),
         ...(part === 'number' || part === 'labelNumber' ? { sequenceOrdinal:field.ordinal, sequenceInstruction:field.instruction,
           includeLabel:part === 'labelNumber' } : {}) }),
@@ -1083,7 +1084,7 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
   if (remove && table) {
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),
       writeCommand:bindDerivedPlan(ast,{kind:'word.writeHeadingContents',remove:true,manual:table.manual===true,
-        startParagraphId:table.startParagraphId,previousInstruction:table.instruction}) });
+        startParagraphId:table.startParagraphId,...optionalField('previousInstruction',table.instruction)}) });
   }
   if (table && command.kind === 'word.updateHeadingContents' && command.scope === 'pages') {
     const paragraphs = new Set(table.paragraphIds);
@@ -1148,8 +1149,8 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
     const prefix=command.language==='en'?'Heading ':'标题 ';
     const rows=[1,2,3].map(level=>({level,referenced:true as const,text:prefix+level,page:String(level)}));
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'insert'),
-      writeCommand:bindDerivedPlan(ast,{kind:'word.writeHeadingContents',manual:true,rows,tabStop,afterParagraphId,
-        contentsPage:command.contentsPage,before:command.before===true,english:command.language==='en'}) });
+      writeCommand:bindDerivedPlan(ast,{kind:'word.writeHeadingContents',manual:true,rows,tabStop,...optionalField('afterParagraphId',afterParagraphId),
+        ...optionalField('contentsPage',command.contentsPage),before:command.before===true,english:command.language==='en'}) });
   }
   // Refresh only this label's SEQ fields in the same transaction as the table.
   // An ordinary TOC, other labels, and unrelated fields must keep their results.
@@ -1160,8 +1161,8 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
   const sequenceWrites = sequence.length ? evaluateWordFieldResults(ast, { fieldIds: sequence.map(field => field.id) }).writes : [];
   const refreshed = new Map(sequenceWrites.map(write => [write.paragraphId + ':' + write.ordinal, write.result]));
   const results = new Map(sequence.map(field => [field.id, refreshed.get(field.paragraphId + ':' + field.ordinal)]));
-  const rows: ({ referenced: true; text: string; level: number; page: string | undefined } | { paragraphId: string;
-    level: number; text: string; page: string | undefined })[] = [];
+  const rows: ({ referenced: true; text: string; level: number; page?: string } | { paragraphId: string;
+    level: number; text: string; page?: string })[] = [];
   const entries = new Map<string,Extract<ReturnType<typeof readWordReferenceEntry>,{kind:'contents'}>[]>();
   if(options.entryId)for(const field of ast.word.fields){
     if(field.sourcePartPath!==ast.container.documentPart)continue;
@@ -1178,7 +1179,7 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
         const omit=entry.omitPage||options.omit&&entry.level>=options.omit[0]&&entry.level<=options.omit[1];
         const page=omit?undefined:command.pagination?.paragraphs?.[block.id]?.label;
         if(!omit&&(!page||typeof page!=='string'||page.length>30))throw new Error('请先完成全文分页');
-        rows.push({paragraphId:block.id,level:entry.level,text:entry.text,page});
+        rows.push({paragraphId:block.id,level:entry.level,text:entry.text,...optionalField('page',page)});
       }
       continue;
     }
@@ -1192,18 +1193,18 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
     const noPage = options.omit && level >= options.omit[0] && level <= options.omit[1];
     const page = noPage ? undefined : command.pagination?.paragraphs?.[block.id]?.label;
     if (!noPage && (typeof page !== 'string' || !page || page.length > 30)) throw new Error('Paginate the full DOCX before building its table of contents');
-    rows.push({ paragraphId: block.id, level, text, page });
+    rows.push({ paragraphId: block.id, level, text, ...optionalField('page',page) });
   }
   const target = referenced ? readWordReferenceTarget(ast, command, filePath) : undefined;
   if (target && referenced) rows.push(...wordReferencedHeadingRows(target.document, options, command.referencePagination));
   if (!rows.length || rows.length > 1000) throw new Error('A DOCX table of contents requires between 1 and 1,000 matching headings');
   return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, inserting ? 'insert' : 'replace'),
-    writeCommand: bindDerivedPlan(ast, { kind: 'word.writeHeadingContents', instruction, previousInstruction:table?.instruction, rows, tabStop, afterParagraphId,
+    writeCommand: bindDerivedPlan(ast, { kind: 'word.writeHeadingContents', instruction, ...optionalField('previousInstruction',table?.instruction), rows, tabStop, ...optionalField('afterParagraphId',afterParagraphId),
       ...(target ? { reference: target.reference } : {}),
-      contentsPage:inserting ? command.contentsPage : undefined, before:command.before===true,english:command.language==='en',
+      ...optionalField('contentsPage',inserting ? command.contentsPage : undefined), before:command.before===true,english:command.language==='en',
       sequenceEdits: nativeWordFieldEdits(sequenceWrites),
-      replaceTabs:!!optionsDraft,leader:optionsDraft?.leader ?? table?.leader, alignRight:optionsDraft?.alignRight ?? table?.alignRight,
-      startParagraphId: table?.startParagraphId, hyperlinks: options.hyperlinks }),
+      replaceTabs:!!optionsDraft,...optionalField('leader',optionsDraft?.leader ?? table?.leader), ...optionalField('alignRight',optionsDraft?.alignRight ?? table?.alignRight),
+      ...optionalField('startParagraphId',table?.startParagraphId), hyperlinks: options.hyperlinks }),
   });
 }
 
@@ -1221,6 +1222,7 @@ function glossaryFieldRuns(entry: WordSessionSnapshot['word']['glossary'][number
     }
   }
   if (runs.length && runs.map(run=>run.text).join('') === result) return runs;
+  return undefined;
 }
 
 function editWordInteractiveField(ast: WordSessionSnapshot, command: WordCommand<'word.answerFieldPrompt' | 'word.selectAutoTextFieldEntry'>) {
@@ -1241,7 +1243,8 @@ function editWordInteractiveField(ast: WordSessionSnapshot, command: WordCommand
   const edit:WordFieldChange = { paragraphId: current.paragraphId, ordinal: current.ordinal, instruction: current.instruction,
     changes: { result, dirty: false, ...(answerBookmark ? { answerBookmark } : {}) } };
   if (parsed?.kind === 'autoTextList') {
-    edit.glossaryRuns = glossaryFieldRuns(ast.word.glossary.find(item =>item.id === command.entryId), result);
+    const runs = glossaryFieldRuns(ast.word.glossary.find(item =>item.id === command.entryId), result);
+    if (runs !== undefined) edit.glossaryRuns = runs;
   }
   const matching = answerBookmark ? ast.word.fields.filter(field => {
     if (field.sourcePartPath !== ast.container.documentPart || field.locked || !/^REF(?:\s|$)/iu.test(field.instruction)) return false;
@@ -1262,7 +1265,8 @@ function refreshedFieldEdits(ast: WordSessionSnapshot,writes: readonly FieldWrit
       if (!/^AUTOTEXT\s/iu.test(edit.instruction)) continue;
       const name = parseWordFieldInstruction(edit.instruction)?.args[0]?.toLowerCase();
       const entry = ast.word.glossary?.find(item =>item.name.toLowerCase() === name);
-      edit.glossaryRuns = glossaryFieldRuns(entry, edit.changes.result);
+      const runs = glossaryFieldRuns(entry, edit.changes.result);
+      if (runs !== undefined) edit.glossaryRuns = runs;
     }
     return edits;
 }

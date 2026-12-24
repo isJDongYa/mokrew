@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OfficeAnchor } from '@mokrew/contracts/references';
 import { slideCanvasTextSelection } from './slide-canvas-text.js';
 import type { createSlideSelection } from './slide-selection.js';
@@ -20,13 +21,13 @@ export function createSlideReferences(focus: Focus) {
     const range = canvasRange ?? (selected?.range?.cellId === cell ? selected?.range : undefined);
     const ids = canvasRange ? [canvasRange.shapeId] : selected?.ids.length ? selected.ids : clickedId ? [clickedId] : [];
     if (!ids.length) return;
-    return { format: 'pptx', slideId, shapes: ids, cell,
+    return { format: 'pptx', slideId, shapes: ids, ...optionalField('cell', cell),
       ...(range ? { range: { shapeId: range.shapeId, start: range.start, end: range.end } } : {}) };
   }
 
   function reveal(anchor: Anchor): boolean {
-    return focus.restore({ slideId: anchor.slideId, ids: anchor.shapes, cell: anchor.cell,
-      range: anchor.range && { slideId: anchor.slideId, cellId: anchor.cell, ...anchor.range } });
+    return focus.restore({ slideId: anchor.slideId, ids: anchor.shapes, ...optionalField('cell', anchor.cell),
+      ...optionalField('range', anchor.range && { slideId: anchor.slideId, ...optionalField('cellId', anchor.cell), ...anchor.range }) });
   }
 
   return { capture, reveal };

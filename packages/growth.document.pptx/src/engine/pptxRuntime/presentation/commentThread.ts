@@ -9,13 +9,14 @@ type CommentThread = Readonly<{
 }>;
 const threadingUri = '{C676402C-5697-4E1C-873F-D02D1690AC5C}';
 const children = (node: Element, namespace: string, name: string) =>
-  childOoxmlElements(node, namespace, name) as Element[];
+  childOoxmlElements(node, namespace, name);
 
 function integer(node: Element, key: string, signed = false) {
   const value = getOoxmlAttribute(node,'',key)?.trim();
   if (!value || !/^[+-]?\d+$/u.test(value)) return;
   const number = Number(value);
   if (signed ? number >= -2147483648 && number <= 2147483647 : number >= 0 && number <= 4294967295) return number;
+  return undefined;
 }
 
 // Keep the original extension as authored. The parent is an (author, idx)

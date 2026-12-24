@@ -1,7 +1,7 @@
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import { configureHandoutGrid } from './slide-handout-layout.js';
 import { button, cursor, element } from '@mokrew/workbench/ui/elements';
-import { itemAt, isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -104,7 +104,7 @@ export function mountSlideMasterView(app: Workbench, presentation: Fields, nav: 
         app.popups.menu(point, [
           entry(['插入母版', 'Insert master'], 'Add master'),
           entry(['插入版式', 'Insert layout'], 'Add layout'),
-          { ...remove, disabledReason: referenced.length ? local([referenced.length + ' 页正在使用', 'Used by ' + referenced.length + ' slides']) : undefined },
+          omitUndefined({ ...remove, disabledReason: referenced.length ? local([referenced.length + ' 页正在使用', 'Used by ' + referenced.length + ' slides']) : undefined }),
           entry(['重命名', 'Rename'], parent ? 'Rename layout' : 'Rename master'),
           { ...entry(['保留母版', 'Preserve master'], 'Preserve master', Boolean(parent)), checked: owner.preserve === true,
             checkedRole: 'menuitemcheckbox' },
@@ -361,7 +361,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
           card.append(heading, body, palette);
           item.replaceChildren(element('span', '', checked ? '✓' : ''), card, element('span', '', label));
           const sample = () => {
-            selection.preview?.(card.cloneNode(true) as HTMLElement);
+            selection.preview?.(card.ownerDocument.importNode(card, true));
             preview(checked ? undefined : { masterPartPath, themePartPath: theme.partPath,
               ...(component === 'theme' ? {} : { component }) });
           };
@@ -372,7 +372,7 @@ export function slideMasterRibbon(view: OfficeView, presentation: Fields, select
           return item;
         });
         list.addEventListener('keydown', event => {
-          const i = items.indexOf(document.activeElement as HTMLButtonElement);
+          const i = items.findIndex(node => node === document.activeElement);
           const target = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: items.length - 1 }[event.key];
           if (target === undefined) return;
           event.preventDefault();

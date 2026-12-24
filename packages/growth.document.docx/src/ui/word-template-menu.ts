@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -12,7 +13,7 @@ export function wordTemplateMenu(context: WordEditingContext, wordFileReturn: ()
     const path=localStorage.getItem(defaultTemplateKey);
     const actions:MenuAction[]=[{
       label:local(['从默认模板新建','New from default template']),icon:'file-plus',disabled:!path,
-      disabledReason:!path?local(['请先通过“本机上的模板”设定默认模板。','Choose a default in Templates on this computer first.']):undefined,
+      ...optionalField('disabledReason', !path?local(['请先通过“本机上的模板”设定默认模板。','Choose a default in Templates on this computer first.']):undefined),
       run:()=>app.act(async()=>{
         if(!path || localStorage.getItem(defaultTemplateKey)!==path)return;
         await context.commitInline();await context.pending;
@@ -31,8 +32,8 @@ export function wordTemplateMenu(context: WordEditingContext, wordFileReturn: ()
       const setDefault=input(local(['设为当前工作区的默认模板','Set as default for this workspace']),'','checkbox');
       extra.append(setDefault,setDefault.ariaLabel ?? '');
       openPathPicker(app,{
-        kind:'file',title:label,accept:local(['新建','Create']),workspace:tab.workspaceId,
-        path:tab.localFile,accepts:name=>/\.dotx$/iu.test(name),cancelled,extra:app.localRuntime?extra:undefined,
+        kind:'file',title:label,accept:local(['新建','Create']),...optionalField('workspace', tab.workspaceId),
+        ...optionalField('path', tab.localFile),accepts:name=>/\.dotx$/iu.test(name),cancelled,...optionalField('extra', app.localRuntime?extra:undefined),
         confirm:async ([path])=>{
           await context.commitInline();await context.pending;
           if(context.lifetime.aborted || context.document?.format!=='docx')return;

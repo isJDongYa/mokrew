@@ -3,7 +3,7 @@ import type { WordRevisionRange } from '@mokrew/docx-shared/revision-selection';
 import { paragraphStyleCreator, wordStyleSetStorage, type WordStyleSource } from './word-style-controls.js';
 import { wordStyleLabels, wordStylePreview, wordStyleShortcuts, wordStylePriorityOrder } from './word-paragraph-layout.js';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { alignments, fontSizes, typefaces } from '@mokrew/document/ui/office-workbench';
@@ -80,7 +80,7 @@ export function wordFormattingTarget(bodyBlocks: Fields[], paragraph: Fields | u
   const parts = across ? aligned.map(block => ({ paragraph: block,
     start: block.id === range.start.paragraphId ? range.start.offset : 0,
     end: block.id === range.end.paragraphId ? range.end.offset : stringValue(block.text).length,
-  })).filter(item => item.start < item.end) : [{ paragraph, start, end }];
+  })).filter(item => item.start < item.end) : [{ ...optionalField('paragraph', paragraph), start, end }];
   const paragraphCommand = (changes: Fields) => {
     const commands = aligned.map(block => ({ kind: 'word.setParagraphFormat', paragraphId: block.id, paragraphFormat: changes }));
     return commands.length > 1 ? { kind: 'document.batch', commands } : commands[0];
@@ -536,7 +536,10 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
       // change (which may be a no-op) to repaint the adjoining button.
       if (key === 'highlightName' && split && highlight.previousElementSibling instanceof HTMLButtonElement)
         highlight.previousElementSibling.style.setProperty('--word-marker-color', wordHighlightInk(value));
-      if(key==='underlineStyle')last.underlineColor=uniform('underlineColor') && typeof format.underlineColor==='string' ? format.underlineColor : undefined;
+      if(key==='underlineStyle') {
+        if (uniform('underlineColor') && typeof format.underlineColor==='string') last.underlineColor=format.underlineColor;
+        else delete last.underlineColor;
+      }
       action.run?.();
     }};
   }
@@ -554,7 +557,7 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
     ? [...quickUnderlines.map(option=>{
       const [style]=option;
       const checked=uniform('underlineStyle') && format.underlineStyle===style;
-      return {
+      return omitUndefined({
         ...pick(option,'underlineStyle'),checked,icon:checked?'check':undefined,
         sample:()=>{
           const swatch=element('span','word-underline-sample','\u00a0'.repeat(18));
@@ -563,7 +566,7 @@ export function wordFontControls(tools: OfficeTools, formatting: ReturnType<type
           decorateWordRun(swatch,{style,color:''},false,false);
           return swatch;
         },
-      };
+      });
     }), ...moreUnderlines ? [
       {label:tools.label(['其他下划线…','More underlines…']),run:()=>moreUnderlines(underline)},
       {label:tools.label(['下划线颜色','Underline color']),run:openLineColors},

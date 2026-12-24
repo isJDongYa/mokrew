@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 // A format operation selects exactly one input. A null patch clears formatting.
 export function checkRangeStyleInput(edit: Record<string, unknown>, fail: (field: string) => never): void {
@@ -7,10 +8,10 @@ export function checkRangeStyleInput(edit: Record<string, unknown>, fail: (field
     return;
   }
   if (style !== undefined) fail('style');
-  if (!source || typeof source !== 'object' || isList(source)) return fail('source');
-  const fields = source as Record<string, unknown>;
+  if (!isObject(source)) return fail('source');
+
   for (const name of ['cell', 'sheetId', 'range']) {
-    const value = fields[name];
+    const value = source[name];
     if ((name === 'cell' || value !== undefined) && (typeof value !== 'string' || !value)) fail('source.' + name);
   }
 }

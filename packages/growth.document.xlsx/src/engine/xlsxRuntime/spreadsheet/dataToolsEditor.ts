@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxIconSetType, XlsxSortBy, XlsxWorksheetCellModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, XlsxCellRangeReference, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxCellRangeReference, formatXlsxCellReference } from './cellReference.js';
@@ -207,13 +207,13 @@ export function applyXlsxSortRangeEdit(entries: Map<string, Uint8Array>, edit: S
             remapXlsxNotes(entries,model,'row',relocate,ns);
     }
     const sortState = {
-            reference:range.reference,caseSensitive:edit.caseSensitive,sortMethod:edit.sortMethod,
+            reference:range.reference,...optionalField('caseSensitive', edit.caseSensitive),...optionalField('sortMethod', edit.sortMethod),
             conditions:keys.map((key) => {
                 const column = range.start.column + key.column - 1;
                 return {
                     reference:formatXlsxCellReference({row:first,column}) + ':' + formatXlsxCellReference({row:range.end.row,column}),
-                    descending:key.order === 'descending',sortBy:key.sortBy??'value',differentialFormatId:key.differentialFormatId,
-                    customList:key.customList,iconSet:key.iconSet,iconId:key.iconId,
+                    descending:key.order === 'descending',sortBy:key.sortBy??'value',...optionalField('differentialFormatId', key.differentialFormatId),
+                    ...optionalField('customList', key.customList),...optionalField('iconSet', key.iconSet),...optionalField('iconId', key.iconId),
                 };
             }),
     };
@@ -308,7 +308,7 @@ export function applyXlsxTextToColumnsEdit(entries: Map<string,Uint8Array>, edit
     for(const [ranges,numberFormat] of [[dateRanges,'yyyy-mm-dd'],[textRanges,'@']] as const){
         if(!ranges.length)continue;
         const [range,...additionalRanges]=ranges;
-        for(const part of applyXlsxRangeStyleEdit(entries,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat}}))
+        for(const part of applyXlsxRangeStyleEdit(entries,{sheetId:sheet.id,...optionalField('range', range),additionalRanges,style:{numberFormat}}))
             changed.add(part);
     }
     return Object.freeze([...changed].sort());

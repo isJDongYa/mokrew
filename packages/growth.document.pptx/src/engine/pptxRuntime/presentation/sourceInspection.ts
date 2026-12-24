@@ -1,11 +1,10 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlXmlParseLimits } from '@mokrew/document/opc/ooxml/index';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Name = { namespaceUri: string; localName: string; qualifiedName: string };
 type Attribute = { name: Name; value: string };
-type Element = { kind: 'element'; name: Name; attributes: Attribute[]; children: Child[] };
-type Child = Element | { kind: string };
+type Element = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
+type Child = import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode;
 type Span = { start: number; end: number };
 type AttributeSpan = { start: number; valueStart: number; valueEnd: number };
 type Value = string | number | boolean | undefined;
@@ -58,7 +57,7 @@ function* records(nodes: Child[], source: string, locations: WeakMap<Element, Sp
   const occurrences = new Map<string, number>();
   for (const child of nodes) {
     if (child.kind !== 'element') continue;
-    const element = child as Element;
+    const element = child;
     const name = expanded(element.name);
     const number = (occurrences.get(name) ?? 0) + 1;
     occurrences.set(name, number);
@@ -90,7 +89,7 @@ export function inspectPresentationXmlSource(bytes: Uint8Array, part: string, se
   const source = decodeOoxmlXmlSource(bytes);
   const locations = new WeakMap<Element, Span>();
   const attributes = new WeakMap<Attribute, AttributeSpan>();
-  const parsed = parseOoxmlXml(source, part, (section === 'source-elements' ? { locations } : { attributeLocations: attributes }) as OoxmlXmlParseLimits) as { children: Child[] };
+  const parsed = parseOoxmlXml(source, part, (section === 'source-elements' ? { locations } : { attributeLocations: attributes }));
   const lines = [0];
   for (const match of source.matchAll(/\r\n|[\r\n]/gu)) lines.push(match.index + match[0].length);
   const terms = query.split(/\s+/u).filter(Boolean).map(value => {

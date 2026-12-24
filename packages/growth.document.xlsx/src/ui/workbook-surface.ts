@@ -7,7 +7,7 @@ import { officeLabel } from '@mokrew/workbench/ui/values';
 import { blurOfficeInput } from '@mokrew/document/ui/office-workbench';
 import { createSheetInspector } from './sheet-inspector.js';
 import { createWorkbookTransactions } from './workbook-transactions.js';
-import { object, records, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object, records, type Fields } from '@mokrew/contracts/field-values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import { createSheetSelectionActions } from './sheet-selection-actions.js';
@@ -15,7 +15,7 @@ import { createSheetTransfer } from './sheet-transfer.js';
 import { createSheetSearch } from './sheet-search.js';
 import { createWorkbookEditing } from './workbook-editing.js';
 import { createWorkbookRibbon } from './workbook-ribbon.js';
-import type { SheetSelection, WorkbookContext } from './sheet-workbench.js';
+import type { WorkbookContext } from './sheet-workbench.js';
 import { createSheetCompanion } from './sheet-companion.js';
 import { clearSheetSelection, editSheetHyperlink, sheetCellMenu, sheetQuickFormat, type SheetMenuExtras } from './sheet-edit-controls.js';
 import { sheetPictureContext } from './sheet-picture-import.js';
@@ -51,11 +51,12 @@ export function createWorkbookSurface(host: Host) {
       ? bindWorkbookFile(app, scope.id, tab.workspaceId, tab.path) : key;
   };
   const initialStorage = viewKey();
+  const currentView: Pick<WorkbookContext,'grid'|'selection'> = { grid: undefined, selection: undefined };
   const shared = Object.assign(source, {
     storage: initialStorage, commitInput, remoteRevision: -1, dispatch: host.view.tools.dispatch,
     current: Math.max(0, Number(localStorage.getItem(initialStorage)) || 0),
-    grid: undefined as ReturnType<typeof mountSheetView> | undefined,
-    selection: undefined as SheetSelection | undefined,
+    ...currentView,
+
     sheets: () => records(source.workbook.sheets),
   });
   documentRoot.classList.add('sheet-document');
@@ -154,8 +155,8 @@ export function createWorkbookSurface(host: Host) {
       change => shared.grid?.pickLocalRange(change), pictureUrl);
     const { selection, drawing: retainDrawing } = edits.consumeRestore();
     const grid = mountSheetView(app, documentRoot, view.pageTools, {
-      ...page, ...source, statusTools: session.statusTools, circledValidationSheets, retainDrawing, formNumbers, zoomEdits: edits.zoomEdits,
-      spell: window.mokrew?.checkSpelling ? review.spell : undefined,
+      ...page, ...source, statusTools: session.statusTools, circledValidationSheets, ...optionalField('retainDrawing', retainDrawing), formNumbers, zoomEdits: edits.zoomEdits,
+      ...optionalField('spell', window.mokrew?.checkSpelling ? review.spell : undefined),
       downloadAttachment: view.sheetAttachment,
       openLocalLink: path => app.openPath(path, tab.workspaceId, undefined, tab),
       openAnnotation: (anchor, sheetId, cell) => review.annotations(anchor, 'view', { sheet: sheetId, cell }),
@@ -189,14 +190,14 @@ export function createWorkbookSurface(host: Host) {
         officeRibbon.activate('drawing');
         ribbon.querySelector<HTMLButtonElement>('.office-ribbon-body button[aria-label="' + CSS.escape(name) + '"]')?.click();
       },
-      drawing: selectDrawing, tabCommands,
+      drawing: selectDrawing, ...optionalField('tabCommands', tabCommands),
       ...(editable ? {
         group: { sheets:grouped, changed:ids => { grouped = ids } },
         clearTrace: actions.audit.clear,
         axisCommand: shared.dispatch,
         resizeTable: (sheetId,tableId,range) => shared.dispatch({ kind:'sheet.manageStructuredTable', action:'resize', sheetId, tableId, range }),
         sheetTools: (anchor,item,named) => openTabMenu({
-          view, commands:tabCommands, order:shared.sheets(), finalized, duplicateName, copyTo:copySheet,
+          view, ...optionalField('commands', tabCommands), order:shared.sheets(), finalized, duplicateName, copyTo:copySheet,
           theme:object(shared.workbook.theme), tabSize:() => shared.grid?.tabSize() ?? 12, setTabSize:n => shared.grid?.setTabSize(n),
         },anchor,item,named),
       } : {}),
@@ -228,11 +229,11 @@ export function createWorkbookSurface(host: Host) {
     reveal: (anchor: Parameters<typeof revealSheetAnchor>[0]) => revealSheetAnchor(anchor, shared.grid),
     readingTools() {
       const result = [button(officeLabel(app, ['工作表查找选项', 'Worksheet find options']),
-        event => search.show(event.currentTarget as HTMLElement), 'list-filter')];
+        event => event.currentTarget instanceof HTMLElement && search.show(event.currentTarget), 'list-filter')];
       if (review.hasAnnotations()) result.push(button(officeLabel(app, ['批注与备注', 'Comments and notes']),
-        event => review.annotations(event.currentTarget as HTMLElement, 'view'), 'messages-square'));
+        event => event.currentTarget instanceof HTMLElement && review.annotations(event.currentTarget, 'view'), 'messages-square'));
       if (shared.workbook.revisionHistory) result.push(button(officeLabel(app, ['工作簿修订历史', 'Workbook revision history']),
-        event => review.revisionHistory(event.currentTarget as HTMLElement), 'history'));
+        event => event.currentTarget instanceof HTMLElement && review.revisionHistory(event.currentTarget), 'history'));
       return result;
     },
     prepareRevision: session.prepareRevision, syncStatus: session.syncStatus, observeRevision: session.observeRevision,

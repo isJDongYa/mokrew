@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import { localFunctions } from './formulaLocal.js';
 import { formulaSnapshot, formulaIssue } from './formulaSnapshot.js';
 import { xlsxFutureFunctionCatalog } from './futureFunctionCatalog.js';
@@ -8,21 +9,19 @@ import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 
 type Relationship = WorkbookPackageRelationship;
 type Entries = ReadonlyMap<string, Uint8Array>;
-type XmlName = { namespaceUri: string; localName: string };
-type XmlNode = { kind: string; value?: string };
-type XmlElement = XmlNode & { kind: 'element'; name: XmlName; attributes: { name: XmlName; value: string }[]; children: XmlNode[] };
+import type { OoxmlXmlNode as XmlNode, OoxmlXmlElement as XmlElement } from '@mokrew/document/opc/ooxml/index';
 type RichField = { key: string; raw: string; valueType: string; value: unknown };
 type RichValue = { index: number; type: string; entries: readonly RichField[] };
 type Catalog = { parts: { data: string }; values: readonly RichValue[] };
 type Table = { partPath?:string; displayName?:string; range?:string; altText?:string; altTextSummary?:string };
 export type WorkbookExtensionWorksheet = { tables?:readonly Table[]; name: string; partPath?: string; cells?: readonly { reference: string; formula?: { text: string } }[] };
 export type WorkbookExtensionAst = {
-  workbook?: import('./calculationTypes.js').CalendarWorkbook;
+  workbook?: import('./calculationTypes.js').CalendarWorkbook & {extensions?:Pick<import('./spreadsheetTypes.js').XlsxExtensionCatalogModel,'surveys'|'media'>};
   worksheets: ReadonlyMap<string,WorkbookExtensionWorksheet & import('./calculationTypes.js').CalculationSheet>;
   metadataCatalog?: { richValues?: Catalog };
 };
 type Profile = { spreadsheetml: string; relationshipAttributes: string; documentRelationships: string };
-import { surveyRelationship,type SurveyBindings } from './surveyBindings.js';
+import { surveyRelationship } from './surveyBindings.js';
 const personRelationship = 'http://schemas.microsoft.com/office/2017/10/relationships/person';
 const threadRelationship = 'http://schemas.microsoft.com/office/2017/10/relationships/threadedComment';
 const threadNamespace = 'http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments';
@@ -72,7 +71,7 @@ function sources(catalog: Catalog): WorkbookAuthoredExtension[] {
   }
   return catalog.values.filter(row => row.type.toLowerCase() === '_sourceattribution').map(row => ({
     kind: 'provenance', title: '_sourceattribution #' + row.index, part: catalog.parts.data,
-    source: find(row,'Source'), license: find(row,'License'),
+    ...optionalField('source', find(row,'Source')), ...optionalField('license', find(row,'License')),
   }));
 }
 
@@ -85,7 +84,7 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
     if (!roots.has(part)) {
       signal?.throwIfAborted();
       const bytes = entries.get(part);
-      roots.set(part,(bytes ? parseOoxmlXml(decodeOoxmlXmlSource(bytes),part).children.find(isElement) : undefined) as XmlElement);
+      roots.set(part,(bytes ? parseOoxmlXml(decodeOoxmlXmlSource(bytes),part).children.find(isElement) : undefined));
     }
     return roots.get(part);
   };
@@ -98,7 +97,7 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
     if (existing) existing.push(relation);
     else bySource.set(relation.source,[relation]);
   }
-  const surveys=(ast.workbook as {extensions?:{surveys?:SurveyBindings}}|undefined)?.extensions?.surveys?.items;
+  const surveys=ast.workbook?.extensions?.surveys?.items;
 
   const tableParts=new Map<string,Table>();
   const calculation = ast.workbook ? formulaSnapshot({...ast,workbook:ast.workbook}) : undefined;
@@ -130,7 +129,7 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
     const part = link.resolved;
     if (link.type === surveyRelationship) {
       const survey=surveys?.find(item=>item.partPath===part&&item.tablePart===link.source);
-      if(survey)rows.push({kind:'survey',part,title:survey.title??link.id,description:survey.description,
+      if(survey)rows.push({kind:'survey',part,title:survey.title??link.id,...optionalField('description', survey.description),
         reference:survey.guid,sheet:survey.sheetName,details:survey.questions.map(q=>
           [q.text,q.columnName].filter(Boolean).join(' · '))});
       continue;
@@ -144,14 +143,14 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
         return (persons ? [attr(item,'displayName'),attr(item,'id')] : [attr(item,'ref'),attr(item,'personId'),body && text(body)])
           .filter(Boolean).join(' · ');
       });
-      rows.push({ kind:persons ? 'person' : 'thread',part,title:link.id,sheet:sheets.get(link.source),details });
+      rows.push({ kind:persons ? 'person' : 'thread',part,title:link.id,...optionalField('sheet', sheets.get(link.source)),details });
       continue;
     }
     if (link.type === role('table')) {
       const table = tableParts.get(part);
       if (table && (table.altText!==undefined || table.altTextSummary!==undefined))
-        rows.push({ kind:'table-access',part,title:table.displayName ?? link.id, sheet:sheets.get(link.source),
-          reference:table.range,description:table.altText,summary:table.altTextSummary });
+        rows.push({ kind:'table-access',part,title:table.displayName ?? link.id, ...omitUndefined({sheet:sheets.get(link.source),
+          reference:table.range,description:table.altText,summary:table.altTextSummary })});
       continue;
     }
     if (link.type !== role('drawing')) continue;
@@ -171,8 +170,8 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
       const flag = [...elements(properties)].find(item => item.name.namespaceUri === OOXML_NAMESPACE.drawingDecorative && item.name.localName === 'decorative');
       const decorative = flag ? ['true','1'].includes(attr(flag,'val') ?? 'true') : undefined;
       if (description === undefined && summary === undefined && decorative === undefined) continue;
-      rows.push({ kind:'chart-access',part,title:attr(properties,'name') ?? chartId ?? chartPart,sheet:sheets.get(link.source),
-        reference:chartPart,description,summary,decorative });
+      rows.push({ kind:'chart-access',part,title:attr(properties,'name') ?? chartId ?? chartPart,...omitUndefined({sheet:sheets.get(link.source),
+        reference:chartPart,description,summary,decorative })});
     }
   }
   return rows;

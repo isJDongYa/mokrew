@@ -27,4 +27,5 @@ export function bandResaveDecision(stage:string, profile:ReturnType<typeof docxL
     rule:'row-banding-resave',behavior:'keep-authored-switches-warn-resave',basis:'observed',
     evidence:'DOCX-07-DS-05/D008/07aca519153f/1d599d7a56',
   };
+  return undefined;
 }

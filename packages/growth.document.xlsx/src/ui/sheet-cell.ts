@@ -1,5 +1,5 @@
 import type { XlsxDuration, XlsxSerialDateTime } from '@mokrew/xlsx-shared/date-serial';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { sheetConditionalIcon } from './sheet-conditional-icons.js';
 import { sheetCellAlignment, sheetCellPresentation, sheetCellTextStyle as textStyle, sheetTextFamily, sheetTextFont, sheetTextLayout, sheetTextPadding } from '@mokrew/xlsx-shared/text-layout';
 import type { SheetRichText, SheetTextLayout, SheetTextMeasure, SheetTextStyle } from '@mokrew/xlsx-shared/text-layout';
@@ -195,6 +195,7 @@ export function diagonalHeaderLabels(runs:readonly {text:string}[]|undefined) {
   if (!runs || runs.length!==4 || !/^ +$/u.test(itemAt(runs, 0).text) || itemAt(runs, 2).text!=='\n') return;
   const row=itemAt(runs, 1).text, column=itemAt(runs, 3).text;
   if (row && column && !/[\r\n]/u.test(row+column)) return {row,column};
+  return undefined;
 }
 
 function paintDiagonalLabels(content: HTMLElement, cell: Cell, style: CellStyle, size: SheetCellSize, scale: number) {
@@ -234,7 +235,8 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
   if (!cell) return;
   const style = textStyle(cell);
   // Keep the editor and table semantics on the same typeface and foreground as the visible text.
-  font(td, { ...style, textDecoration: undefined });
+  const { textDecoration: _decoration, ...plain } = style;
+    font(td, plain);
   const background = style?.backgroundColor ?? style?.background;
   if (background) td.style.backgroundColor = background;
   if (style?.backgroundImage) td.style.backgroundImage = style.backgroundImage;
@@ -268,7 +270,7 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
     const {value,kind,layout}=sheetCellPresentation(cell,natural.width,browserMeasure(td.ownerDocument));
     if (cell.textKind === 'error' && !cell.cellImage) td.dataset.cellDisplay = 'error';
     if (kind==='fill' || kind==='width-overflow') td.dataset.cellDisplay=kind;
-    const presentation=kind==='original' ? cell : {...cell,richText:undefined,value};
+    const presentation=kind==='original' ? cell : omitUndefined({...cell,richText:undefined,value});
     const prefix=kind==='original' && !layout.angle && cell.textKind==='number'
       && style.horizontalMode==='general' && /^_\("([^"]+)"\* /u.exec(style.numberFormat??'')?.[1];
     if (prefix && value.startsWith(prefix)) {
@@ -298,9 +300,10 @@ function paintDiagonal(td: HTMLTableCellElement, size: SheetCellSize, border: No
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('stroke', border.color);
   svg.setAttribute('stroke-width', String(border.width * scale));
-  const dash = ({ dashed: [4, 3], mediumDashed: [5, 3], dotted: [1, 2], hair: [1, 2], dashDot: [4, 2, 1, 2],
+  const patterns:Readonly<Record<string, readonly number[]>> = { dashed: [4, 3], mediumDashed: [5, 3], dotted: [1, 2], hair: [1, 2], dashDot: [4, 2, 1, 2],
     mediumDashDot: [5, 3, 1, 3], slantDashDot: [5, 2, 1, 2], dashDotDot: [4, 2, 1, 2, 1, 2],
-    mediumDashDotDot: [5, 3, 1, 3, 1, 3] } as Record<string, number[]>)[border.style];
+    mediumDashDotDot: [5, 3, 1, 3, 1, 3] };
+  const dash = patterns[border.style];
   if (dash) svg.setAttribute('stroke-dasharray', dash.map(length => length * scale).join(' '));
   for (const [direction, slopingDown] of [['up', false], ['down', true]] as const) {
     if (!border[direction]) continue;

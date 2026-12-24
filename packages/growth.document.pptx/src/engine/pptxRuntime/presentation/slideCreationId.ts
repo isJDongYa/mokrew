@@ -15,11 +15,13 @@ function slideIdentity(common: Element | undefined) {
       if (id) return id;
     }
   }
+  return undefined;
 }
 
 export function readPptxSlideCreationId(common: Element | undefined): number | undefined {
   const val = getOoxmlAttribute(slideIdentity(common), '', 'val')?.trim();
   if (val && /^\+?\d+$/u.test(val) && Number(val) <= 0xffff_ffff) return Number(val);
+  return undefined;
 }
 
 export function writePptxSlideCreationId(common: Element, id: number): void {

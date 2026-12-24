@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type {
   OpenWorksheet, WorksheetContext, XlsxDataValidationCollectionEdit, XlsxDataValidationCollectionModel,
   XlsxDataValidationModel, XlsxDataValidationSource, XlsxDeleteDataValidationEdit,
@@ -22,16 +22,17 @@ import { parseXlsxFormula } from './formulaLanguage.js';
 // incoming non-standard children readable but never author one. Both the
 // AST planner and internal transfers use this decision before constructing
 // a rule, so the saved rule and the active revision have the same identity.
-function validationTarget(sheet: XlsxWorksheetModel, edit: XlsxSetDataValidationEdit, existing: XlsxDataValidationModel | undefined) {
+function validationTarget(sheet: XlsxWorksheetModel, edit: XlsxSetDataValidationEdit, existing: XlsxDataValidationModel | undefined): XlsxSetDataValidationEdit {
     if (edit.listText == null) return edit;
     if (edit.source === 'x14' && (edit.type === 'custom' || !edit.listText.includes('"'))) {
-        const formula = { ...edit, formula1: edit.listText, listText: undefined };
+        const {listText, ...other} = edit;
+        const formula = { ...other, formula1: listText };
         validateXlsxDataValidationRule(formula);
         return formula;
     }
     const moving = existing?.source === 'x14';
     for (const state of [edit.referenceState, existing?.referenceState]) {
-        if (state && ['edited', 'split', 'adjusted', 'adjust'].some(key => state[key as keyof typeof state]))
+        if (state && (['edited', 'split', 'adjusted', 'adjust'] as const).some(key => state[key]))
             throw new Error('XLSX quoted validation cannot discard extension reference flags');
     }
     if (edit.source === 'base' && !moving) return edit;
@@ -39,20 +40,21 @@ function validationTarget(sheet: XlsxWorksheetModel, edit: XlsxSetDataValidation
     let collection = edit.collection;
     if (moving || (edit.source === 'x14' && !existing)) {
         const requested = editedCollection(x14 ?? base, edit);
-        if (base && ['disablePrompts', 'xWindow', 'yWindow'].some(key => base[key as keyof typeof base] !== requested[key as keyof typeof requested]))
+        if (base && (['disablePrompts', 'xWindow', 'yWindow'] as const).some(key => base[key] !== requested[key]))
             throw new Error('XLSX quoted validation would change the prompt settings of other rules');
         // Pin the target's attribute presence as well as its values. The
         // compiler may see both containers again while replaying this edit.
         const target = base ?? requested;
-        collection = {
+        collection = omitUndefined({
             disablePrompts: target.disablePrompts,
             xWindow: target.explicitXWindow ? target.xWindow : null,
             yWindow: target.explicitYWindow ? target.yWindow : null,
-        };
+        });
     }
     if (moving && sheet.dataValidations.some(rule => rule.source === 'base' && rule.uid === existing.uid))
         throw new Error('XLSX quoted validation would duplicate a base rule UID');
-    return { ...edit, source: 'base' as const, collection, referenceState: undefined };
+    const {referenceState: _referenceState, ...baseEdit} = edit;
+    return { ...baseEdit, source: 'base' as const, ...optionalField('collection', collection) };
 }
 export function applyXlsxSetDataValidationEdit(entries: Map<string, Uint8Array>, edit: XlsxSetDataValidationEdit, plannedUid?: string): readonly string[] {
     const before = snapshotXlsxPartState(entries);
@@ -238,8 +240,8 @@ function createValidationElement(root: OoxmlXmlElement, container: OoxmlXmlEleme
         if (formula2 !== undefined)
             element.children.push(x14FormulaElement(prefix, xmPrefix, 'formula2', formula2));
         const sqref = textElement(xmPrefix, 'sqref', XLSX_DATA_VALIDATION_XM_NAMESPACE, edit.ranges.join(' '));
-        for (const name of ['edited', 'split', 'adjusted', 'adjust']) {
-            if (edit.referenceState?.[name as keyof NonNullable<typeof edit.referenceState>] === true)
+        for (const name of ['edited', 'split', 'adjusted', 'adjust'] as const) {
+            if (edit.referenceState?.[name] === true)
                 setOoxmlAttribute(sqref, ooxmlName('', name, ''), '1');
         }
         element.children.push(sqref);

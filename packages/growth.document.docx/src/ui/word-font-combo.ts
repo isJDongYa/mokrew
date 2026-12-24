@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -99,6 +100,7 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
       hint: tools.label(['文档内嵌字体', 'Embedded in this document']) };
     if (!officeFontAvailable(name, typography?.availability ?? fontAvailability)) return { source: 'missing',
       hint: tools.label(['本机缺失', 'Missing locally']) + ' → ' + wordFontReplacement(name, typography) };
+    return undefined;
   };
   const annotate = (node: HTMLElement, name: string) => {
     const info = describeFont(name);
@@ -373,7 +375,7 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
           paintPreview(matches[active]?.value || control.value);
           previewOnPaper?.(size && matches[active]?.value !== control.value ? matches[active]?.value : undefined);
         });
-        return { value, element: option, theme };
+        return { value, element: option, ...optionalField('theme', theme) };
       });
       query.removeAttribute('aria-invalid');
       query.removeAttribute('aria-describedby');

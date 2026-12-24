@@ -1,4 +1,4 @@
-import { isList, itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, isList, itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { relativePptxShapePosition } from '../presentation/shapeOrder.js';
@@ -23,7 +23,7 @@ export function editPptxAstShapeTreeStructure(ast: PresentationSnapshot, command
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = itemAt(ast.presentation.slides, slideIndex);
   const reordered = reorderShape(slide.elements, command);
-  if (!reordered.found) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
+  if (!reordered.found || command.shapeId === undefined) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (reordered.previousPosition === reordered.position) return noChange(ast);
 
   const slideNodeId = `pptx:slide:${slide.id}`;
@@ -79,12 +79,12 @@ function setConnectorConnections(ast: PresentationSnapshot, command: Presentatio
   if (JSON.stringify(connector.startConnection) === JSON.stringify(startConnection)
     && JSON.stringify(connector.endConnection) === JSON.stringify(endConnection)) return noChange(ast);
   const nodeId = `pptx:shape:${slide.id}:${connector.id}`;
-  const elements = updateElement(slide.elements, connector.id, (element) => Object.freeze({
+  const elements = updateElement(slide.elements, connector.id, (element) => Object.freeze(omitUndefined({
     ...element,
     startConnection,
     endConnection,
     meta: dirtyNodeMeta(element.meta),
-  }));
+  })));
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({ ...slide, elements, meta: dirtyNodeMeta(slide.meta) });
   const rootMeta = dirtyNodeMeta(ast.meta);
@@ -97,7 +97,7 @@ function setConnectorConnections(ast: PresentationSnapshot, command: Presentatio
       dirtyFields: addDirtyFields(ast.dirtyFields, nodeId, ['connections']),
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
         kind: 'presentation.setConnectorConnections', slideId: slide.id, shapeId: connector.id,
-        startConnection: command.startConnection, endConnection: command.endConnection,
+        ...optionalField('startConnection', command.startConnection), ...optionalField('endConnection', command.endConnection),
       })]),
     }),
     changed: true,

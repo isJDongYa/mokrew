@@ -87,14 +87,14 @@ export function sheetOutlineActions(app:Workbench, selection:SheetSelection|unde
       choices.append(field);
       return radio;
     });
-    const first=radios.find(r=>eligible(r.value as Axis));
+    const first=radios.find((_,index)=>eligible(itemAt(axes,index)));
     if(first)first.checked=true;
     dialog.form.append(choices);
     dialog.form.onsubmit=e=>{
       e.preventDefault();
-      const axis=radios.find(r=>r.checked)?.value as Axis;
+      const axis=axes.find((_,index)=>radios[index]?.checked);
       dialog.close();
-      if (!eligible(axis)) return missing();
+      if (!axis || !eligible(axis)) return missing();
       apply(axis);
     };
     dialog.show(first);

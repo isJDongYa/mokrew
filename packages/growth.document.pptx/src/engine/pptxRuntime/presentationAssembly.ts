@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type {PresentationSnapshot, PresentationEdit} from './presentationTypes.js';
 import { createInitialPptxAst } from './ast/initial.js';
 import { compileInitialPptx } from './compiler/initial.js';
@@ -30,11 +30,11 @@ export function selectPresentationPages(ast: PresentationSnapshot, entries: Sour
 export function assemblePresentation(groups: readonly PageGroup[], signal?: AbortSignal) {
   if (!groups.length) throw new Error('请至少选择一份演示文稿。');
   const first = Buffer.from(itemAt(groups, 0).dataBase64,'base64');
-  const { ast, entries } = parsePptxDocument(first,{ signal });
+  const { ast, entries } = parsePptxDocument(first,{ ...optionalField('signal', signal) });
   let draft: import('./editor/transaction.js').TransactionSnapshot = { ast, sourceEntries:entries, revision:0 };
   const apply = (command: PresentationEdit) => {
     signal?.throwIfAborted();
-    const next = applyPptxTransaction(draft,command,{signal},draft.revision);
+    const next = applyPptxTransaction(draft,command,{...optionalField('signal', signal)},draft.revision);
     draft = { ast:next.ast, sourceEntries:next.sourceEntries, revision:draft.revision+1 };
   };
   for (const group of groups.slice(1)) {
@@ -69,11 +69,11 @@ export function picturePresentation(source: PresentationSnapshot, pages: readonl
       images.some(data=>typeof data!=='string' || !data.startsWith('iVBORw0KGgo'))) {
     throw new Error('请选择对应的演示页面与 PNG 图片。');
   }
-  const { ast, entries } = parsePptxDocument(compileInitialPptx(createInitialPptxAst(0)),{signal});
+  const { ast, entries } = parsePptxDocument(compileInitialPptx(createInitialPptxAst(0)),{...optionalField('signal', signal)});
   let draft: import('./editor/transaction.js').TransactionSnapshot = { ast, sourceEntries:entries, revision:0 };
   const apply = (command: PresentationEdit) => {
     signal?.throwIfAborted();
-    const next = applyPptxTransaction(draft,command,{signal},draft.revision);
+    const next = applyPptxTransaction(draft,command,{...optionalField('signal', signal)},draft.revision);
     draft = { ast:next.ast, sourceEntries:next.sourceEntries, revision:draft.revision+1 };
   };
   const { width, height } = source.presentation.slideSize;

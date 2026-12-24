@@ -1,5 +1,4 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { officeMathLinearSource, parseOfficeMathElement } from '@mokrew/document/opc/ooxml/office-math';
 import { childOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -40,7 +39,7 @@ export function projectPptxOfficeMath(source: Syntax): PptxOfficeMathNode {
 
 export function activePptxMathDrawing(syntax: Syntax) {
   const textSources = new WeakMap<Syntax, Syntax>();
-  const result = processMarkupCompatibility({ kind: 'document', children: [syntax as OoxmlXmlNode] }, SUPPORTED_PPTX_NAMESPACES, {
+  const result = processMarkupCompatibility({ kind: 'document', children: [syntax] }, SUPPORTED_PPTX_NAMESPACES, {
     onElement(original: Syntax, effective: Syntax) {
       if (original.name.localName === 'txBody') textSources.set(effective, original);
     },

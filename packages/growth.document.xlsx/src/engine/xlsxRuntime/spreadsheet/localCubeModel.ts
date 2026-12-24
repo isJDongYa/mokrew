@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { OoxmlPackageModel, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -105,8 +106,8 @@ function parseDefinition(root: OoxmlXmlElement, partPath: string, connection: Wo
       }
       unique(properties, cubeKey(required(property, 'name')), value);
     }
-    const member: CubeMember = {name, caption: required(node, 'caption'), group, order: orderedMembers.length,
-      properties, measure, key: attr(node, 'key'), level: attr(node, 'level')};
+    const member: CubeMember = omitUndefined({name, caption: required(node, 'caption'), group, order: orderedMembers.length,
+      properties, measure, key: attr(node, 'key'), level: attr(node, 'level')});
     unique(members, cubeKey(name), member);
     for (const alias of children(node, 'alias')) unique(members, cubeKey(required(alias, 'name')), member);
     orderedMembers.push(member);

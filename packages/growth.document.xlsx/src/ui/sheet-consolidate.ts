@@ -1,5 +1,6 @@
+import type { WorkbookContext } from './sheet-workbench.js';
 import { errorText } from '@mokrew/contracts/schema';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { readOpened, readRevision, readPreview } from './sheet-action-results.js';
 import { finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { analysisRows, numericFields, isStringList } from './sheet-inputs.js';
@@ -29,7 +30,7 @@ function consolidationReport(value: Fields): value is Report {
 }
 
 export interface ConsolidationContext {
-  scope:{id:string;workspace?:string};
+  scope:WorkbookContext['scope'];
   editor:boolean;
   pick:RangePicker;
   revision:()=>number|undefined;
@@ -152,7 +153,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
     const sheet=(book?.sheets??sheets).find(s=>name?equal(s.name,name):s.id===sheetId);
     if(!sheet)throw Error(t('找不到来源工作表。','Source worksheet not found.'));
     const display=quote((book?'['+book.name+']':'')+sheet.name)+'!'+absolute(ref);
-    return {sheet,range:ref,display,book};
+    return {sheet,range:ref,display,...optionalField('book', book)};
   }
   function referenceButtons(){
     add.disabled=!reference.value.trim()||applying;
@@ -204,7 +205,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
     const {scope,editor}=context;
     let next:Book|undefined;
     openPathPicker(app,{
-      kind:'file',title:t('选择来源工作簿','Choose a source workbook'),workspace:scope.workspace,
+      kind:'file',title:t('选择来源工作簿','Choose a source workbook'),...optionalField('workspace', scope.workspace),
       accept:app.tr('confirm'),extensions:['xlsx','xlsm','xltx','xltm'],
       confirm:async([path])=>{
         const opened=await app.api('document.open',{...scope,path,editor}).then(readOpened);
@@ -276,7 +277,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
       if (!consolidationReport(report)) throw new Error('Invalid consolidation result');
       if(request.signal.aborted)return;
       if(context&&(revision===undefined||context.revision()!==revision))throw stale();
-      preview={report,command,revision};
+      preview={report,command,...optionalField('revision', revision)};
       summary.textContent=t('预览及目标首格','Preview and destination')+' · '+report.destination;
       const table=element('table');
       for(const row of report.rows){

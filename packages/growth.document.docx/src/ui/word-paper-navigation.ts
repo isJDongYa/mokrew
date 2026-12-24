@@ -120,6 +120,7 @@ function moveVisualCaret(root:HTMLElement,owner:HTMLElement,selection:Selection,
     event.preventDefault();
     return owner;
   }
+  return undefined;
 }
 
 // In a mixed line Chromium's "right" selection command can advance the
@@ -184,6 +185,7 @@ function visualWordCaret(owner:HTMLElement,selection:Selection,current:number,ri
     const bounds=range.getBoundingClientRect();
     return onLine(adjacent.y+adjacent.height/2,right ? bounds.left-1 : bounds.right+1);
   }
+  return undefined;
 }
 
 // The first line of an inline control starts after its label. Subsequent

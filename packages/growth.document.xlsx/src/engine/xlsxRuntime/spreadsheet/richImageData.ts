@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { ooxmlContentTypeForPart, type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -77,8 +78,8 @@ export function richImageReader(entries:ReadonlyMap<string,Uint8Array>,model:Mod
       const order=['address','moreImagesAddress','blip'] as const;
       let prior=-1;
       for(const child of childOoxmlElements(element,webImageNamespace,undefined)){
-        const key=child.name.localName as typeof order[number];
-        const current=order.indexOf(key);
+        const key=child.name.localName;
+        const current=order.findIndex(name=>name===key);
         if(current<=prior)throw new Error('XLSX unexpected web image field '+key);
         prior=current;
         const relation=resolve(child);
@@ -94,7 +95,7 @@ export function richImageReader(entries:ReadonlyMap<string,Uint8Array>,model:Mod
             if(issue==='invalid-image-data')throw new Error('XLSX invalid web image data');
             if(!issue)record.cache=cache;
           }
-        } else {
+        } else if(key==='address'||key==='moreImagesAddress'){
           if(relation.targetMode!=='External' || relation.type!==profile.documentRelationships+'/hyperlink')
             throw new Error('XLSX invalid web image hyperlink '+key);
           record[key]=link;
@@ -147,9 +148,9 @@ export function richImageReader(entries:ReadonlyMap<string,Uint8Array>,model:Mod
     const attribution=fields.get('Attribution');
     if(attribution && attribution.valueType!=='supportingPropertyBagReference')
       throw new Error('XLSX invalid rich image field type Attribution');
-    const webImage:RichWebImage=Object.freeze({...slot,alt,sizing,origin,
+    const webImage:RichWebImage=Object.freeze(omitUndefined({...slot,...optionalField('alt', alt),...optionalField('sizing', sizing),origin,
       computed:read('ComputedImage','boolean'),
-      height:read('ImageHeight','number'),width:read('ImageWidth','number')});
+      height:read('ImageHeight','number'),width:read('ImageWidth','number')}));
     return Object.freeze({...value,webImage});
   }
   return {slots,webSlots,bind,issues};

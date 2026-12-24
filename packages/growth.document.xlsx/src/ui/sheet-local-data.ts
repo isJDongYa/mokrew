@@ -1,3 +1,4 @@
+import type { WorkbookContext } from './sheet-workbench.js';
 import { readPathListing } from '@mokrew/contracts/action-results';
 import { finite, isObject, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { readOpened, readRevision } from './sheet-action-results.js';
@@ -11,7 +12,7 @@ import type {PathListing} from '@mokrew/contracts/paths';
 import type {WorkbookDataSourceRecord} from '@mokrew/contracts/spreadsheet-package';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import {gridValue,localPanel,selectField} from './sheet-local-panels.js';
@@ -23,7 +24,7 @@ import { createDocumentFile } from '@mokrew/workbench/ui/panel-tools';
 type Scalar=string|number|boolean|null;
 type Matrix=Scalar[][];
 type Source={id:string;revision:number;name:string;sheets:Fields[]};
-export type DataContext={counts:()=>Fields;scope:{workspace?:string;id:string};file:(path:string,extensions:readonly string[])=>Promise<OfficeFile>;
+export type DataContext={counts:()=>Fields;scope:WorkbookContext['scope'];file:(path:string,extensions:readonly string[])=>Promise<OfficeFile>;
   current:()=>{id:string;revision:number;name:string;path?:string;shared?:boolean}|undefined;locate:(sheet:string,ref:string)=>void;
   authorized:Map<string,string>};
 type State={id:string;revision:number;name:string};
@@ -93,12 +94,12 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
   const titles=()=>new Set(sheets.map(s=>title(s).toLowerCase()));
   const pick=(caption:string,extensions:string[],multiple:boolean,next:(paths:string[])=>Promise<void>)=>{
     let selected:string[]=[];
-    openPathPicker(app,{kind:'file',title:caption,workspace:scope.workspace,accept:app.tr('confirm'),extensions,multiple,
+    openPathPicker(app,{kind:'file',title:caption,...optionalField('workspace', scope.workspace),accept:app.tr('confirm'),extensions,multiple,
       confirm:async paths=>{selected=paths},accepted:()=>app.act(()=>next(selected))});
   };
   const folder=(name:string,next:(dir:PathListing)=>Promise<void>)=>{
     let directory:PathListing;
-    openPathPicker(app,{kind:'directory',title:name,workspace:scope.workspace,accept:app.tr('confirm'),
+    openPathPicker(app,{kind:'directory',title:name,...optionalField('workspace', scope.workspace),accept:app.tr('confirm'),
       confirm:async([path])=>{directory=await app.api('workspace.browse',{path,workspace:scope.workspace}).then(readPathListing)},
       accepted:()=>app.act(()=>next(directory))});
   };

@@ -10,7 +10,7 @@ type Rule = { hosts: Host[]; ns: string; uri?: string; attrs: string[]; removabl
 const drawing = 'http://schemas.microsoft.com/office/drawing/';
 const a14 = OOXML_NAMESPACE.drawing2010;
 const a15 = drawing+'2012/main';
-const modes = ['hlinkClick','hlinkHover'] as Host[];
+const modes: Host[] = ['hlinkClick','hlinkHover'];
 const rules: Record<string, Rule> = {
   compatExt: { hosts:['cNvPr'], ns:a14, uri:'63B3BB69-23CF-44E3-9099-C40C66FF867C', attrs:['spid'], removable:true },
   hiddenFill: { hosts:['spPr'], ns:a14, attrs:[], field:'fill', active:['noFill','solidFill','gradFill','blipFill','pattFill','grpFill'] },
@@ -36,7 +36,7 @@ const rules: Record<string, Rule> = {
   scriptLink: { hosts:['cNvPr','cNvPicPr','spPr'], ns:drawing+'2021/scriptlink', attrs:[] },
 };
 const nodes = (item?: DrawingNode, ns?: string, name?: string): DrawingNode[] =>
-  item ? childOoxmlElements(item,ns,name) as DrawingNode[] : [];
+  item ? childOoxmlElements(item,ns,name) : [];
 const attr = (node: DrawingNode, name: string): string | undefined => getOoxmlAttribute(node,'',name);
 const plain = (node?: DrawingNode) => node;
 
@@ -45,6 +45,7 @@ export function drawingExtensionRule(host: string, uri: string, name: { localNam
   const rule = rules[name.localName];
   if (rule && rule.ns === name.namespaceUri && rule.hosts.some(candidate => candidate === host)
     && (!rule.uri || rule.uri === uri.replace(/^\{|\}$/gu, '').toUpperCase())) return rule;
+  return undefined;
 }
 
 export function extensionSites(shape: DrawingNode, source: typeof plain = plain) {
@@ -64,14 +65,15 @@ export function extensionSites(shape: DrawingNode, source: typeof plain = plain)
   return candidates.flatMap(node => {
     if (!node) return [];
     const owner = source(node) ?? node;
-    const host = owner.name.localName as Host;
+    const name = owner.name.localName;
     return nodes(owner,a,'extLst').flatMap(list => nodes(list,a,'ext').flatMap(ext => {
       const uri = attr(ext,'uri');
       if (!uri) return [];
       return nodes(ext).flatMap(marker => {
         const kind = marker.name.localName;
-        const rule = drawingExtensionRule(host, uri, marker.name);
-        if (!rule) return [];
+        const rule = drawingExtensionRule(name, uri, marker.name);
+        const host = rule?.hosts.find(value => value === name);
+        if (!rule || !host) return [];
         return [{ node, owner, host, a, list, ext, uri, marker, kind, rule }];
       });
     }));
@@ -87,7 +89,7 @@ function visible(source: DrawingNode | undefined, ns: string) {
 
 export function readDrawingExtensions<Fill, Line, Effects, Scene, Format>(
   shape: DrawingNode, source: typeof plain, project: (syntax: DrawingNode) => {
-    fill: Fill; line: Line; effects: Effects; appearance3d?: {scene?: Scene; format?: Format};
+    fill?: Fill; line?: Line; effects: Effects; appearance3d?: {scene?: Scene; format?: Format};
   },
 ): readonly ProjectedExtension<Fill, Line, Effects, Scene, Format>[] | undefined {
   const result = extensionSites(shape,source).map(({ node,host,a,uri,marker,kind,rule }) => {
@@ -139,8 +141,8 @@ export type DrawingExtension = Readonly<{
 }>;
 type ProjectedExtension<Fill, Line, Effects, Scene, Format> = DrawingExtension & (
   | {field?:undefined; value?:undefined}
-  | {field:'fill'; value:Fill}
-  | {field:'line'; value:Line}
+  | {field:'fill'; value:Fill | undefined}
+  | {field:'line'; value:Line | undefined}
   | {field:'effects'; value:Effects}
   | {field:'scene' | 'format'; value:Scene | Format | undefined}
 );

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import {childOoxmlElements,getOoxmlAttribute,OOXML_NAMESPACE,parseOoxmlXml} from '@mokrew/document/opc/ooxml/index';
 import {wordBoolean} from './parser/wordSchemaValues.js';
 
@@ -28,7 +29,7 @@ export function controlWebExtension(properties:Node): WebExtension | undefined {
     return value===undefined ? true : wordBoolean(value,properties.name.namespaceUri);
   };
   const on=enabled(created??linked);
-  return {created:enabled(created),linked:enabled(linked),
+  return {...optionalField('created', enabled(created)),...optionalField('linked', enabled(linked)),
     state:on===undefined?'unknown':!on?'unbound':created?'created':'linked'};
 }
 

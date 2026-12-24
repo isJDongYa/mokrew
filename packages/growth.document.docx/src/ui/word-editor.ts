@@ -57,7 +57,7 @@ import type { Caption } from '@mokrew/workbench/ui/values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import { toolOwnerArgs } from '@mokrew/workbench/workbench';
-import { isList, itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, isList, itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 
 import { wordViewControls, type WordLayout } from './word-view-controls.js';
 type WindowActions = Parameters<typeof createWordWindowCommands>[2];
@@ -66,7 +66,7 @@ export type WordEditorHost = Pick<WordEditingContext, 'app' | 'host' | 'tab' | '
   Pick<WindowActions, 'officeRibbon' | 'undo' | 'redo' | 'fileCommands'> & {
     view: OfficeView;
     printPreviews: ReturnType<typeof createPrintPreviews>;
-    readonly document?: NonNullable<WordEditingContext['document']> & { cursor: number; docxRecovery?: { source?: string } };
+    readonly document: NonNullable<WordEditingContext['document']> & { cursor: number; docxRecovery?: { source?: string } } | undefined;
     readonly snapshot: Fields;
     readonly disposed: boolean;
     readonly switchingMode: boolean;
@@ -110,7 +110,7 @@ export type WordEditorHost = Pick<WordEditingContext, 'app' | 'host' | 'tab' | '
     fieldSource: OfficeView['file'];
     panelReady(id: string): Promise<void> | undefined;
     found(value: string): void;
-    openPage?: (page: number) => void;
+    openPage: ((page: number) => void) | undefined;
   };
 
 export function createWordEditor(shell: WordEditorHost) {
@@ -153,7 +153,7 @@ export function createWordEditor(shell: WordEditorHost) {
     if (term) {
       wordFocus.term=term;
       paperSelection.selectWord(term);
-    } else if (event.target.matches('[data-word-equation-ordinal]')) wordFocus.term=undefined;
+    } else if (event.target.matches('[data-word-equation-ordinal]')) delete wordFocus.term;
   }, { signal: lifetime });
   let markupSelection: { revision: number; range: WordHistorySelection } | undefined;
   let equations: ReturnType<typeof createWordEquationEditor>;
@@ -196,9 +196,10 @@ export function createWordEditor(shell: WordEditorHost) {
     const range = wordPaperSelection(documentRoot) ?? wordSurface.visibleTextRange();
     if (wordTarget.textBox && !wordTextBoxParagraphs.has(text(wordTarget.paragraph?.id))) return;
     if (range) return wordActions.activeWordRanges()?.captured ?? range;
-    if (wordTarget.revisionRange) return { ...wordTarget.revisionRange, backward:wordTarget.backward };
+    if (wordTarget.revisionRange) return { ...wordTarget.revisionRange, ...optionalField('backward', wordTarget.backward) };
     const id = text(wordTarget.paragraph?.id);
     if (id) return wordParagraphSelection(id,wordTarget.start ?? 0,wordTarget.end ?? 0);
+    return undefined;
   }
   async function commitInlineWordInput(): Promise<void> {
     commitInput();
@@ -276,6 +277,7 @@ export function createWordEditor(shell: WordEditorHost) {
     restoreLayout: content => controls.restoreLayout(content),
   });
   const wordSession: WordEditingContext = {
+    formatBar: undefined,
     tab, ribbon, stopPlacement: () => drawing.cancelBox(),
     scope,
     get paintSignal() { return shell.paintSignal },
@@ -309,7 +311,7 @@ export function createWordEditor(shell: WordEditorHost) {
     get selection() { return paperSelection },
     place: (range, reveal) => wordTargets?.place(range, reveal) ?? false,
     refreshMenu: () => wordWindowCommands?.sync(true),
-    write: (edit, selection) => applyCommand(edit, { word: selection }),
+    write: (edit, selection) => applyCommand(edit, { ...optionalField('word', selection) }),
   };
   const wordEditing = createWordEditing(wordSession);
   drawing = createWordDrawingTools(wordSession, wordEditing, {
@@ -377,7 +379,7 @@ export function createWordEditor(shell: WordEditorHost) {
     toggleBox: drawing.toggleBox,
     goto: () => wordSearch.advanced(false, true, true),
     openDocument: files.openLocalWordDocument,
-    importPdf: shell.importPdf && (() => shell.importPdf?.((word, viewport) => pagination.renderWordPapers(word, viewport, false, true, true))),
+    ...optionalField('importPdf', shell.importPdf && (() => shell.importPdf?.((word, viewport) => pagination.renderWordPapers(word, viewport, false, true, true)))),
     fieldSource: shell.fieldSource,
     exportPdf: () => printWordDocument(undefined, 'pdf'),
   });
@@ -443,7 +445,7 @@ export function createWordEditor(shell: WordEditorHost) {
       wordSearch.changeStory(region);
       wordEditing.typing.current = undefined;
       wordStoryEdit = { ...editing,
-        bodyRange: wordStoryEdit?.bodyRange ?? wordBodyRange ?? currentWordRange(),
+        ...optionalField('bodyRange', wordStoryEdit?.bodyRange ?? wordBodyRange ?? currentWordRange()),
         bodyScroll: wordStoryEdit?.bodyScroll ?? { top: documentRoot.scrollTop, left: documentRoot.scrollLeft } };
       wordEditing.edits.selection = wordParagraphSelection(id, offset, offset);
       content();
@@ -459,7 +461,7 @@ export function createWordEditor(shell: WordEditorHost) {
     documentName:()=>shell.document?.name ?? '', paragraphId:()=>text(wordTarget.paragraph?.id),
     app, host, navigation, navContent, documentRoot, savedWord, wordEditable, currentWordRange,
     selectWordCells: (cell, range) => paperSelection.selectWordCells(cell, range),
-    edit: (command, range) => applyCommand({ command }, { word: range && { before: range, after: range } }),
+    edit: (command, range) => applyCommand({ command }, { ...optionalField('word', range && { before: range, after: range }) }),
     placeWordRange: range => wordTargets?.place(range, true),
     searchOpen: () => wordSearch.open, searchSource: wordSearch.source,
     advancedWordSearch: wordSearch.advanced, dismissWordSearch: wordSearch.dismiss, focusMissingReference, followWordLink,
@@ -570,16 +572,16 @@ export function createWordEditor(shell: WordEditorHost) {
     const revision = list(obj(shell.snapshot.word).revisions).find(item => item.id === revisionId);
     if (!revision || !wordReview.visible(revision)) return;
     const range = resolvedWordRange(wordNodes.get(text(revision.paragraphId)), revisionId, resolution);
-    await applyCommand({ command: { kind: 'word.resolveRevision', revisionId, resolution } }, { word: range ? {
+    await applyCommand({ command: { kind: 'word.resolveRevision', revisionId, resolution } }, { ...optionalField('word', range ? {
       before: wordParagraphSelection(range.paragraphId, range.start, range.end),
       after: wordParagraphSelection(range.paragraphId, range.start, range.after),
-    } : undefined });
+    } : undefined) });
   }));
   wordBlocks = createWordBlockRenderer({
     app,
     settings: () => ({
-      editing: shell.document?.mode === 'edit', pages: controls.layout === 'pages', wordTypography: revisions.typography, wordLayoutProfile: pagination.profile,
-      wordFieldCodes: wordFields.codes, wordIndexMarks: wordFields.indexMarks, wordDesignMode: wordFields.design.active, previewing: wordMailMerge?.previewing, marks: show('marks'),
+      editing: shell.document?.mode === 'edit', pages: controls.layout === 'pages', ...optionalField('wordTypography', revisions.typography), wordLayoutProfile: pagination.profile,
+      wordFieldCodes: wordFields.codes, wordIndexMarks: wordFields.indexMarks, wordDesignMode: wordFields.design.active, ...optionalField('previewing', wordMailMerge?.previewing), marks: show('marks'),
     }),
     signal: () => shell.paintSignal,
     picture: shell.images.picture,
@@ -636,8 +638,8 @@ export function createWordEditor(shell: WordEditorHost) {
   wordStatus = installWordStatusMenu(app,bar,wordPageStatus,wordCountStatus,()=>{
     const page=pagination.pages[(wordFocus.page?.index??pagination.page)-1];
     return {
-      page,sections:list(obj(shell.snapshot.word).sections).map(s=>text(s.id)),
-      section:wordFocus.page?wordSurface.sectionAt(wordSurface.focusElement())??page?.dataset.wordSection:page?.dataset.wordSection,
+      ...optionalField('page', page),sections:list(obj(shell.snapshot.word).sections).map(s=>text(s.id)),
+      ...optionalField('section', wordFocus.page?wordSurface.sectionAt(wordSurface.focusElement())??page?.dataset.wordSection:page?.dataset.wordSection),
       track:obj(shell.snapshot.word).trackChanges===true,
       // The session mode advances before load replaces the previous pages.
       // Keep status rows in sync with the visible mode until controls refreshes both.
@@ -736,7 +738,10 @@ export function createWordEditor(shell: WordEditorHost) {
   }
   function tabs() {
     const paperRange = wordEditable() ? currentWordRange() : undefined;
-    if (paperRange) wordFocus.section = wordSurface.sectionAt(wordSurface.focusElement()) ?? wordFocus.section;
+    if (paperRange) {
+      const section = wordSurface.sectionAt(wordSurface.focusElement());
+      if (section!==undefined) wordFocus.section = section;
+    }
     const insertionPoint = paperRange && paperRange.start.paragraphId === wordTarget.paragraph?.id
       && paperRange.start.paragraphId === paperRange.end.paragraphId && paperRange.start.offset === paperRange.end.offset;
     const wordRibbonTarget = insertionPoint ? { ...wordTarget, typingFormat: wordEditing.typing.current?.paragraphId === paperRange.start.paragraphId
@@ -746,7 +751,7 @@ export function createWordEditor(shell: WordEditorHost) {
       writing: controls.writing, web: wordWebEditing, tinted: controls.warm,
       drawing: Boolean(drawing.borderMode || drawing.placing),
       usingDesktopBreaks: pagination.desktopBreaks,
-      back: beforeContents, clearBack() { beforeContents = undefined },
+      ...optionalField('back', beforeContents), clearBack() { beforeContents = undefined },
       toggleOutline, beginWriting, toggleWordBreakRules, switchWordEditLayout, locateWordTarget: wordWorkspace.locateWordTarget,
       toggleTint() { controls.toggleTint(); syncRibbon() },
       finalPrompt: final.prompt, syncRibbon, fieldView: wordFields,
@@ -754,19 +759,19 @@ export function createWordEditor(shell: WordEditorHost) {
       wordPageEditor.open, locateWordReview, {compare:chooseWordComparison, protect:wordDetails('protection')}, equations.ribbon(wordFocus.equation), wordPair, wordMailMerge, {
         count: wordWorkspace.openWordCount,
         select: wordActions.selectWordScope,
-        formatting: wordActions.activeWordRanges()?.parts,
+        ...optionalField('formatting', wordActions.activeWordRanges()?.parts),
         copy: wordActions.copySelection.open, collected: wordActions.copySelection.summary(),
         presentation: anchor => {
           const selection = currentWordRange();
           showWordSelectionSlides(tools, anchor, selection ? wordSelectionSlides(list(obj(shell.snapshot.word).blocks), selection) : []);
         },
-      }, { active: drawing.crop?.drawingId, sizes:drawing.crop?.editor.sizes, originals:originalPictures,
+      }, { ...optionalField('active', drawing.crop?.drawingId), ...optionalField('sizes', drawing.crop?.editor.sizes), originals:originalPictures,
         start: drawing.startCrop, apply: drawing.applyCrop, cancel: () => {
           const frame = drawing.crop?.frame;
           drawing.closeCrop();
           if (frame?.isConnected && frame.hasAttribute('data-selected')) frame.focus({preventScroll:true});
         } },
-      drawing.placeTextBox, paperSelection.preview.previewWordColor, { pen:drawing.pen, mode: drawing.borderMode,
+      drawing.placeTextBox, paperSelection.preview.previewWordColor, { pen:drawing.pen, ...optionalField('mode',drawing.borderMode),
         toggle: mode => drawing.setBorder(drawing.borderMode === mode ? undefined : mode), preview: drawing.preview },wordMarks(),wordPageEditor.numbers);
     wordReview.renderPane(workspace, center, list(obj(shell.snapshot.word).revisions), locateWordReview, wordComments.balloonAnchors);
     return tabs;
@@ -787,7 +792,7 @@ export function createWordEditor(shell: WordEditorHost) {
         word: obj(shell.snapshot.word), editable: wordEditable(), currentWordRange, tools,
         apply: async (command, range) => {
           if (shell.disposed || shell.document?.revision !== revision || !wordEditable()) return;
-          await applyCommand({ command }, { word: range && { before: range, after: range } });
+          await applyCommand({ command }, { ...optionalField('word', range && { before: range, after: range }) });
         },
       });
       return;
@@ -799,16 +804,17 @@ export function createWordEditor(shell: WordEditorHost) {
       renderWordInspector({
         inspector, documentRoot, wordTarget, wordView, paragraphs, wordPage: pagination.page, property,
         word: obj(shell.snapshot.word), wordPackage: obj(shell.snapshot.wordPackage),
-        range: currentWordRange(), typing: wordEditing.typing.current?.format, editable: wordEditable(),
+        ...optionalField('range', currentWordRange()), ...optionalField('typing', wordEditing.typing.current?.format), editable: wordEditable(),
         current: () => !shell.disposed && shell.document?.revision === revision && wordEditable(),
         restore: range => wordTargets?.place(range, true), startWordPictureCrop: drawing.startCrop, previewWordColor: paperSelection.preview.previewWordColor,
-        apply: (command, range) => applyCommand({ command }, { word: range && { before: range, after: range } }),
+        apply: (command, range) => applyCommand({ command }, { ...optionalField('word', range && { before: range, after: range }) }),
         prepareProperties: async () => {
           await commitInput(true);
           await shell.pending;
           if (!shell.disposed && shell.document?.format === 'docx' && shell.paintSignal && wordEditable()) {
             return { name: shell.document.name, wordPackage: obj(shell.snapshot.wordPackage), word: obj(shell.snapshot.word), signal: shell.paintSignal };
           }
+          return undefined;
         },
       });
       if (anchorOption) inspector.querySelector<HTMLInputElement>('[data-word-anchor-option="'+CSS.escape(anchorOption)+'"]')?.focus({preventScroll:true});
@@ -825,8 +831,8 @@ export function createWordEditor(shell: WordEditorHost) {
       paperSelection.clearWordInactiveSelection();
     }
     wordTargets = undefined;
-    wordFocus.field = undefined;
-    wordFocus.control = undefined;
+    delete wordFocus.field;
+    delete wordFocus.control;
     wordViewportToRestore = undefined;
     wordSearch.invalidate();
     if (!navigation.hidden && navContent.childElementCount) wordNav.remember();
@@ -853,7 +859,7 @@ export function createWordEditor(shell: WordEditorHost) {
     wordNoteParagraphs.clear();
     wordPictures.clear();
     wordGraphics.clear();
-    wordFocus.page = undefined;
+    delete wordFocus.page;
     wordPair.setPrimaryPages();
     documentRoot.toggleAttribute('data-word-paper-editor', shell.document?.format === 'docx' && wordEditable());
     if (documentRoot.hasAttribute('data-word-paper-editor')) {
@@ -884,13 +890,13 @@ export function createWordEditor(shell: WordEditorHost) {
     shell.openPage = jump;
     wordPageEditor.mount(pages);
     wordTargets = mountWordPageTargets(wordSession, wordEditing, {
-      signal, pages, pagesView, editable, flow: Boolean(flowMode), section: wordFocus.section,
+      signal, pages, ...optionalField('pagesView', pagesView), editable, flow: Boolean(flowMode), ...optionalField('section', wordFocus.section),
       nav: wordNav, comments: wordComments, copies: wordActions.copySelection, tools: paperTools,
       partial: Boolean(pagination.prefix), pictureUrl:shell.images.url, noteTarget,
       read: (resource, signal) => app.api('document.resource', { ...scope, resource, revision: shell.document?.revision }, signal).then(readWordAsset),
       compose: surface => pagination.renderWordPapers(word, surface, wordReview.mode === 'markup', false, true, foldedBlocks),
     });
-    wordTargets.restore({ prior, grouping: drawing.grouping, groupedObjects, groupedMembers, wordViewport, restoreWordSelection: wordMode.restoring });
+    wordTargets.restore({ prior, grouping: drawing.grouping, groupedObjects, groupedMembers, ...optionalField('wordViewport', wordViewport), restoreWordSelection: wordMode.restoring });
     if (wordEditable()) {
       wordWindowCommands.mount(wordStatusTools);
       wordEditing.proofing.mount(signal);

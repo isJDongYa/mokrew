@@ -98,7 +98,7 @@ export function readPptxSlideGuides(root: OoxmlXmlElement | undefined, legacyLis
     const { settings } = guideMetadata(node);
     const automatic = enabled(attr(settings, 'automaticColor'));
     const paint = automatic ? undefined : children(child(node, extendedNamespace, 'clr'), undefined, undefined)
-      .find(element => ([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(element.name.namespaceUri));
+      .find(element => [OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml].some(uri => uri === element.name.namespaceUri));
     const { color, transparency } = parsePptxColorNode(paint, theme);
     return Object.freeze({
       ...readCoordinates(node),

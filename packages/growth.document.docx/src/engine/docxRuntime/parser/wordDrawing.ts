@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   OfficePackage, OfficeWordChartAxis, OfficeWordChartContent,
   OfficeWordChartPlot, OfficeWordChartPlotType, OfficeWordChartSeries,
@@ -66,7 +66,7 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
     const relationships = pkg.relationshipsBySource
         ? pkg.relationshipsBySource.get(partPath) ?? []
         : [...parseRelationships(pkg, partPath).values()].map(relationship => ({
-            ...relationship, resolvedTarget: relationship.target,
+            ...relationship, targetMode:relationship.targetMode ?? 'Internal', resolvedTarget: relationship.target,
         }));
     const link = root && chartDrawingLink(root);
     let userShapes: OfficeWordChartContent['userShapes'];
@@ -79,7 +79,9 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
             userShapes.partPath=part;
             try {
                 const source = pkg.readXmlPart(part).tree;
-                userShapes.members=chartDrawingMembers(firstElement(source) as Parameters<typeof chartDrawingMembers>[0],root.name.namespaceUri,id=>{
+                const drawingRoot=firstElement(source);
+                if(!drawingRoot)throw new Error('Missing chart drawing root');
+                userShapes.members=chartDrawingMembers(drawingRoot,root.name.namespaceUri,id=>{
                     const references=pkg.relationshipsBySource ? pkg.relationshipsBySource.get(part) ?? []
                         : [...parseRelationships(pkg,part).values()].map(rel=>({...rel,resolvedTarget:rel.target}));
                     const matches=references.filter((r)=>r.id===id);
@@ -89,11 +91,12 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
                         !target || !pkg.readXmlPart || !pkg.hasPart(target) || pkg.partTypes?.get(target)!=='application/inkml+xml') return;
                     const model=parseInkMl(pkg.readXmlPart(target).tree,target);
                     if (model?.traces.length) return model;
+                    return undefined;
                 });
             } catch { userShapes.issue='chart-drawing-structure' }
         }
     }
-    const drawingOptions=chartDrawingOptions(root as Parameters<typeof chartDrawingOptions>[0]);
+    const drawingOptions=chartDrawingOptions(root);
     const overrides=relationships.filter((r)=>r.type?.endsWith('/themeOverride'));
     if(overrides.length===1){
         const strict=root.name.namespaceUri===OOXML_NAMESPACE.strictChart;
@@ -106,13 +109,13 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
                 const document=pkg.readXmlPart(target.resolvedTarget).tree;
                 const host=firstElement(document);
                 if(host?.name.localName==='themeOverride' && host.name.namespaceUri===ns){
-                    palette = chartTheme(host as Parameters<typeof chartTheme>[0], palette);
+                    palette = chartTheme(host, palette);
                     for (const option of themeDrawingOptions(host))drawingOptions.push(option);
                 }
             } catch { /* Leave unreadable optional parts intact for schema diagnostics. */ }
         }
     }
-    const data = chartWorkbook(root, relationships as Parameters<typeof chartWorkbook>[1]);
+    const data = chartWorkbook(root, relationships);
     const workbook = data?.kind === 'embedded' && !pkg.hasPart(data.partPath)
         ? { kind: 'missing', relationshipId: data.relationshipId, partPath: data.partPath } : data;
     const chart = firstDescendant(root, 'chart') ?? root;
@@ -131,12 +134,12 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
     const plotVisibleOnly = booleanValue(firstChild(chart, 'plotVisOnly'));
     const blanks = firstChild(chart, 'dispBlanksAs');
     const displayBlanksAs = blanks && (valueOf(blanks) ?? 'zero');
-    const extensions = officeChartExtensions(root as Parameters<typeof officeChartExtensions>[0]);
+    const extensions = officeChartExtensions(root);
     // Keep the cycle separate from dPt overrides, including gaps in sparse caches.
     const vary = varyChartPoints(plots);
     const slots = plots.reduce((count,plot) => Math.max(count, vary || plot.type === 'pie'
         ? plot.series[0]?.valuePointCount ?? plot.series[0]?.values?.length ?? 0 : plot.series.length), 0);
-    const styles = readWordChartStyle(pkg as Parameters<typeof readWordChartStyle>[0], relationships, palette, slots);
+    const styles = readWordChartStyle(pkg, relationships, palette, slots);
     const cycle = 'colorStyle' in styles ? styles.colorStyle?.cycle : undefined;
     const pointPalette = vary && (cycle?.length ? cycle : Array.from({ length: 6 }, (_, index) => {
         const color = palette['accent' + (index + 1)];
@@ -147,7 +150,7 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
         ...styles,
         ...(pointPalette && { pointPalette }),
         ...(extensions.length ? {extensions} : {}),
-        options: wordChartOptions(root as Parameters<typeof wordChartOptions>[0]),
+        options: wordChartOptions(root),
         drawingOptions,
         ...(userShapes ? { userShapes } : {}),
         ...(title ? { title } : {}),
@@ -227,9 +230,9 @@ function parseChartExData(element: OoxmlXmlElement): ChartExData {
         if (dimension.name.localName === 'strDim' && type === 'cat') {
             result.category = parseChartExDimension(dimension, false);
         }
-        else if (dimension.name.localName === 'numDim' && type && ['val', 'x', 'y', 'size'].includes(type)) {
+        else if (dimension.name.localName === 'numDim' && (type==='val' || type==='x' || type==='y' || type==='size')) {
             const key = type === 'val' ? 'value' : type;
-            result[key as keyof typeof result] = parseChartExDimension(dimension, true);
+            result[key] = parseChartExDimension(dimension, true);
         }
     }
     return result;
@@ -262,7 +265,7 @@ function parseChartExDimension(element: OoxmlXmlElement, numeric: boolean): Char
 function parseChartExSeries(element: OoxmlXmlElement, index: number, dataById: ReadonlyMap<string, ChartExData>): OfficeWordChartSeries {
     const dataId = valueOf(firstChild(element, 'dataId'));
     const data = dataById.get(dataId ?? '');
-    const categories = (data?.category?.levels ?? []) as {index:number; value:string|number}[][];
+    const categories = (data?.category?.levels ?? []);
     const labels = new Map<number, (string | number)[]>();
     for (const level of categories) for (const {index,value} of level) {
         const current=labels.get(index)??[];
@@ -369,7 +372,7 @@ function parseChartExAxis(element: OoxmlXmlElement): OfficeWordChartAxis {
         ...stringProperty('numberFormat', valueOf(numberFormat, 'formatCode')),
         ...(booleanAttribute(numberFormat, 'sourceLinked') === undefined
             ? {}
-            : { sourceLinked: booleanAttribute(numberFormat, 'sourceLinked') }),
+            : { ...optionalField('sourceLinked', booleanAttribute(numberFormat, 'sourceLinked')) }),
         ...(hidden === undefined ? {} : { hidden }),
         ...(gapWidth === undefined ? {} : { gapWidth }),
     };
@@ -381,25 +384,25 @@ export function parseWordDiagramContent(pkg: OfficePackage, input: {
     readonly colors?: string; relationships?: Parameters<typeof readWordDiagramCache>[3]; size?: Parameters<typeof readWordDiagramCache>[4]; palette?: Record<string,string>; namespace?: string }): OfficeWordDiagramContent | undefined {
     if (!input.data || !pkg.hasPart(input.data))
         return undefined;
-    const dataRoot = readWordDrawingPartRoot(pkg as Parameters<typeof readWordDrawingPartRoot>[0], input.data);
+    const dataRoot = readWordDrawingPartRoot(pkg, input.data);
     if (!dataRoot)
         return undefined;
-    const cache = readWordDiagramCache(pkg as Parameters<typeof readWordDiagramCache>[0], input.data, dataRoot, input.relationships ?? new Map<string, import('./wordDiagramDrawing.js').Relation>(), input.size, input.palette);
-    const listItems=(list: string,child: string)=>childElements(firstChild(dataRoot as OoxmlXmlParent,list),child).filter(n=>n.name.namespaceUri===dataRoot.name.namespaceUri);
+    const cache = readWordDiagramCache(pkg, input.data, dataRoot, input.relationships ?? new Map<string, import('./wordDiagramDrawing.js').Relation>(), input.size, input.palette);
+    const listItems=(list: string,child: string)=>childElements(firstChild(dataRoot,list),child).filter(n=>n.name.namespaceUri===dataRoot.name.namespaceUri);
     const nodes = listItems('ptLst','pt').map(parseDiagramNode);
     const connections = listItems('cxnLst','cxn').map(parseDiagramConnection);
-    const layoutRoot = input.layout ? readWordDrawingPartRoot(pkg as Parameters<typeof readWordDrawingPartRoot>[0], input.layout) : undefined;
-    const styleRoot = input.quickStyle ? readWordDrawingPartRoot(pkg as Parameters<typeof readWordDrawingPartRoot>[0], input.quickStyle) : undefined;
-    const colorsRoot = input.colors ? readWordDrawingPartRoot(pkg as Parameters<typeof readWordDrawingPartRoot>[0], input.colors) : undefined;
+    const layoutRoot = input.layout ? readWordDrawingPartRoot(pkg, input.layout) : undefined;
+    const styleRoot = input.quickStyle ? readWordDrawingPartRoot(pkg, input.quickStyle) : undefined;
+    const colorsRoot = input.colors ? readWordDrawingPartRoot(pkg, input.colors) : undefined;
     const roots={data:dataRoot,layout:layoutRoot,quickStyle:styleRoot,colors:colorsRoot};
     const definitions=diagramSources.filter(source=>input[source.part]).map(source=>
-        diagramDefinition(roots[source.part] as Parameters<typeof diagramDefinition>[0],source,input.namespace ?? dataRoot.name.namespaceUri));
-    const algorithm = firstDescendant(layoutRoot as OoxmlXmlParent, 'alg');
+        diagramDefinition(roots[source.part],source,input.namespace ?? dataRoot.name.namespaceUri));
+    const algorithm = firstDescendant(layoutRoot, 'alg');
     const layoutType = diagramLayoutType(valueOf(algorithm, 'type'));
     const layoutDirection = diagramLayoutDirection(valueOf(descendants(algorithm, 'param').find((param) => valueOf(param, 'type') === 'linDir')));
-    const layoutName = definitionTitle(layoutRoot as OoxmlXmlElement);
-    const styleName = definitionTitle(styleRoot as OoxmlXmlElement);
-    const colorName = definitionTitle(colorsRoot as OoxmlXmlElement);
+    const layoutName = definitionTitle(layoutRoot);
+    const styleName = definitionTitle(styleRoot);
+    const colorName = definitionTitle(colorsRoot);
     return {
         parts: {
             data: input.data,
@@ -497,12 +500,12 @@ function parseChartSeries(element: OoxmlXmlElement, palette: Record<string, stri
     const pointColors: Record<string, NonNullable<ReturnType<typeof paint>>> = {};
     const child = (parent: OoxmlXmlElement, local: string) => childElements(parent, local).find(n => n.name.namespaceUri === element.name.namespaceUri);
     const properties = child(element, 'spPr');
-    const fill = paint(properties as Parameters<typeof paint>[0], palette);
-    const line = paint(firstChild(properties, 'ln') as Parameters<typeof paint>[0], palette);
+    const fill = paint(properties, palette);
+    const line = paint(firstChild(properties, 'ln'), palette);
     for (const point of childElements(element, 'dPt')) {
         if (point.name.namespaceUri !== element.name.namespaceUri) continue;
         const index = integerValue(child(point, 'idx'));
-        const color = paint(child(point, 'spPr') as Parameters<typeof paint>[0], palette);
+        const color = paint(child(point, 'spPr'), palette);
         if (index !== undefined && Number.isSafeInteger(index) && index >= 0 && color) pointColors[index] = color;
     }
     const nameSource = firstChild(element, 'tx');
@@ -609,7 +612,7 @@ function parseDiagramNode(element: OoxmlXmlElement): OfficeWordDiagramNode {
         ...stringProperty('styleLabel', valueOf(properties, 'styleLbl')),
         ...(booleanAttribute(properties, 'phldr') === undefined
             ? {}
-            : { placeholder: booleanAttribute(properties, 'phldr') }),
+            : { ...optionalField('placeholder', booleanAttribute(properties, 'phldr')) }),
     };
 }
 function parseDiagramConnection(element: OoxmlXmlElement): OfficeWordDiagramConnection {
@@ -630,7 +633,7 @@ function referenceData(element: OoxmlXmlElement | undefined, kind: 'category' | 
     if (!element)
         return { values: [] };
     const formula = textValue(firstDescendant(element, 'f')) || undefined;
-    const layered=kind==='category'?categoryAlternative(element as Parameters<typeof categoryAlternative>[0]):undefined;
+    const layered=kind==='category'?categoryAlternative(element):undefined;
     const cache = layered?.data ?? firstDescendant(element, 'numCache')
         ?? firstDescendant(element, 'strCache')
         ?? firstDescendant(element, 'numLit')
@@ -752,7 +755,7 @@ function firstElement(parent: OoxmlXmlParent): OoxmlXmlElement | undefined {
 function childElements(parent: OoxmlXmlParent | undefined, localName?: string): OoxmlXmlElement[] {
     if (!parent)
         return [];
-    return parent.children.filter((node) => (node.kind === 'element' && (!localName || node.name.localName === localName))) as OoxmlXmlElement[];
+    return parent.children.filter((node):node is OoxmlXmlElement => node.kind === 'element' && (!localName || node.name.localName === localName));
 }
 function firstChild(parent: OoxmlXmlParent | undefined, localName: string): OoxmlXmlElement | undefined {
     return childElements(parent, localName)[0];
@@ -828,10 +831,10 @@ function chartExInterval(value: string | undefined): { intervalClosed?: 'left' |
             : {};
 }
 function automaticNumberProperty<Key extends string>(key: Key, value: string | undefined): Partial<Record<Key, number | 'auto'>> {
-    if (value === 'auto')
-        return { [key]: 'auto' } as Partial<Record<Key, 'auto'>>;
-    const number = finiteNumber(value);
-    return number === undefined ? {} : { [key]: number } as Partial<Record<Key, number>>;
+    const result: Partial<Record<Key, number | 'auto'>> = {};
+    const parsed = value === 'auto' ? value : finiteNumber(value);
+    if (parsed !== undefined) result[key] = parsed;
+    return result;
 }
 function finiteNumber(value: string | undefined): number | undefined {
     if (value === undefined || value.trim() === '')

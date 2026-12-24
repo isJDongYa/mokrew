@@ -159,7 +159,6 @@ export function rebaseRichSort(state:Element,spreadsheet:string,transform:(ref:s
   }
 }
 
-
 type RichEntry = {key:string;value:XlsxRichValueScalar};
 type RichRecord = {entries:readonly RichEntry[]};
 type FilterRule = Partial<XlsxDateGroupItem> & {kind?:string;keyPath?:readonly string[];blank?:boolean;nodata?:boolean;value?:number|string;
@@ -207,6 +206,7 @@ export function compileRichFilter(rule:RichCriteria,records:readonly RichRecord[
         if(rule.type==='belowAverage')return value<rule.value;
         if(rule.maximumValue!==undefined)return value>=rule.value && value<rule.maximumValue;
       }
+      return undefined;
     };
     return (record?:RichRecord)=>{
       const value=richValue(record,keyPath,records);
@@ -227,12 +227,11 @@ export function compileRichFilter(rule:RichCriteria,records:readonly RichRecord[
   };
 }
 
-
 // Match only attributes which rebaseRichSort visits. Identical QNames under
 // foreign extensions (including compatibility alternatives) remain protected.
-export function richSortAnchors(tree:object) {
+export function richSortAnchors(tree:import('@mokrew/document/opc/ooxml/index').OoxmlXmlDocument) {
   const owned=new Set<object>();
-  const root=children(tree as Element).find(item=>item.name.localName==='worksheet');
+  const root=tree.children.filter(item=>item.kind==='element').find(item=>item.name.localName==='worksheet');
   if(!root || (root.name.namespaceUri!==OOXML_NAMESPACE.spreadsheetml &&
       root.name.namespaceUri!==OOXML_NAMESPACE.strictSpreadsheetml))return owned;
   const first=(parent:Element|undefined,label:string):Element|undefined=>

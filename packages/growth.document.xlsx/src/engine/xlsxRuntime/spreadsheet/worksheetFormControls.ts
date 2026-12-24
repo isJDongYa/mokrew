@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxWorkbookSheetModel, XlsxWorksheetModel, XlsxWorksheetDrawing } from './spreadsheetTypes.js';
 import type {
   OoxmlArchiveEntries, OoxmlEntrySource, OoxmlPackageModel, OoxmlXmlDocument, OoxmlXmlElement,
@@ -60,7 +60,7 @@ const read = (entries: OoxmlEntrySource,path: string) => readXlsxPartTree(entrie
 const outgoing = (model: OoxmlPackageModel,part: string) => model.relationshipSets.find(set=>set.sourcePart===part)?.relationships ?? [];
 
 // Form controls are passive local controls. Never resolve a macro callback.
-const kindFor=(props: OoxmlXmlElement)=>Object.keys(formTypes).find(key=>formTypes[key as keyof typeof formTypes]===attr(props,'objectType'));
+const kindFor=(props: OoxmlXmlElement)=>Object.entries(formTypes).find(([,type])=>type===attr(props,'objectType'))?.[0];
 const choices=(type: string | undefined)=>type==='list'||type==='combo';
 const numericControl=(type: string | undefined)=>type==='scroll'||type==='spin';
 // The list or numeric selector owns its display. Its accessible name lives on the
@@ -97,7 +97,7 @@ export function readXlsxWorksheetControls(entries: OoxmlArchiveEntries, root: Oo
         if (!id || !rel || !byLink(rel,'ctrlProp',owner) || !entries.has(rel.resolvedTarget)) return [];
         const control = firstOoxmlElement(record,ns,'controlPr');
         const contentType=ooxmlContentTypeForPart(model.contentTypes,rel.resolvedTarget)?.toLowerCase();
-        const common={id,name:attr(record,'name')??'',relationshipId:rel.id,propertyPartPath:rel.resolvedTarget,contentType,
+        const common={id,name:attr(record,'name')??'',relationshipId:rel.id,propertyPartPath:rel.resolvedTarget,...optionalField('contentType', contentType),
             ...(control ? {anchor:parseXlsxObjectAnchor(control,true)} : {}),disabled:['1','true'].includes(attr(control,'disabled')??'')};
         try {
             if(contentType!==controlsContentType)throw Error('Invalid XLSX ctrlProp content type');
@@ -178,7 +178,7 @@ export function moveXlsxBoundObject(entries: Map<string, Uint8Array>, sheetId: s
             throw Error('工作表嵌入对象受保护或绑定不明确，未移动。');
         record=nodes[0];
     }
-    const axes=sheetAxes({...model.layout,...model.format,rows:[...model.layout.rows.values()],columns:model.columnRanges,columnDigitWidth});
+    const axes=sheetAxes({...model.layout,...model.format,rows:[...model.layout.rows.values()],columns:model.columnRanges,...optionalField('columnDigitWidth', columnDigitWidth)});
     const {start,width,height}=sheetDrawingBox(axes,anchor);
     if (!(width>0 && height>0)) throw Error('Invalid XLSX object anchor dimensions');
     const point=(x: number,y: number)=>{
@@ -238,7 +238,7 @@ function controlBounds(entries: OoxmlArchiveEntries, edit: AddControl, start: Po
         !(kind==='oneCell'||kind==='twoCell'&&to&&point(to)&&to.column>=from.column&&to.row>=from.row))
         throw Error('请选择有效的控件区域。');
     const model=parseXlsxWorksheetModel(entries,edit.sheetId);
-    const axes=sheetAxes({...model.layout,...model.format,rows:[...model.layout.rows.values()],columns:model.columnRanges,columnDigitWidth:edit.columnDigitWidth});
+    const axes=sheetAxes({...model.layout,...model.format,rows:[...model.layout.rows.values()],columns:model.columnRanges,...optionalField('columnDigitWidth', edit.columnDigitWidth)});
     const {start:{x,y},width,height}=sheetDrawingBox(axes,edit.anchor);
     // Document row heights are points. Distances between exact markers
     // can include fractions of a pixel even when both offsets are integers.
@@ -291,7 +291,7 @@ function formShapeType(root: OoxmlXmlElement,vp: string) {
 // Retain unknown attributes, comments, extension nodes and foreign types.
 function containsVmlData(root: OoxmlXmlElement) {
     if (root.attributes.some(a=>a.name.namespaceUri!==OOXML_NAMESPACE.xmlns)) return true;
-    const items=root.children.filter(node=>(node.kind!=='text'||node.value.trim())&&!isGeneratedIdMap(node as Parameters<typeof isGeneratedIdMap>[0]));
+    const items=root.children.filter(node=>(node.kind!=='text'||node.value.trim())&&(node.kind!=='element'||!isGeneratedIdMap(node)));
     return items.length>0 && (items.length!==1 || !isDeepStrictEqual(items[0],hostType('v','o')));
 }
 
@@ -602,7 +602,7 @@ function reconcileRemovedControl(entries: Map<string, Uint8Array>,ctx: FormConte
     // path checks protection, formula cells, disabled peers and cached values.
     const value=shift ? current===removed.radioIndex ? 0 : current-1 : undefined;
     return editXlsxCheckbox(entries,{kind:'sheet.setFormControlLink',sheetId:ctx.sheet.id,
-        controlId:keep.id,linkedCell:removed.linkedCell},false,{value});
+        controlId:keep.id,linkedCell:removed.linkedCell},false,{...optionalField('value', value)});
 }
 
 export function deleteXlsxFormControl(entries: Map<string, Uint8Array>,edit: ControlKey,removeDrawing: (
@@ -825,4 +825,5 @@ export function editXlsxCheckbox(entries: Map<string, Uint8Array>,edit: ControlE
         }
         if(content.value!==current)return {kind:'sheet.setTypedCell',sheetId:target.sheet.id,cell:target.cell,content};
     }
+    return undefined;
 }

@@ -12,7 +12,7 @@ import { layoutWordTabs } from './word/render/word-tabs.js';
 import { paintWordDropCaps } from './word/render/word-typography-layout.js';
 import { renderWordPages } from './word-paper-renderer.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
-import { itemAt, object as obj, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as obj, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { WordEditingContext, createWordEditing } from './word-editing.js';
@@ -102,7 +102,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
     screen: () => wordEditing.typing.events.composing || !documentRoot.isConnected || context.previewing
       ? undefined : { pages: wordPapers, roots: context.targets?.stream?.roots() ?? wordPapers },
     environment: () => ({ review: context.review.mode, layout: ops.layout, marks: ops.showingMarks(),
-      fontEpoch, profile: wordLayoutProfile, typography: context.typography }),
+      fontEpoch, profile: wordLayoutProfile, ...optionalField('typography', context.typography) }),
     readingRange: () => wordEditable() ? undefined : wordSurface.visibleTextRange(),
     send: fields => context.read(fields),
   });
@@ -152,13 +152,13 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
     peer?: { typography: OfficeTypography; url: (resource: string) => Promise<string> }): HTMLElement[] {
     for (const face of (peer?.typography ?? context.typography)?.faces ?? []) window.document.fonts.add(face);
     const pages = renderWordPages(word, viewport, ops.blocks, {
-      markup, printing, deferredImages, hiddenBlocks, transfer, editable: !printing && wordEditable(),
-      profile: wordLayoutProfile, typography: peer?.typography,
+      markup, printing, deferredImages, ...optionalField('hiddenBlocks', hiddenBlocks), ...optionalField('transfer', transfer), editable: !printing && wordEditable(),
+      profile: wordLayoutProfile, ...optionalField('typography', peer?.typography),
       picture: context.images.picture, pictureUrl: peer?.url ?? context.images.url,
-      reflow: !printing && viewport===documentRoot ? {cache:wordReflowCache,
+      ...(!printing && viewport===documentRoot ? {reflow:{cache:wordReflowCache,
         view:{viewId:id,editable:wordEditable(),markup,reviewMode:context.review.projection,wordLayout:ops.layout,wordFieldCodes:ops.fields.codes,wordIndexMarks:ops.fields.indexMarks,deferredImages,showHidden:ops.showingMarks(),
           pixelRatio:window.devicePixelRatio,locale:navigator.language,workbenchTheme:window.document.documentElement.dataset.theme,
-          fontEpoch:provisionalFontEpoch,fontFiles:context.typography?.fontKey,fontFamilies:[...(context.typography?.families??[])]}} : undefined,
+          fontEpoch:provisionalFontEpoch,fontFiles:context.typography?.fontKey,fontFamilies:[...(context.typography?.families??[])]}}} : {}),
     });
     for (const page of pages) addWordPageBackground(page, word, peer?.url);
     return pages;
@@ -299,7 +299,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
       const after=continued ? continued.target : 3;
       try {
         const suffix=paint({revision:context.document.revision,environment,
-          resume:continued?.cursor,after,pause:true,receive:state=>{ cursor=state }});
+          ...optionalField('resume', continued?.cursor),...optionalField('after', after),pause:true,receive:state=>{ cursor=state }});
         return continued ? [...continued.prefix,...suffix] : suffix;
       } catch(error) {
         if (!continued || obj(error).code!=='docx-checkpoint-stale') throw error;
@@ -321,7 +321,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
         // For parked pages the owner is a detached fragment. Only keep
         // mounted prefix papers when synchronously continuing this view.
         const active=cursor && !context.targets?.stream?.windowed && !measuredDuringFontLoad;
-        continuation = active && cursor ? { prefix: pages, cursor, target: target && target <= 100 ? target : undefined } : undefined;
+        continuation = active && cursor ? { prefix: pages, cursor, ...optionalField('target', target && target <= 100 ? target : undefined) } : undefined;
         content();
       };
       wordPrefix={revision,pages:pages.length,resume};
@@ -363,9 +363,9 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
     }
     const pagesView = !flowMode ? mountWordPages(app, documentRoot, pageTools, pages, {
       initial: wordPage, signal, modeKey: savedWord + ':mode',
-      paperZoomToolbar: editable ? wordStatusTools : undefined,
+      ...optionalField('paperZoomToolbar', editable ? wordStatusTools : undefined),
       papers: pages.map(page => ({
-        width: parseFloat(page.style.inlineSize), height: parseFloat(page.style.minBlockSize), label: page.dataset.pageLabel,
+        width: parseFloat(page.style.inlineSize), height: parseFloat(page.style.minBlockSize), ...optionalField('label', page.dataset.pageLabel),
       })),
       select: index => {
         const changed = wordPage !== index;
@@ -376,11 +376,13 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
         // A reveal can dispatch a delayed scroll after paperSelection.selectWord. Only
         // switch back to the reading position when the viewport moves on.
         if (wordFocus.page && (wordFocus.page.scrollTop !== documentRoot.scrollTop
-          || wordPapers[wordFocus.page.index - 1]?.closest('[hidden]'))) wordFocus.page = undefined;
+          || wordPapers[wordFocus.page.index - 1]?.closest('[hidden]'))) delete wordFocus.page;
         // Opening a dialog clears the DOM selection, but the caret may still
         // belong to another section on this same page.
-        wordFocus.section = (editable && wordSurface.sectionAt(wordSurface.focusElement())) || (wordFocus.page && wordFocus.section)
+        const sectionAtPage = (editable && wordSurface.sectionAt(wordSurface.focusElement())) || (wordFocus.page && wordFocus.section)
           || pages[index - 1]?.dataset.section || undefined;
+    if (sectionAtPage!==undefined) wordFocus.section=sectionAtPage;
+    else delete wordFocus.section;
         paintWordPageStatus();
         ops.refreshRulers();
         if (changed) scheduleRibbon();
@@ -513,6 +515,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
       const id = paragraph.dataset.paragraph;
       if (id) return { id, offset: wordFragmentStart(paragraph), top: box.top - viewport.top };
     }
+    return undefined;
   }
 
   return {

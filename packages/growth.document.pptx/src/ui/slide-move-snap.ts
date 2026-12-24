@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 export type MoveAxis = 'x' | 'y';
 type Span = [number, number];
 type Anchors = [number, number, number];
@@ -38,11 +39,12 @@ function nearestAlignment(delta: number, sets: readonly Anchors[], targets: read
         const error = Math.abs(delta - value);
         if (error > distance || error === distance && best) continue;
         distance = error;
-        best = { value, source: target.source, at: target.at, peer: target.peer };
+        best = { value, source: target.source, at: target.at, ...optionalField('peer', target.peer) };
       }
     }
     if (best) return best;
   }
+  return undefined;
 }
 
 function spacingSnap(axis: MoveAxis, delta: number, crossDelta: number, moving: MoveEdges,
@@ -128,7 +130,8 @@ export function slideMoveSnapping({ moving, primary, peers, size, scale, referen
         && (!held.neighbors || held.neighbors.every(peer => visible.has(peer))
           && spacingBand(axis, moving, cross, held.neighbors)[1] > spacingBand(axis, moving, cross, held.neighbors)[0])) match = held;
     }
-    active[axis] = match;
+    if (match) active[axis] = match;
+    else delete active[axis];
     return { ...match, value: Math.round(match?.value ?? delta) };
   }
   return snap;

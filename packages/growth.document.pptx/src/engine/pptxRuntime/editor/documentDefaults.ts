@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, isList } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { tableStylePartPath, type RecentColor } from '../ast/documentDefaults.js';
 
@@ -65,5 +65,5 @@ export function editDocumentDefaults<T extends Snapshot>(ast:T, command:{recentC
       changed.push('defaultTableStyleId');
     }
   }
-  return { changed, presentation: { ...previous, recentColors, tableStyles, declaredConformance } };
+  return { changed, presentation: omitUndefined({ ...previous, recentColors, tableStyles, declaredConformance }) };
 }

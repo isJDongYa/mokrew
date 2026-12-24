@@ -1,5 +1,4 @@
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
-import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlElement, ooxmlName, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -73,7 +72,7 @@ export function writePptxDrawingObjectEffect(entries: Map<string, Uint8Array>, c
     const next = drawingEffectElement(effect, command.source, profile);
     const xmlns = { name:ooxmlName('xmlns','a',OOXML_NAMESPACE.xmlns), value:profile.drawingml };
     const name = (local: string) => ooxmlName('a',local,profile.drawingml);
-    if (previous && serializeOoxmlXml({ children:[previous] } as OoxmlXmlDocument) === serializeOoxmlXml({ children:[next] } as OoxmlXmlDocument)) return shapeIdentity(shape);
+    if (previous && serializeOoxmlXml({ kind:'document', children:[previous] }) === serializeOoxmlXml({ kind:'document', children:[next] })) return shapeIdentity(shape);
     if (!list) {
       list = ooxmlElement(name('effectLst'),[xmlns]);
       insertBeforeNamedChildren(properties,list,table ? ['tableStyle','tableStyleId','extLst'] : ['scene3d','sp3d','extLst']);

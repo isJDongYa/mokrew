@@ -6,7 +6,7 @@ import { wordTableBorderPreview } from './word-table-border-panel.js';
 import { wordCellRange } from './word-table-selection.js';
 import { beginWordPlacement, wordAnchorParagraphAt } from './word-placement.js';
 import type { WordEditingContext, createWordEditing } from './word-editing.js';
-import { itemAt, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
 import type { WordTablePen } from './word-table-border-panel.js';
@@ -170,7 +170,7 @@ export function createWordDrawingTools(context: WordEditingContext, wordEditing:
     const controller = wordBoxTool = new AbortController();
     controller.signal.addEventListener('abort', () => { wordBoxTool = undefined; }, { once: true });
     beginWordPlacement({
-      root: documentRoot, controller, viewSignal, vertical, drawing, mode, repeat,
+      root: documentRoot, controller, viewSignal, vertical, ...optionalField('drawing', drawing), mode, repeat,
       label: local, anchorAt, preview: wordShapePreview,
       table: (afterParagraphId, columnWidth, rowHeight, indent) => app.act(async () => {
         const firstParagraphId = newWordParagraphId();

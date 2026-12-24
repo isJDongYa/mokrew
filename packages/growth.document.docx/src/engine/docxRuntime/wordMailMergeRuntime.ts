@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type { WordDocumentEditCommand, WordSessionSnapshot } from './wordTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { basename, extname } from 'node:path';
@@ -63,8 +63,8 @@ export function materializeWordMailMergeRecord(ast: WordSessionSnapshot, entries
   if (!fields.length) throw new Error('The DOCX document does not contain mail merge fields');
   const result = evaluateWordFieldResults(ast, {
     fieldIds: fields.map(field => field.id), mergeAnswers,
-    mailMerge: { rows, index, sequence: request.sequence },
-    locale: request.locale,
+    mailMerge: { rows, index, ...optionalField('sequence', request.sequence) },
+    ...optionalField('locale', request.locale),
   });
   const edits = result.writes.map(({ paragraphId, ordinal, instruction, result, dirty }) => ({
     paragraphId, ordinal, instruction, changes: { result, dirty },

@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { SlideChangeSnapshot } from '../presentationTypes.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
@@ -159,7 +160,7 @@ export function materializePptxPresentationAst(ast: PresentationSnapshot, source
   materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionParts, false, bindings);
   for (const edit of retiredDesignParts) entries = writePptxMasterDesign(entries, ast, edit);
   materializePresentationProperties(entries, ast, dirtyNodeIds);
-  if (ast.dirtyFields?.['pptx:presentation:slide-size']?.includes('frames')) writePptxSlideFrames(entries, ast.presentation as Parameters<typeof writePptxSlideFrames>[1]);
+  if (ast.dirtyFields?.['pptx:presentation:slide-size']?.includes('frames')) writePptxSlideFrames(entries, ast.presentation);
   writePptxAuxiliaryPaper(entries, ast.auxiliaryPaperEdits ?? []);
   writePptxCustomProperties(entries, ast);
   writePptxExtendedProperties(entries, ast);
@@ -233,7 +234,7 @@ function materializeSlideChanges(entries: Map<string, Uint8Array>, ast: SlideCha
   for (const edit of ast.tableEdits) materializeTableEdit(entries, edit);
   for (const edit of ast.commentEdits) materializeCommentEdit(entries, edit);
   for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionParts, bindings);
-  writePptxModernComments(entries, ast as Parameters<typeof writePptxModernComments>[1]);
+  writePptxModernComments(entries, ast);
   const publications: Parameters<typeof applyPptxChartDataEdit>[2] = new Map<{ changes: readonly import('../presentationTypes.js').WorkbookCellChange[]; }, Map<string, Set<string>>>();
   for (const edit of ast.chartDataEdits) materializeChartEdit(entries, edit, publications, copied);
   for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
@@ -249,7 +250,7 @@ function materializeGroupCopy(entries: Map<string, Uint8Array>, edit: Extract<im
   const properties = {
     dirtyFields,
     textBodiesBySlide: { [slideId]: { boxes: snapshot.boxes } },
-    textLinks: snapshot.textLinks && { [slideId]: snapshot.textLinks },
+    ...optionalField('textLinks', snapshot.textLinks && { [slideId]: snapshot.textLinks }),
     textPictureAssets: Object.fromEntries(Object.entries(snapshot.textPictureAssets).map(([part, asset]) =>
       [part, { ...asset, slideIds: [slideId] }])),
     pictureFillAssets: snapshot.pictureFillAssets,
@@ -286,10 +287,10 @@ function materializeSlide(entries: Map<string, Uint8Array>, ast: SlideChangeSnap
     kind: 'presentation.setSlideMasterShapes', slideId: slide.id, showMasterShapes: slide.showMasterShapes,
   }, boundSlideContext(entries, slide, bindings));
   if (dirtyNodeIds.has(slideNodeId) && fields.has('layout')) applyPptxSlideStructureEdit(entries, {
-    kind: 'presentation.setSlideLayout', slideId: slide.id, layoutPartPath: slide.layout?.partPath, resetColorMap:fields.has('colorMap'),
+    kind: 'presentation.setSlideLayout', slideId: slide.id, ...optionalField('layoutPartPath', slide.layout?.partPath), resetColorMap:fields.has('colorMap'),
   });
   if (dirtyNodeIds.has(slideNodeId) && fields.has('notes')) applyPptxNotesTextEdit(entries, {
-    kind: 'presentation.setNotesText', slideId: slide.id, paragraphs: slide.notes.paragraphs, paragraphOrigins: slide.notes.paragraphOrigins,
+    kind: 'presentation.setNotesText', slideId: slide.id, ...optionalField('paragraphs', slide.notes.paragraphs), ...optionalField('paragraphOrigins', slide.notes.paragraphOrigins),
   });
   if (dirtyNodeIds.has(slideNodeId) && fields.has('background')) writePptxSlideBackground(entries, slide, ast.pictureFillAssets);
   if (dirtyNodeIds.has(slideNodeId) && fields.has('transition')) writePptxSlideTransition(entries, slide, retiredTransitionParts);
@@ -344,7 +345,7 @@ function materializeElement(entries: Map<string, Uint8Array>, ast: ElementState,
     kind: 'presentation.setShapeCharacters', slideId: slide.id, shapeId: element.id, paragraphs: requiredChange(element.textBody, 'text body', element.id).paragraphs,
   }, boundSlideContext(entries, slide, bindings, element.id));
   if (fields.has('name')) applyPptxShapeMetadataEdit(entries, {
-    kind: 'presentation.setShapeName', slideId: slide.id, shapeId: element.id, name: element.name,
+    kind: 'presentation.setShapeName', slideId: slide.id, shapeId: element.id, ...optionalField('name', element.name),
   });
   if (fields.has('hidden')) applyPptxShapeMetadataEdit(entries, {
     kind: 'presentation.setShapeHidden', slideId: slide.id, shapeId: element.id, hidden: element.hidden === true,
@@ -355,7 +356,7 @@ function materializeElement(entries: Map<string, Uint8Array>, ast: ElementState,
     ...(fields.has('description') ? { description: element.description ?? null } : {}),
   });
   if (fields.has('decorative')) applyPptxShapeMetadataEdit(entries, {
-    kind: 'presentation.setShapeDecorative', slideId: slide.id, shapeId: element.id, decorative: element.decorative,
+    kind: 'presentation.setShapeDecorative', slideId: slide.id, shapeId: element.id, ...optionalField('decorative', element.decorative),
   });
   for (const event of ['click', 'hover'] as const) {
     const field = event === 'click' ? 'clickAction' : 'hoverAction';
@@ -365,11 +366,11 @@ function materializeElement(entries: Map<string, Uint8Array>, ast: ElementState,
   }
   if (fields.has('resetPlaceholderTransform') && !fields.has('transform')) {
     writePptxPlaceholderTransformReset(entries, slide.id, element.id);
-  } else if (fields.has('transform')) applyPptxShapeTransformEdit(entries, {
+  } else if (fields.has('transform')) applyPptxShapeTransformEdit(entries, omitUndefined({
     kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: element.id,
     bounds: element.bounds, rotation: element.rotation,
     flipHorizontal: element.flipHorizontal, flipVertical: element.flipVertical,
-  }, { validateLocks: false });
+  }), { validateLocks: false });
   if (fields.has('geometryPreset') || fields.has('geometryAdjustments') || fields.has('geometryPathPoints')) {
     writePptxShapeGeometry(entries, slide.id, element.id, requiredChange(element.geometry, 'geometry', element.id),
       fields.has('geometryAdjustments'), fields.has('geometryPathPoints'), fields.has('geometryPreset'));
@@ -392,7 +393,7 @@ function materializeElement(entries: Map<string, Uint8Array>, ast: ElementState,
     kind: 'presentation.setShapeStyle', slideId: slide.id, shapeId: element.id, fill: direct.fill,
   });
   if (fields.has('line')) applyPptxShapeStyleEdit(entries, {
-    kind: 'presentation.setShapeStyle', slideId: slide.id, shapeId: element.id, line: direct.line,
+    kind: 'presentation.setShapeStyle', slideId: slide.id, shapeId: element.id, ...optionalField('line', direct.line),
   });
   if (fields.has('locks')) applyPptxShapeMetadataEdit(entries, {
     kind: 'presentation.setShapeLocks', slideId: slide.id, shapeId: element.id, locks: element.locks,
@@ -401,7 +402,7 @@ function materializeElement(entries: Map<string, Uint8Array>, ast: ElementState,
     kind: 'presentation.setImageCrop', slideId: slide.id, shapeId: element.id, crop: element.crop,
   });
   if (fields.has('fillMode')) applyPptxImageFillModeEdit(entries, {
-    kind: 'presentation.setImageFillMode', slideId: slide.id, shapeId: element.id, fillMode: element.fillMode, tile: element.tile,
+    kind: 'presentation.setImageFillMode', slideId: slide.id, shapeId: element.id, ...optionalField('fillMode', element.fillMode), ...optionalField('tile', element.tile),
   });
   if (fields.has('pictureEffectMarkup')) writePptxPictureEffects(entries, slide.id, element.id, requiredChange(element.pictureEffectMarkup, 'pictureEffectMarkup', element.id));
   if (fields.has('mediaTrim') || fields.has('mediaFade')) applyPptxMediaTrimEdit(entries, {
@@ -429,7 +430,7 @@ function materializeTableEdit(entries: Map<string, Uint8Array>, edit: Presentati
 
 function materializeCommentEdit(entries: Map<string, Uint8Array>, edit: PresentationEdit) {
   if (edit.kind === 'presentation.addComment') applyPptxAddCommentEdit(entries, edit, {
-    nativeIdentity: edit.nativeIdentity, authorOnly: edit.authorOnly,
+    ...optionalField('nativeIdentity', edit.nativeIdentity), ...optionalField('authorOnly', edit.authorOnly),
   });
   else if (edit.kind === 'presentation.updateCommentAuthor') applyPptxCommentAuthorEdit(entries, edit);
   else applyPptxCommentEdit(entries, edit);
@@ -451,12 +452,12 @@ function materializePresentationProperties(entries: Map<string, Uint8Array>, ast
   const viewPropertiesId = 'pptx:presentation:view-properties';
   if (dirtyNodeIds.has(viewPropertiesId)) applyPptxViewPropertiesEdit(entries, {
     kind: 'presentation.setViewProperties', ...ast.presentation.viewProperties,
-  }, { fields: ast.dirtyFields?.[viewPropertiesId] });
+  }, { ...optionalField('fields', ast.dirtyFields?.[viewPropertiesId]) });
   if (dirtyNodeIds.has(PPTX_PRINT_PROPERTIES_NODE)) {
     if (!ast.presentation.printProperties) throw new Error('Missing edited PPTX print properties');
     writePptxPrintProperties(entries, ast.presentation.printProperties, ast.dirtyFields[PPTX_PRINT_PROPERTIES_NODE] ?? []);
   }
-  if (dirtyNodeIds.has(PPTX_DEFAULTS_NODE)) writeDocumentDefaults(entries, ast.presentation as Parameters<typeof writeDocumentDefaults>[1], ast.dirtyFields[PPTX_DEFAULTS_NODE] ?? []);
+  if (dirtyNodeIds.has(PPTX_DEFAULTS_NODE)) writeDocumentDefaults(entries, ast.presentation, ast.dirtyFields[PPTX_DEFAULTS_NODE] ?? []);
 }
 
 function flattenElements(elements: readonly PresentationDrawing[]): PresentationDrawing[] {

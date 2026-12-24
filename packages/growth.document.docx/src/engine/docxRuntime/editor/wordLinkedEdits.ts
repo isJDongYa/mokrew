@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { WordCommand, WordSessionSnapshot, WordTextRunEdit } from '../wordTypes.js';
 import { posix } from 'node:path';
 import { fieldSourceStamp } from '../fieldCache.js';
@@ -161,6 +162,6 @@ export function wordReferencedHeadingRows(source:WordSessionSnapshot, options:Pa
     if (!omit && (typeof page !== 'string' || !page.trim() || page.length > 30 || /[\x00-\x1f]/u.test(page))) {
       throw new Error('Paginate the reference DOCX before updating the table of contents');
     }
-    return [{ referenced: true as const, text, level, page }];
+    return [{ referenced: true as const, text, level, ...optionalField('page',page) }];
   });
 }

@@ -3,7 +3,7 @@ import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetAddress,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
-import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { pictureBitmap } from '@mokrew/workbench/ui/picture';
 import { pictureBytes,processPicture,type Encoded,type ImageEffect,type PictureMode,
   type Result,type Settings,type Source } from './sheet-picture-processing.js';
@@ -150,7 +150,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
       label.style.display='flex';label.style.gap='6px';label.append(c,element('span','',name));controls.append(label);inputs.set(id,c);
     };
     const get=(key:string)=>inputs.get(key)?.value??'';
-    const checked=(key:string)=>(inputs.get(key) as HTMLInputElement|undefined)?.checked??false;
+    const checked=(key:string)=>{const field=inputs.get(key);return field instanceof HTMLInputElement&&field.checked};
     const n=(key:string,other=0)=>inputs.has(key)?Number(get(key)):other;
     const show=(key:string,visible:boolean)=>{
       const row=inputs.get(key)?.parentElement;
@@ -210,8 +210,9 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
       const id=++ticket;window.clearTimeout(timer);
       if(original)toggleOriginal(false);
       apply.disabled=output.disabled=true;
-      for(const row of rows){row.result=undefined;row.status.textContent=''}
-      const mode=(get('mode')||initial) as PictureMode;
+      for(const row of rows){delete row.result;row.status.textContent=''}
+      const compressionMode=get('mode');
+      const mode=compressionMode==='each'||compressionMode==='total'||compressionMode==='compress'||compressionMode==='quality' ? compressionMode : initial;
       const limited=mode==='each'||mode==='total';
       if(compression){show('amount',limited);show('unit',limited)}
       if(initial==='resize')for(const k of ['width','height','lock','scale'])show(k,(k==='scale')===(get('method')==='ratio'));
@@ -232,7 +233,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
             width:n('width'),height:n('height'),byHeight,lock:checked('lock'),x:n('x',50)/100,y:n('y',50)/100,
             scale:initial==='resize'&&get('method')==='pixels'?0:n('scale',100)/100,
             quality:n('quality',95)/100,dpi:n('dpi',150),target,
-            effect:effects[n('preset')]};
+            ...optionalField('effect', effects[n('preset')])};
           try{
             const result=await processPicture(sheetId,row.source,settings);
             if(id!==ticket)return;

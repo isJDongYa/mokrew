@@ -103,7 +103,7 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
     return [id, [name, name]] as const;
   })];
   const field = (id: string, label: Caption, value: unknown, type = 'text', options?: readonly OfficeOption[]): OfficeField =>
-    ({ id, label, value: stringValue(value), type, options });
+    ({ id, label, value: stringValue(value), type, ...(options ? { options } : {}) });
   const timings = slideAnimationTimeline(effects);
   const readout = slideGestureReadout(parent);
   const ruler = element('div', 'office-slide-animation-ruler');

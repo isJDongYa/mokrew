@@ -7,7 +7,7 @@ import { clipboardList, serializeList, pasteLists, importedRuns, planWordFragmen
   type ClipboardList, type Fragment, type SelectedWordRange, type WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
-import { itemAt, object } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object } from '@mokrew/contracts/field-values';
 import { countWordText, plainWordRange } from './word-reading-tools.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -131,7 +131,7 @@ function bodyMarkup(documentBody: HTMLElement, range: Range, nodes?:ReadonlyMap<
     const id = paragraph.dataset.paragraph;
     const markup = wordClipboardRangeMarkup(fragment);
     if (prior && id && prior.id === id && paragraph.dataset.wordFragmentStart) prior.html += markup;
-    else if (!fragment.collapsed || !paragraph.textContent) parts.push({ id, html: markup });
+    else if (!fragment.collapsed || !paragraph.textContent) parts.push({ ...optionalField('id', id), html: markup });
   }
   return parts.map(part => {
     const list = part.id && serializeList(nodes?.get(part.id));
@@ -213,6 +213,7 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
     const current = live.getRangeAt(0);
     if (activeRange.compareBoundaryPoints(Range.START_TO_START,current)===0 &&
         activeRange.compareBoundaryPoints(Range.END_TO_END,current)===0) return ranges;
+    return undefined;
   }
 
   function extend(start:PointerEvent, allowed:(ranges:readonly Range[])=>boolean) {
@@ -346,7 +347,7 @@ export function captureWordCopy(workspace:string|undefined, value:OfficeClipboar
   const picture=pictureCopy && html.includes('data-mokrew-image="'+pictureCopy.token+'"') ? pictureCopy : undefined;
   return ()=>{
     if (!size || size>maxCopySize) return;
-    const entry:CopyEntry={workspace,value,size,fragment,picture};
+    const entry:CopyEntry={...optionalField('workspace', workspace),value,size,...optionalField('fragment', fragment),...optionalField('picture', picture)};
     copies.unshift(entry);
     trimCopies();
     if (fragment) void fragment.data.then(data=>{

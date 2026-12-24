@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationSnapshot, PresentationEdit, PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlPackageRelationship, OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix as path } from 'node:path';
@@ -123,7 +123,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
     imported.set(part, copied);
     copyQueue.push(part);
     importParts.set(copied, {
-      partPath: copied, sourcePart: part, contentType: ooxmlContentTypeForPart(from.packageModel.contentTypes, part),
+      partPath: copied, sourcePart: part, ...optionalField('contentType', ooxmlContentTypeForPart(from.packageModel.contentTypes, part)),
       relationships: [],
     });
     return copied;
@@ -254,6 +254,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
       additions.push(copyAuthor(list, author));
     }
     if (additions.length) return { partPath: existing, authors: additions };
+    return undefined;
   }
 
   function copyAuthor(list: OoxmlXmlElement, author: OoxmlXmlElement) {
@@ -329,14 +330,14 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
   const edit = Object.freeze({
     kind: 'presentation.importSlides', position, presentationPart: currentPart, relationshipAttributes,
     slides: Object.freeze(declarations.map(item => Object.freeze(item))), masters: Object.freeze(masters.map(item => Object.freeze(item))),
-    notesMaster: notesMasterDeclaration,
+    ...optionalField('notesMaster', notesMasterDeclaration),
     relationships: Object.freeze(upsert.map(item => Object.freeze(item))),
-    commentAuthors: legacyAuthorImport, modernCommentAuthors: modernAuthorImport,
+    ...optionalField('commentAuthors', legacyAuthorImport), ...optionalField('modernCommentAuthors', modernAuthorImport),
     parts: Object.freeze([...importParts.values()].map(({ partPath, sourcePart, contentType, syntax, relationships }) => {
       const bytes = !syntax && source.get(sourcePart);
       if (!syntax && !bytes) throw new Error('Missing PPTX import source part: ' + sourcePart);
       return Object.freeze({
-      partPath, contentType, relationships: Object.freeze(relationships.map(item => Object.freeze(item))),
+      partPath, ...optionalField('contentType', contentType), relationships: Object.freeze(relationships.map(item => Object.freeze(item))),
       ...(syntax ? { syntax: freezeDocument(syntax) } : bytes ? { bytes: Buffer.from(bytes).toString('base64') } : {}),
       });
     })),
@@ -351,18 +352,18 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
       const layout = destinationLayouts.find((item) => item.partPath === layoutFor(previous));
       if (!layout) throw new Error('PPTX destination layout is unavailable');
       const master = live.masters.find((item) => item.partPath === layout.master?.partPath);
-      const themeSource = { ...page.themeSource, override: undefined, overridePart: undefined,
+      const themeSource = omitUndefined({ ...page.themeSource, override: undefined, overridePart: undefined,
         // A missing clrMapOvr inherits the destination layout. The native
         // writer only replaces a present override with masterClrMapping.
-        useMasterMapping: !!(page.themeSource?.useMasterMapping || page.themeSource?.mapping), mapping: undefined };
+        useMasterMapping: !!(page.themeSource?.useMasterMapping || page.themeSource?.mapping), mapping: undefined });
       const sourceSlide = itemAt(donor.presentation.slides, i);
       const projected = projectPptxSlideDesign({ ...donor, presentation: live },
         { ...sourceSlide, themeSource }, layout, master,
         donor.presentation.layouts.find((item) => item.partPath === previous),
         donor.presentation.masters.find((item) => item.partPath === sourceSlide.master?.partPath), source);
-      return { ...page, ...imports.rebind(projected.nextSlide), master: projected.nextSlide.master,
+      return omitUndefined({ ...page, ...imports.rebind(projected.nextSlide), master: projected.nextSlide.master,
         layout: projected.nextSlide.layout, theme: projected.nextSlide.theme,
-        inheritedElements: projected.nextSlide.inheritedElements };
+        inheritedElements: projected.nextSlide.inheritedElements });
     });
   }
   const slidesWithMeta = [...previousAst.presentation.slides];

@@ -15,6 +15,7 @@ function identify(label: unknown) {
   const accent = /accent([1-6])$/u.exec(key);
   const family = names.get(accent ? key.slice(0,accent.index) : key);
   if (family) return {family,accent:Number(accent?.[1] ?? 0)};
+  return undefined;
 }
 
 export function tableStylePresets(styles: Fields[]) {

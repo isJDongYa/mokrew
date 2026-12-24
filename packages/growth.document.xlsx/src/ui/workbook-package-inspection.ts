@@ -1,3 +1,4 @@
+import { tableKeys } from '@mokrew/contracts/field-values';
 import { readPackage, readEmbeddedImage } from './workbook-package-results.js';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import type { WorkbookAuthoredExtension, WorkbookCompatibilityLexical, WorkbookDataSourceRecord, WorkbookCompatibilityResource, WorkbookEmbeddedObject, WorkbookPackageOverview, WorkbookPackagePart, WorkbookPackageRelationship,
@@ -45,9 +46,10 @@ export function openWorkbookPackageInspection(app: Workbench, scope: Fields, nam
   const captions: Record<WorkbookPackageSection, Caption> = { overview: ['概况', 'Overview'], parts: ['部件', 'Parts'],
     relationships: ['关系', 'Relationships'], zip: ['源 ZIP 条目', 'Source ZIP entries'], signatures: ['签名', 'Signatures'], resources: ['兼容资源', 'Compatibility resources'], objects: ['嵌入对象', 'Embedded objects'],
     unreferenced: ['整理预览', 'Cleanup preview'], extensions: ['扩展信息', 'Extension details'], 'data-sources': ['数据来源与分析', 'Data sources and analysis'], 'compatibility-lexicals': ['兼容语义','Compatibility details'] };
-  const tabs = Object.entries(captions).map(([key, caption]) => {
+  const tabs = tableKeys(captions).map(key => {
+  const caption=captions[key];
     const tab = button(local(caption), () => {
-      section = key as WorkbookPackageSection;
+      section = key;
       query.value = '';
       void load();
     }, undefined, 'text-button');
@@ -325,7 +327,8 @@ export function openWorkbookPackageInspection(app: Workbench, scope: Fields, nam
     if (edits && row.kind==='external-book') {
       const actions = element('div','pdf-signing-actions workbook-data-source-actions');
       const launch = (caption:Caption,kind:string,glyph:string) => textButton(local(caption),event => {
-        const anchor = event.currentTarget as HTMLElement;
+        const anchor = event.currentTarget;
+        if (!(anchor instanceof HTMLElement)) return;
         edits.file(caption,anchor,['xlsx','xlsm','xltx','xltm'],async source => {
           await edits.dispatch({kind,part:row.part,path:source.path,base64:source.base64});
           if (dialog.open) await load(start);

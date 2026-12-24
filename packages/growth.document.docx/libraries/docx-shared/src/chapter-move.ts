@@ -45,6 +45,7 @@ export function chapterMoves(word: Structure) {
       || block.outlineLevel < 0 || block.outlineLevel > 8) return;
     const section = word.sections?.find(s => s.startBlockIndex <= index && index < s.endBlockIndex);
     if (section) return { index, section, id: block.id, level: block.outlineLevel };
+    return undefined;
   }
   function endOf({ index, level, section }: NonNullable<ReturnType<typeof heading>>) {
     for (let at = index + 1; at < section.endBlockIndex; at++) {
@@ -97,6 +98,7 @@ export function chapterMoves(word: Structure) {
       if ('command' in result) return result.command;
       return;
     }
+    return undefined;
   }
   return { available: (id: string) => !('error' in source(id)), plan, adjacent };
 }

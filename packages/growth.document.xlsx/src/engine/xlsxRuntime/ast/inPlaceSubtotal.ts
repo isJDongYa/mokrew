@@ -50,9 +50,11 @@ function region(source: Source) {
   let top=range.start.row, left=range.start.column, bottom=top, right=left;
   const rowFilled=(row: number)=>{
     for (let column=left;column<=right;column++) if (occupied(cells.get(ref(row,column)))) return true;
+    return undefined;
   };
   const columnFilled=(column: number)=>{
     for (let row=top;row<=bottom;row++) if (occupied(cells.get(ref(row,column)))) return true;
+    return undefined;
   };
   for(;;) {
     if ((bottom-top+1)*(right-left+1)>budget) throw RangeError('分类汇总区域过大，请缩小选区。');
@@ -184,7 +186,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetDataToolView,query: Subtotal
     const touches=(first: number,last=first)=>first===last ? deleted.has(first) : summaries.some(r=>r.row>=first && r.row<=last);
     for (const objects of [sheet.comments,sheet.reviewConversations,sheet.hyperlinks,sheet.tables,sheet.mergedRanges]) {
       for (const object of objects??[]) {
-        const reference='reference' in object ? object.reference : object.range;
+        const reference='reference' in object ? object.reference : 'range' in object ? object.range : undefined;
         if (!reference) throw conflict();
         const bounds=parseXlsxCellRangeReference(reference);
         if (touches(bounds.start.row,bounds.end.row)) throw conflict();

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 /** Inclusive, zero-based logical columns in the owning table. */
 export type Bookmark = {
   id: string; name: string; startParagraphId: string; startOffset: number;
@@ -28,7 +29,7 @@ export function bookmarkLocations(blocks: readonly Block[]) {
       if (!block.id) continue;
       if (!block.rows) {
         if (block.text === undefined) continue;
-        const entry = {id:block.id, index:locations.length, length:block.text.length, cell:parent};
+        const entry = {id:block.id, index:locations.length, length:block.text.length, ...optionalField('cell', parent)};
         byId.set(entry.id,entry);
         locations.push(entry);
         continue;
@@ -40,7 +41,7 @@ export function bookmarkLocations(blocks: readonly Block[]) {
           const first = cell.gridColumnIndex ?? cursor;
           cursor = first + (cell.colSpan ?? 1);
           table.width = Math.max(table.width,cursor);
-          visit(cell.blocks,{table,first,last:cursor-1,parent});
+          visit(cell.blocks,{table,first,last:cursor-1,...optionalField('parent', parent)});
         }
       }
     }

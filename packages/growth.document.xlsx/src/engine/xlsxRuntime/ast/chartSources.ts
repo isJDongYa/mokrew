@@ -4,9 +4,11 @@ import {parseXlsxFormula,serializeXlsxFormula,visitXlsxFormula} from '../spreads
 import {cellAt} from './gridIndex.js';
 import {xlsxNumberFormatSource} from './numberFormatView.js';
 
+const formulaFields=['nameFormula','categoryFormula','valueFormula','xFormula','yFormula','bubbleSizeFormula'] as const;
+type FormulaReferences=Partial<Record<typeof formulaFields[number],string>>;
 type Chart={
-  format:string;unionHint?:unknown;pivotSource?:string;titleSource?:{formula?:string};
-  plots?:readonly {series?:readonly Record<string,unknown>[]}[];
+  titleSource?:{formula?:string};
+  plots?:readonly {series?:readonly FormulaReferences[]}[];
 };
 type Value=number|string|undefined;
 type Change={sheetId:string;drawingId:string;values:Map<string,Value[]>};
@@ -20,7 +22,7 @@ function references(chart:Chart) {
   const refs=new Set<string>();
   if(chart.titleSource?.formula)refs.add(chart.titleSource.formula);
   for(const plot of chart.plots??[])for(const series of plot.series??[]){
-    for(const field of ['nameFormula','categoryFormula','valueFormula','xFormula','yFormula','bubbleSizeFormula']){
+    for(const field of formulaFields){
       const address=series[field];
       if(typeof address==='string')refs.add(address);
     }
@@ -76,7 +78,7 @@ export function chartUnionValues(ast:XlsxReadAst,owner:string,formula:unknown):V
 export function changedChartSources(before:XlsxReadAst,after:XlsxReadAst){
   const edits:Change[]=[];
   for(const [,sheet] of [...after.worksheets,...chartSheetOwners(after.workbook.sheets)])for(const drawing of sheet.drawings??[]){
-    const chart=drawing.chart as Chart|undefined;
+    const chart=drawing.chart;
     if(!drawing.id||chart?.format!=='classic'||chart.pivotSource)continue;
     const values=new Map<string,Value[]>();
     for(const formula of references(chart)){

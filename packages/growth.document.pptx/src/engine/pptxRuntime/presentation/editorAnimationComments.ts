@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -115,12 +115,12 @@ export function applyPptxAddCommentEdit(entries: Map<string, Uint8Array>, comman
   const comments = pptxCommentDocuments(entries, context.inspection);
   const authors = ensureCommentAuthorsPart(entries, context);
   const author = selectCommentAuthor(authors.root, comments, {
-    name: authorName, initials: authorInitials, id: options.nativeIdentity?.authorId,
+    name: authorName, initials: authorInitials, ...optionalField('id', options.nativeIdentity?.authorId),
   });
   const index = options.nativeIdentity?.index ?? nextCommentIndex(author.element, comments, author.id);
   const lastIndex = Number(attribute(author.element, 'lastIdx')) || 0;
   setOoxmlAttribute(author.element, ooxmlName('', 'lastIdx', ''), String(Math.max(lastIndex, Number(index))));
-  writeArchiveText(entries, authors.partPath, serializeOoxmlXml(authors.document as OoxmlXmlDocument));
+  writeArchiveText(entries, authors.partPath, serializeOoxmlXml(authors.document));
   if (!('slide' in context)) return;
   const target = ensureSlideCommentsPart(entries, context);
   target.root.children.push(createCommentElement(context.inspection.profile, {
@@ -131,7 +131,7 @@ export function applyPptxAddCommentEdit(entries: Map<string, Uint8Array>, comman
     x,
     y,
   }));
-  writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document as OoxmlXmlDocument));
+  writeArchiveText(entries, target.partPath, serializeOoxmlXml(target.document));
 }
 
 export function applyPptxCommentAuthorEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
@@ -216,7 +216,7 @@ function pptxCommentDocuments(entries: OoxmlArchiveEntries, inspection: ReturnTy
       && targetMode === 'Internal' && entries.has(resolvedTarget))
     .map(({ resolvedTarget }) => resolvedTarget)));
   return [...partPaths].map((partPath) => {
-    const document = parseOoxmlXml(readArchiveText(entries, partPath as string), partPath as string);
+    const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     return { partPath, document, root: root(document) };
   });
 }
@@ -232,7 +232,7 @@ function ensureCommentAuthorsPart(entries: Map<string, Uint8Array>, context: Pic
   const preferredPart = path.posix.join(directory, 'commentAuthors.xml');
   const partPath = entries.has(preferredPart) ? allocatePart(entries, directory, 'commentAuthors', '.xml') : preferredPart;
   const document = presentationDocument(profile, 'cmAuthorLst');
-  writeArchiveText(entries, partPath, serializeOoxmlXml(document as OoxmlXmlDocument));
+  writeArchiveText(entries, partPath, serializeOoxmlXml(document));
   updateOoxmlContentTypes(entries, { overrides: { [partPath]: COMMENT_AUTHORS_CONTENT_TYPE } });
   const presentationRelationships = pptxRelationshipsFor(
     context.inspection.packageModel,
@@ -244,7 +244,7 @@ function ensureCommentAuthorsPart(entries: Map<string, Uint8Array>, context: Pic
     target: relativeTarget(context.inspection.parts.presentation, partPath),
     targetMode: 'Internal',
   }] });
-  return { partPath, document, root: root(document as OoxmlXmlDocument) };
+  return { partPath, document, root: root(document) };
 }
 
 function selectCommentAuthor(authorRoot: OoxmlXmlElement | undefined, commentDocuments: ReturnType<typeof pptxCommentDocuments>, identity: {name: string; initials: string; id?: string}) {
@@ -299,7 +299,7 @@ function ensureSlideCommentsPart(entries: Map<string, Uint8Array>, context: Slid
   const directory = path.posix.join(path.posix.dirname(context.inspection.parts.presentation), 'comments');
   const partPath = allocatePart(entries, directory, 'comments', '.xml');
   const document = presentationDocument(profile, 'cmLst');
-  writeArchiveText(entries, partPath, serializeOoxmlXml(document as OoxmlXmlDocument));
+  writeArchiveText(entries, partPath, serializeOoxmlXml(document));
   updateOoxmlContentTypes(entries, { overrides: { [partPath]: COMMENTS_CONTENT_TYPE } });
   updateOoxmlRelationships(entries, context.slide.partPath, { upsert: [{
     id: allocateRelationshipId(context.slide.relationships),
@@ -307,10 +307,10 @@ function ensureSlideCommentsPart(entries: Map<string, Uint8Array>, context: Slid
     target: relativeTarget(context.slide.partPath, partPath),
     targetMode: 'Internal',
   }] });
-  return { partPath, document, root: root(document as OoxmlXmlDocument) };
+  return { partPath, document, root: root(document) };
 }
 
-function presentationDocument(profile: PresentationNamespaces, localName: string) {
+function presentationDocument(profile: PresentationNamespaces, localName: string): OoxmlXmlDocument {
   const xmlns = 'http://www.w3.org/2000/xmlns/';
   return {
     kind: 'document',

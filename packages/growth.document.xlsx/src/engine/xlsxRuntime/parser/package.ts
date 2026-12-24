@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { WorkbookPackageRelationship, WorkbookZipEntry } from '@mokrew/contracts/spreadsheet-package';
 import { createHash } from 'node:crypto';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -72,7 +72,7 @@ export function readXlsxPackageSource(entries: ReadonlyMap<string, Uint8Array>, 
     return Object.freeze({
       path,
       ...(sourceSha256 && {sourceSha256}),...(compressedSha256 && {compressedSha256}),
-      contentType,
+      ...optionalField('contentType', contentType),
       declaration,
       incoming: incoming.get(path) ?? 0,
       representation: representationOf(path, contentType, xmlParts.has(path)),

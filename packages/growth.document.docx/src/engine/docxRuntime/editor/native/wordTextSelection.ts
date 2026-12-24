@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand, WordTextRunEdit } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { isDeepStrictEqual } from 'node:util';
@@ -187,7 +187,7 @@ function split(context: WordAstContext, paragraph: OoxmlXmlElement, start: numbe
   const opaque = (node: OoxmlXmlNode) => node.kind === 'element' && !plainRun(node) && wordVisibleTextLength(node) === 0;
   const retained = preserveObjects ? right.before.filter(opaque) : [];
   const selection = retained.length ? right.before.filter(node => !opaque(node)) : right.before;
-  return { before: left.before, selection, after: [...retained, ...right.after], markers, annotations, start, end, link };
+  return { before: left.before, selection, after: [...retained, ...right.after], markers, annotations, start, end, ...optionalField('link', link) };
 }
 
 function keepSplitAnnotations(context: WordAstContext, range: ReturnType<typeof split>, replacing = false) {
@@ -242,7 +242,7 @@ function replacePayload(context: WordAstContext, command: Pick<WordCommand<'word
   }
   return runs.filter(run => run.text).map(({ text, format, styleId, href, symbol }) => {
     if (format !== undefined) validateWordRunFormat(format);
-    const wrapper = createEditableRunNode(context, { text: text.replace(/\r\n?/gu, '\n'), styleId, href, symbol });
+    const wrapper = createEditableRunNode(context, { text: text.replace(/\r\n?/gu, '\n'), ...optionalField('styleId', styleId), ...optionalField('href', href), ...optionalField('symbol', symbol) });
     const output = href ? directWordChild(wrapper, 'r') : wrapper;
     if (!output) throw new Error('Missing DOCX hyperlink run');
     const direct = directWordChild(output, 'rPr');
@@ -326,7 +326,7 @@ function replaceFoundRanges(context: WordAstContext, command: WordCommand<'word.
       if (endOffset > previous) throw new RangeError('Word replacement preview contains overlapping ranges');
       previous = startOffset;
       writeWordTextSelectionEdit(context, { kind: 'word.editTextSelection', paragraphId, startOffset, endOffset, text: replacement,
-        keepEmptyFormat: command.keepEmptyFormat });
+        ...optionalField('keepEmptyFormat', command.keepEmptyFormat) });
     }
   }
 }
@@ -470,8 +470,8 @@ function replaceTextAsRevision(context: WordAstContext, first: OoxmlXmlElement, 
       if (isWord(child, 'ins') && childOoxmlElements(child).every(plainRun)
         && offset <= command.startOffset && command.startOffset < command.endOffset && command.endOffset <= limit) {
         const inside = cloneWordElement(first, child.children);
-        replaceTextAsRevision(context, inside, { ...command, endParagraphId: undefined,
-          startOffset: command.startOffset - offset, endOffset: command.endOffset - offset });
+        replaceTextAsRevision(context, inside, omitUndefined({ ...command, endParagraphId: undefined,
+          startOffset: command.startOffset - offset, endOffset: command.endOffset - offset }));
         child.children = inside.children;
         return;
       }
@@ -536,7 +536,7 @@ function replaceTextAsRevision(context: WordAstContext, first: OoxmlXmlElement, 
   if (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 8_000
     || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(command.text)) throw new Error('此选区无法作为修订替换');
   if (original === command.text) return;
-  const { author, date } = validatedRevisionMetadata({ author: command.revisionAuthor, date: command.revisionDate });
+  const { author, date } = validatedRevisionMetadata({ ...optionalField('author', command.revisionAuthor), ...optionalField('date', command.revisionDate) });
   const used = usedWordRevisionIds(context);
   let candidate = 0;
   const revision = (kind: 'ins'|'del', children: OoxmlXmlElement[]) => {
@@ -909,7 +909,7 @@ export function preserveParagraphBoundary(context: WordAstContext, command: Word
     const offset = command.beforeRuns.map(run => run.text).join('').length;
     if (!graphemeBoundary(text, offset)) throw new RangeError('Word split divides a grapheme cluster');
     writeWordTextSelectionEdit(context,{kind:'word.splitAtSelection',startOffset:offset,endOffset:offset,
-      newParagraphId:command.newParagraphId},first);
+      ...optionalField('newParagraphId', command.newParagraphId)},first);
   }
   return true;
 }
@@ -975,8 +975,8 @@ export function writeWordTextSelectionEdit(context: WordAstContext, command:
   const typing = command.kind === 'word.editTextSelection';
   const range = split(context, source, command.startOffset, command.endOffset, {
     allowAnnotations: true,
-    expectedLength: typing ? command.expectedLength : undefined,
-    beforeInlinePictureId: command.beforeInlinePictureId,
+    ...optionalField('expectedLength', typing ? command.expectedLength : undefined),
+    ...optionalField('beforeInlinePictureId', command.beforeInlinePictureId),
     allowLinks: splitting || typing,
     keepAnchors: splitting && command.startOffset === command.endOffset,
     besideChanges: typing,
@@ -985,7 +985,7 @@ export function writeWordTextSelectionEdit(context: WordAstContext, command:
     if (range.markers.length) throw new Error('请先移除编辑区间，再拆分带权限标记的段落。');
     const { before, after } = keepSplitAnnotations(context, range);
     const follow = command.followNextStyle === true && typeof command.nextParagraphStyle === 'string';
-    const next = createParagraph(context, [], follow ? { styleId: command.nextParagraphStyle } : undefined, command.newParagraphId);
+    const next = createParagraph(context, [], follow ? { ...optionalField('styleId', command.nextParagraphStyle) } : undefined, command.newParagraphId);
     if (props) {
       if (follow) {
         const nextProps = directWordChild(next, 'pPr');

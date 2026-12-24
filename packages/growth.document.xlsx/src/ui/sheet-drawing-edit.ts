@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object } from '@mokrew/contracts/field-values';
+import { optionalField, numeric, object } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -7,11 +7,11 @@ export type DrawingBox = { x: number; y: number; width: number; height: number }
 type Edge = 'left'|'right'|'top'|'bottom';
 type Crop = Record<Edge,number>;
 type Handles = { horizontal?: 'left'|'right'; vertical?: 'top'|'bottom' };
-const handles = [
+const handles: readonly Handles[] = [
   { horizontal:'left',vertical:'top' }, { vertical:'top' }, { horizontal:'right',vertical:'top' },
   { horizontal:'left' }, { horizontal:'right' },
   { horizontal:'left',vertical:'bottom' }, { vertical:'bottom' }, { horizontal:'right',vertical:'bottom' },
-] as const satisfies readonly Handles[];
+];
 const edges = ['left','top','right','bottom'] as const;
 const clamp = (value: number, min: number, max: number) => Math.min(max,Math.max(min,value));
 const degrees = (value:number) => ((value%360)+360)%360;
@@ -24,7 +24,7 @@ function drawingHandles(label: (zh: string,en: string) => string, mode: 'size'|'
   bind: (control: HTMLButtonElement, edges: Handles) => void): HTMLElement {
   const frame = element('div','worksheet-drawing-handles');
   const translations = { left:'左',right:'右',top:'上',bottom:'下' };
-  for (const direction of handles as readonly Handles[]) {
+  for (const direction of handles) {
     const {horizontal,vertical} = direction;
     const zh = (vertical ? translations[vertical] : '') + (horizontal ? translations[horizontal] : '');
     const en = [vertical,horizontal].filter(Boolean).join(' ');
@@ -90,7 +90,7 @@ export function installSheetDrawingEditor(app: Workbench, node: HTMLElement, dra
     const listeners = new AbortController();
     const bounds = node.getBoundingClientRect();
     const x = bounds.left+bounds.width/2, y = bounds.top+bounds.height/2;
-    sizing = { pointer:event.pointerId,from:{x:event.clientX,y:event.clientY},handle,scale:options.scale(),next:box,listeners,frame:0,moved:false,
+    sizing = { pointer:event.pointerId,from:{x:event.clientX,y:event.clientY},...optionalField('handle', handle),scale:options.scale(),next:box,listeners,frame:0,moved:false,
       ...(rotate ? {turn:{x,y,initial:Math.atan2(event.clientY-y,event.clientX-x),next:rotation}} : {}) };
     window.addEventListener('pointermove',move,{signal:listeners.signal});
     window.addEventListener('pointerup',event=>finish(event,true),{signal:listeners.signal});
@@ -98,7 +98,7 @@ export function installSheetDrawingEditor(app: Workbench, node: HTMLElement, dra
     node.addEventListener('lostpointercapture',event=>finish(event,false),{signal:listeners.signal});
   }
   node.addEventListener('pointerdown',event => {
-    if (!(event.target as Element).closest('button,input,select,a,[data-sheet-crop-stage],.worksheet-slicer-items,.worksheet-timeline-controls')) begin(event);
+    if (event.target instanceof Element && !event.target.closest('button,input,select,a,[data-sheet-crop-stage],.worksheet-slicer-items,.worksheet-timeline-controls')) begin(event);
   });
   function project(drag: Gesture, event: PointerEvent): boolean {
     const x = event.clientX-drag.from.x, y = event.clientY-drag.from.y;
@@ -211,7 +211,7 @@ export function installSheetDrawingEditor(app: Workbench, node: HTMLElement, dra
     const original = node.querySelector('img');
     if (drawing.kind !== 'image' || !original?.naturalWidth || cropping || committing || !options.active()) return;
     const saved = object(drawing.crop);
-    const initial = Object.fromEntries(edges.map(edge=>[edge,numeric(saved[edge])])) as Crop;
+    const initial: Crop = {left: numeric(saved.left), top: numeric(saved.top), right: numeric(saved.right), bottom: numeric(saved.bottom)};
     const visibleW = 1-initial.left-initial.right, visibleH = 1-initial.top-initial.bottom;
     if (visibleW <= 0 || visibleH <= 0) return;
     cropping = true;
@@ -226,7 +226,8 @@ export function installSheetDrawingEditor(app: Workbench, node: HTMLElement, dra
       left:100*(minX-initial.left)/visibleW+'%',top:100*(minY-initial.top)/visibleH+'%',
       width:100*wholeW/visibleW+'%',height:100*wholeH/visibleH+'%',
     });
-    const source = original.cloneNode() as HTMLImageElement;
+    const source = original.cloneNode();
+    if (!(source instanceof HTMLImageElement)) return;
     source.removeAttribute('style');
     source.alt = '';
     source.draggable = false;
@@ -322,4 +323,5 @@ function arrows(key: string, step: number) {
     case 'ArrowUp': return { x:0,y:-step };
     case 'ArrowDown': return { x:0,y:step };
   }
+  return undefined;
 }

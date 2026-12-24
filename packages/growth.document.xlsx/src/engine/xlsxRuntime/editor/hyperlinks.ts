@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type { GridEdit, PreviewSheet, SpreadsheetSnapshot, XlsxWorksheetHyperlinkModel } from '../spreadsheet/spreadsheetTypes.js';
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -71,7 +72,7 @@ export function editWorksheetHyperlink(ast: SpreadsheetSnapshot, command: Extrac
   const {linkIndex,relationshipId}=planRelationships(ast,sheet,links,prior,target);
   const after: XlsxWorksheetHyperlinkModel | undefined = remove ? undefined : Object.freeze({
     id:sheet.id+':hyperlink:'+reference,reference,startCell,endCell,kind:target ? 'external' : 'internal',
-    ...(target && {target,relationshipId}),...(location && {location}),
+    ...(target && {target,...optionalField('relationshipId', relationshipId)}),...(location && {location}),
     ...(tooltip!==undefined && {tooltip}),...(display!==undefined && {display}),
     ...(target ? classifyXlsxHyperlinkTarget(target) : {activation:'allowed' as const}),
   });
@@ -90,10 +91,10 @@ export function editWorksheetHyperlink(ast: SpreadsheetSnapshot, command: Extrac
   const preview=Object.freeze({...ast.preview,workbook:Object.freeze({...ast.preview.workbook,sheets:Object.freeze(sheets)})});
   const meta=markXlsxNodeEdited(ast.meta);
   const nodeId=sheet.meta.nodeId+':link:'+reference;
-  const edit=Object.freeze({kind:command.kind,sheetId:sheet.id,range:reference,target,location,tooltip,display});
-  const next: SpreadsheetSnapshot = Object.freeze({...ast,meta,workbook:Object.freeze({...ast.workbook,meta}),worksheets,linkIndex,preview,
+  const edit=Object.freeze(omitUndefined({kind:command.kind,sheetId:sheet.id,range:reference,target,location,tooltip,display}));
+  const next: SpreadsheetSnapshot = Object.freeze({...ast,meta,workbook:Object.freeze({...ast.workbook,meta}),worksheets,...optionalField('linkIndex', linkIndex),preview,
     gridEdits:Object.freeze([...ast.gridEdits,edit]),dirtyNodeIds:Object.freeze([...new Set([...ast.dirtyNodeIds,nodeId])])});
   return Object.freeze({ast:next,changed:true,changedNodeIds:Object.freeze([nodeId]),
-    structuralChanges:freezeXlsxTree([{kind:'property',property:'hyperlink',nodeId,before:prior,after}]),
+    structuralChanges:freezeXlsxTree([{kind:'property',property:'hyperlink',nodeId,...optionalField('before', prior),...optionalField('after', after)}]),
     inverse:Object.freeze({kind:'xlsx.internal.restore',commandKind:command.kind})});
 }

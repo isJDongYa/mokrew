@@ -20,8 +20,8 @@ type Inspection={profile:{spreadsheetml:string;relationshipAttributes:string;doc
   parts:{workbook:string;sheets:readonly {partPath:string;kind:string;relationshipId:string}[]}};
 type Cache={partPath:string;cacheId?:number;timelineData?:boolean;extensionCacheId?:number;source:{kind:string}};
 type Catalog={pivotCacheDefinitions:readonly Cache[];pivotTables:readonly {name:string;sourcePart:string;partPath:string;cacheId:number}[]};
-const attr=(e:Element|undefined,name:string,uri='')=>getOoxmlAttribute(e,uri,name) as string|undefined;
-const children=(node:Element|undefined,key:string,uri=x15)=>node?childOoxmlElements(node,uri,key) as Element[]:[];
+const attr=(e:Element|undefined,name:string,uri='')=>getOoxmlAttribute(e,uri,name);
+const children=(node:Element|undefined,key:string,uri=x15)=>node?childOoxmlElements(node,uri,key):[];
 const fold=(value:string|undefined)=>value?.toUpperCase()??'';
 function invalid(path:string,message:string):never{throw new Error('XLSX timeline '+path+': '+message)}
 function required(path:string,node:Element,key:string){return attr(node,key)||invalid(path,'missing '+node.name.localName+'@'+key)}
@@ -64,7 +64,7 @@ export function validateXlsxTimelineBindings(entries:ReadonlyMap<string,Uint8Arr
   const {workbook}=parts,ns=profile.spreadsheetml,r=profile.relationshipAttributes;
   const worksheets=parts.sheets.filter(s=>s.kind==='worksheet');
   const standard=(node:Element|undefined,key:string)=>children(node,key,ns);
-  const xml=(path:string)=>(inspectXlsxPartTree(entries,path).children.find((n:{kind:string})=>n.kind==='element') as Element|undefined)
+  const xml=(path:string)=>(inspectXlsxPartTree(entries,path).children.find(n => n.kind === 'element'))
     ??invalid(path,'empty part');
   const root=xml(workbook);
   const registered=new Map<string,string>();
@@ -208,7 +208,7 @@ export function validateXlsxTimelineBindings(entries:ReadonlyMap<string,Uint8Arr
   }
   const styles=new Set<string>();
   const style=rels.get(workbook)?.find(l=>l.type===profile.documentRelationships+'/styles'&&l.targetMode==='Internal');
-  if(style)for(const item of findOoxmlElements(xml(style.resolvedTarget),x15,'timelineStyle') as Element[])
+  if(style)for(const item of findOoxmlElements(xml(style.resolvedTarget),x15,'timelineStyle'))
     styles.add(attr(item,'name')??'');
   const views=new Set<string>(),viewIds=controlIdentifiers(invalid);
   for(const {partPath:owner}of worksheets){

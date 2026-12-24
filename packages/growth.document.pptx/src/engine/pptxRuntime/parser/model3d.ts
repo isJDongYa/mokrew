@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, isList } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { Buffer } from 'node:buffer';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -49,18 +49,18 @@ function sourceReference(source: ModelSource, relationshipId: string | undefined
   const contentType = partPath ? ooxmlContentTypeForPart(source.contentTypes, partPath) : undefined;
   const mimeType = kind === 'model' && bytes && contentType && modelContentTypes.has(contentType) && validGlb(bytes)
     ? modelGlbMime : kind === 'image' && bytes && contentType?.startsWith('image/') ? contentType : undefined;
-  return Object.freeze({
+  return Object.freeze(omitUndefined({
     relationshipId, relationshipType: relation?.type, targetMode: relation?.targetMode, target: relation?.target,
     validRelationship, partPath, contentType, byteLength: bytes?.byteLength,
     resourceId: partPath && mimeType ? source.addResource(partPath, mimeType) : undefined,
-  });
+  }));
 }
 
 function sources(node: Element | undefined, source: ModelSource, kind: Kind) {
-  return Object.freeze({
+  return Object.freeze(omitUndefined({
     embedded: sourceReference(source, getOoxmlAttribute(node, source.relationshipNamespace, 'embed'), kind, 'embedded'),
     linked: sourceReference(source, getOoxmlAttribute(node, source.relationshipNamespace, 'link'), kind, 'linked'),
-  });
+  }));
 }
 
 function defaultSource(source: ReturnType<typeof sources>) {
@@ -79,7 +79,7 @@ function modelAnimationSites(model: Element) {
   const poster = entries.find(item => item.name.localName === 'posterFrame');
   const clip = entries.find(item => item.name.localName === 'embedAnim');
   const properties = children(clip,embeddedAnimation,'animPr')[0] ?? children(clip,animation,'animPr')[0];
-  return { list, poster, clip, properties };
+  return omitUndefined({ list, poster, clip, properties });
 }
 
 function readAnimations({ poster, clip, properties }: ReturnType<typeof modelAnimationSites>, bytes: Uint8Array | undefined) {
@@ -126,7 +126,7 @@ export function describePptxModel3d(model: Element, source: ModelSource): PptxMo
   const { raster, blip, attribution, animation } = modelSites(model, a);
   const rasterSources = sources(blip, source, 'image');
   const image = defaultSource(rasterSources);
-  return Object.freeze({
+  return Object.freeze(omitUndefined({
     ...readAnimations(animation, native.embedded?.resourceId ? source.entries.get(native.embedded.resourceId) : undefined),
     relationshipId: primary?.relationshipId,
     relationshipType: primary?.relationshipType,
@@ -135,16 +135,17 @@ export function describePptxModel3d(model: Element, source: ModelSource): PptxMo
     externalTarget: native.linked?.validRelationship ? native.linked.target : undefined,
     resourceId: native.embedded?.resourceId, sources: native,
     attribution: sourceReference(source, getOoxmlAttribute(attribution, source.relationshipNamespace, 'id'), 'attribution'),
-    raster: raster ? Object.freeze({
+    raster: raster ? Object.freeze(omitUndefined({
       relationshipId: image?.relationshipId, partPath: image?.partPath, mimeType: image?.contentType,
       renderer: read(raster, 'rName'), rendererVersion: read(raster, 'rVer'), resourceId: rasterSources.embedded?.resourceId,
       sources: rasterSources,
-    }) : undefined,
-  });
+    })) : undefined,
+  }));
 }
 
 // The model and its preview share one owner. Only grant that owner the
 // exact XML nodes visited while reading the model, never its entire namespace.
+export type PptxModel3dDisplay = ReturnType<typeof inspectModel>['display'];
 const modelReaders = new WeakMap<Element, ReturnType<typeof inspectModel>>();
 export function modelSites(node: Element, a: string) {
   const cached = modelReaders.get(node);
@@ -240,8 +241,8 @@ export function readPptxSlideModels(slide: Element, presentationNamespace: strin
     const model = modelFor(node);
     if (!model) return;
     const primaryDrawingId = shapeId(node, presentationNamespace);
-    output.push(Object.freeze({ drawingId: fallbackId ?? primaryDrawingId, primaryDrawingId, pairedDrawing,
-      display: modelSites(model, a).display, ...describePptxModel3d(model, source) }));
+    output.push(Object.freeze(omitUndefined({ drawingId: fallbackId ?? primaryDrawingId, primaryDrawingId, pairedDrawing,
+      display: modelSites(model, a).display, ...describePptxModel3d(model, source) })));
   }
   function visit(node: Element) {
     if (group(node)) {

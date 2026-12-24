@@ -215,7 +215,7 @@ export function sheetOrganizeTools(tools:OfficeTools,active:()=>SheetSelection|u
       body.append(field(from.placeholder,from),field(to.placeholder,to));
       let mode:Rename['mode']='add';
       const refresh=()=>{
-        for(const tab of tabs.children)tab.setAttribute('aria-selected',String((tab as HTMLElement).dataset.mode===mode));
+        for(const tab of tabs.children)tab.setAttribute('aria-selected',String(tab.getAttribute('data-mode')===mode));
         if(position.parentElement)position.parentElement.hidden=mode!=='add';if(from.parentElement)from.parentElement.hidden=mode==='add';if(to.parentElement)to.parentElement.hidden=mode==='remove';
         const names=renamePreview(sheets,{mode,suffix:position.value==='after',from:from.value,to:to.value});
         table([[t('原名称','Current name'),t('新名称','New name')],...sheets.map((s,i)=>[s.name,itemAt(names, i)])]);

@@ -71,6 +71,7 @@ export function dataBarBinding(rule:Node,bars:Map<string,Binding>) {
     const {ext}=extension(rule,linkUri);
     const marker=ext && child(ext,x14,'id');
     if (marker) return bars.get(text(marker).toUpperCase());
+    return undefined;
 }
 
 export function effectiveDataBar(binding:Binding,visual:Visual) {
@@ -84,6 +85,7 @@ export function effectiveDataBar(binding:Binding,visual:Visual) {
         if (type==='autoMax' || type==='max') return Object.freeze({type:'max'});
         if (type && f && ['num','percent','percentile','formula'].includes(type))
             return Object.freeze({type,value:text(f)});
+        return undefined;
     });
     // A malformed extension must not replace the usable fallback.
     if (!Number.isInteger(minLength) || !Number.isInteger(maxLength) || minLength<0 || maxLength>100 || minLength>maxLength

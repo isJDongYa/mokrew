@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { channel } from 'node:diagnostics_channel';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -102,7 +103,7 @@ export function xlsxCompileReport(original: ReadonlyMap<string,Uint8Array>, outp
     const expected = planned.has(path);
     const beforeDigest=before && digest(before);
     parts.push(Object.freeze({path,expected,status,bytes:after?.length ?? 0,
-      ...(before && {before:beforeDigest}), ...(after && {after:identical && before ? beforeDigest : digest(after)}),
+      ...optionalField('before', beforeDigest), ...(after && {after:identical && beforeDigest !== undefined ? beforeDigest : digest(after)}),
       ...(identical && expected && {reason:'candidate produced no net byte change'})}));
   }
   const changed = parts.filter(part => part.status !== 'unchanged');

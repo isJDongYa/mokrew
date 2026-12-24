@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
 type InputField = { kind: 'ask' | 'fill'; prompt: string; bookmark?: string; defaultValue?: string; once: boolean };
@@ -26,12 +26,12 @@ export function readWordInteractiveField(source: string): InputField | AutoTextL
     const bookmark = ask ? first : undefined;
     if (ask ? field.args.length !== 2 || !prompt || !/^[A-Za-z_][A-Za-z0-9_]{0,39}$/u.test(bookmark ?? '')
       : field.args.length > 1) return undefined;
-    return { kind: ask ? 'ask' : 'fill', prompt:prompt ?? '', bookmark, defaultValue: readSwitch(field, 'd'), once: field.switches.has('o') };
+    return { kind: ask ? 'ask' : 'fill', prompt:prompt ?? '', ...optionalField('bookmark', bookmark), ...optionalField('defaultValue', readSwitch(field, 'd')), once: field.switches.has('o') };
   }
   if (opcode !== 'AUTOTEXTLIST') return undefined;
   const field = parseWordFieldInstruction(source, ['s', 't']);
   if (!field || field.args.length !== 1 || [...field.switches.keys()].some(key => !['s', 't', '*'].includes(key))) return undefined;
-  return { kind: 'autoTextList', literal: itemAt(field.args, 0), style: readSwitch(field, 's'), tip: readSwitch(field, 't') };
+  return { kind: 'autoTextList', literal: itemAt(field.args, 0), ...optionalField('style', readSwitch(field, 's')), ...optionalField('tip', readSwitch(field, 't')) };
 }
 
 export function validatedWordFieldAnswer(value: unknown, fallback: string): string {

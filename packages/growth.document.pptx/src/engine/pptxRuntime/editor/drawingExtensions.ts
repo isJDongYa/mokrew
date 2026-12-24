@@ -2,7 +2,10 @@ import { cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
 import { projectInkMl } from '@mokrew/document/opc/ooxml/ink-ml';
 import { inkContextSites } from '../ast/drawingContent.js';
 import type { PresentationDrawing, PresentationEdit } from '../presentationTypes.js';
-type DrawingPatch = { -readonly [K in keyof PresentationDrawing]?: PresentationDrawing[K] };
+// Setting a dormant property to undefined removes the visible value when the patch is merged.
+type ExtensionField = 'drawingExtensions' | 'drawingExtensionChanges' | 'appearance3d' | 'drawing3dMarkup'
+  | 'styleInheritance' | 'fill' | 'line' | 'effects' | 'ink' | 'relationshipIds';
+type DrawingPatch = { [K in ExtensionField]?: PresentationDrawing[K] | undefined };
 
 export function extensionChange(shape: PresentationDrawing, command: PresentationEdit, dirty: readonly string[]) {
   const { extension, operation, host } = command;

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PresentationSlide } from '../presentationTypes.js';
 import { chartHit, chartSize } from '@mokrew/document/drawing/slide-chart-scene';
 import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent, shapeDrawingFrame } from '@mokrew/pptx-shared/drawing-frame';
@@ -105,7 +106,7 @@ export function overlaps(raster: Raster) {
       }
       const reason = upper.role === 'decorative' ? 'decorative-overlay' : shared > 1 ? 'text-on-text' : !upper.opacity ? 'transparent' :
         upper.role === 'background' ? 'background' : upper.opacity < 1 ? 'translucent' : 'opaque-frame';
-      candidates.push({ lower: lower.shapeId, lowerCell: lower.cellId, upper: upper.shapeId, reason,
+      candidates.push({ lower: lower.shapeId, ...optionalField('lowerCell', lower.cellId), upper: upper.shapeId, reason,
         lowerGroupPath: lower.groupPath, upperGroupPath: upper.groupPath,
         lowerLayer:lower.layer, upperLayer:upper.layer, role: upper.role, opacity: upper.opacity, frameRatio: Math.min(1, cover / total),
         textRatio: Math.min(1, shared / total), full: cover / total > 0.99999, basis: 'visible-character-boxes' });
@@ -199,7 +200,7 @@ export function inspectPage(current: Source, saved: Source, options: RenderOptio
   if (scope === 'region') {
     const result = readPptxAgentView(current.ast, options, fallbackPage).pptx;
     if (!('hits' in result)) throw new Error('Missing PPTX region selection');
-    const raster = renderPage(current, slide, { width: 1280, fitProfile: options.fitProfile, omitMasterDecoration: options.omitMasterDecoration }, signal);
+    const raster = renderPage(current, slide, { width: 1280, ...optionalField('fitProfile', options.fitProfile), ...optionalField('omitMasterDecoration', options.omitMasterDecoration) }, signal);
     const items = result.hits.items.map(hit => {
       if (hit.type === 'chart') {
         const chart = raster.charts.find(c=>!c.inherited && c.shapeId===hit.shapeId &&
@@ -296,7 +297,7 @@ export function compareLayout(before: Source, after: Source, affected: string[],
         if (changes.length < 100) {
           const slide=after.ast.presentation.slides.find(page=>page.id===id);
           const resize=slide && resizeProposal(box,slide,next.page,true);
-          changes.push({ slideId: id, before: old, after: value, alternatives, ...(resize?{resize}:{}) });
+          changes.push({ slideId: id, ...optionalField('before', old), after: value, alternatives, ...(resize?{resize}:{}) });
         }
       }
     } catch {

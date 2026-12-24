@@ -26,6 +26,7 @@ export function readWorksheetCamera(picture:Element) {
             return {source,legacyShapeId:getOoxmlAttribute(camera,'','spid')??'0',...(source==='#REF!' && {broken:true})};
         }
     }
+    return undefined;
 }
 
 // External wraps the entire anchor, unlike the AlternateContent inside an

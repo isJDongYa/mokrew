@@ -23,6 +23,7 @@ function inheritSource(part:DocxXmlPart,tree:XmlTree) {
 export function docxXmlPartSource(part:DocxXmlPart) {
   const source=sources.get(part.tree);
   if (source?.path===part.path) return source;
+  return undefined;
 }
 
 export type DocxArchiveReader = Pick<ReadonlyMap<string, Uint8Array>, 'get' | 'has' | 'keys' | 'size'> & {

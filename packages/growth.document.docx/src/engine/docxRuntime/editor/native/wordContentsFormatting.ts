@@ -1,10 +1,9 @@
-import { itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { wordFieldText, wordFieldValue, type WordFieldElement as Element } from '../../wordFieldNodes.js';
 import { cloneOoxmlNode } from './wordDocumentEditor.part03.js';
 import { createRun, insertWordPropertyChild } from './wordDocumentEditor.part06.js';
 
-type Writer = {wordNamespace:string};
+type Writer = Parameters<typeof createRun>[0];
 type Piece = {text:string; style?:Element};
 type PriorRow = {paragraph?:Element; title:Piece[]; page?:Element; anchor?:string};
 type Group = {paragraphs:Element[]};
@@ -31,7 +30,7 @@ function readRow(p:Element):PriorRow|undefined {
     if(key==='tab')label=true;
     if(key==='t'){
       if(label)page??=style;
-      else title.push({text:wordFieldText(n),style});
+      else title.push({text:wordFieldText(n),...optionalField('style', style)});
       return;
     }
     if(key==='r')style=child(n,'rPr');
@@ -39,7 +38,7 @@ function readRow(p:Element):PriorRow|undefined {
   };
   scan(p);
   if(!title.length||addresses.size>1)return;
-  return {paragraph:child(p,'pPr'),title,page,anchor:[...addresses][0]};
+  return {...optionalField('paragraph', child(p,'pPr')),title,...optionalField('page', page),...optionalField('anchor', [...addresses][0])};
 }
 
 // Match identity before formatting. Shared anchors (e.g. multiple TC fields
@@ -63,7 +62,7 @@ export function previousContentsRows(group:Group|undefined){
 // Keep exact runs in an unchanged title. If a title changed, preserve its
 // common prefix and suffix by Unicode scalar, including locally styled words.
 function titlePieces(prior:Piece[],next:string):Piece[]{
-  if(prior.length<2)return [{text:next,style:prior[0]?.style}];
+  if(prior.length<2)return [{text:next,...optionalField('style', prior[0]?.style)}];
   const old=prior.flatMap(r=>Array.from(r.text,c=>({c,style:r.style})));
   const fresh=Array.from(next),limit=Math.min(old.length,fresh.length);
   let start=0,end=0;
@@ -74,14 +73,14 @@ function titlePieces(prior:Piece[],next:string):Piece[]{
     const original=i<start?i:i>=fresh.length-end?i+old.length-fresh.length:Math.min(start,old.length-1);
     const style=old[original]?.style,last=result.at(-1);
     if(last&&last.style===style)last.text+=itemAt(fresh, i);
-    else result.push({text:itemAt(fresh, i),style});
+    else result.push({text:itemAt(fresh, i),...optionalField('style', style)});
   }
   return result;
 }
 
 export function contentsRun(ctx:Writer,text:string,style?:Element){
-  const run=createRun(ctx as Parameters<typeof createRun>[0],{text});
-  if(style)run.children.unshift(cloneOoxmlNode(style as OoxmlXmlNode));
+  const run=createRun(ctx,{text});
+  if(style)run.children.unshift(cloneOoxmlNode(style));
   return run;
 }
 
@@ -91,13 +90,13 @@ export function contentsTitle(ctx:Writer,text:string,old?:PriorRow){
 
 export function contentsParagraph(ctx:Writer,defaults:Element,old:PriorRow|undefined,replaceTabs:boolean){
   if(!old?.paragraph)return defaults;
-  const props=cloneOoxmlNode(old.paragraph as OoxmlXmlNode) as Element;
+  const props=cloneOoxmlNode(old.paragraph);
   const original=value(child(props,'pStyle')),next=value(child(defaults,'pStyle'));
   const changeRank=!!original&&/^TOC[1-9]$/iu.test(original)&&original!==next;
   const replace=new Set(['outlineLvl',...(changeRank?['pStyle','ind']:[]),...(replaceTabs?['tabs']:[])]);
   props.children=props.children.filter(n=>!('name' in n&&n.name.namespaceUri===ctx.wordNamespace&&replace.has(n.name.localName)));
   for(const prop of children(defaults)){
-    if(!child(props,prop.name.localName))insertWordPropertyChild(ctx as Parameters<typeof insertWordPropertyChild>[0],props,prop);
+    if(!child(props,prop.name.localName))insertWordPropertyChild(ctx,props,prop);
   }
   return props;
 }

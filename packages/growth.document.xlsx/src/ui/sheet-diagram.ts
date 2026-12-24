@@ -2,7 +2,7 @@ import { readSheetLayout } from './sheet-grid-results.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import {sheetAxes,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {localPanel,selectField} from './sheet-local-panels.js';
 
@@ -86,14 +86,16 @@ export function diagramTool(tools:OfficeTools,mind:boolean,sheet:Fields,selected
       const index=nodes.length;
       if(index>=24)return;
       const parent=active;
-      active={text:t(mind?'主题':'步骤',mind?'Topic ':'Step ')+(index+1),geometry:shape.value,parent,
+      active={text:t(mind?'主题':'步骤',mind?'Topic ':'Step ')+(index+1),geometry:shape.value,...optionalField('parent', parent),
         x:index%3*152+16,y:18+Math.floor(index/3)%4*68};
       text.value=active.text;
       nodes.push(active);render();text.select();
     });
     const remove=button(t('移除节点','Remove node'),()=>{
       if(!active)return;
-      for(const child of nodes)if(child.parent===active)child.parent=active.parent;
+      for (const child of nodes) if (child.parent === active) {
+      if (active.parent) child.parent = active.parent; else delete child.parent;
+    }
       nodes.splice(nodes.indexOf(active),1);active=active.parent??nodes.at(-1);text.value=active?.text??'';render();
     });
     text.oninput=()=>{if(active){active.text=text.value;render()}};

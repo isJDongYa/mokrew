@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { staticModelPreview } from './model3d.js';
 import { AUDIO_FORMATS, VIDEO_FORMATS } from '../presentation/editorConstants.js';
 import { pptxMediaPlaybackDefaults } from './mediaPlayback.js';
@@ -7,6 +8,7 @@ import type { PresentationDrawing, PresentationSlide } from '../presentationType
 function narration(playback: Shape['playback']) {
   if (playback && typeof playback === 'object' && 'narration' in playback && typeof playback.narration === 'boolean')
     return playback.narration;
+  return undefined;
 }
 
 export function staticMediaReview(shape: Shape | PresentationDrawing) {
@@ -92,7 +94,7 @@ export function agentPageReview(slide: PresentationSlide, metadata: Metadata) {
       const model = shape && !target?.inherited && slide.models3d?.find(m=>m.drawingId===shape.id);
       const appearance = metadata.appearanceCrops?.find(area => area.reason===reason &&
         area.shapeId===shape?.id && area.inherited===!!target?.inherited);
-      objects.push({ issue, reason, selector, ...(appearance ? { appearance } : {}), shapeId:shape?.id, inherited:target?.inherited,
+      objects.push({ issue, reason, selector, ...(appearance ? { appearance } : {}), ...optionalField('shapeId', shape?.id), ...optionalField('inherited', target?.inherited),
         ...(model ? { model: { ...staticModelPreview(model, shape?.resourceId), selector: { scope:'model3d', slideId:slide.id, shapeId:shape?.id } } } : {}),
         ...(shape?.type === 'video' || shape?.type === 'audio' ? { media:staticMediaReview(shape) } : {}) });
     }

@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxConnectionModel, XlsxCustomWorkbookViewModel, XlsxExternalReferenceModel, XlsxPackageInspection,
   XlsxPivotCacheModel, XlsxWebPublishingModel, XlsxWorkbookResourceCatalog, XlsxWorkbookSheetModel,
@@ -181,7 +181,7 @@ function parseConnections(entries: OoxmlArchiveEntries, inspection: XlsxPackageI
             id: `workbook:connection:${connectionId}`,
             connectionId,
             name:localQueryTitle(element) ?? name,
-            ...(getOoxmlAttribute(element,'','description')!==undefined?{description:getOoxmlAttribute(element,'','description')}:{}),
+            ...optionalField('description', getOoxmlAttribute(element,'','description')),
             ...readLocalQuery(element),
             deleted: parseBoolean(element, 'deleted', false),
             ...(type !== undefined ? { type } : {}),
@@ -225,15 +225,12 @@ function parsePivotCache(entries: OoxmlArchiveEntries, inspection: XlsxPackageIn
         ...(sourceType === 'worksheet' && worksheetSource ? {
             source: Object.freeze({
                 kind: 'worksheet',
-                ...(getOoxmlAttribute(worksheetSource, undefined, 'sheet') !== undefined
-                    ? { sheetName: getOoxmlAttribute(worksheetSource, undefined, 'sheet') }
-                    : {}),
-                ...(getOoxmlAttribute(worksheetSource, undefined, 'ref') !== undefined
-                    ? { reference: getOoxmlAttribute(worksheetSource, undefined, 'ref') }
-                    : {}),
-                ...(getOoxmlAttribute(worksheetSource, undefined, 'name') !== undefined
-                    ? { definedName: getOoxmlAttribute(worksheetSource, undefined, 'name') }
-                    : {}),
+                ...optionalField('sheetName', getOoxmlAttribute(worksheetSource, undefined, 'sheet')),
+
+                ...optionalField('reference', getOoxmlAttribute(worksheetSource, undefined, 'ref')),
+
+                ...optionalField('definedName', getOoxmlAttribute(worksheetSource, undefined, 'name')),
+
             }),
         } : {}),
         policy: 'preserve-cache-no-auto-refresh',

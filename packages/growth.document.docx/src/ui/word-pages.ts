@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -81,7 +81,7 @@ export function mountWordPages(app: Workbench, viewport: HTMLElement, toolbar: H
       node.append(...members);
       if (!first && spacer) node.append(spacer);
       const width = options.papers.slice(index, end).reduce((total, paper) => total + paper.width, spacerWidth);
-      spreadRows.push({ node, start: index + 1, end, width, spacer, spacerWidth });
+      spreadRows.push({ node, start: index + 1, end, width, ...optionalField('spacer', spacer), spacerWidth });
       fragment.append(node);
       index = end;
     }

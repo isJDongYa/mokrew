@@ -44,7 +44,7 @@ export function animationGallery(tools:OfficeTools,slide:Fields|undefined,shapeI
     const initial=records(slide?.animations);
     const effects:Card[]=[pptxNumberEffect,...pptxEffectPresets].map(entry=>({
       id:entry.key,label:effectCaption(entry),tone:entry.presetClass,group:entry.group,
-      disabled:entry.key==='count-up'?!pptxNumericLabel(text):entry.textOnly&&!text.trim(),
+      disabled:entry.key==='count-up'?!pptxNumericLabel(text):entry.textOnly === true && !text.trim(),
     }));
     const paths:Card[]=motionPresets.map(motion=>({id:'path-'+motion.id,label:motion.label,tone:'path',motion}));
     const drawing=(drawing:MotionDrawing,label:Caption):Card=>({id:'draw-'+drawing,label,drawing,tone:'draw',

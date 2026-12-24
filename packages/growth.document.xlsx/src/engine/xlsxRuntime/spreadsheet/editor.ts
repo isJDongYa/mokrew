@@ -1,5 +1,5 @@
 import { requireWorksheetChildOrder } from './worksheetSchema.js';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxCellMutation, XlsxCellValue, XlsxDateSystem, XlsxFormulaEdit,
   XlsxTypedCellContentEdit, XlsxWorksheetEdit,
@@ -35,7 +35,7 @@ export function applyXlsxWorksheetEdit(entries: Map<string, Uint8Array>, edit: X
     const model=validated ? undefined : parseXlsxWorksheetModel(entries,worksheet.id);
     if (model) {
         enforceXlsxDataValidationInputs(model, mutations.map(mutation => ({
-            reference: mutation.reference, value: mutationValue(mutation.content), formula: mutation.formula,
+            reference: mutation.reference, value: mutationValue(mutation.content), ...optionalField('formula', mutation.formula),
         })));
     }
     const sharedStringCount = countXlsxSharedStrings(entries, inspection.parts.sharedStrings, inspection.profile.spreadsheetml);

@@ -1,4 +1,4 @@
-import { object as obj, records as list } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, object as obj, records as list } from '@mokrew/contracts/field-values';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { createOfficeRibbon } from '@mokrew/document/ui/office-ribbon';
@@ -112,7 +112,7 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
       const section=local(['视图','View']);
       const commands=wordMenuCommands(app, officeRibbon.commands);
       const setup=commands.find(item=>item.label===local(['页面设置','Page setup']));
-      if(setup) entries.push({...setup,section:files,group:undefined,label:local(['页面设置…','Page setup…'])});
+      if(setup) entries.push(omitUndefined({...setup,section:files,group:undefined,label:local(['页面设置…','Page setup…'])}));
       // Keep the selection, protection checks and undo units of the ribbon
       // when a command is issued from the application's Edit menu.
       const promoted = new Set<WordMenuEntry>();
@@ -120,7 +120,7 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
         const command=commands.find(item=>item.section===edit && item.label===local(title));
         if (!command) return;
         promoted.add(command);
-        entries.push({...command,group:undefined,label:local(name??title),separated,run:run??command.run});
+        entries.push(omitUndefined({...command,group:undefined,label:local(name??title),separated,run:run??command.run}));
       };
       promote(['复制','Copy'],undefined,true);
       promote(['剪切','Cut']);
@@ -128,7 +128,7 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
       promote(['选择性粘贴','Paste special'],['选择性粘贴…','Paste special…']);
       const clear=local(['清除','Clear']);
       const format=commands.find(item=>item.label===local(['清除文字格式','Clear text formatting']));
-      if (format) entries.push({...format,section:edit,group:clear,label:local(['格式','Formats'])});
+      if (format) entries.push(omitUndefined({...format,section:edit,group:clear,label:local(['格式','Formats'])}));
       entries.push({section:edit,group:clear,label:local(['内容','Contents']),
         disabled:!wordTarget.cellRange && !wordEditing.clipboard.selection(),run:wordEditing.clipboard.clear});
       entries.push({section:edit,label:local(['全选','Select all']),disabled:!wordEditable(),run:ops.selectAll});
@@ -142,7 +142,7 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
         const action=commands.find(item=>item.section===source&&item.label===local(title));
         if (!action)return;
         if(source===insert)promoted.add(action);
-        entries.push({...action,section:insert,group:group?local(group):undefined,label:local(name)});
+        entries.push(omitUndefined({...action,section:insert,group:group?local(group):undefined,label:local(name)}));
       };
       nativeInsert(['日期和时间','Date and time'],['日期和时间…','Date and time…']);
       nativeInsert(['域','Field'],['域…','Field…']);
@@ -156,7 +156,7 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
       nativeInsert(pictures,['本地图片…','Local picture…'],pictures);
       const shapes=commands.find(item=>item.section===insert && item.label===local(['插入形状','Insert shape']));
       if (shapes) entries.push({section:insert,group:local(pictures),label:local(['插入画布…','Insert canvas…']),
-        disabled:shapes.disabled,run:()=>drawing.placeTextBox(false,wordCanvasDrawing(tools))});
+        ...optionalField('disabled', shapes.disabled),run:()=>drawing.placeTextBox(false,wordCanvasDrawing(tools))});
       nativeInsert(['插入艺术字','Insert WordArt'],['艺术字','WordArt'],pictures);
       const word=context.model;
       const tableSection=local(['表格','Table']);
@@ -194,7 +194,7 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
         const item=commands.find(candidate=>candidate.section===section && candidate.label===local(title));
         if (!item)return;
         if (section===formatting)promoted.add(item);
-        entries.push({...item,section:formatting,group:undefined,label:local(name)});
+        entries.push(omitUndefined({...item,section:formatting,group:undefined,label:local(name)}));
       };
       formatAction(['字体设置','Font settings'],['字体…','Font…']);
       formatAction(['段落设置','Paragraph settings'],['段落…','Paragraph…']);
@@ -215,13 +215,13 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
         const item=commands.find(e=>e.section===formatting && e.label===local(source));
         if(!item)continue;
         if(item.group===local(['中文版式','Chinese typography']))promoted.add(item);
-        entries.push({...item,group:local(['中文版式','Chinese typography']),label:local(caption)});
+        entries.push(omitUndefined({...item,group:local(['中文版式','Chinese typography']),label:local(caption)}));
       }
       formatAction(['样式窗格','Styles pane'],['样式和格式…','Styles and formatting…']);
       const utilities=local(['工具','Tools']);
       const utility=(title:Caption,name:Caption,run?:()=>void)=>{
         const source=commands.find(item=>item.label===local(title));
-        if (source) entries.push({...source,section:utilities,group:undefined,label:local(name),run:run??source.run});
+        if (source) entries.push(omitUndefined({...source,section:utilities,group:undefined,label:local(name),run:run??source.run}));
       };
       utility(['拼写检查','Check spelling'],['拼写检查…','Check spelling…'],()=>wordEditing.proofing.scan(ribbon));
       utility(['设置拼写检查语言','Set proofing language'],['设置拼写检查语言…','Set proofing language…'],()=>wordEditing.proofing.language(ribbon));
@@ -274,7 +274,7 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
         syncRibbon();
       },mode !== 'pages');
       const markup=commands.find(item=>item.section===section&&item.label===local(['标记','Markup']));
-      if(markup) entries.push({...markup,group:undefined});
+      if(markup) entries.push(omitUndefined({...markup,group:undefined}));
       native(['全屏显示','Full screen'],fullscreen,ops.status.full);
       // These commands are issued directly from the document menu, without
       // switching away from the user's current ribbon tab.
@@ -285,7 +285,7 @@ export function createWordWindowCommands(context: WordEditingContext, wordEditin
     }
     entries.push(...wordDocumentMenus(app, tab.workspaceId, context.scope.id, ops.files.openLocalWordDocument));
     const windows=local(['窗口','Window']);
-    entries.push(...wordPair.workspaceCommands().map(action=>({...action,section:windows})));
+    entries.push(...wordPair.workspaceCommands().map(action=>omitUndefined({...action,section:windows})));
     const group=local(['拆分窗口','Split window']);
     entries.push(...wordPair.splitCommands().map(action=>({...action,section:windows,group})));
     entries.push({section:windows,label:local(['并排查看…','View side by side…']),

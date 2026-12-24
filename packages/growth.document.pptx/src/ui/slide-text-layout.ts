@@ -203,8 +203,8 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     paint=makePainter();
     check();
     if (selection) setSlideInlineSelection(box,selection);
-  },{signal});
-  box.addEventListener('slide-text-layout', check, { signal });
+  },signal ? { signal } : undefined);
+  box.addEventListener('slide-text-layout', check, signal ? { signal } : undefined);
   observeSlideTextLayout(box, check, signal, sizing ? shape.parentElement : undefined);
 
   // Restore the single logical run before patching its text. Keep the last

@@ -41,4 +41,5 @@ export function applyXlsxNativeReportCellWrites(entries: Map<string, Uint8Array>
   writeXlsxPartTree(entries, sheet.partPath, document);
   // Staged grid writes already carry the final AST reference counts.
   if (replacedShared && edit.kind!=='sheet.writeAnalysisCells') return syncDeclaredSharedStringCount(entries);
+  return undefined;
 }

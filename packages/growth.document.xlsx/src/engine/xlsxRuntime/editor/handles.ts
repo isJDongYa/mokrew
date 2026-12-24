@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import { isDeepStrictEqual } from 'node:util';
 import { parseXlsxCellReference, parseXlsxCellRangeReference, formatXlsxCellReference } from '../spreadsheet/cellReference.js';
@@ -14,6 +15,7 @@ type Operation = Partial<Record<'sheetId'|'sourceSheetId'|'destinationSheetId'|'
 export function lookupCell(ast:Grid,addr:Address) {
   const sheet = ast.worksheets.get(addr.sheetId);
   if (sheet) return cellAt(sheet.cells,parseXlsxCellReference(addr.cell));
+  return undefined;
 }
 
 export function checkCellConditions(ast:Grid, command:Operation, handles:CellHandles, locator?:(sheetId:string,cell:string)=>string) {
@@ -72,7 +74,7 @@ function transform(addr:Address, command:Operation):Address|undefined {
     }
     if(typeof start!=='number'||count===undefined ||
       mutation!=='move' && mutation!=='insert' && mutation!=='delete')throw new TypeError('Invalid XLSX grid transform');
-    const value = transformXlsxGridItem(point[axis],{axis,mutation,start,count,before:command.before,overwrite:command.overwrite});
+    const value = transformXlsxGridItem(point[axis],{axis,mutation,start,count,...optionalField('before', command.before),...optionalField('overwrite', command.overwrite)});
     if (value === undefined) return;
     return {sheetId:addr.sheetId,cell:formatXlsxCellReference({...point,[axis]:value})};
   }

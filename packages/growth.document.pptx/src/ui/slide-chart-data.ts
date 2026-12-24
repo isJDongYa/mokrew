@@ -3,7 +3,7 @@ import { sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
-import { isList, itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, isList, itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -109,7 +109,7 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
       caption.scope = 'col';
       kinds.append(caption);
     }
-    return { index: item.index, label: seriesName, name, category, value, sizes };
+    return { index: item.index, label: seriesName, name, category, value, ...optionalField('sizes', sizes) };
   });
   const count = Math.max(1, ...columns.map(column => column.original.length));
   const valueColumns = new Set(series.map(item => item.value));

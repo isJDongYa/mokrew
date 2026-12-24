@@ -74,7 +74,7 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
       const id = countKey(source);
       occurrences.set(id, (occurrences.get(id) ?? 0) + 1);
     }
-    capturePptxOpaqueMarkup(document as Parameters<typeof capturePptxOpaqueMarkup>[0], raw, part, locations, attributeLocations, inactive, record => {
+    capturePptxOpaqueMarkup(document, raw, part, locations, attributeLocations, inactive, record => {
       if (record.modelFrameId && record.previewShapeId) {
         for (const shape of new Set([record.modelFrameId, record.previewShapeId]))
           modelOwners.set(shape, modelOwners.has(shape) ? null : record);

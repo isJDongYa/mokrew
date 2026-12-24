@@ -33,10 +33,11 @@ export function openShapeGallery(tools:OfficeTools,anchor:HTMLElement,onChoose:(
     if (grid.childElementCount) pane.append(element('strong','',tools.label(group.caption)),grid);
   }
   pane.onkeydown=e=>{
-    const index=choices.indexOf(document.activeElement as HTMLButtonElement);
+    const index=choices.findIndex(item=>item===document.activeElement);
     if (index<0) return;
     const columns=getComputedStyle(itemAt(choices,index).parentElement??itemAt(choices,index)).gridTemplateColumns.split(' ').length;
-    const step=({ArrowRight:1,ArrowLeft:-1,ArrowUp:-columns,ArrowDown:columns} as Record<string,number>)[e.key];
+    const steps:Record<string,number>={ArrowRight:1,ArrowLeft:-1,ArrowUp:-columns,ArrowDown:columns};
+    const step=steps[e.key];
     if (!step) return;
     e.preventDefault();e.stopPropagation();choices[index+step]?.focus();
   };

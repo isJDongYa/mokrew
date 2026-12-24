@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -23,8 +23,8 @@ type Bag={index:number;type:string;extension?:number;properties:Property[]};
 type Format={collection:string;styleIndex:number;mapping:number;bagId:number;defaultChecked:boolean|null};
 export type FeatureBags={partPath:string;relationshipId:string;records:Bag[];formats:Format[];
   issues:{code:'XLSX_FEATURE_PROPERTY_BAG';partPath:string;reason:string}[]};
-const attr=(e:Element,name:string)=>getOoxmlAttribute(e,'',name) as string|undefined;
-const children=(e:Element|undefined,ns?:string,key?:string)=>e?childOoxmlElements(e,ns,key) as Element[]:[];
+const attr=(e:Element,name:string)=>getOoxmlAttribute(e,'',name);
+const children=(e:Element|undefined,ns?:string,key?:string)=>e?childOoxmlElements(e,ns,key):[];
 const kids=(e:Element|undefined,key?:string)=>children(e,feature,key);
 function invalid(reason:string):never{throw new Error('XLSX feature property bag: '+reason)}
 function index(raw:string|undefined,where:string){
@@ -77,7 +77,7 @@ export function catalogue(root:Element,links?:readonly Link[]){
       if(item.type==='bagId'&&Number(item.value)>=id)invalid('forward reference at '+id);
       return {key,...item};
     });
-    return {index:id,type,extension,properties};
+    return {index:id,type,...optionalField('extension', extension),properties};
   });
   function keyed(bag:Bag,key:string,type:string):Property;
   function keyed(bag:Bag,key:string,type:string,optional:true):Property|undefined;
@@ -143,7 +143,6 @@ export function complementReference(row:Element){
   return {key:dxf?'DXFComplements':'XFComplements',mapping:index(attr(itemAt(refs, 0),'i'),key+'@i')};
 }
 
-
 export function inspectFeaturePropertyBags(entries:ReadonlyMap<string,Uint8Array>,graph:Graph,inspection:Inspection,namespaces:ReadonlySet<string>){
   const links=graph.relationshipSets.flatMap(set=>set.relationships.filter(l=>l.type===relation)
     .map(link=>({owner:set.sourcePart,link})));
@@ -155,7 +154,7 @@ export function inspectFeaturePropertyBags(entries:ReadonlyMap<string,Uint8Array
   try{
     const styles=inspection.parts.styles,ns=inspection.profile.spreadsheetml;
     const root=(name:string)=>processMarkupCompatibility(inspectXlsxPartTree(entries,name),styleNamespaces)
-      .children.find((e:{kind:string})=>e.kind==='element') as Element|undefined;
+      .children.find(e => e.kind === 'element');
     const sheet=styles?root(styles):undefined;
     const declarations=sheet?['xfComplement','DXFComplement'].flatMap(key=>findOoxmlElements(sheet,feature,key)):[];
     if(!links.length&&!registered.length&&!declarations.length)return;

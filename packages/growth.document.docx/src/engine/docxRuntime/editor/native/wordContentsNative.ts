@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlQualifiedName, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute, ooxmlName } from '@mokrew/document/opc/ooxml/index';
@@ -23,7 +23,7 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordC
     }
     if (group && !hasReplaceableContentsBoundary(group)) throw new Error('This DOCX table of contents contains content outside its field boundaries');
 
-    if (command.reference) markLinkedFieldRefresh(context, { ...command.reference, revisionDate: command.revisionDate });
+    if (command.reference) markLinkedFieldRefresh(context, omitUndefined({ ...command.reference, revisionDate: command.revisionDate }));
 
     const knownBookmarks = findOoxmlElements(context.root, context.wordNamespace, 'bookmarkStart');
     const occupiedNames = new Set(knownBookmarks.map(node => getOoxmlAttribute(node, context.wordNamespace, 'name')?.toLowerCase()));

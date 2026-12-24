@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { NumericSum } from './accumulator.js';
 import { validateSpreadsheetText } from '../spreadsheet/spreadsheetText.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
@@ -71,8 +71,8 @@ function relocate(row:Row,number:number,id:string):Row {
 export class XlsxRowPages {
   readonly #edits:ReadonlyMap<number,Row>;
   readonly #shifts:readonly {before:number;count:number}[];
-  readonly #order?:Uint32Array;
-  readonly #hidden?:ReadonlySet<number>;
+  readonly #order: Uint32Array | undefined;
+  readonly #hidden: ReadonlySet<number> | undefined;
   readonly filter?:PlainGridSource['filter'];
   // Numeric summaries are derived from immutable row content. A successor
   // shares only completed, untouched blocks. Structural changes start cold.
@@ -313,7 +313,7 @@ export class XlsxRowPages {
       const index=this.number(at);
       return Object.freeze({index,...(this.hidden(index)&&{hidden:true}),cells:Object.freeze(this.read(index).map(c=>{
         const value=c.content?.kind==='inlineString' ? c.content.value.text : c.content?.value;
-        return Object.freeze({ref:c.reference,row:index,column:c.column,rawValue:value,value:String(value??''),occupied:true,
+        return Object.freeze({ref:c.reference,row:index,column:c.column,...optionalField('rawValue', value),value:String(value??''),occupied:true,
           ...(c.formula && {formula:c.formula.text})});
       }))});
     });

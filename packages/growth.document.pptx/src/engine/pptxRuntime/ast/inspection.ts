@@ -1,4 +1,4 @@
-import { object as fields, isList } from '@mokrew/contracts/field-values';
+import { optionalField, object as fields, isList } from '@mokrew/contracts/field-values';
 import { modelPerspective } from './model3d.js';
 import { chartTypes } from './chartSpecification.js';
 import { inspectChartAxisIds } from './chartAxisIds.js';
@@ -72,7 +72,7 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
   const operations: { command: string; status: string; reason?: string; target?: Fields }[] = [];
   function offer(name: string, reason?: string, target?: Fields) {
     const restriction = blocked || reason;
-    operations.push({ command: 'presentation.' + name, status: restriction ? 'blocked' : 'candidate', reason: restriction, target });
+    operations.push({ command: 'presentation.' + name, status: restriction ? 'blocked' : 'candidate', ...optionalField('reason', restriction), ...optionalField('target', target) });
   }
   const lock = (name: string) => locks.has(name) ? name : undefined;
   const transformRestriction = !shape.bounds ? 'missing-bounds'
@@ -169,7 +169,7 @@ type TemplatePresentation = {
 function slot(shape: TemplateShape): PptxPlaceholder | undefined {
   if (!shape.placeholder) return;
   const { type, index } = fields(shape.placeholder);
-  return { type: strings(type) ?? 'obj', index: Number.isSafeInteger(index) ? Number(index) : undefined };
+  return { type: strings(type) ?? 'obj', ...optionalField('index', Number.isSafeInteger(index) ? Number(index) : undefined) };
 }
 
 export function slideTemplate(presentation: TemplatePresentation, slide: TemplateSlide, layoutPath: string | undefined, masterPath: string | undefined) {
@@ -191,7 +191,7 @@ export function slideTemplate(presentation: TemplatePresentation, slide: Templat
     ];
     const accepts = info.type === 'obj' ? ['text','image','table','chart','diagram','media']
       : ['title','ctrTitle','subTitle','body'].includes(info.type) ? ['text']
-      : ({ pic:['image'], tbl:['table'], chart:['chart'], media:['media'], dgm:['diagram'] } as Record<string,string[]>)[info.type] ?? [];
+      : ({ pic:['image'], tbl:['table'], chart:['chart'], media:['media'], dgm:['diagram'] })[info.type] ?? [];
     return { ...info, status, layoutShapeId: shape.id, source: bound?.placeholderSources ?? shape.placeholderSources,
       bounds: bound?.bounds ?? shape.bounds, accepts, restrictions,
       binding: { masterPartPath: layout?.master?.partPath, layoutPartPath: path, layoutShapeId: shape.id,

@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { proofOptions, readProofing, validWord } from './sheet-proof-tools.js';
@@ -262,8 +262,8 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
         status.textContent=label(['请输入有效的更正文字。','Enter valid replacement text.']);
         return;
       }
-      corrections.push({cell:first.cell,text:result,noteId:first.noteId,author:first.author,commentId:first.commentId,
-        value:first.runs?spellingRichValue(first.runs,edits):undefined});
+      corrections.push(omitUndefined({cell:first.cell,text:result,noteId:first.noteId,author:first.author,commentId:first.commentId,
+        value:first.runs?spellingRichValue(first.runs,edits):undefined}));
     }
     writing=true;
     const controls=[...panel.querySelectorAll<HTMLInputElement|HTMLButtonElement>('input,button')].filter(control=>!control.disabled);

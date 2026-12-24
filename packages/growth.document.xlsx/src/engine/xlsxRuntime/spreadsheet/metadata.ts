@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   RichFlagMap, XlsxFutureMetadataModel, XlsxMetadataBehaviors, XlsxMetadataBlockModel,
   XlsxMetadataModel, XlsxMetadataTypeModel, XlsxPackageInspection, XlsxResolvedCellMetadataModel,
@@ -12,7 +12,7 @@ import type {
   OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlElement, OoxmlXmlNode,
   XlsxNamespaceProfile,
 } from '@mokrew/document/opc/ooxml/index';
-import { inspectXlsxPartTree, readXlsxPackageGraph, xlsxXmlPartReader } from '../opc/partTrees.js';
+import { inspectXlsxPartTree, readXlsxPackageGraph, xlsxXmlPartReader, type PartArchive } from '../opc/partTrees.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { richImageReader, webImageContent, webImageNamespace, webImageRelationship } from './richImageData.js';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -180,11 +180,11 @@ export function xlsxRichValueIndex(metadata: XlsxMetadataModel, record: Pick<imp
     return block.richValueIndex;
 }
 
-export function xlsxWorksheetMetadataIndexBase(entries: OoxmlArchiveEntries, inspection: Pick<XlsxPackageInspection,'profile'|'parts'>) {
+export function xlsxWorksheetMetadataIndexBase(entries: OoxmlArchiveEntries & PartArchive, inspection: Pick<XlsxPackageInspection,'profile'|'parts'>) {
     const { spreadsheetml, conformance } = inspection.profile;
     for (const sheet of inspection.parts.sheets) {
         if (sheet.kind !== 'worksheet') continue;
-        const authored = (entries as import('../opc/partTrees.js').PartArchive)[xlsxXmlPartReader]?.(sheet.partPath);
+        const authored = entries[xlsxXmlPartReader]?.(sheet.partPath);
         const xml = authored ? undefined : readArchiveText(entries, sheet.partPath);
         if (xml !== undefined && !/\b(?:cm|vm)\s*=\s*(['"])0+\1/u.test(xml)) continue;
         const tree = processMarkupCompatibility(authored ?? parseOoxmlXml(xml??'', sheet.partPath), SUPPORTED_XLSX_NAMESPACES);
@@ -391,14 +391,14 @@ function parseRichValueCatalog(entries: OoxmlArchiveEntries, packageModel: Ooxml
     const webPart = webLink ? requiredRelatedPart(entries, packageModel, webLink, webImageContent, 'web image data') : undefined;
     const imageReader = richImageReader(entries, packageModel, profile);
     const imageRelations = relationsPart
-        ? imageReader.slots(parseRoot(entries, relationsPart, RICH_RELATIONS_NAMESPACE, 'richValueRels') as Parameters<typeof imageReader.slots>[0], relationsPart) : [];
+        ? imageReader.slots(parseRoot(entries, relationsPart, RICH_RELATIONS_NAMESPACE, 'richValueRels'), relationsPart) : [];
     const webImages = webPart
-        ? imageReader.webSlots(parseRoot(entries, webPart, webImageNamespace, 'webImagesSrd') as Parameters<typeof imageReader.webSlots>[0], webPart) : [];
+        ? imageReader.webSlots(parseRoot(entries, webPart, webImageNamespace, 'webImagesSrd'), webPart) : [];
     const values = parseRichValues(entries, dataPart, structures, typeFlags)
         .map(value => imageReader.bind(value, imageRelations, webImages));
     validateRichValueReferences(values, arrays, bagData.bags);
     const richStyles = parseXlsxRichStyles(entries, packageModel, {
-        dataPart, structurePart, bagsPart, bagStructuresPart, values, supportingPropertyBags: bagData.bags,
+        dataPart, structurePart, ...optionalField('bagsPart', bagsPart), ...optionalField('bagStructuresPart', bagStructuresPart), values, supportingPropertyBags: bagData.bags,
     });
     return Object.freeze({
         parts: Object.freeze({
@@ -583,12 +583,13 @@ function validateRichValueReferences(values: readonly XlsxRichValueModel[], arra
     for (const array of arrays) {
         let max = -1;
         for (const { value } of array.values) {
-            if ((value as typeof value & { kind: string })?.kind === 'richValueReference') {
-                if ((value as typeof value & { index: number }).index >= values.length)
-                    throw new Error(`XLSX rich array value reference is out of range: ${(value as typeof value & { index: number }).index}`);
-                max = Math.max(max, (value as typeof value & { index: number }).index);
-            } else if ((value as typeof value & { kind: string })?.kind === 'richArrayReference') {
-                max = Math.max(max, itemAt(maxReference, (value as typeof value & { index: number }).index));
+        if (typeof value !== 'object' || value === null) continue;
+            if (value.kind === 'richValueReference') {
+                if (value.index >= values.length)
+                    throw new Error(`XLSX rich array value reference is out of range: ${value.index}`);
+                max = Math.max(max, value.index);
+            } else if (value.kind === 'richArrayReference') {
+                max = Math.max(max, itemAt(maxReference, value.index));
             }
         }
         maxReference.push(max);
@@ -690,9 +691,9 @@ function parseRichValues(entries: OoxmlArchiveEntries, partPath: string, structu
         });
         const display = richEntries.find(({ key }) => key === '_DisplayString');
         const icon = richEntries.find(({ key }) => key === '_Icon');
-        if (display && display.valueType !== 'string')
+        if (display && (display.valueType !== 'string' || typeof display.value !== 'string'))
             throw new Error('XLSX rich value _DisplayString must be a string');
-        if (icon && icon.valueType !== 'string')
+        if (icon && (icon.valueType !== 'string' || typeof icon.value !== 'string'))
             throw new Error('XLSX rich value _Icon must be a string');
         return Object.freeze({
             index,
@@ -701,8 +702,8 @@ function parseRichValues(entries: OoxmlArchiveEntries, partPath: string, structu
             unknownType: !typeFlags.recognizedTypes.has(structure.type),
             ...(fallbackElements[0] ? { fallback: parseFallback(fallbackElements[0]) } : {}),
             entries: Object.freeze(richEntries),
-            ...(display ? { displayText: display.value as string } : {}),
-            ...(icon ? { icon: Object.freeze({ kind: 'named' as const, value: icon.value as string }) } : {}),
+            ...(display && typeof display.value === 'string' ? { displayText: display.value } : {}),
+            ...(icon && typeof icon.value === 'string' ? { icon: Object.freeze({ kind: 'named' as const, value: icon.value }) } : {}),
         });
     });
     assertRichCount(root, values.length, 'rich values');
@@ -741,7 +742,7 @@ function parseRichScalar(raw: string, type: XlsxRichValueValueType, currentIndex
         return Object.freeze({ kind: 'richArrayReference', index });
     return Object.freeze({ kind: 'supportingPropertyBagReference', index });
 }
-function parseFallback(element: OoxmlXmlElement): XlsxRichValueModel['fallback'] {
+function parseFallback(element: OoxmlXmlElement): NonNullable<XlsxRichValueModel['fallback']> {
     const rawType = getOoxmlAttribute(element, undefined, 't') ?? 'n';
     const raw = directText(element);
     if (rawType === 's')
@@ -962,8 +963,10 @@ function assertRichCount(element: OoxmlXmlElement, actual: number, label: string
     const declared = requiredUnsigned(element, 'count', label + ' count');
     if (declared !== actual)
         throw new Error(`XLSX ${label} count ${declared} does not match ${actual}`);
-    const items = { rvData: 'rv', rvStructures: 's', arrayData: 'a', spbStructures: 's', spbData: 'spb', spbArrays: 'a' };
-    assertRichOrder(element, [items[element.name.localName as keyof typeof items], 'extLst']);
+    const items: Readonly<Record<string, string>> = { rvData: 'rv', rvStructures: 's', arrayData: 'a', spbStructures: 's', spbData: 'spb', spbArrays: 'a' };
+    const key = items[element.name.localName];
+    if (!key) throw new Error('Unknown XLSX rich value container: '+element.name.localName);
+    assertRichOrder(element, [key, 'extLst']);
 }
 function assertRichOrder(element: OoxmlXmlElement, names: string[]) {
     let prior = -1;

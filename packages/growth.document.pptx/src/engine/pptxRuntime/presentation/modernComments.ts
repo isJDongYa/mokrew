@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { compactPptxFields as compact } from '../ast/dictionary.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide } from '../presentationTypes.js';
 import type {
@@ -89,9 +89,15 @@ export type CommentAnchor = SingleAnchor | {kind: 'omitted'} | {kind: 'multiple'
 type CommentAuthor = Omit<ModernCommentAuthor, 'partPath'>;
 type CommentAttributes = {id: string; authorId: string; createdAt: string; status: string; text?: string};
 type CommentLocationFields = {anchor: CommentAnchor; position?: {x: number; y: number}};
-type ThreadFields = Partial<CommentLocationFields & Pick<CommentAttributes, 'text' | 'status' | 'createdAt'> & {
-  title: string; startDate: string; dueDate: string; assignedAuthorIds: readonly string[]; completionPercent: number;
-}>;
+// In an update, clearing a property is distinct from leaving it untouched.
+type ThreadFields = Partial<Pick<CommentLocationFields, 'anchor'> & Pick<CommentAttributes, 'status' | 'createdAt'> & {
+  title: string; assignedAuthorIds: readonly string[]; completionPercent: number;
+}> & {
+  position?: CommentLocationFields['position'];
+  text?: CommentAttributes['text'];
+  startDate?: string | undefined;
+  dueDate?: string | undefined;
+};
 type Reaction = {authorId: string; type: string; createdAt: string};
 type CommentTarget = {commentId: string; replyId?: string};
 export type ModernCommentEdit = {slideId: string; ownership?: PresentationEdit['ownership']} & (
@@ -137,7 +143,7 @@ export function parsePptxModernCommentAuthors(entries: OoxmlArchiveEntries, pack
 export function parsePptxModernCommentsForSlide(entries: OoxmlArchiveEntries, packageModel: Parameters<typeof modernCommentPartForSlide>[1],
   slideRecord: ModernCommentSlide, authors: ModernCommentAuthors, elements: readonly PresentationDrawing[] = [],
   incomingMarkup: ReadonlyMap<string, OoxmlXmlDocument> | undefined, rawSlideRoot?: OoxmlXmlElement) {
-  const target = modernCommentPartForSlide(entries, packageModel, slideRecord, { required: false, incomingMarkup, rawSlideRoot });
+  const target = modernCommentPartForSlide(entries, packageModel, slideRecord, { required: false, ...optionalField('incomingMarkup', incomingMarkup), ...optionalField('rawSlideRoot', rawSlideRoot) });
   if (!target) return Object.freeze([]);
   const seenIds = new Set<string>();
   return Object.freeze(elementChildrenInNamespace(target.root, 'cm', PPTX_MODERN_COMMENTS_NAMESPACE)
@@ -332,7 +338,7 @@ function parseModernCommentProperties(node: OoxmlXmlElement, authors: ModernComm
 }
 
 function parseModernCommentReactions(node: OoxmlXmlElement, authors: ModernCommentAuthors, label: string) {
-  const result: Readonly<{ type: string; authorId: string; authorName: string; authorInitials: string | undefined;
+  const result: Readonly<{ type: string; authorId: string; authorName: string; authorInitials?: string;
     authorUserId: string; authorProviderId: string; createdAt: string }>[] = [];
   for (const reactions of modernReactionRoots(node)) {
     for (const reaction of elementChildrenInNamespace(reactions, 'rxn', PPTX_MODERN_REACTIONS_NAMESPACE)) {

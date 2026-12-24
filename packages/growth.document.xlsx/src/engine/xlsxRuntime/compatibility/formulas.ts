@@ -31,6 +31,7 @@ type Analysis={issues:Finding[];unparsed?:boolean};
 // generalize it to arbitrary dynamic arrays, locale or namespace spelling.
 export function arrayFormulaDisplay(source:string){
   if(/^_xlfn\.SEQUENCE\([0-9]+(?:,[0-9]+){0,3}\)$/u.test(source))return '{='+source.slice(6)+'}';
+  return undefined;
 }
 
 export function analyzeFormulaCompatibility(text:string):Analysis {
@@ -62,4 +63,5 @@ export function analyzeFormulaCompatibility(text:string):Analysis {
 
 export function cellFormulaRisks(source:string|undefined, profile?:string) {
   if (source && (profile===undefined || profile===formulaProfile)) return analyzeFormulaCompatibility(source).issues;
+  return undefined;
 }

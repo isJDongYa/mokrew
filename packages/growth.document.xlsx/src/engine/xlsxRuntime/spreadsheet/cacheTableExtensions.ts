@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE} from '@mokrew/document/opc/ooxml/namespaces';
 import {ooxmlElement,ooxmlName,setOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {attr,children,flag,structure,text,type Element} from './linkedExtension.js';
@@ -8,7 +9,7 @@ const tableUri='{504A1906-F514-4F6F-8877-14C23A59335A}';
 const cacheUri='{725AE2AE-9491-48BE-B2B4-4EB974FC3084}';
 const limits={altText:25000,altTextSummary:50000} as const;
 type Alternative=Partial<Record<keyof typeof limits,string|null>>;
-const keys=Object.keys(limits) as Array<keyof typeof limits>;
+const keys=['altText','altTextSummary'] as const;
 
 // MS-XLSX §§2.2.4.6, 2.2.4.10. Both payloads share their local name
 // with the SML host. An unrelated extension's contents are opaque.
@@ -62,7 +63,7 @@ export function cacheProperties(root:Element,path?:string) {
     const {node,index}=host;
     structure(node,['pivotCacheId','slicerData','supportSubqueryNonVisual','supportSubqueryCalcMem','supportAddCalcMems'],[]);
     const extensionCacheId=attr(node,'pivotCacheId')===undefined?undefined:uint(node,'pivotCacheId');
-    return {index,properties:{extensionCacheId,slicerData:flag(node,'slicerData'),
+    return {index,properties:{...optionalField('extensionCacheId', extensionCacheId),slicerData:flag(node,'slicerData'),
       supportSubqueryNonVisual:flag(node,'supportSubqueryNonVisual'),
       supportSubqueryCalcMem:flag(node,'supportSubqueryCalcMem'),supportAddCalcMems:flag(node,'supportAddCalcMems')}};
   } catch(error){
@@ -99,7 +100,7 @@ export function editTableAlternative(root:Element,edit:Alternative) {
   });
   const ns=root.name.namespaceUri;
   const host=locate(root,'table');
-  const node=host?.node??ooxmlElement(ooxmlName('x14','table',x14)) as Element;
+  const node=host?.node??ooxmlElement(ooxmlName('x14','table',x14));
   for(const {key,value} of changes)setOoxmlAttribute(node,ooxmlName('',key,''),value);
   if(keys.every(k=>attr(node,k)===undefined)){
     if(host){
@@ -112,10 +113,10 @@ export function editTableAlternative(root:Element,edit:Alternative) {
   setOoxmlAttribute(node,ooxmlName('xmlns','x14',OOXML_NAMESPACE.xmlns),x14);
   let list=children(root,ns,'extLst')[0];
   if(!list){
-    list=ooxmlElement(ooxmlName(root.name.prefix,'extLst',ns)) as Element;
+    list=ooxmlElement(ooxmlName(root.name.prefix,'extLst',ns));
     root.children.push(list);
   }
-  const ext=ooxmlElement(ooxmlName(list.name.prefix,'ext',ns)) as Element;
+  const ext=ooxmlElement(ooxmlName(list.name.prefix,'ext',ns));
   setOoxmlAttribute(ext,ooxmlName('','uri',''),tableUri);
   ext.children.push(node);
   list.children.push(ext);

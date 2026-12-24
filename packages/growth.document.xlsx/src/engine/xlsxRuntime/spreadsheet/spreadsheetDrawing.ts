@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type {
   OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship,
   OoxmlXmlElement,
@@ -23,7 +23,6 @@ import { worksheetDrawingTheme } from './theme.js';
 import { readXlsxDrawingIdentity } from './objectIdentity.js';
 
 const EMU_PER_PIXEL = 9_525;
-
 
 const drawingType = 'application/vnd.openxmlformats-officedocument.drawing+xml';
 
@@ -256,7 +255,8 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
                 pictures.set(getOoxmlAttribute(props,'','id'),{...resource,crop:readWorksheetCrop(pic)});
             }
             function attach(source: import('./worksheetDrawingSource.js').DrawingSourceTree){
-                if(source.storage==='pic'&&pictures.has(source.id))source.image=pictures.get(source.id);
+                const picture = source.storage==='pic' && pictures.get(source.id);
+                if (picture) source.image = picture;
                 for(const child of source.children??[])attach(child);
             }
             attach(tree);
@@ -277,7 +277,7 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
                 if (formAnchor && top && common.hidden && visibleControlChoice(owner,properties,top,control,anchorSource,visibleControls,context.controlGrid)) common.hidden=false;
                 if (list && !common.hidden) {
                     const client=visibleControls.get('_x0000_s'+control.id)?.client;
-                    control={...control,...listWindow(control.options ?? {},client)};
+                    control=omitUndefined({...control,...listWindow(control.options ?? {},client)});
                 }
             }
             return Object.freeze({ ...common, kind:'control', control, ...(top ? {tree:readWorksheetShapeTree(top,textImage,theme)} : {}) });
@@ -320,10 +320,10 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
             const resolved = chartContent && readXlsxChartStyles(entries, packageModel, part);
             const {diagnostics,...styles}=resolved??{};
             return Object.freeze({
-                ...common, kind: 'chart', relationshipId: chartRelationshipId,
+                ...common, kind: 'chart', relationshipId: chartRelationship.id,
                 chartPartPath: chartRelationship.resolvedTarget,
                 ...(diagnostics?.length&&{resourceDiagnostic:{code:'XLSX_CHART_STYLE_REFERENCE',partPath:part,message:diagnostics.join(', ')}}),
-                chart: resolved || userShapes ? { ...chartContent, ...styles, ...(userShapes && {userShapes}) } : chartContent,
+                ...optionalField('chart', resolved || userShapes ? { ...chartContent, ...styles, ...(userShapes && {userShapes}) } : chartContent),
             });
         }
         const pivotDrawing = pivotDrawings.get(anchor);
@@ -367,7 +367,7 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
     // worksheet z-orders retain document order, including the default zero.
     if (controls.size>1) {
         const order=anchors.filter(item=>'control' in item)
-            .sort((a,b)=>(a.control.anchor?.zOrder??0)-(b.control.anchor?.zOrder??0));
+            .sort((a,b)=>(a.control?.anchor?.zOrder??0)-(b.control?.anchor?.zOrder??0));
         let index=0;
         for (const [slot,item] of anchors.entries()) if ('control' in item && item.control) anchors[slot]=itemAt(order, index++);
     }
@@ -412,8 +412,8 @@ export function imageResource(entries: OoxmlArchiveEntries, model: OoxmlPackageM
     const mimeType = resourcePartPath ? ooxmlContentTypeForPart(model.contentTypes, resourcePartPath)?.toLowerCase() : undefined;
     const resourceDiagnostic = imageResourceIssue(entries, relationship, relationshipId,
         context.documentRelationshipNamespace + '/image', resourcePartPath, mimeType,expectedMode);
-    return { relationshipId, external,
-        ...(resourcePartPath ? { resourcePartPath, mimeType } : {}),
+    return { ...optionalField('relationshipId', relationshipId), external,
+        ...(resourcePartPath ? { resourcePartPath, ...optionalField('mimeType', mimeType) } : {}),
         ...(resourceDiagnostic ? { resourceDiagnostic } : external ? { target: relationship.target } : {}) };
 }
 

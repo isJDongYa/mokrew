@@ -1,5 +1,5 @@
 import { button, element, icon, input, updateIconButton } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -217,8 +217,8 @@ export function mountSlideObjectList(app: Workbench, target: HTMLElement, slide:
     row.append(label, rename, lock, visibility);
     const restricted = restrictions.filter(([key]) => locks[key] === true);
     if (restricted.length) {
-      const detail = button(restricted.map(([, caption]) => local(caption)).join(' · '), event =>
-        app.popups.menu(event.currentTarget as HTMLElement, restricted.map(([key, , unlock]) => ({
+      const detail = button(restricted.map(([, caption]) => local(caption)).join(' · '), () =>
+        app.popups.menu(detail, restricted.map(([key, , unlock]) => ({
           label: local(unlock), icon: 'lock-open', run: () => app.act(() => native('setShapeLocks', { locks: { [key]: false } })),
         }))), undefined, 'office-slide-lock-detail');
       detail.setAttribute('aria-haspopup', 'menu');
@@ -226,7 +226,7 @@ export function mountSlideObjectList(app: Workbench, target: HTMLElement, slide:
       row.append(detail);
     }
     const container = group?.children ?? list;
-    const entry: Row = { id, row, item, index: group ? group.count++ : topCount++, parent: group };
+    const entry: Row = { id, row, item, index: group ? group.count++ : topCount++, ...optionalField('parent', group) };
     container.append(row);
     rows.set(id, entry);
     if (!item.disabled) {
@@ -258,7 +258,7 @@ export function mountSlideObjectList(app: Workbench, target: HTMLElement, slide:
       };
       expand(!options.collapsed.has(id));
       entry.children = children;
-      groups.set(shape, { children, count: 0, parent: group, expand });
+      groups.set(shape, { children, count: 0, ...optionalField('parent', group), expand });
       label.prepend(toggle);
       container.append(children);
     }

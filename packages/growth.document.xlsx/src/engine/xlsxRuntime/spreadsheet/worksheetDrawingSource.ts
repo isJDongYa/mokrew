@@ -1,3 +1,4 @@
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import { resolveShapeStyle,textBodyStyle,type DrawingTheme } from './drawingTheme.js';
 import { readDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -22,6 +23,7 @@ function integer(value: string | undefined) {
   if (value === undefined || !/^[+-]?\d+$/u.test(value)) return;
   const number = Number(value);
   if (Number.isSafeInteger(number)) return number;
+  return undefined;
 }
 function text(element?: Element) { return element?.children.map(child => child.kind === 'text' || child.kind === 'cdata' ? child.value : '').join('') }
 function emu(value: number | undefined) { return value === undefined ? undefined : value / ratio }
@@ -90,7 +92,7 @@ export function readWorksheetAnchorSource(anchor: Element) {
     if (value === '0' || value === 'false') return false;
     throw new Error('XLSX drawing ' + key + ' is invalid');
   };
-  return { editAs, moveWithCells: editAs !== 'absolute', resizeWithCells: editAs === 'twoCell', from: marker('from'), to: marker('to'),
+  return { editAs, moveWithCells: editAs !== 'absolute', resizeWithCells: editAs === 'twoCell', ...optionalField('from', marker('from')), ...optionalField('to', marker('to')),
     xEmu: position && anchorNumber(attr(position,'x'),'offset','x'), yEmu: position && anchorNumber(attr(position,'y'),'offset','y'),
     widthEmu: extent && anchorNumber(attr(extent,'cx'),'extent','cx'), heightEmu: extent && anchorNumber(attr(extent,'cy'),'extent','cy'),
     locksWithSheet: flag('fLocksWithSheet'), printsWithSheet: flag('fPrintsWithSheet') };
@@ -178,6 +180,7 @@ function paintSource(node:Element|undefined,lookup?:Lookup) {
     return {kind:'image',tile:!!art(image,'tile'),embed:id,src:id?lookup?.(id):undefined};
   }
   if(art(node,'noFill'))return {kind:'none'};
+  return undefined;
 }
 export function textParagraphs(contents: Element,lookup?:Lookup,resolve?:ReturnType<typeof resolveShapeStyle>) {
   return children(contents).filter(item => item.name.localName === 'p' && drawingml.has(item.name.namespaceUri)).map(part => {
@@ -264,7 +267,7 @@ export function readWorksheetShapeTree(object: Element,lookup?:Lookup,theme?:Dra
     paths && paths.children.every(n=>n.kind==='text' && !n.value?.trim());
   const textBox = on(attr(child(child(object,'nvSpPr'),'cNvSpPr'),'txBox'));
 
-  return { id: attr(properties, 'id'), name: attr(properties, 'name'), alt: attr(properties, 'descr'), title: attr(properties, 'title'),
+  return omitUndefined({ id: attr(properties, 'id'), name: attr(properties, 'name'), alt: attr(properties, 'descr'), title: attr(properties, 'title'),
     ...(object.name.localName==='pic'&&{picture:readPictureSettings(object)}),
     ...effects(style),textRotation3d:effects(art(contents,'bodyPr')).rotation3d,
     storage: object.name.localName==='lockedCanvas'?'grpSp':object.name.localName, transform: local, matrix, appearance,
@@ -288,5 +291,5 @@ export function readWorksheetShapeTree(object: Element,lookup?:Lookup,theme?:Dra
     ...(object.name.localName === 'grpSp'||object.name.localName==='lockedCanvas' ? {
       children: children(object).filter(item=>(item.name.namespaceUri===object.name.namespaceUri||drawingml.has(item.name.namespaceUri))
         &&(supported.has(item.name.localName)||item.name.localName==='txSp')).map(n=>readWorksheetShapeTree(n,lookup,theme,matrix)),
-    } : {}) };
+    } : {}) });
 }

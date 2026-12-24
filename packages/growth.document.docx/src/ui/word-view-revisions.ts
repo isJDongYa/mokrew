@@ -23,7 +23,7 @@ export type WordTextUpdate<T> = {
 type ViewState = {
   readonly review: ReturnType<typeof createWordReview>;
   readonly editing: ReturnType<typeof createWordEditing>;
-  readonly mailMerge?: ReturnType<typeof createWordMailMerge>;
+  readonly mailMerge: ReturnType<typeof createWordMailMerge> | undefined;
   readonly target: WordEditingContext['wordTarget'];
   editable(): boolean;
   recover(revision: number): WordHistorySelection | undefined;

@@ -43,7 +43,7 @@ function requireWordDrawing(context: WordAstContext, drawingId: string, required
         .filter((element) => element !== undefined)
         .filter((element) => descendantElementsByLocalName(element, requiredDescendant).some(node =>
             !selectedRelationship || node.attributes.some(a => a.name.localName==='id' && a.value===selectedRelationship &&
-                ([OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes] as readonly string[]).includes(a.name.namespaceUri))));
+                ([OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes]).some(uri => uri === a.name.namespaceUri))));
     if (placements.length !== 1) {
         throw new Error(placements.length === 0
             ? `DOCX drawing was not found: ${drawingId}`
@@ -320,12 +320,12 @@ function addImageRelationship(partChanges: WordPartChanges, sourcePartPath: stri
 
 function ensurePartRelationship(partChanges: OoxmlPartDrafts, sourcePartPath: string, type: string, target: string, targetMode?: 'Internal' | 'External'): string {
     const relationshipsPath = relationshipPartPath(sourcePartPath);
-    const document = partChanges.has(relationshipsPath)
+    const document: OoxmlXmlDocument = partChanges.has(relationshipsPath)
         ? partChanges.read(relationshipsPath)
         : { kind: 'document', children: [ooxmlElement(ooxmlName('', 'Relationships', OOXML_NAMESPACE.relationships), [
             { name: ooxmlName('', 'xmlns', 'http://www.w3.org/2000/xmlns/'), value: OOXML_NAMESPACE.relationships },
         ])] };
-    const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'Relationships') as OoxmlXmlElement;
+    const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'Relationships');
     if (!root)
         throw new Error(`DOCX relationships root is missing: ${relationshipsPath}`);
     const existing = childOoxmlElements(root).filter((element) => element.name.localName === 'Relationship');
@@ -346,12 +346,12 @@ function ensurePartRelationship(partChanges: OoxmlPartDrafts, sourcePartPath: st
         unqualifiedAttribute('Target', target),
         ...(targetMode ? [unqualifiedAttribute('TargetMode', targetMode)] : []),
     ]));
-    partChanges.write(relationshipsPath, document as OoxmlXmlDocument);
+    partChanges.write(relationshipsPath, document);
     return id;
 }
 
-function relationshipTargetById(partChanges: OoxmlPartDrafts, sourcePartPath: string, relationshipId: string): string | undefined {
-    const relationship = partRelationshipById(partChanges as WordPartChanges, sourcePartPath, relationshipId, false);
+function relationshipTargetById(partChanges: WordPartChanges, sourcePartPath: string, relationshipId: string): string | undefined {
+    const relationship = partRelationshipById(partChanges, sourcePartPath, relationshipId, false);
     const target = relationship?.target;
     if (!target || relationship?.targetMode === 'External')
         return undefined;
@@ -365,7 +365,7 @@ function partRelationshipById(partChanges: WordPartChanges, sourcePartPath: stri
     if (!partChanges.has(relationshipsPath))
         return undefined;
     const document = partChanges.inspect(relationshipsPath);
-    const root = document.children.find((node) => (node.kind === 'element' && node.name.localName === 'Relationships'));
+    const root = document.children.find((node): node is OoxmlXmlElement => (node.kind === 'element' && node.name.localName === 'Relationships'));
     const relationship = root && childOoxmlElements(root).find((element) => (element.name.localName === 'Relationship'
         && getOoxmlAttribute(element, undefined, 'Id') === relationshipId
         && (allowExternal || getOoxmlAttribute(element, undefined, 'TargetMode') !== 'External')));
@@ -382,12 +382,12 @@ function removePartRelationship(partChanges: WordPartChanges, sourcePartPath: st
     if (!partChanges.has(relationshipsPath))
         return;
     const document = partChanges.read(relationshipsPath);
-    const root = document.children.find((node) => (node.kind === 'element' && node.name.localName === 'Relationships'));
+    const root = document.children.find((node): node is OoxmlXmlElement => (node.kind === 'element' && node.name.localName === 'Relationships'));
     const relationship = root && childOoxmlElements(root).find((element) => (element.name.localName === 'Relationship'
         && getOoxmlAttribute(element, undefined, 'Id') === relationshipId));
     if (!root || !relationship)
         throw new Error(`DOCX relationship does not exist: ${relationshipId}`);
-    removeNode(root as OoxmlXmlElement, relationship);
+    removeNode(root, relationship);
     partChanges.write(relationshipsPath, document);
 }
 
@@ -451,12 +451,12 @@ function ensureContentTypeOverride(partChanges: OoxmlPartDrafts, partName: strin
 function removeContentTypeOverride(partChanges: WordPartChanges, partName: string): void {
     const partPath = '[Content_Types].xml';
     const document = partChanges.read(partPath);
-    const root = document.children.find((node) => (node.kind === 'element' && node.name.localName === 'Types'));
+    const root = document.children.find((node): node is OoxmlXmlElement => (node.kind === 'element' && node.name.localName === 'Types'));
     if (!root)
         throw new Error('OOXML content types root is missing');
-    const override = findContentTypeOverride(root as OoxmlXmlElement, partName);
+    const override = findContentTypeOverride(root, partName);
     if (!override) return;
-    removeNode(root as OoxmlXmlElement, override);
+    removeNode(root, override);
     partChanges.write(partPath, document);
 }
 
@@ -489,6 +489,7 @@ export function reusableWordPicture(entries: OoxmlEntrySource & {matchResource?(
         }
         if (declarations.length === 1 && getOoxmlAttribute(declarations[0], undefined, 'ContentType') === mimeType) return file;
     }
+    return undefined;
 }
 
 function ensureImageContentType(partChanges: WordPartChanges, extension: string, mimeType: string, imagePath: string): void {
@@ -623,8 +624,8 @@ function ensureNamespace(element: OoxmlXmlElement, prefix: string, namespaceUri:
     setOoxmlAttribute(element, name, namespaceUri);
 }
 
-function isWord(element: OoxmlXmlElement, localName: string): boolean {
-    return wordNamespaces.has(element.name.namespaceUri) && element.name.localName === localName;
+function isWord(element: OoxmlXmlNode, localName: string): boolean {
+    return element.kind === 'element' && wordNamespaces.has(element.name.namespaceUri) && element.name.localName === localName;
 }
 
 function insertAfter(root: OoxmlXmlElement, target: OoxmlXmlElement, node: OoxmlXmlNode): void {

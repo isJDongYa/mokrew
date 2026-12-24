@@ -6,6 +6,10 @@ export const PPTX_RELATIVE_SHAPE_ACTIONS = Object.freeze({
 });
 
 type RelativeJump = keyof typeof PPTX_RELATIVE_SHAPE_ACTIONS;
+function isRelativeJump(key: string): key is RelativeJump {
+  return Object.hasOwn(PPTX_RELATIVE_SHAPE_ACTIONS, key);
+}
+
 type PowerPointAction =
   | { readonly kind: 'slide' }
   | { readonly kind: 'relative'; readonly jump: RelativeJump }
@@ -54,7 +58,7 @@ export function readPptxActionSetting(raw: string | undefined): PowerPointAction
   if (relative) {
     if (relative === 'lastslideviewed') return Object.freeze({ kind: 'lastViewed' });
     const selection = Object.entries(PPTX_RELATIVE_SHAPE_ACTIONS).find(([, value]) => value === relative);
-    if (selection) return Object.freeze({ kind: 'relative', jump: selection[0] as RelativeJump });
+    if (selection && isRelativeJump(selection[0])) return Object.freeze({ kind: 'relative', jump: selection[0] });
     const slideNumber = integer(relative);
     if (slideNumber !== undefined) return Object.freeze({ kind: 'slideNumber', slideNumber });
   }

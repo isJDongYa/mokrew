@@ -1,4 +1,4 @@
-import { itemAt, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import { type MenuAction, button, element } from '@mokrew/workbench/ui/elements';
@@ -32,7 +32,7 @@ export function wordAlignmentItems(view: WordWorkbench): MenuAction[] {
     {...tools.item(['等高','Match height'],targets?.matchSize('height')),separated:true},
     tools.item(['等宽','Match width'],targets?.matchSize('width')),
     tools.item(['等尺寸','Match size'],targets?.matchSize('both')),
-    {label:tools.label(['网格线','Gridlines']),checked:wordObjects?.drawingGrid.visible(),disabled:!wordObjects,
+    {label:tools.label(['网格线','Gridlines']),...optionalField('checked', wordObjects?.drawingGrid.visible()),disabled:!wordObjects,
       separated:true,checkbox:true,run:()=>wordObjects?.drawingGrid.toggle()},
     {label:tools.label(['绘图网格…','Drawing grid…']),disabled:!wordObjects,run:()=>wordObjects?.drawingGrid.settings()},
   ];

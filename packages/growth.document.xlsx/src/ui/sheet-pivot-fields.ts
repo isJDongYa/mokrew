@@ -7,7 +7,8 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 import {mountQueryPivot,queryReport} from './sheet-query-pivot.js';
 
 type Fields=Record<string,unknown>;
-type Axis='row'|'column'|'value'|'filter';
+const axisNames=['row','column','value','filter'] as const;
+type Axis=typeof axisNames[number];
 type Options={rowSort:string;columnSort:string;layout:string;style?:Record<string,boolean|string>;caption:string;summary:string;summaryTop:boolean;showAll:boolean;
   insertBlankRow:boolean;insertPageBreak:boolean;showDataAs:string;baseField:number;baseItem:number;numberFormatId:number;
   filter:number|null;selected:number|null};
@@ -135,7 +136,7 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
         if (!choices)return;
         const id=String(item.index);
         const active=choices;
-        const axis=(Object.keys(choices) as Axis[]).find(key=>active[key].value===id);
+        const axis=axisNames.find(key=>active[key].value===id);
         if(axis)assign(axis,'');
         else assign(!choices.row.value?'row':!choices.value.value?'value':!choices.column.value?'column':'filter',id);
       };
@@ -296,7 +297,7 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
   function assign(axis:Axis,item:string) {
     if(!choices)return;
     choices[axis].value=item;
-    for(const key of Object.keys(choices) as Axis[]) {
+    for(const key of axisNames) {
       if(key!==axis&&choices[key].value===item)choices[key].value='';
     }
     updateGrouping();

@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {isDeepStrictEqual} from 'node:util';
 import {processMarkupCompatibility} from '@mokrew/document/opc/ooxml/mce';
 import {OOXML_NAMESPACE as ns,SUPPORTED_XLSX_NAMESPACES} from '@mokrew/document/opc/ooxml/namespaces';
@@ -189,12 +189,12 @@ type BranchBook={
   source:XlsxPackageSource;
   worksheets:ReadonlyMap<string,{name:string;partPath?:string}>;
 };
-type GridInput={kind:string;sheet?:string;sheetId?:string;cell?:string;startCell?:string;values?:readonly (readonly unknown[])[]};
+type GridInput={kind:string;sheet?:string;sheetId?:string;sourceSheetId?:string;destinationSheetId?:string;cell?:string;startCell?:string;values?:readonly (readonly unknown[])[]};
 export function assertGridBranchEdit(ast:BranchBook,input:GridInput) {
   if(input.kind==='sheet.moveRange'||input.kind==='sheet.moveCell'||input.kind==='sheet.copyRange'||input.kind==='sheet.copyCell'){
-    const move=input as GridInput & {sourceSheetId:string;destinationSheetId:string};
-    if(input.kind.startsWith('sheet.move'))assertGridBranchEdit(ast,{kind:'sheet.deleteCells',sheetId:move.sourceSheetId});
-    assertGridBranchEdit(ast,{kind:'sheet.insertCells',sheetId:move.destinationSheetId});
+
+    if(input.kind.startsWith('sheet.move'))assertGridBranchEdit(ast,{kind:'sheet.deleteCells',...optionalField('sheetId', input.sourceSheetId)});
+    assertGridBranchEdit(ast,{kind:'sheet.insertCells',...optionalField('sheetId', input.destinationSheetId)});
     return;
   }
   const write=scalar.has(input.kind);
@@ -327,7 +327,7 @@ function onlyRebasedFormulas(before:Element,peer:Element,grid:Element) {
 // active node again in the draft because structural edits can insert siblings.
 export function synchronizeGridBranch(part:XlsxXmlPart, draft:()=>XlsxXmlTree):XlsxXmlTree|undefined {
   const path=part.path;
-  const sourceRoot=(part.tree.children as Element[]).find((n:Element)=>n.kind==='element');
+  const sourceRoot=(part.tree.children).find(n => n.kind === 'element');
   if(sourceRoot?.name.localName!=='worksheet'||!elements(sourceRoot).some(e=>mc(e,'AlternateContent')))return;
   let baseline: Selection | null | undefined;
   try{ baseline=locate(part) }catch{ return }

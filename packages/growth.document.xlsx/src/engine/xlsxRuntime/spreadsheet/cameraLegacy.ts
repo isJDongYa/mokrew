@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlElementSource, OoxmlXmlElement as Node } from '@mokrew/document/opc/ooxml/index';
 import {posix} from 'node:path';
 import {sheetAxes,sheetDrawingBox,type SheetLayout} from '@mokrew/document/sheet-layout';
@@ -10,8 +10,7 @@ import {inspectXlsxPartTree,readXlsxPackageGraph,readXlsxPartTree,writeXlsxPartT
 import {cameraChoice,readWorksheetCamera} from './cameraDrawing.js';
 
 type Entries=Map<string,Uint8Array>;
-type Edge={id:string;type:string;resolvedTarget:string;targetMode:string};
-type Links={sourcePart:string;relationships:readonly Edge[]};
+
 type Marker={column?:number;row?:number;columnOffset?:number;rowOffset?:number};
 type Model={layout:Omit<SheetLayout,'rows'|'columns'> & {rows:Map<number,NonNullable<SheetLayout['rows']>[number]>};columnRanges:SheetLayout['columns']};
 const excel='urn:schemas-microsoft-com:office:excel';
@@ -42,7 +41,7 @@ export function cameraPair(entries:Entries,part:string,root:Node,id:number){
     if(!camera||!/^_x0000_s\d+$/u.test(spid??''))invalid();
     const all=findOoxmlElements(root,ns.drawing2010,'cameraTool');
     one(all.filter(n=>attr(n,'spid')===spid));
-    const sets=readXlsxPackageGraph(entries).relationshipSets as readonly Links[];
+    const sets=readXlsxPackageGraph(entries).relationshipSets;
     const links=(path:string)=>sets.find(s=>s.sourcePart===path)?.relationships??[];
     const incoming=(path:string)=>one(sets.flatMap(set=>set.relationships.filter(r=>r.targetMode==='Internal'&&r.resolvedTarget===path)
         .map(rel=>({from:set.sourcePart,rel}))));
@@ -98,7 +97,7 @@ export function removeCameraPair(entries:Entries,pair:Pair){
 }
 
 export function moveCameraPair(entries:Entries,pair:Pair,model:Model,anchor:Parameters<typeof sheetDrawingBox>[1]){
-    const axes=sheetAxes({...model.layout,rows:[...model.layout.rows.values()],columns:model.columnRanges});
+    const axes=sheetAxes({...model.layout,rows:[...model.layout.rows.values()],...optionalField('columns', model.columnRanges)});
     const {start,width,height}=sheetDrawingBox(axes,anchor);
     if(!(width>0&&height>0))invalid();
     const point=(x:number,y:number)=>{

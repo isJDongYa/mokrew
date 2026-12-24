@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 type PreviewRow = {index:number;cells:import('../spreadsheet/spreadsheetTypes.js').PreviewCell[]};
 import type { XlsxWorksheetCellModel, FormulaCacheEdit, XlsxSortStateModel,SpreadsheetDataToolView, SpreadsheetSnapshot, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
 import type { RowCompactionEdit } from '../spreadsheet/gridEdits.js';
@@ -50,8 +50,8 @@ function compactFormats<F>(formats: readonly PendingFormat<F>[], {sheet,range,re
 
 // Dropping records preserves their relative order. Contract only complete
 // top-to-bottom keys, never a horizontal, alternate or rich sort.
-function compactSortState(state: XlsxSortStateModel | undefined,bounds: XlsxCellRangeReference,body: number,last: number,newLast: number) {
-  if(!state)return;
+function compactSortState(state: XlsxSortStateModel,bounds: XlsxCellRangeReference,body: number,last: number,newLast: number) {
+
   const unsupported=()=>{throw Object.assign(new Error('请先清除无法安全缩短的表格排序。'),{code:'XLSX_TABLE_DUPLICATES_SORT'})};
   if(state.columnSort||state.richConditions?.length||!state.conditions?.length)unsupported();
   const shrink=(item: {reference:string;extensionNamespace?:string},key: boolean)=>{
@@ -182,7 +182,7 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
     if (!t.filter) return Object.freeze({...t,range:edit.nextRange,...(edit.tableSort&&{sortState:edit.tableSort})});
     const {missingReference,...filter}=t.filter;
     return Object.freeze({...t,range:edit.nextRange,...(edit.tableSort&&{sortState:edit.tableSort}),
-      ...(t.filter&&{filter:Object.freeze({...filter,reference:edit.filterRange,...(edit.filterSort&&{sortState:edit.filterSort})})})});
+      filter:Object.freeze({...filter,reference:edit.filterRange,...(edit.filterSort&&{sortState:edit.filterSort})})});
   }));
   // Grid edits are materialized before pending filter edits. A filter
   // that was set then cleared still carries its pre-compaction reference.
@@ -207,7 +207,7 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
     if (cell.row<=last || cell.styleIndex===undefined && !tailFormats.some(({range:{start,end}})=>
       cell.row>=start.row && cell.row<=end.row && cell.column>=start.column && cell.column<=end.column)) continue;
     cells.push(Object.freeze({
-      id:cell.id,reference:cell.reference,row:cell.row,column:cell.column,styleIndex:cell.styleIndex,storageType:'n',phonetic:false,
+      id:cell.id,reference:cell.reference,row:cell.row,column:cell.column,...optionalField('styleIndex', cell.styleIndex),storageType:'n',phonetic:false,
     }));
     const presentation=format(cell);
         if (presentation) {
@@ -257,7 +257,7 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
       rows.set(row,target);
     }
     const present=shape && new Set(shape.rows.map(row=>row.index));
-    return Object.freeze({...item,tables:item.tables && resized(item.tables),...(shape && {maxRow:Math.max(shape.maxRow,shape.rows.at(-1)?.index??0),maxColumn:shape.maxColumn}),
+    return Object.freeze({...item,...(item.tables && {tables:resized(item.tables)}),...(shape && {maxRow:Math.max(shape.maxRow,shape.rows.at(-1)?.index??0),maxColumn:shape.maxColumn}),
       rows:Object.freeze([...rows.values()].filter((row)=>!present || row.cells.length || present.has(row.index)).sort((a,b)=>a.index-b.index)
       .map((row)=>Object.freeze({...row,cells:Object.freeze(row.cells.sort((a,b)=>a.column-b.column))})))});
   });
@@ -278,7 +278,7 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
   }
   const changes=Object.freeze([{kind:'property',nodeId:'xlsx:worksheet:'+sheet.id,property:'dataRows',
     before:{range:range.reference,first},after:{retained}},...(table?[Object.freeze({kind:'property',
-      nodeId:'xlsx:table:'+table.id,property:'range',before:table.range,after:edit.nextRange})]:[])]);
+      nodeId:'xlsx:table:'+table.id,property:'range',before:table.range,...optionalField('after', edit.nextRange)})]:[])]);
   return Object.freeze({ast:Object.freeze({...ast,meta,workbook:Object.freeze({...ast.workbook,meta}),worksheets,
     numberFormatRanges,filterEdits,sharedStrings,...(sharedStrings!==ast.sharedStrings && {sharedStringCountsDirty:true}),
     gridEdits:Object.freeze([...ast.gridEdits,edit]),

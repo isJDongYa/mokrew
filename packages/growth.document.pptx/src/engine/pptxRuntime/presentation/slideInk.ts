@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationEdit } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
@@ -19,8 +19,8 @@ export function applyPptxAddInkEdit(entries: Map<string, Uint8Array>, command: P
   const bounds = validateBounds(command.bounds);
   const ink = createPptxInkSyntax(points, color, width, bounds);
   const original = new Map(entries);
-  const id = applyPptxAddImageEdit(entries, { kind: 'presentation.addImage', slideId, name: 'Ink', alt: 'Ink stroke', bounds,
-    mimeType: 'image/png', dataBase64: previewBase64 });
+  const id = applyPptxAddImageEdit(entries, { kind: 'presentation.addImage', ...optionalField('slideId', slideId), name: 'Ink', alt: 'Ink stroke', bounds,
+    mimeType: 'image/png', ...optionalField('dataBase64', previewBase64) });
   const context = slideEditContext(entries, slideId);
   const { profile } = context.inspection;
   const fallback = requiredShape(context.slideRoot, id);
@@ -48,7 +48,7 @@ export function applyPptxEraseInkEdit(entries: Map<string, Uint8Array>, command:
     throw new TypeError('PPTX eraser target has no InkML part');
   }
   const references = removePptxInkDrawing(context.slideRoot, target);
-  removeUnusedPptxDeletedShapeRelationships(context, references as string[]);
+  removeUnusedPptxDeletedShapeRelationships(context, references);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 

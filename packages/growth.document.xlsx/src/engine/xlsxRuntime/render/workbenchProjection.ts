@@ -1,5 +1,5 @@
 import { shape, finite, optional, flag } from '@mokrew/contracts/response-checks';
-import { itemAt, strings, isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, strings, isObject } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { WorkbookDisplayWindow } from './workbookTarget.js';
 import { resolveChartExclusions } from '../spreadsheet/chartFilter.js';
@@ -81,6 +81,7 @@ function addressRange(sheets: readonly Sheet[], source: Sheet | undefined, addre
   const sheetName = range.sheet?.toLowerCase();
   const fromSheet = sheetName === undefined ? source : sheets.find(sheet => sheet.name.toLowerCase() === sheetName);
   if (fromSheet) return { fromSheet, start: range.start, last: range.end };
+  return undefined;
 }
 
 function chartRange(ast: WorkbookAst, source: Sheet, address: unknown, keepEmpty = false): unknown[] | undefined {
@@ -97,6 +98,7 @@ function chartRange(ast: WorkbookAst, source: Sheet, address: unknown, keepEmpty
     values[(cell.row - start.row) * width + cell.column - start.column] = xlsxNumberFormatSource(cell, ast.sharedStrings ?? []);
   }
   if (keepEmpty || values.some(value => value !== null && value !== undefined && value !== '')) return values;
+  return undefined;
 }
 
 function sheetVisibility(ast: WorkbookAst, sheet: Sheet, axes: ReturnType<typeof sheetAxes>) {
@@ -110,7 +112,7 @@ function sheetVisibility(ast: WorkbookAst, sheet: Sheet, axes: ReturnType<typeof
     if (!layout) {
       const native=ast.worksheets.get(fromSheet.id);
       if (!native || native.opaqueSource) return;
-      layout=sheetAxes({rows:native.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:native.columnRanges});
+      layout=sheetAxes({rows:native.rows.map(row=>omitUndefined({row:row.index,hidden:row.hidden,height:row.height})),columns:native.columnRanges});
       layouts.set(fromSheet.id,layout);
     }
     const indices:number[]=[];
@@ -212,6 +214,7 @@ function sparklineRange(ast: WorkbookAst, sheet: Sheet, reference: unknown) {
   }
   const vector = sheetRange(formula);
   if (vector && (vector.start.row === vector.end.row || vector.start.column === vector.end.column)) return formula;
+  return undefined;
 }
 
 function sheetSparklines(ast: WorkbookAst, sheet: Sheet, values: WorkbookAst['preview']['workbook']['sheets'][number]['sparklineGroups'], visibleIndices: ReturnType<typeof sheetVisibility>) {
@@ -259,16 +262,16 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
     for (const row of pages.rows) if(pages.hidden(row.index)) rowEntries.set(row.index,{row:row.index,hidden:true});
   }
   if(!pages) for (const row of model?.rows ?? []) rowEntries.set(row.index, {
-    row: row.index, height: row.height, hidden: row.hidden,
+    row: row.index, ...optionalField('height', row.height), ...optionalField('hidden', row.hidden),
   });
   const layout: SheetLayout = {
     ...preview?.layout,
-    defaultRowHeight: model?.format?.defaultRowHeight ?? preview?.layout?.defaultRowHeight,
-    defaultColumnWidth: model ? model.format?.defaultColumnWidth : preview?.layout?.defaultColumnWidth,
+    ...optionalField('defaultRowHeight', model?.format?.defaultRowHeight ?? preview?.layout?.defaultRowHeight),
+    ...optionalField('defaultColumnWidth', model ? model.format?.defaultColumnWidth : preview?.layout?.defaultColumnWidth),
     baseColumnWidth: model?.format?.baseColumnWidth ?? preview?.layout?.baseColumnWidth ?? 8,
     columnDigitWidth: ast.columnDigitWidth,
     rows: [...rowEntries.values()],
-    columns: model?.columnRanges ?? preview?.layout?.columns,
+    ...optionalField('columns', model?.columnRanges ?? preview?.layout?.columns),
   };
   const ranges: NumberFormatRange[] = sheetNumberFormatRanges(ast, sheet.id);
   const sourceRows: Row[] = preview?.rows.map(row=>({...row,cells:[...row.cells]})) ?? [];
@@ -336,7 +339,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
     return live ? {...previewTable,filter:live.filter} : previewTable;
   });
   const normal=model?.layout?.normalFont;
-  const ruler=(metrics as {gridRuler?:(face:typeof normal)=>unknown}|undefined)?.gridRuler?.(normal);
+  const ruler=metrics?.gridRuler?.(normal);
   const outline = { ...sheet, layout, maxRow, maxColumn, usedCell, merges, tables,
     gridTypeface:normal ? {name:normal.name,size:normal.size,bold:normal.bold,italic:normal.italic,
       fixedHeight:model?.format?.customHeight,ruler} : undefined,
@@ -344,7 +347,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
     customProperties: model?.customProperties, customViews: model?.customViews,
     hasDataTypeIcons,
     hiddenDrawings:model?.drawings?.filter(d=>d.hidden).map(d=>({id:d.id,name:d.name,hidden:true}))??[],
-    drawings: sheetDrawings(ast, sheet, preview?.drawings ?? [], visibleIndices), sparklines, review: preview?.review,
+    drawings: sheetDrawings(ast, sheet, preview?.drawings ?? [], visibleIndices), sparklines, ...optionalField('review', preview?.review),
     spills: pages ? [] : model?.cells.flatMap(cell => {
       const formula = cell.formula;
       if (formula?.kind !== 'dynamicArray' || !formula.range) return [];
@@ -385,10 +388,10 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
   const prior=preview?.printSettings;
   const settings=itemBreaks.size ? {...prior,rowBreaks:{breaks:[...(prior?.rowBreaks?.breaks??[]),
     ...[...itemBreaks].map(position=>({position,manual:true}))]}} : prior;
-  const printSource = {...outline,...(!area&&printExtent(axes,outline)),notes:preview?.review?.classicComments,rightToLeft:outline.view?.rightToLeft===true,printSettings:settings,
-    fitToPage:model?.properties?.fitToPage ?? false,autoPageBreaks:model?.properties?.autoPageBreaks ?? true,area,titles,bottomTitles};
+  const printSource = omitUndefined({...outline,...(!area&&printExtent(axes,outline)),notes:preview?.review?.classicComments,rightToLeft:outline.view?.rightToLeft===true,printSettings:settings,
+    fitToPage:model?.properties?.fitToPage ?? false,autoPageBreaks:model?.properties?.autoPageBreaks ?? true,area,titles,bottomTitles});
   function print(selection?: string, image = false) {
-    const source = {...printSource,area:selection ?? area,titles:selection ? undefined : titles,bottomTitles:selection?undefined:bottomTitles};
+    const source = omitUndefined({...printSource,area:selection ?? area,titles:selection ? undefined : titles,bottomTitles:selection?undefined:bottomTitles});
     if (image && selection) return createSheetSelectionImage(source, selection, outline.view?.showGridLines !== false);
     return createSheetPrintLayout(source);
   }
@@ -466,9 +469,33 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
   }
   const blocked = new Set(diagnostics.filter(item=>item.kind==='blocked').map(item=>item.sheetId+'!'+item.cell));
   for (const key of offline.keys()) if (!blocked.has(key)) offline.delete(key);
-  const projection = {hyperlinks:result.hyperlinkTargets as Map<string,string>,shared,offline,issues};
+  const projection = {hyperlinks:result.hyperlinkTargets,shared,offline,issues};
   formulaProjections.set(ast,{key,rtd,projection});
   return projection;
+}
+
+function printWorksheet(view:ReturnType<typeof sheetView>, request:DocumentFields) {
+  const selection = typeof request.range === 'string' ? request.range : undefined;
+  if (selection && !sheetRange(selection)) throw new RangeError('Invalid XLSX print selection');
+  const layout = view.print(selection, request.image === true);
+  const located = typeof request.reference === 'string' ? layout.pageContaining(request.reference) : undefined;
+  const page = layout.page(located ?? Number(request.page ?? 1));
+  const errors = request.image === true ? undefined : view.outline.printSettings?.pageSetup?.errors;
+  const printValue = (cell:Cell) => {
+    if (!errors || errors === 'displayed' || cell.textKind !== 'error') return cell;
+    return {...cell, value:errors === 'blank' ? '' : errors === 'dash' ? '--' : '#N/A', richText:undefined};
+  };
+  const cells = page.rows.map(row => ({ index: row.index,
+    cells: (view.byIndex.get(row.index)?.cells ?? []).filter(cell => page.columnSet.has(cell.column)).map(printValue) }));
+  const rowSet = new Set(page.rows.map(row => row.index));
+  const merges = view.outline.merges.filter(merge =>
+    page.rows.some(row => row.index >= merge.startRow && row.index <= merge.endRow)
+    && page.columns.some(column => column.index >= merge.startColumn && column.index <= merge.endColumn));
+  const mergeAnchors = merges.flatMap(merge => rowSet.has(merge.startRow) && page.columnSet.has(merge.startColumn)
+    ? [] : anchorOf(view.byIndex, merge).map(printValue));
+  const { columnSet, ...surface } = page;
+  const objects=request.image===true || 'endNotes' in page ? [] : pageObjects(page,view.axes,view.outline.drawings);
+  return { ...surface, cells, merges, mergeAnchors, ...(objects.length && {objects}), count: layout.count };
 }
 
 export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metrics?: import('../spreadsheet/layoutMetrics.js').LayoutMetrics,
@@ -503,7 +530,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const formulaTrace: NonNullable<import('../spreadsheet/calculationTypes.js').CalculationOptions['formulaTrace']> =
       {sheetId:request.sheet,reference,steps:[],limit:false};
     calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{
-      references:[[request.sheet,reference]],skipDataTables:true,preserveUnavailable:false,formulaEnvironment,formulaTrace,
+      references:[[request.sheet,reference]],skipDataTables:true,preserveUnavailable:false,...optionalField('formulaEnvironment', formulaEnvironment),formulaTrace,
     });
     return {reference,expression,steps:formulaTrace.steps,limited:formulaTrace.limit};
   }
@@ -540,7 +567,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     if (!anchor || !ast.worksheets.has(sheet)) return { cells: [] };
     const ref = sheetColumn(anchor.column) + anchor.row;
     const result = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings,
-      { references: [[sheet, ref]], skipDataTables: true, preserveUnavailable: true, formulaEnvironment });
+      { references: [[sheet, ref]], skipDataTables: true, preserveUnavailable: true, ...optionalField('formulaEnvironment', formulaEnvironment) });
     const key=sheet+'!'+ref;
     const spill=result.spillSources.get(key);
     return { cells:result.spillBlockers.get(key)??[],...(spill?.blocker?{blocker:spill.blocker}:{}) };
@@ -607,7 +634,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const capture = cameraSourceRange(ast.workbook.sheets,destination,source);
     const view = views.get(capture.sheet.id);
     if (!view) throw new Error('Missing XLSX camera worksheet');
-    const printView = readWorkbookView(ast,{view:'print',sheet:capture.sheet.id,page:1,range:capture.coordinates,image:true},metrics,formulaEnvironment) as Record<string,unknown>;
+    const printView = printWorksheet(view,{page:1,range:capture.coordinates,image:true});
     const width = Number(printView.width), height = Number(printView.height);
     if (width>4096 || height>4096) throw new RangeError('The camera rectangle exceeds 4,096 pixels');
     const point = (raw: {row?:number;column?:number;rowOffset?:number;columnOffset?:number} | undefined) => {
@@ -691,7 +718,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     ast.sharedStrings ?? [],ast.conditionalStyles,(row, column) => {
       const cell = view.byIndex.get(row)?.cells.find(cell=>cell.column===column);
       const format = cell?.style?.numberFormat;
-      return cell && {value:String(cell.value ?? ''),style:{numberFormat:typeof format === 'string' ? format : undefined}};
+      return cell && {value:String(cell.value ?? ''),style:optionalField('numberFormat', typeof format === 'string' ? format : undefined)};
     },
     ast.workbook.properties.dateSystem, typeof request.tableId==='string'?request.tableId:'',ast);
   }
@@ -869,29 +896,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   }
   if (request.view === 'selection-edit') return planXlsxSelectionEdit(view.byIndex,request);
   if (request.view === 'selection-copy') return copyXlsxSelection(view.byIndex, view.axes, request);
-  if (request.view === 'print') {
-    const selection = typeof request.range === 'string' ? request.range : undefined;
-    if (selection && !sheetRange(selection)) throw new RangeError('Invalid XLSX print selection');
-    const layout = view.print(selection, request.image === true);
-    const located = typeof request.reference === 'string' ? layout.pageContaining(request.reference) : undefined;
-    const page = layout.page(located ?? Number(request.page ?? 1));
-    const errors = request.image === true ? undefined : view.outline.printSettings?.pageSetup?.errors;
-    const printValue = (cell:Cell) => {
-      if (!errors || errors === 'displayed' || cell.textKind !== 'error') return cell;
-      return {...cell, value:errors === 'blank' ? '' : errors === 'dash' ? '--' : '#N/A', richText:undefined};
-    };
-    const cells = page.rows.map(row => ({ index: row.index,
-      cells: (view.byIndex.get(row.index)?.cells ?? []).filter(cell => page.columnSet.has(cell.column)).map(printValue) }));
-    const rowSet = new Set(page.rows.map(row => row.index));
-    const merges = view.outline.merges.filter(merge =>
-      page.rows.some(row => row.index >= merge.startRow && row.index <= merge.endRow)
-      && page.columns.some(column => column.index >= merge.startColumn && column.index <= merge.endColumn));
-    const mergeAnchors = merges.flatMap(merge => rowSet.has(merge.startRow) && page.columnSet.has(merge.startColumn)
-      ? [] : anchorOf(view.byIndex, merge).map(printValue));
-    const { columnSet, ...surface } = page;
-    const objects=request.image===true || 'endNotes' in page ? [] : pageObjects(page,view.axes,view.outline.drawings);
-    return { ...surface, cells, merges, mergeAnchors, ...(objects.length && {objects}), count: layout.count };
-  }
+  if (request.view === 'print') return printWorksheet(view,request);
   if (request.view !== 'grid') throw new TypeError('Unknown XLSX view');
   function coordinate(field: string, maximum: number): number {
     const value = request[field];
@@ -942,7 +947,6 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     ...(pagination ? {pageBreaks:pagination.boundaries(pageWindow),printPages:pagination.pageRegions(pageWindow)} : {}),
   };
 }
-
 
 function firstRowAt(rows: readonly Row[], start: number): number {
   let first = 0;

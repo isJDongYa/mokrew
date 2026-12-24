@@ -92,7 +92,7 @@ export function removePptxPictureSources(blip: OoxmlXmlElement) {
     }
     if (staleSources.length && !elementChildren(extension).length) removeNode(extensions, extension);
   }
-  return oldIds.filter(Boolean);
+  return oldIds.filter((id): id is string => !!id);
 }
 
 /** Update only the active relationship bindings in a cloned AST or in its

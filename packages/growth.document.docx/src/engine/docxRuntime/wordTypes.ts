@@ -1,3 +1,5 @@
+import { type resolveTableDesign } from '@mokrew/docx-shared/table-designs';
+import { type selectedChartRelationship } from './wordChartDrawing.js';
 import type { RunProperties } from './ast/wordFormatting.js';
 import type {
   OfficeAltChunkSourceElement, OoxmlDraftEntries, OoxmlXmlAttribute,
@@ -61,6 +63,16 @@ type WordEditorInputs = WordAdditionalInputs & {
 type WordExtensionCommand = {
   [K in keyof WordEditorInputs]: {readonly kind:K} & WordEditorInputs[K]
 }[keyof WordEditorInputs];
+
+export type WordTableOptions = {
+    firstParagraphId?: string;
+    tableSizing?: 'fixed' | 'contents' | 'window';
+    columnWidth?: number;
+    design?: Parameters<typeof resolveTableDesign>[2];
+    contentTemplate?: Parameters<typeof resolveTableDesign>[3];
+    rowHeight?: number;
+    indent?: number;
+};
 
 export type WordDocumentEditCommand = (WordExtensionCommand | WordCoreCommand) & {
   readonly revisionDate?: string;
@@ -155,7 +167,7 @@ type WordCoreCommand =
       readonly revisionAuthor?: string;
       readonly revisionDate?: string;
     }>
-  | Readonly<{
+  | Readonly<WordTableOptions & {
       readonly kind: 'word.insertTable';
       position?:'before'|'after';
       readonly afterParagraphId?: string;
@@ -219,6 +231,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.mergeTableCells';
+      readonly cellIds?:readonly string[];
       readonly tableId: string;
       readonly startCellId: string;
       readonly endCellId: string;
@@ -307,6 +320,7 @@ type WordCoreCommand =
     }>
   | Readonly<PictureGeometry & {
       readonly kind: 'word.insertImage';
+      readonly placement?:'inline'|'floating'; readonly horizontalOffset?:number; readonly verticalOffset?:number;
       paragraphId?:string;offset?:number;svgBase64?:string;vectorTheme?:{name:string;color:string};
       readonly afterParagraphId?: string;
       readonly base64: string;
@@ -349,6 +363,7 @@ type WordCoreCommand =
     }>
   | Readonly<{
       readonly kind: 'word.updateChart';
+      readonly [selectedChartRelationship]?: string;
       chartType?:string;repairAxisIds?:boolean;formatOptions?:ChartOption[];drawingOptions?:ChartOption[];
       userShape?:import('./wordChartDrawing.js').Change;
       removeExtension?:{key:string;signature:string};
@@ -822,6 +837,8 @@ export interface WordShadingEdit {
   readonly color?: string;
   readonly fill?: string;
   themeFill?: string;
+  themeFillTint?: string;
+  themeFillShade?: string;
 }
 
 export interface WordTableBordersEdit {
@@ -985,6 +1002,7 @@ export type WordDonor = {
   key:string;
 };
 export interface WordPartChanges extends OoxmlPartDrafts {
+  readonly tableSettings?: WordSessionSnapshot['word']['settings'];
   report(warning: TextBoxWarning): void;
   readonly documentPart: string;
   readonly numberingPart?: string;

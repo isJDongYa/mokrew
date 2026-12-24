@@ -11,7 +11,7 @@ const extensions={
 };
 type Key=keyof typeof extensions;
 type Connection={id:number;name:string;model?:boolean};
-const keys=Object.keys(extensions) as Key[];
+const keys:readonly Key[]=['dataModel','modelTimeGroupings','cachedUniqueNames'];
 const names=(element:Element,key:Key)=>element.name.localName===key&&element.name.namespaceUri===extensions[key].namespace;
 const cacheItems=new Set(['m','n','b','e','s','d']);
 const timeTypes=new Set(['years','quarters','monthsindex','months','daysindex','days','hours','minutes','seconds']);

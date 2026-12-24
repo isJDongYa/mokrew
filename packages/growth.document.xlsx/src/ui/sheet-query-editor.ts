@@ -1,8 +1,9 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { choiceSelect } from './sheet-inputs.js';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import {queryPivot,transformQuery,type QueryMatrix,type QueryPivot,type QueryStep,type QueryType} from './sheet-query-plan.js';
+import {queryPivot,queryColumns,transformQuery,type QueryMatrix,type QueryPivot,type QueryStep,type QueryType} from './sheet-query-plan.js';
 
 type QueryOrigin={sheetId:string;range:string};
 export type QueryItem={name:string;matrix:QueryMatrix;steps?:QueryStep[];reload:()=>Promise<QueryMatrix>;unavailable?:string;
@@ -17,16 +18,16 @@ type Config={
   update?:(result:QueryResult)=>Promise<void>;
   add?:(kind:'file'|'folder'|'range')=>Promise<boolean>;
 };
-type Choice=[string,string];
+type Choice<T extends string = string>=[T,string];
 type Label=(zh:string,en:string)=>string;
 const explain=(e:unknown)=>e instanceof Error?e.message:String(e);
 
-function select(name:string,choices:Choice[],value?:string){
+function select<T extends string>(name:string,choices:Choice<T>[],value?:string){
   const el=element('select');
   el.ariaLabel=name;
   for(const [key,label] of choices)el.add(new Option(label,key));
   if(value!==undefined)el.value=value;
-  return el;
+  return choiceSelect(el, choices);
 }
 function infer(matrix:QueryMatrix,col:number):QueryType|'mixed'{
   let kind:QueryType|undefined;
@@ -96,8 +97,8 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
     let selectedPivot:(()=>QueryPivot)|undefined;
     function configurePivot(){
       const defaults=queryPivot(matrix);
-      const names:Choice[]=(matrix[0] as string[]).map(name=>[name,name]);
-      const fieldChoice=(label:string,choices:Choice[],initial:string)=>{
+      const names:Choice[]=queryColumns(matrix[0]).map(name=>[name,name]);
+      const fieldChoice=<T extends string>(label:string,choices:Choice<T>[],initial:string)=>{
         const selector=select(label+' · '+name,choices,initial);
         pivot.append(field(label,selector));
         return selector;
@@ -108,8 +109,8 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
       const op=fieldChoice(t('值汇总方式','Summarize values by'),[
         ['sum',t('求和','Sum')],['average',t('平均值','Average')],['count',t('非空计数','Count')],
         ['countNums',t('数值计数','Count numbers')],['max',t('最大值','Maximum')],['min',t('最小值','Minimum')]],defaults.op);
-      selectedPivot=()=>queryPivot(matrix,{row:rows.value,column:columns.value||undefined,
-        value:values.value,op:op.value as QueryPivot['op']});
+      selectedPivot=()=>queryPivot(matrix,{row:rows.value,...optionalField('column', columns.value||undefined),
+        value:values.value,op:op.selectedValue()});
     }
     let confirmed=false;
     const sync=()=>{
@@ -206,9 +207,10 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
 
 export function openQueryEditor(tools:OfficeTools,config:Config):void{
   const t:Label=(zh,en)=>tools.label([zh,en]);
-  const prepare=(query:QueryItem,index:number,existing:boolean)=>({
+  type Draft = QueryItem & {index:number; existing:boolean; steps:QueryStep[]; initial:string; when:Date; manual:boolean; selected:number; page:number; view:number|undefined};
+  const prepare=(query:QueryItem,index:number,existing:boolean):Draft=>({
     ...query,index,existing,steps:structuredClone(query.steps??[]),initial:JSON.stringify(query.steps??[]),
-    when:new Date(),manual:false,selected:0,page:0,view:undefined as number|undefined
+    when:new Date(),manual:false,selected:0,page:0,view:undefined
   });
   const original=(config.existing??[]).map((q,index)=>prepare(q,index,true));
   const additions=config.items.map((q,index)=>prepare(q,index,false));
@@ -231,9 +233,9 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
   let busy=false,valid=true,collapsed=false;
   let preview:QueryMatrix=[];
   const current=()=>itemAt(items, active);
-  const columns=()=>preview[0] as string[];
+  const columns=()=>queryColumns(preview[0]);
   const column=()=>itemAt(columns(), current().selected);
-  const types:Choice[]=[['mixed',t('混合','Mixed')],['text',t('文本','Text')],['number',t('数字','Number')],
+  const types:Choice<QueryType|'mixed'>[]=[['mixed',t('混合','Mixed')],['text',t('文本','Text')],['number',t('数字','Number')],
     ['integer',t('整数','Whole number')],['boolean',t('逻辑值','Boolean')],['date',t('日期','Date')]];
   const type=select(t('数据类型','Data type'),types);
   itemAt(type.options, 0).disabled=true;
@@ -275,8 +277,9 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
     if(!outputMenu.hidden)hideOutput();else if(!addMenu.hidden)hideAdd();else check();
   };
   editor.addEventListener('pointerdown',e=>{
-    if(!outputGroup.contains(e.target as Node))hideOutput();
-    if(!addMenu.contains(e.target as Node)&&!addSource.contains(e.target as Node))hideAdd();
+    if(!(e.target instanceof Node))return;
+    if(!outputGroup.contains(e.target))hideOutput();
+    if(!addMenu.contains(e.target)&&!addSource.contains(e.target))hideAdd();
   });
   title.append(element('strong','',editor.ariaLabel),button(t('切换窗口大小','Toggle size'),()=>editor.classList.toggle('expanded'),'square'),
     button(close,check,'x'));
@@ -398,12 +401,13 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
       ['empty',t('为空','Is blank')],['nonempty',t('不为空','Not blank')]]);
     const value=input(t('筛选值','Filter value'));
     test.onchange=()=>value.disabled=['empty','nonempty'].includes(test.value);
-    prompt(captions.filter,[test,value],()=>({kind:'filter',column:column(),test:test.value as Extract<QueryStep,{kind:'filter'}>['test'],value:value.value}));
+    prompt(captions.filter,[test,value],()=>({kind:'filter',column:column(),test:test.selectedValue(),value:value.value}));
   }
   function rows(remove:boolean){
     const top=remove?'removeTop':'keepTop',bottom=remove?'removeBottom':'keepBottom';
+    const extras:Choice[]=remove?[['nonempty',captions.nonempty],['unique',captions.unique]]:[];
     const direction=select(t('行范围','Rows'),[[top,t('前几行','Top rows')],[bottom,t('后几行','Bottom rows')],
-      ...(remove?([['nonempty',captions.nonempty],['unique',captions.unique]] as Choice[]):[])]);
+      ...extras]);
     const count=input(t('行数','Number of rows'),'1','number');count.min='0';count.required=true;
     direction.onchange=()=>count.disabled=['nonempty','unique'].includes(direction.value);
     prompt(remove?t('删除行','Remove rows'):t('保留行','Keep rows'),[direction,count],()=>{
@@ -427,14 +431,14 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
     steps.setAttribute('aria-pressed',String(!right.hidden));
   });
   steps.setAttribute('aria-pressed','true');
-  type.onchange=()=>{if(type.value!=='mixed')attempt({kind:'type',column:column(),type:type.value as QueryType})};
+  type.onchange=()=>{const kind=type.selectedValue();if(kind!=='mixed')attempt({kind:'type',column:column(),type:kind})};
   toolbar.append(outputGroup,reload);
   group(type,action('重命名','Rename','pencil',()=>rename()));
   group(action('提升表头','Promote headers','arrow-up-from-line',()=>attempt({kind:'promote'})),
     action('降级表头','Demote headers','arrow-down-from-line',()=>attempt({kind:'demote'})));
   group(action('移动列','Move column','move-horizontal',()=>{
     const way=select(t('移动到','Move to'),[['left',t('向左','Left')],['right',t('向右','Right')],['first',t('最前','First')],['last',t('最后','Last')]]);
-    prompt(captions.move,[way],()=>({kind:'move',column:column(),to:way.value as Extract<QueryStep,{kind:'move'}>['to']}));
+    prompt(captions.move,[way],()=>({kind:'move',column:column(),to:way.selectedValue()}));
   }),action('删除列','Remove column','columns-2',()=>attempt({kind:'remove',columns:[column()]})));
   group(action('保留行','Keep rows','rows-3',()=>rows(false)),action('删除行','Remove rows','list-minus',()=>rows(true)));
   group(action('排序','Sort','arrow-down-wide-narrow',()=>{
@@ -460,14 +464,14 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
     prompt(captions.merge,[next,delimiter,name],()=>({kind:'merge',columns:[column(),next.value],delimiter:delimiter.value,name:name.value}));
   }),action('格式','Format','case-sensitive',()=>{
     const rule=select(t('文本转换','Format'),[['trim',t('删除首尾空格','Trim')],['upper',t('大写','Uppercase')],['lower',t('小写','Lowercase')]]);
-    prompt(captions.format,[rule],()=>({kind:'format',column:column(),style:rule.value as Extract<QueryStep,{kind:'format'}>['style']}));
+    prompt(captions.format,[rule],()=>({kind:'format',column:column(),style:rule.selectedValue()}));
   }));
   group(action('自定义列','Custom column','square-function',()=>{
-    const op=select(t('运算符','Operator'),['+','-','*','/'].map(c=>[c,c]));
+    const op=select(t('运算符','Operator'),(['+','-','*','/'] as const).map(c=>[c,c]));
     const operand=other(t('右侧列','Right operand'));
     const name=newName(t('自定义','Custom'));
     prompt(captions.calculate,[op,operand,name],()=>({kind:'calculate',column:column(),other:operand.value,
-      op:op.value as Extract<QueryStep,{kind:'calculate'}>['op'],name:name.value}));
+      op:op.selectedValue(),name:name.value}));
   }),action('条件列','Conditional column','list-checks',()=>{
     const equals=input(t('等于','Equals')),yes=input(t('则输出','Then')),no=input(t('否则输出','Else'));
     const name=newName(t('条件','Condition'));
@@ -478,7 +482,7 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
       ['average',t('平均值','Average')],['min',t('最小值','Minimum')],['max',t('最大值','Maximum')]]);
     const value=other(t('聚合列','Value column')),name=newName(t('结果','Result'));
     prompt(captions.group,[summary,value,name],()=>({kind:'group',column:value.value,by:column(),
-      op:summary.value as Extract<QueryStep,{kind:'group'}>['op'],name:name.value}));
+      op:summary.selectedValue(),name:name.value}));
   }),action('转置','Transpose','rotate-cw',()=>attempt({kind:'transpose'})));
   group(action('透视列','Pivot column','table-properties',()=>{
     const value=other(t('值列','Value column'),true);

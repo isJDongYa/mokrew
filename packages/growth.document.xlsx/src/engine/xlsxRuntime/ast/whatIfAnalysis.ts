@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   CalculationContext, SpreadsheetDataToolView, XlsxScenarioCollectionModel, XlsxTypedCellContentEdit,
 } from '../spreadsheet/spreadsheetTypes.js';
@@ -136,6 +136,7 @@ function cellIndex(sheet: TrialSheet) { return new Map(sheet.cells.map((cell)=>[
 function inputNumber(cell:CalculationCell|undefined) {
   const value=cell?.content;
   if(value && 'value' in value && (typeof value.value==='string'||typeof value.value==='number'))return value.value;
+  return undefined;
 }
 function finite(value: NumberInput|undefined,label: string) {
   const number = typeof value==='number' ? value : typeof value==='string' && numericText.test(value.trim()) ? Number(value) : NaN;
@@ -152,7 +153,7 @@ function trial(ast: TrialReader,sheet: TrialSheet,targets: readonly string[],var
   const modeled=new Map<string,CalculationSheet>(ast.worksheets);
   modeled.set(sheetId,{...sheet,cells});
   return calculateXlsxModel(ast.workbook,modeled,ast.sharedStrings??[],{
-    references:targets.map(target=>[sheetId,target]),preserveUnavailable:false,skipDataTables:true,formulaEnvironment,
+    references:targets.map(target=>[sheetId,target]),preserveUnavailable:false,skipDataTables:true,...optionalField('formulaEnvironment', formulaEnvironment),
   });
 }
 
@@ -176,7 +177,7 @@ export function recalculateXlsxWhatIfTables(ast: SpreadsheetDataToolView,selecti
         result=planXlsxTable(ast,sheet,{
           orientation:formula.twoDimensional?'two':formula.rowInput?'row':'column',
           range:coordinate(start.row-1,start.column-1)+':'+coordinate(end.row,end.column),
-          input1:formula.inputCell1,input2:formula.inputCell2,
+          input1:formula.inputCell1,...optionalField('input2', formula.inputCell2),
         },options?.formulaEnvironment,true);
       } catch {
         // Preserve native saved values when this authored table has an unsupported input shape.

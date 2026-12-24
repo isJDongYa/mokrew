@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { planFixedText, verifyFixedText, type Draft, type MeasureBoxes } from './fixedTextCopy.js';
 import { planConventionalPaths } from '../ast/conventionalPaths.js';
 import { deliveryChoices as choices, type DeliveryPolicy } from '../ast/deliveryCopy.js';
@@ -46,7 +46,7 @@ export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unkn
           shape.fillMode === 'tile' || Object.values(shape.crop).some(v => Number(v) < 0))) {
           blockers.push('无法安全裁去原图区域 ' + slide.id + '/' + shape.id);
         }
-        pictures.push({ slideId: slide.id, shapeId: shape.id, source: shape.resourceId, mime: shape.mimeType,
+        pictures.push({ slideId: slide.id, shapeId: shape.id, ...optionalField('source', shape.resourceId), ...optionalField('mime', shape.mimeType),
           crop: shape.crop, shared: false });
       }
     };
@@ -102,7 +102,7 @@ export function prepareDeliveryCopy(draft: Draft, plan: ReturnType<typeof planDe
     commands.push({ kind: 'presentation.replaceImage', slideId, shapeId, name: 'crop.png', mimeType: 'image/png', dataBase64: content.toString('base64') },
       { kind: 'presentation.setImageCrop', slideId, shapeId, crop: { left: 0, top: 0, right: 0, bottom: 0 } });
   }
-  const candidate = commands.length ? applyPptxTransaction(draft, { kind: 'document.batch', commands }, { signal }, draft.revision) : draft;
+  const candidate = commands.length ? applyPptxTransaction(draft, { kind: 'document.batch', commands }, { ...optionalField('signal', signal) }, draft.revision) : draft;
   if (plan.fixed) verifyFixedText(candidate,plan.fixed.changes,preview.snapshot,measure,signal);
   return { ...candidate, ast: Object.freeze({ ...candidate.ast, deliveryCopy: policy }) };
 }

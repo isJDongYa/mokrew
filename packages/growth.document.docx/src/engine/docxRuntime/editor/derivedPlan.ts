@@ -1,11 +1,11 @@
+import { type DocxReadAst } from '../ast/agentView.js';
 import { freezeDocxTree } from '../ast/documentAst.js';
 import { docxPaginationVersion } from '../ast/layout.js';
-import type { DocxReadAst } from '../ast/agentView.js';
 
 // An unchanged field instruction, paragraph ID or row number does not prove that its
 // dependencies stayed the same. A plan belongs only to its frozen source AST.
 // The binding is neither serialized nor a strong reference to the document.
-const plans = new WeakMap<object, WeakSet<object>>();
+const plans = new WeakMap<DocxReadAst, WeakSet<object>>();
 
 const contentsVersions = new WeakMap<object, string | undefined>();
 const references = [
@@ -16,16 +16,16 @@ const referencePlans: ReadonlySet<string> = new Set(references);
 
 type DerivedKind = typeof references[number] | 'word.applyFieldEdits' | 'word.applyListEdits' | 'word.writeMailMergeRecipientRules' | 'word.flattenMailMergeFields' | 'word.extractPages' | 'word.appendPages';
 
-export function bindDerivedPlan<T extends { kind: DerivedKind }>(ast: object, command: T) {
+export function bindDerivedPlan<T extends { kind: DerivedKind }>(ast: DocxReadAst, command: T) {
   let current = plans.get(ast);
   if (!current) plans.set(ast, current = new WeakSet<object>());
   if (referencePlans.has(command.kind)) freezeDocxTree(command);
-  if (command.kind === 'word.writeHeadingContents') contentsVersions.set(command, docxPaginationVersion(ast as DocxReadAst));
+  if (command.kind === 'word.writeHeadingContents') contentsVersions.set(command, docxPaginationVersion(ast));
   current.add(command);
   return Object.freeze(command);
 }
 
-export function fieldEditPlan<T extends { changes?: object }>(ast: object, edits: readonly T[], reference?: import('../wordCommandInputs.js').WordFieldCache) {
+export function fieldEditPlan<T extends { changes?: object }>(ast: DocxReadAst, edits: readonly T[], reference?: import('../wordCommandInputs.js').WordFieldCache) {
   if (reference) freezeDocxTree(reference);
   return bindDerivedPlan(ast, {
     kind: 'word.applyFieldEdits',
@@ -36,10 +36,10 @@ export function fieldEditPlan<T extends { changes?: object }>(ast: object, edits
   });
 }
 
-export function checkDerivedPlan(ast: object, command: { kind: string }) {
+export function checkDerivedPlan(ast: DocxReadAst, command: { kind: string }) {
   if (referencePlans.has(command.kind)) {
     if (!plans.get(ast)?.has(command)) throw new Error('DOCX reference plan is stale or invalid. Refresh the current source.');
-    if (command.kind === 'word.writeHeadingContents' && contentsVersions.get(command) !== docxPaginationVersion(ast as DocxReadAst)) {
+    if (command.kind === 'word.writeHeadingContents' && contentsVersions.get(command) !== docxPaginationVersion(ast)) {
       throw new Error('DOCX contents plan has stale pagination. Paginate the document again.');
     }
     return;

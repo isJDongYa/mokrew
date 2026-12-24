@@ -131,14 +131,14 @@ function styleImporter(styles: WordClipboardStyle[], commands: Commands<StyleCom
     let id = base, suffix = 1;
     while (used.has(styleKey(id))) id = base + ++suffix;
     used.add(styleKey(id));
-    lookup.set(type+':'+styleKey(name), { id, name, type, runFormat: format, paragraphFormat });
+    lookup.set(type+':'+styleKey(name), { id, name, type, runFormat: format, ...(paragraphFormat ? {paragraphFormat} : {}) });
     const runFormat = { ...format };
     // fontFamily is also the parser's display alias for a single rFonts
     // slot. Writing that alias sets the East Asian and complex slots too.
     if (runFormat.asciiFont || runFormat.eastAsiaFont || runFormat.complexScriptFont) delete runFormat.fontFamily;
     // Leave the complex-script size inherited when only w:sz was authored.
     if (runFormat.fontSize !== undefined && runFormat.complexScriptFontSize === undefined) runFormat.complexScriptFontSize = null;
-    commands.push({ kind: 'word.createStyle', styleId: id, name, styleType: type, quickFormat: true, runFormat, paragraphFormat });
+    commands.push({ kind: 'word.createStyle', styleId: id, name, styleType: type, quickFormat: true, runFormat, ...(paragraphFormat ? {paragraphFormat} : {}) });
     return id;
   };
 }
@@ -146,7 +146,7 @@ function styleImporter(styles: WordClipboardStyle[], commands: Commands<StyleCom
 export function importedRuns(runs:ClipboardRun[],styles:WordClipboardStyle[],commands:Commands<StyleCommand>,
   importStyle=styleImporter(styles,commands)): ClipboardRun[] {
   return runs.map(({ named, format, text, href, symbol }) => {
-    const run = { text, ...(symbol?{symbol}:{}), format: format && Object.keys(format).length ? format : undefined, ...(href ? { href } : {}) };
+    const run: ClipboardRun = { text, ...(symbol?{symbol}:{}), ...(format && Object.keys(format).length ? {format} : {}), ...(href ? { href } : {}) };
     if (!named) return run;
     // Do not bake CSS inherited from a named style into direct formatting.
     // Preserve explicit overrides, even if equal to the current style.
@@ -155,7 +155,8 @@ export function importedRuns(runs:ClipboardRun[],styles:WordClipboardStyle[],com
       if (direct[key] === named.format[key] && named.direct?.[key] === undefined) delete direct[key];
     }
     if (direct.asciiFont || direct.eastAsiaFont || direct.complexScriptFont) delete direct.fontFamily;
-    run.format = Object.keys(direct).length ? direct : undefined;
+    if(Object.keys(direct).length)run.format=direct;
+    else delete run.format;
     return { ...run, styleId: importStyle('character', named.name, named.format) };
   });
 }
@@ -221,10 +222,10 @@ export function planWordFragment(fragment:Fragment,mode:'source'|'destination',s
         /\p{Cc}/u.test(symbol.fontFamily)||!Number.isInteger(symbol.codePoint)||symbol.codePoint<0||symbol.codePoint>0x10ffff ||
         symbol.codePoint>=0xd800 && symbol.codePoint<=0xdfff || run.text!==String.fromCodePoint(symbol.codePoint)))
         throw new TypeError('Invalid DOCX clipboard symbol');
-      items.push({ text:run.text, href, ...(symbol?{symbol:{fontFamily:symbol.fontFamily,codePoint:symbol.codePoint,
+      items.push({ text:run.text, ...(href===undefined?{}:{href}), ...(symbol?{symbol:{fontFamily:symbol.fontFamily,codePoint:symbol.codePoint,
         ...(symbol.extended===true?{extended:true}:{})}}:{}), ...mode==='source' ? {
         format:allowedFormat(run.format??{}),
-        named:named?.name ? { name:named.name, format:allowedFormat(named.format??{}), direct:allowedFormat(named.direct??{}) } : undefined,
+        ...(named?.name ? {named:{ name:named.name, format:allowedFormat(named.format??{}), direct:allowedFormat(named.direct??{}) }} : {}),
       } : {} });
       length+=run.text.length;
     }
@@ -260,7 +261,7 @@ export function planWordFragment(fragment:Fragment,mode:'source'|'destination',s
     }
     const ext=mimeType==='image/jpeg'?'jpg':mimeType.slice(6);
     commands.push({kind:'word.insertImage',paragraphId:paragraphAt(ids,index),offset:offset+(index===0?prefix:0),
-      fileName:'Clipboard image '+(i+1)+'.'+ext,mimeType,base64,width,height,alt});
+      fileName:'Clipboard image '+(i+1)+'.'+ext,mimeType,base64,width,height,...(alt!==undefined?{alt}:{})});
   }
   for(const mark of marks) {
     const name = names.get(mark.name.toLowerCase());

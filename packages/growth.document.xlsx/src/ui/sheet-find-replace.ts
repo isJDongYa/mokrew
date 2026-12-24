@@ -1,5 +1,5 @@
 import { isObject, list, reader } from '@mokrew/contracts/response-checks';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { sheetFindConditions } from './sheet-find-conditions.js';
@@ -133,7 +133,8 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
   };
   const changeMode=(next:boolean)=>{
     if (next===replace) { selectPage();query.focus();return }
-    source.switchMode(next,{...snapshot(),replace:next,mode:mode.value==='annotation'?'value':mode.value,matches:[],selected:undefined});
+    const { selected: _selected, ...previous } = snapshot();
+    source.switchMode(next,{...previous,replace:next,mode:mode.value==='annotation'?'value':mode.value,matches:[]});
   };
   function goToSpecial(){ selectPage(true);focus() }
   const condition=button(label(['定位条件','Go to special']),goToSpecial);
@@ -145,7 +146,8 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
     const index=Array.from(tabs.children).findIndex(tab=>tab===event.target);
     if(index<0)return;
     event.preventDefault();
-    (tabs.children[(index+(event.key==='ArrowRight'?1:2))%3] as HTMLElement).focus();
+    const next=tabs.children[(index+(event.key==='ArrowRight'?1:2))%3];
+    if(next instanceof HTMLElement)next.focus();
   });
   selectPage();
   const expand=button(label(['选项','Options']),()=>{
@@ -297,8 +299,8 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
   dialog.show();
   query.focus();
   function snapshot():SheetFindSnapshot {
-      return {replace,selection:source.selection,query:query.value,replacement:replacement.value,mode:mode.value,scope:scope.value,
-        matchWidth:width.checked,order:order.value,replacementFormat:replacementFormat.value,matchCase:matchCase.checked,whole:whole.checked,format:format.checked,sample:sample.value,revision,matches:current,truncated,selected};
+      return {replace,...optionalField('selection', source.selection),query:query.value,replacement:replacement.value,mode:mode.value,scope:scope.value,
+        matchWidth:width.checked,order:order.value,replacementFormat:replacementFormat.value,matchCase:matchCase.checked,whole:whole.checked,format:format.checked,sample:sample.value,revision,matches:current,truncated,...optionalField('selected', selected)};
   }
   return {dialog,close:()=>dialog.close(),snapshot,goToSpecial};
 }

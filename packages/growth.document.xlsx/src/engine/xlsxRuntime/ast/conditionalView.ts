@@ -68,6 +68,7 @@ function buildContext(ast:ConditionReader,sheet:ConditionalSheet){
     const translated=translateXlsxFormulaA1References(expression,cell.row-anchor.row,cell.column-anchor.column);
     const value=calculation.evaluateAt(sheet.id,cell.ref??cell.reference??formatXlsxCellReference(cell),translated);
     if(value.kind==='boolean'||value.kind==='number'||value.kind==='text') return value.value;
+    return undefined;
   };
   // Always evaluate against AST scalars, including for shared strings,
   // booleans and cells whose display text is already formatted.
@@ -126,6 +127,7 @@ export function conditionalNumberCode(ast:ConditionReader,sheet:ConditionalSheet
     if (!code && !rule.stopIfTrue || !context.covers(rule,cell)) continue;
     if(context.match(rule,cell,value)) return code;
   }
+  return undefined;
 }
 
 export function projectXlsxConditionalRows(ast:ConditionReader,worksheet:ConditionalSheet,rows:PreviewRow[]) {

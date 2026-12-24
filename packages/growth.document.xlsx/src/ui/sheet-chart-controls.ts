@@ -41,7 +41,7 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
     input('secondaryVerticalTitle','次纵轴标题','Secondary vertical axis title',side.title));
   const multi=records(line?.series).length>1;
   const canFit=plots.some(p=>['bar','line','area','scatter'].includes(String(p.type))&&p.direction!=='bar');
-  const dataTable=[['none','无','None'],['keys','显示图例项标示','With legend keys'],['plain','无图例项标示','Without legend keys']] as [string,string,string][];
+  const dataTable:[string,string,string][]=[['none','无','None'],['keys','显示图例项标示','With legend keys'],['plain','无图例项标示','Without legend keys']];
   const table=(id:string)=>elementEdit({dataTable:id!=='none',dataTableKeys:id==='keys'});
   const error=(errorType:string,amount=1)=>edit('setChartErrorBars',{seriesIndex:active?.index,errorType,amount,endCaps:true});
   const fit=(trendType:string,settings:Fields={})=>edit('setChartTrendline',{seriesIndex:active?.index,trendType,...settings,displayEquation:false});

@@ -65,7 +65,7 @@ function depthPlane(front: HTMLElement | SVGSVGElement, ink: string, id: string)
     copy.append(defs, vector('use', { href: '#' + id, filter: 'url(#' + colorId + ')' }));
     return copy;
   }
-  const copy = front.cloneNode(true) as HTMLElement;
+  const copy = front.ownerDocument.importNode(front, true);
   for (const element of [copy, ...copy.querySelectorAll<HTMLElement>('span, a')]) {
     element.style.color = ink;
     element.style.background = 'none';

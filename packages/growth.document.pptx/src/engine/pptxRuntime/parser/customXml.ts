@@ -13,10 +13,10 @@ type Source = ReadonlyMap<string, Uint8Array>;
 
 function readRoot(entries: Source, path: string) {
   const document = parseOoxmlXml(readArchiveText(entries,path),path);
-  return (childOoxmlElements(document, undefined, undefined) as Node[])[0];
+  return (childOoxmlElements(document, undefined, undefined))[0];
 }
-const children = (node: Node, ns: string, name: string) => childOoxmlElements(node,ns,name) as Node[];
-const attribute = (node: Node, ns: string, name: string) => getOoxmlAttribute(node,ns,name) as string | undefined;
+const children = (node: Node, ns: string, name: string) => childOoxmlElements(node,ns,name);
+const attribute = (node: Node, ns: string, name: string) => getOoxmlAttribute(node,ns,name);
 const optional = (node: Node, ns: string, name: string) => {
   const value = attribute(node,ns,name);
   return value === undefined ? {} : { [name]: value };

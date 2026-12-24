@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxWorksheetCellModel, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
@@ -53,7 +53,7 @@ export function applyXlsxStructuredTableCommand(entries: Map<string, Uint8Array>
         assertUnmergedTable(model,range);
         const header = edit.header !== false;
         const names = tableNames(model,range,header,edit.columns);
-        applyXlsxAddTableEdit(entries,{sheetId:sheet.id,range:range.reference,name:edit.name,columns:names,
+        applyXlsxAddTableEdit(entries,{sheetId:sheet.id,range:range.reference,...optionalField('name', edit.name),columns:names,
             headerRowCount:header ? 1 : 0,autoFilter:header&&edit.filter!==false,
             style:{ name:edit.styleName??'TableStyleMedium2',showRowStripes:true }});
         if (header) writeHeaders(range,names);

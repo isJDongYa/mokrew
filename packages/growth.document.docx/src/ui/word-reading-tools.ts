@@ -2,7 +2,7 @@ import { cloneWordElement } from './word-dom.js';
 import { literalWordSearch, wordSearchRanges } from '@mokrew/docx-shared/search';
 import { countWordText, hiddenFromWordCount, omittedFromWordCount, wordStatistics, type CountPart } from '@mokrew/docx-shared/word-statistics';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { itemAt, type Fields, records, stringValue, object } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, type Fields, records, stringValue, object } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export { countWordText, wordStatistics };
@@ -181,7 +181,7 @@ export function plainWordRange(root: HTMLElement, range: Range, purpose?: 'count
     else if (parts.length || !paragraph.textContent) {
       const cell=paragraph.closest('td,th');
       const sameRow=cell&&preceding?.cell&&cell!==preceding.cell&&cell.parentElement===preceding.cell.parentElement;
-      fragments.push({ id, text: value,cell,separator:!preceding?'':sameRow?'\t':'\n' });
+      fragments.push({ ...optionalField('id', id), text: value,cell,separator:!preceding?'':sameRow?'\t':'\n' });
     }
   }
   return fragments.map(fragment => fragment.separator+fragment.text).join('');

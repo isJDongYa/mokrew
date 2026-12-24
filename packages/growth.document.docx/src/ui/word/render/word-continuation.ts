@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {DocxPageCheckpoint,DocxPageCursor,DocxRemainder,DocxTableCursor} from '@mokrew/docx-shared/reflow';
 import type {WordFloatingPlacement} from './word-floating-layout.js';
 import {markWordFootnoteContinuation} from './word-footnotes.js';
@@ -32,7 +32,7 @@ const content=(parent:Element)=>[...parent.children].filter((item):item is HTMLE
 function remainder(parent:Element):DocxRemainder {
   const items=content(parent);
   const first=items[0];
-  return {remaining:items.length,paragraph:first?.dataset.paragraph,offset:first ? wordFragmentStart(first) : 0};
+  return {remaining:items.length,...optionalField('paragraph', first?.dataset.paragraph),offset:first ? wordFragmentStart(first) : 0};
 }
 
 function trim(parent:Element,cursor:DocxRemainder) {

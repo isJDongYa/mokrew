@@ -42,6 +42,7 @@ function movie(data:Buffer) {
       if (data.toString('ascii',at+4,at+8)===tag) return {start:at+size,end:at+length};
       at+=length;
     }
+    return undefined;
   }
   const moov=box('moov',0,data.length);
   const header=moov && box('mvhd',moov.start,moov.end);
@@ -81,6 +82,7 @@ function webm(data:Buffer) {
       if (id.value===tag) return {start:size.next,end:stop};
       at=stop;
     }
+    return undefined;
   }
   const seg=find(0x18538067,0,data.length);
   const info=seg && find(0x1549a966,seg.start,seg.end);
@@ -137,6 +139,7 @@ function mpeg(data:Buffer) {
     at=next;
   }
   if (at===end && rate) return (samples-padding)*1000/rate;
+  return undefined;
 }
 
 // Ogg multiplexes logical streams. Use their final granule positions rather
@@ -177,4 +180,5 @@ function ogg(data:Buffer) {
     at=end;
   }
   if (at===data.length) return Math.max(...[...tracks.values()].map(t=>t.duration??NaN));
+  return undefined;
 }

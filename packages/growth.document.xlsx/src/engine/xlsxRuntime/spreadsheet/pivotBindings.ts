@@ -31,8 +31,8 @@ type Cache = {
 type Table = {
     partPath:string; name:string; cacheId:number; sourcePart:string; relationshipId:string; location?:{reference:string};
     fields:readonly {items:readonly {cacheIndex?:number}[]}[];
-    rowAxis:{fields:readonly number[]}; columnAxis:{fields:readonly number[]};
-    dataFields:readonly {field:number;legacyField?:number}[]; pageFields:readonly {field:number; selected?:number}[];
+    rowAxis:{fields:readonly (number | undefined)[]}; columnAxis:{fields:readonly (number | undefined)[]};
+    dataFields:readonly {field:number;legacyField?:number}[]; pageFields:readonly {field?:number; selected?:number}[];
 };
 type Workbook = {
     definedNames:readonly {name:string}[];
@@ -46,7 +46,7 @@ const content = new Map(roles.map(role=>['application/vnd.openxmlformats-officed
 const kids = (node:Element,key:string) => childOoxmlElements(node,node.name.namespaceUri,key);
 const attr = (node:Element,key:string,ns='') => getOoxmlAttribute(node,ns,key);
 function root(entries:Entries,path:string):Element {
-    const node=inspectXlsxPartTree(entries,path).children.find((item:{kind:string})=>item.kind==='element') as Element|undefined;
+    const node=inspectXlsxPartTree(entries,path).children.find(item => item.kind === 'element');
     return node ?? invalid(path,'missing root');
 }
 function invalid(path:string,reason:string):never {
@@ -56,8 +56,8 @@ function range(path:string,ref?:string) {
     const result=sheetRange(ref??'');
     if (!result || result.sheet || ref?.startsWith('=')) invalid(path,'invalid range '+ref);
 }
-function checkIndex(path:string,label:string,index:number,total:number) {
-    if (!Number.isInteger(index) || index<0 || index>=total)
+function checkIndex(path:string,label:string,index:number | undefined,total:number) {
+    if (index===undefined || !Number.isInteger(index) || index<0 || index>=total)
         invalid(path,label+' index '+index+' outside '+total+' entries');
 }
 

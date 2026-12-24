@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PptxMediaChanges, PptxMediaSourceLink } from '../ast/mediaResources.js';
 import type { PresentationEdit, SlideChangeSnapshot } from '../presentationTypes.js';
 import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
@@ -52,6 +53,7 @@ function findMediaShape(elements: readonly PresentationDrawing[], id: string): P
     const nested = element.children && findMediaShape(element.children, id);
     if (nested) return nested;
   }
+  return undefined;
 }
 
 function collectMedia(elements: readonly PresentationDrawing[], media: Map<string, PresentationDrawing>) {
@@ -169,7 +171,7 @@ function installCaptionMedia(context: SlideEditContext, picture: OoxmlXmlElement
     throw new Error(`PPTX captioned video has no native media relationship: ${element.id}`);
   }
   upsert.push({
-    id: edit.captionMediaRelationshipId, type: MEDIA_RELATIONSHIP_TYPE, target: primary.target, targetMode: primary.targetMode,
+    id: edit.captionMediaRelationshipId, type: MEDIA_RELATIONSHIP_TYPE, target: primary.target, ...optionalField('targetMode', primary.targetMode),
   });
   return createPptxMediaExtension(context.inspection.profile, picture, edit.captionMediaRelationshipId, primary.targetMode === 'External');
 }

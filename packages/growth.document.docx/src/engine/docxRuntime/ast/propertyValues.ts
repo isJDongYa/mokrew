@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { tableKeys, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {childOoxmlElements, getOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {docxXmlPartLocations, type DocxXmlPart} from './xmlPart.js';
@@ -91,7 +91,7 @@ export function docxPropertyView(part:DocxXmlPart,family:Family,contentType:stri
   };
   if(root.name.namespaceUri===additionalCharacteristics)v.characteristics=additionalCharacteristics;
   const host=contentType&&Object.hasOwn(fromType,contentType)?fromType[contentType]:
-    (Object.keys(roots) as Host[]).find(k=>root.name.namespaceUri===v[k]||root.name.namespaceUri===other[k]);
+    tableKeys(roots).find(k=>root.name.namespaceUri===v[k]||root.name.namespaceUri===other[k]);
   const embedded=!host&&root.name.localName==='settings'&&children(root).filter(e=>e.name.localName==='schemaLibrary');
   if(!host&&(!embedded||!embedded.length))return;
   const spans=docxXmlPartLocations(part);
@@ -108,7 +108,7 @@ export function docxPropertyView(part:DocxXmlPart,family:Family,contentType:stri
     if(ancestors>128){problem('nested-value-limit');return}
     const text=n.children.filter(c=>c.kind==='text'||c.kind==='cdata').map(c=>c.value).join('');
     const current=total++;
-    const item:Property={path,name,namespace:uri,attributes:{},sourceSpan:spans?.get(n)};
+    const item:Property={path,name,namespace:uri,attributes:{},...optionalField('sourceSpan', spans?.get(n))};
     if(current>=offset&&items.length<limit)items.push(item);
     if(uri!==expected || (!parent&&context!=='value'&&name!==roots[context])) {
       problem('unexpected-property-host',uri);return;

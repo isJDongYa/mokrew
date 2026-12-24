@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { SheetArrangement } from '@mokrew/contracts/workbook-window';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import {sheetWindows,windowAction,windowZoom} from './sheet-window-state.js';
@@ -10,7 +11,7 @@ export function windowTools(view:SheetWorkbench){
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const pair=windowAction(tools.action(['并排比较','View side by side'],'columns-2',anchor=>{
     const list=sheetWindows(),other=list.filter(w=>!w.current);
-    const start=(target?:number)=>tools.app.act(async()=>{await invoke?.('pair',{target,zoom:windowZoom()})});
+    const start=(target?:number)=>tools.app.act(async()=>{await invoke?.('pair',{...optionalField('target', target),...optionalField('zoom', windowZoom())})});
     if(other.length>1&&!list.some(w=>w.current&&w.paired)){
       tools.app.popups.menu(anchor,other.map(w=>({label:w.title,run:()=>start(w.id)})));
     }else start(other[0]?.id);

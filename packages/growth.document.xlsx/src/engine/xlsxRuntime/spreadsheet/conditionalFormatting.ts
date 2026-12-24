@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { Threshold, Visual, VisualColor } from './linkedDataBars.js';
 import type {
@@ -69,8 +69,8 @@ export function parseXlsxWorksheetConditionalFormatting(root: OoxmlXmlElement, s
             }
             priorities.add(rule.priority);
             const linked = rule.visual?.kind === 'dataBar' && dataBarBinding(ruleElement, dataBars);
-            rules.push(linked ? Object.freeze({ ...rule, linkedDataBarId: linked.id,
-                visual: rule.visual ? effectiveDataBar(linked, rule.visual) : undefined }) : rule);
+            rules.push(linked && rule.visual ? Object.freeze({ ...rule, linkedDataBarId: linked.id,
+                visual: effectiveDataBar(linked, rule.visual) }) : rule);
             formattingRuleIds.push(rule.id);
         }
         formattings.push(Object.freeze({
@@ -253,7 +253,7 @@ function parseVisualPayload(kind: XlsxConditionalFormattingVisualRuleKind, eleme
             maxLength: unsignedIntegerAttribute(element, 'maxLength', 0, 100, 90),
             showValue: booleanAttribute(element, 'showValue', true),
             thresholds,
-            color: colors[0],
+            ...optionalField('color', colors[0]),
         };
         validateVisualPayload(kind, visual);
         return Object.freeze({ ...visual, thresholds: Object.freeze(thresholds) });

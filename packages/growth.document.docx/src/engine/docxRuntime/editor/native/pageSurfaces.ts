@@ -25,7 +25,7 @@ function replacePageDrawing(existing: OoxmlXmlElement, old: OoxmlXmlElement) {
         if (!name.namespaceUri) return !plain.includes(name.localName);
         if (node !== fill) return true;
         if (name.namespaceUri === OOXML_NAMESPACE.officeVml) return name.localName !== 'relid';
-        return ![OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes].includes(name.namespaceUri as typeof OOXML_NAMESPACE.relationshipAttributes)
+        return ![OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes].some(uri => uri === name.namespaceUri)
             || name.localName !== 'id';
     });
     if (preserved(old,['id','fillcolor']) || preserved(fill,['type']))

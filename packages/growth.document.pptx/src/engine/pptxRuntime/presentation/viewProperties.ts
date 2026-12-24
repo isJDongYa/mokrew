@@ -1,6 +1,6 @@
 import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationNamespaces, PresentationTheme } from '../presentationTypes.js';
-import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import path from 'node:path';
 import { allocateViewPropertiesPath } from '../ast/slideViewport.js';
 
@@ -33,16 +33,16 @@ const GUIDE_EMU_DENOMINATOR = 8;
 const recommendedUri = '{1BD7E111-0CB8-44D6-8891-C1BB2F81B7CC}';
 const recommendedNamespace = 'http://schemas.microsoft.com/office/powerpoint/2017/10/main';
 
-function recommendation(settings: OoxmlXmlNode | undefined, p: string) {
-  const list = child(settings as OoxmlXmlElement, p, 'extLst');
+function recommendation(settings: OoxmlXmlElement | undefined, p: string) {
+  const list = child(settings, p, 'extLst');
   const slots = list ? childOoxmlElements(list, p, 'ext')
     .filter(ext => getOoxmlAttribute(ext, '', 'uri')?.toUpperCase() === recommendedUri) : [];
   const values = slots.flatMap(slot => childOoxmlElements(slot, recommendedNamespace, 'readonlyRecommended'));
   return { list, slot: slots[0], node: values[0], conflict: slots.length > 1 || values.length > 1 };
 }
 
-function writeRecommendation(entries: OoxmlArchiveEntries, inspection: ReturnType<typeof inspectPptxPackage>, value: boolean) {
-  const part = openPptxPresentationPropertiesPart(entries as Map<string, Uint8Array<ArrayBufferLike>>, inspection as Parameters<typeof openPptxPresentationPropertiesPart>[1]);
+function writeRecommendation(entries: Map<string, Uint8Array>, inspection: ReturnType<typeof inspectPptxPackage>, value: boolean) {
+  const part = openPptxPresentationPropertiesPart(entries, inspection);
   const { settings, profile } = part;
   const p = profile.presentationml;
   const { slot, node, conflict } = recommendation(settings, p);
@@ -58,18 +58,18 @@ function writeRecommendation(entries: OoxmlArchiveEntries, inspection: ReturnTyp
   part.write();
 }
 
-export function parsePptxViewProperties(entries: OoxmlArchiveEntries, part: { partPath: string } | undefined, profile: PresentationNamespaces, presentationRoot: OoxmlXmlNode | undefined, theme: PresentationTheme | undefined, settingsRoot: OoxmlXmlNode | undefined, captureExtensions?: (tree: OoxmlXmlDocument, part: string) => void) {
+export function parsePptxViewProperties(entries: OoxmlArchiveEntries, part: { partPath: string } | undefined, profile: PresentationNamespaces, presentationRoot: OoxmlXmlElement | undefined, theme: PresentationTheme | undefined, settingsRoot: OoxmlXmlElement | undefined, captureExtensions?: (tree: OoxmlXmlDocument, part: string) => void) {
   const defaults: ReturnType<typeof defaultPptxViewProperties> & ReturnType<typeof import('../ast/slideViewport.js').currentPptxView> = defaultPptxViewProperties();
   const advice = recommendation(settingsRoot, profile.presentationml);
   const extended = {
     readOnlyRecommended: xmlBoolean(attribute(advice.node, 'val'), false),
     ...(advice.conflict ? { conflictingRecommendation: true } : {}),
-    ...(hasPptxExtendedSlideGuides(presentationRoot as Parameters<typeof hasPptxExtendedSlideGuides>[0]) ? { extendedGuides: true } : {}),
-    ...(hasPptxExtendedSlideGuides(presentationRoot as Parameters<typeof hasPptxExtendedSlideGuides>[0], notesList) ? { extendedNotesGuides: true } : {}),
+    ...(hasPptxExtendedSlideGuides(presentationRoot) ? { extendedGuides: true } : {}),
+    ...(hasPptxExtendedSlideGuides(presentationRoot, notesList) ? { extendedNotesGuides: true } : {}),
   };
   if (!part) return Object.freeze({ ...defaults, ...extended,
-    notesGuides: readPptxSlideGuides(presentationRoot as Parameters<typeof readPptxSlideGuides>[0], undefined, profile.presentationml, theme, notesList),
-    guides: readPptxSlideGuides(presentationRoot as Parameters<typeof readPptxSlideGuides>[0], undefined, profile.presentationml, theme) });
+    notesGuides: readPptxSlideGuides(presentationRoot, undefined, profile.presentationml, theme, notesList),
+    guides: readPptxSlideGuides(presentationRoot, undefined, profile.presentationml, theme) });
   const source = readArchiveText(entries, part.partPath);
   const raw = parseOoxmlXml(source, part.partPath);
   captureExtensions?.(raw,part.partPath);
@@ -112,7 +112,7 @@ export function parsePptxViewProperties(entries: OoxmlArchiveEntries, part: { pa
     ...(notesTextViewport ? { notesTextViewport } : {}),
     ...(notesViewport ? { notesViewport } : {}),
     showNotesGuides: xmlBoolean(attribute(notes, 'showGuides'), false),
-    notesGuides: readPptxSlideGuides(presentationRoot as Parameters<typeof readPptxSlideGuides>[0], child(notes,profile.presentationml,'guideLst'), profile.presentationml, theme, notesList),
+    notesGuides: readPptxSlideGuides(presentationRoot, child(notes,profile.presentationml,'guideLst'), profile.presentationml, theme, notesList),
     showGuides: xmlBoolean(attribute(common, 'showGuides'), false),
     snapToGrid: xmlBoolean(attribute(common, 'snapToGrid'), true),
     snapToObjects: xmlBoolean(attribute(common, 'snapToObjects'), false),
@@ -121,7 +121,7 @@ export function parsePptxViewProperties(entries: OoxmlArchiveEntries, part: { pa
       height: gridCoordinate(Number(attribute(grid, 'cy')?.trim() || NaN), 'grid spacing height'),
     }) : defaultPptxViewProperties().gridSpacing,
     ...extended,
-    guides: readPptxSlideGuides(presentationRoot as Parameters<typeof readPptxSlideGuides>[0], guideList, profile.presentationml, theme),
+    guides: readPptxSlideGuides(presentationRoot, guideList, profile.presentationml, theme),
   });
 }
 
@@ -222,8 +222,8 @@ export function applyPptxViewPropertiesEdit(entries: Map<string, Uint8Array>, co
     ensureCommonViewProperties(common, profile);
     if (!notes && dirty.has('slideViewport') && command.slideViewport) writeViewportSettings(common, command.slideViewport, profile);
     if (!existing || dirty.has(flag)) setOoxmlAttribute(common, ooxmlName('', 'showGuides', ''), value[flag] ? '1' : '0');
-    if (!notes) for (const name of ['snapToGrid','snapToObjects']) {
-      if (!existing || dirty.has(name)) setOoxmlAttribute(common, ooxmlName('', name, ''), value[name as keyof typeof value] ? '1' : '0');
+    if (!notes) for (const name of ['snapToGrid','snapToObjects'] as const) {
+      if (!existing || dirty.has(name)) setOoxmlAttribute(common, ooxmlName('', name, ''), value[name] ? '1' : '0');
     }
     if (!dirty.has(guideKey)) continue;
     const deckPart = inspection.parts.presentation;
@@ -242,7 +242,7 @@ export function applyPptxViewPropertiesEdit(entries: Map<string, Uint8Array>, co
     setOoxmlAttribute(grid, ooxmlName('', 'cx', ''), String(value.gridSpacing.width));
     setOoxmlAttribute(grid, ooxmlName('', 'cy', ''), String(value.gridSpacing.height));
   }
-  writeArchiveText(entries, partPath, serializeOoxmlXml(document as OoxmlXmlDocument));
+  writeArchiveText(entries, partPath, serializeOoxmlXml(document));
   if (!existing) attachViewPropertiesPart(entries, inspection, partPath);
 }
 
@@ -283,7 +283,7 @@ export function validatePptxViewProperties(command: PresentationEdit) {
   };
 }
 
-function createViewPropertiesDocument(profile: PresentationNamespaces) {
+function createViewPropertiesDocument(profile: PresentationNamespaces): OoxmlXmlDocument {
   return {
     kind: 'document',
     declaration: { version: '1.0', encoding: 'UTF-8', standalone: 'yes' },

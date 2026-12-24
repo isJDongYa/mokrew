@@ -1,3 +1,4 @@
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import {documentTarget} from '@mokrew/contracts/document-review';
 import type { EditState, TransactionOptions, TransactionResult, GridProbe } from './editor/transaction.js';
 import type { ReviewContext } from '@mokrew/document/native';
@@ -135,19 +136,19 @@ function queryPage(selector:DocumentFields) {
   if(typeof scope!=='string'||sheetId!==undefined&&typeof sheetId!=='string'
       ||offset!==undefined&&typeof offset!=='number'||limit!==undefined&&typeof limit!=='number'
       ||scanLimit!==undefined&&typeof scanLimit!=='number')throw new TypeError('Invalid workbook page');
-  return {...selector,scope,sheetId,offset,limit,scanLimit};
+  return omitUndefined({...selector,scope,sheetId,offset,limit,scanLimit});
 }
 
 function validProbe(commandKind:string,sheetId:string|undefined,parameters:DocumentFields={}):GridProbe {
-  const probe:GridProbe={kind:commandKind,sheet:sheetId,sheetId};
+  const probe:GridProbe={kind:commandKind,...optionalField('sheet', sheetId),...optionalField('sheetId', sheetId)};
   const {cell,content,value,formula}=parameters;
   if(typeof cell==='string')probe.cell=cell;
   if(value===null||typeof value==='number'||typeof value==='string'||typeof value==='boolean')probe.value=value;
   if(recordInput(formula)&&typeof formula.kind==='string')
-    probe.formula={kind:formula.kind,text:typeof formula.text==='string'?formula.text:undefined};
+    probe.formula={kind:formula.kind,...optionalField('text', typeof formula.text==='string'?formula.text:undefined)};
   if(recordInput(content)&&typeof content.kind==='string') {
     const v=content.value;
-    probe.content={kind:content.kind,value:recordInput(v)||typeof v==='string'||typeof v==='number'||typeof v==='boolean'?v:undefined};
+    probe.content={kind:content.kind,...optionalField('value', recordInput(v)||typeof v==='string'||typeof v==='number'||typeof v==='boolean'?v:undefined)};
   }
   return probe;
 }
@@ -184,7 +185,7 @@ function readDataRequest(request:WorkbookRequest):Parameters<typeof readXlsxData
        smart.before!==undefined && typeof smart.before!=='boolean' || smart.keep!==undefined && typeof smart.keep!=='boolean')
       throw new TypeError('Invalid smart split keyword options');
   }
-  return {...request,view,sheetId,range};
+  return {...omitUndefined({...request,sheetId,range}),view};
 }
 
 function agentCell(selection:object) {
@@ -415,7 +416,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
   let rtd: ReturnType<typeof readXlsxRtdFeed>|undefined;
   let rtdConnection: string|undefined;
   let rtdProjection: {source:SpreadsheetSnapshot;ast:SpreadsheetSnapshot}|undefined;
-  const feedEnvironment = (reader?: ReturnType<typeof readXlsxRtdFeed>) => ({ documentPath: filePath, ...options.formulaEnvironment, rtd: reader });
+  const feedEnvironment = (reader?: ReturnType<typeof readXlsxRtdFeed>) => omitUndefined({ documentPath: filePath, ...options.formulaEnvironment, rtd: reader });
   const calculateFeed = (ast: SpreadsheetSnapshot, reader: ReturnType<typeof readXlsxRtdFeed>) => recalculateXlsxAst(ast, { references: xlsxRtdReferences(ast), providerRefresh: true },
     { ...options, formulaEnvironment: feedEnvironment(reader) });
   const liveWorkbook = () => {
@@ -471,7 +472,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
     ? book.current : reserveXlsxWorkbookSheetIds(book.current, issuedSheetIdCeiling);
   // Serialization, encrypted serialization and the explicit compiler all run
   // the same plan check. Only the caller responsible for writing confirms it.
-  const serializePackage = (context?: Pick<EncryptionOptions,'signal'|'purpose'>) => compileSnapshot({saveSignal:context?.signal},false,context?.purpose==='save').bytes;
+  const serializePackage = (context?: Pick<EncryptionOptions,'signal'|'purpose'>) => compileSnapshot({...optionalField('saveSignal', context?.signal)},false,context?.purpose==='save').bytes;
   // A retry of one unchanged draft may reuse its private calculation. An
   // observation or a failed compiler cannot publish that result to the AST.
   function calculationForOutput(ast: SpreadsheetSnapshot,signal?: AbortSignal) {
@@ -495,7 +496,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
         settings.calculationCompleted!==false || ast.source.signatureParts.length) return;
     const calculation=createCalculationRecord();
     const {working,result}=applyXlsxTransaction({...snapshot(),ast},{kind:'workbook.recalculate'},{
-      filePath,options:{...options,signal,cellLocator,traceCalculation:calculation.record},validationGeneration,
+      filePath,options:omitUndefined({...options,signal,cellLocator,traceCalculation:calculation.record}),validationGeneration,
       calculateFeed,allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
     signal?.throwIfAborted();
     return {working,result,calculation};
@@ -587,7 +588,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
     const calculation=candidate?.calculation ?? createCalculationRecord();
     const transaction = candidate?.transaction ?? applyXlsxTransaction({
       ...before, ast: baseAst,
-    }, command, { filePath, options:{...options,signal:operationSignal,cellLocator,authorizeUnlock,traceCalculation:calculation.record}, validationGeneration, calculateFeed, allocateObjectIdentity: objectIdentities.allocate,
+    }, command, { filePath, options:omitUndefined({...options,signal:operationSignal,cellLocator,authorizeUnlock,traceCalculation:calculation.record}), validationGeneration, calculateFeed, allocateObjectIdentity: objectIdentities.allocate,
       replaying, planValidation:planOnly });
     operationSignal?.throwIfAborted();
     checkRevision({id:sessionId,generation});
@@ -857,7 +858,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       if(request.windowed && (rows.length>=(typeof request.windowRows==='number'?request.windowRows:2048)||scanned+cells.length>16384)) {nextRow=row.index;break;}
       scanned+=cells.length;
       if (visible && (row.hidden || row.height===0)) continue;
-      rows.push({index:row.index,cells:(visible?cells.filter(shown):cells).map(c=>({
+      rows.push({index:row.index,cells:(visible?cells.filter(shown):cells).map(c=>omitUndefined({
         column:c.column,row:c.row,occupied:!!c.missingArray||!!c.formula||!!c.content,
         rawValue:scalarValue(c,ast.sharedStrings),formula:c.formula?.text,
         calculationIssue:calculationStatus(ast,sheet,c,options.formulaEnvironment).calculationIssue,
@@ -896,7 +897,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       signal?.throwIfAborted();
       checkRevision({id:sessionId,generation,environmentRevision:env});
       const result=reviewWorkbook(ast,request,{generation,epoch,environmentRevision:env,providerRevision:provider,
-        device:!!options.layoutMetrics,locale:options.formulaEnvironment?.locale,
+        device:!!options.layoutMetrics,...optionalField('locale', options.formulaEnvironment?.locale),
         changed:ast===originalAst?new Set<string>():changedPaths()});
       signal?.throwIfAborted();
       if(!valid())throw Object.assign(new Error('工作簿或计算环境已变更。'),{code:'DOCUMENT_STALE_REVIEW'});
@@ -940,7 +941,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
     },
     prepare(command: DocumentFields, expected?: Revision, signal?: AbortSignal) {
       checkRevision(expected);
-      return mutate(readEdit(structuredClone(command),options.authorize), {planOnly:true,signal});
+      return mutate(readEdit(structuredClone(command),options.authorize), {planOnly:true,...optionalField('signal', signal)});
     },
     cancel(token: string) {
       if (!pending || token !== pending.token) return false;
@@ -965,7 +966,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       return audit.slice();
     },
     changes({generation,offset=0,limit=32,section='nodes'}: { generation?: number; offset?: number; limit?: number; section?: string }={}) {
-      checkRevision({id:sessionId,generation});
+      checkRevision({id:sessionId,...optionalField('generation', generation)});
       if (!Number.isSafeInteger(offset) || offset<0 || !Number.isSafeInteger(limit) || limit<1 || limit>100)
         throw new RangeError('Invalid XLSX changes page');
       if (!['nodes','references','parts','imports','structural'].includes(section)) throw new RangeError('Invalid XLSX change section');
@@ -990,11 +991,11 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       if (pending && input.validationApproval?.plan===pending.token &&
           validationFingerprint(input)===validationFingerprint(pending.command) &&
           input.revisionIdentity===undefined && pending.command.revisionIdentity===undefined) {
-        return mutate(input,{candidate:pending,approved:true,signal});
+        return mutate(input,{candidate:pending,approved:true,...optionalField('signal', signal)});
       }
       if (input.validationApproval?.plan && input.revisionIdentity===undefined)
         throw Object.assign(new Error('The spreadsheet changed before the data validation warning was accepted'),{code:'XLSX_STALE_PLAN'});
-      return mutate(input,{signal});
+      return mutate(input,{...optionalField('signal', signal)});
     },
     replay(input: DocumentFields) {
       const command = structuredClone(input);
@@ -1004,7 +1005,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
           || command.objectSeed !== undefined && !validXlsxObjectSeed(command.objectSeed)) {
         throw new Error('XLSX identity history is invalid');
       }
-      return mutate(readEdit(command.command,options.authorize), { savedSheetIdCeiling: command.ceiling, savedObjectSeed: command.objectSeed,replaying:true });
+      return mutate(readEdit(command.command,options.authorize), { savedSheetIdCeiling: command.ceiling, ...optionalField('savedObjectSeed', command.objectSeed),replaying:true });
     },
     applyDerived: (command: DocumentFields) => mutate(readEdit(structuredClone(command),options.authorize), { derived: true }),
     undo() {
@@ -1046,9 +1047,9 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
     },
     encrypted() { return encryptedSource; },
     serializeForSave(password?: string,signal?: AbortSignal) {
-      if (password !== undefined) return session.serializeEncrypted({password,purpose:'save',signal});
+      if (password !== undefined) return session.serializeEncrypted({password,purpose:'save',...optionalField('signal', signal)});
       if (encryptedSource) throw new Error('Encrypted workbooks require an output password');
-      return serializePackage({purpose:'save',signal});
+      return serializePackage({purpose:'save',...optionalField('signal', signal)});
     },
     serialize() {
       checkRevision();
@@ -1064,7 +1065,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
     serializeEncrypted(encryptionOptions: EncryptionOptions = {}) {
       const {purpose,signal,...encryption}=encryptionOptions;
       const previous=saveCandidate;
-      const input=serializePackage({purpose,signal});
+      const input=serializePackage({...optionalField('purpose', purpose),...optionalField('signal', signal)});
       if (!receipt)throw new Error('Missing XLSX output receipt');
       const {parts,calculated}=receipt;
       saveCandidate=previous;
@@ -1187,11 +1188,11 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
         const {sheetId,ranges,floatingOnly}=request;
         if(typeof sheetId!=='string'||!isList(ranges)||!ranges.every(value=>typeof value==='string')
             ||floatingOnly!==undefined&&typeof floatingOnly!=='boolean')throw new TypeError('Invalid removable object selection');
-        return {items:removableObjects(book.current,{sheetId,ranges:[...ranges],floatingOnly}),expected:{id:sessionId,generation:validationGeneration}};
+        return {items:removableObjects(book.current,{sheetId,ranges:[...ranges],...optionalField('floatingOnly', floatingOnly)}),expected:{id:sessionId,generation:validationGeneration}};
       }
       if (request.view === 'sheet-organization') {
         const nextId = issuedSheetIdCeiling + 1;
-        return {...worksheetOrganization(book.current, {destination:readOptionalText(request.destination),start:readOptionalText(request.start),back:readOptionalText(request.back)}),nextSheetId:'workbook:sheet:'+nextId,
+        return {...worksheetOrganization(book.current, omitUndefined({destination:readOptionalText(request.destination),start:readOptionalText(request.start),back:readOptionalText(request.back)})),nextSheetId:'workbook:sheet:'+nextId,
           expected:{id:sessionId,generation:validationGeneration}};
       }
       if(request.view==='print')request.signal?.throwIfAborted();
@@ -1322,7 +1323,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
             if (Object.keys(other).length || offset!==undefined&&typeof offset!=='number'||limit!==undefined&&typeof limit!=='number'
               ||section!==undefined&&(typeof section!=='string'||!['nodes','parts','references','imports','structural'].includes(section)))
               throw new TypeError('Invalid changes selector');
-            return {kind:'xlsx.ast-selection',xlsx:{scope,...session.changes({generation:validationGeneration,offset,limit,section})}};
+            return {kind:'xlsx.ast-selection',xlsx:{scope,...session.changes({generation:validationGeneration,...optionalField('offset', offset),...optionalField('limit', limit),...optionalField('section', section)})}};
           }
           const view=readXlsxAgentView(book.current, selector, options.formulaEnvironment);
           if (selector?.scope==='diagnostics' && options.layoutMetrics?.substitutions)
@@ -1389,7 +1390,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       if (request.view === 'pivotSource' || request.view === 'pivotPlan') return readXlsxPivotTool(book.current,request);
       if (request.view === 'pivotRevision') return readXlsxPivotRevision(book.current,request);
       if (request.view === 'pivotFieldFilter') return readXlsxPivotFieldFilter(book.current,request);
-      if (request.view === 'pivotSlicerOptions') return readXlsxPivotSlicerOptions(book.current,{sheetId:readOptionalText(request.sheetId),pivotId:readOptionalText(request.pivotId),cell:readOptionalText(request.cell)});
+      if (request.view === 'pivotSlicerOptions') return readXlsxPivotSlicerOptions(book.current,omitUndefined({sheetId:readOptionalText(request.sheetId),pivotId:readOptionalText(request.pivotId),cell:readOptionalText(request.cell)}));
       if (request.view === 'protection-verifier') {
         const {sheetId=null,unlock,salt,digest}=request;
         if(sheetId!==null&&typeof sheetId!=='string'||typeof salt!=='string'||typeof digest!=='string'||Buffer.from(digest,'base64').length!==64
@@ -1412,7 +1413,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
         if(expected.length!==hash.length || !timingSafeEqual(expected,hash)) throw new Error('密码不正确');
         return {unlockTicket:protectionTicket(sheetId,verifier)};
       }
-      if (request.view === 'recordForm') return readXlsxRecordForm(book.current,{sheetId:readOptionalText(request.sheetId),range:readOptionalText(request.range)});
+      if (request.view === 'recordForm') return readXlsxRecordForm(book.current,{...optionalField('sheetId', readOptionalText(request.sheetId)),...optionalField('range', readOptionalText(request.range))});
       if (request.view === 'selection-remove')return selectionRemovalPlan(book.current,request,options.formulaEnvironment);
       if (request.view === 'validationOptions') return readXlsxValidationOptions(book.current, request, options);
       if (request.view === 'validateInput') {
@@ -1471,7 +1472,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
         throw new Error('当前工作簿中没有此 XML 部件');
       }
       const paths = request.part === undefined ? [...entries.keys()] : [request.part];
-      const parts = paths.map(path => ({ path, contentType: ooxmlContentTypeForPart(contentTypes, path) }));
+      const parts = paths.map(path => ({ path, ...optionalField('contentType', ooxmlContentTypeForPart(contentTypes, path)) }));
       return validateOoxmlSchema(entries, parts, book.current.workbook.conformance, signal);
     },
     inspectPackage(request: DocumentFields, signal?: AbortSignal) {
@@ -1574,7 +1575,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
 export async function createXlsxDocumentSessionWithPassword(filePath: string, input: Uint8Array, options: SessionOptions & EncryptionOptions = {}) {
   const { password, maxDecryptedBytes, maxEncryptedBytes, maxSpinCount, cryptography = officeCryptography, ...rest } = options;
   const decrypted = await decryptOfficeOpenXmlPackage(input, {
-    password,
+    ...optionalField('password', password),
     cryptography,
     ...(maxDecryptedBytes === undefined ? {} : { maxDecryptedBytes }),
     ...(maxEncryptedBytes === undefined ? {} : { maxEncryptedBytes }),

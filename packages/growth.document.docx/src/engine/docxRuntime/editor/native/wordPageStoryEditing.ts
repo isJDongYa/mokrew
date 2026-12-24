@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand, WordPartChanges } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { addWordImage } from './wordDocumentEditor.part07.js';
@@ -68,7 +68,7 @@ export function writeWordPageStory(entries: OoxmlDraftEntries, documentPartPath:
       if (!root || !isWord(root, story === 'header' ? 'hdr' : 'ftr')) throw new Error('Invalid DOCX page story part');
       const count = removePageNumbers(root, context, true);
       if (!count) continue;
-      writeWordPageStory(entries, documentPartPath, context, { ...command, scope: undefined, story, type });
+      writeWordPageStory(entries, documentPartPath, context, omitUndefined({ ...command, scope: undefined, story, type }));
       removed += count;
     }
     if (!removed) throw new Error('本节中没有可移除的 PAGE 页码域。');
@@ -156,10 +156,10 @@ export function writeWordPageStory(entries: OoxmlDraftEntries, documentPartPath:
       if (!formatWordRunRange(storyContext, paragraph, { startOffset, endOffset, format }, false)) return;
     } else {
       checkWordStoryRange(paragraph, startOffset, endOffset);
-      writeWordTextSelectionEdit(storyContext, {
-        kind: command.split ? 'word.splitAtSelection' : 'word.editTextSelection',
-        startOffset, endOffset, expectedLength, text, runs:command.runs, styleMode:command.styleMode,
-      }, paragraph);
+      const change = omitUndefined({startOffset, endOffset, expectedLength, text, runs:command.runs, styleMode:command.styleMode});
+      writeWordTextSelectionEdit(storyContext, command.split
+        ? {kind:'word.splitAtSelection', ...change}
+        : {kind:'word.editTextSelection', ...change}, paragraph);
     }
   }
   if (command.action === 'decorate' && !command.picture) decorateStory(root,storyContext,command);
@@ -246,7 +246,7 @@ function retireStoryImages(parts: WordPartChanges, path: string, root: OoxmlXmlE
   const ids = new Set<string | undefined>();
   visit(root, node => {
     const { namespaceUri, localName } = node.name;
-    if ((localName === 'blip' && ([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(namespaceUri))
+    if ((localName === 'blip' && ([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml]).some(uri => uri === namespaceUri))
         || (localName === 'svgBlip' && namespaceUri === OOXML_NAMESPACE.drawingSvg))
       ids.add(getOoxmlAttribute(node, namespace, 'embed'));
     if (namespaceUri === OOXML_NAMESPACE.vml && (localName === 'imagedata' || localName === 'fill'))
@@ -493,7 +493,7 @@ function decorateStory(root: OoxmlXmlElement,context: WordAstContext,command: St
     for (const name of ['pPr','pBdr',command.story==='header'?'bottom':'top']) {
       const nodes=childOoxmlElements(edge).filter(child=>isWord(child,name));
       if (nodes.length!==1) throw new Error('Missing or ambiguous page story border: '+name);
-      edge=nodes[0] as OoxmlXmlElement;
+      edge=itemAt(nodes,0);
     }
     const style=getOoxmlAttribute(edge,context.wordNamespace,'val');
     if (!style || style==='none' || style==='nil') throw new Error('No page story border to recolor');

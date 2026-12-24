@@ -22,7 +22,7 @@ export type PartArchive = Pick<ReadonlyMap<string, Uint8Array>, 'get'> & {
   [xlsxXmlPartDrafts]?: XlsxPartDrafts;
   [xlsxXmlPartReader]?(path: string): XlsxXmlTree | undefined;
 };
-type WritableXmlTree = Omit<XlsxXmlTree, 'kind' | 'children'> & { kind?: string; children: unknown[] };
+type WritableXmlTree = XlsxXmlTree | Omit<XlsxXmlTree, 'kind'>;
 
 export function xlsxPartDrafts(entries: PartArchive): XlsxPartDrafts | undefined {
   return entries[xlsxXmlPartDrafts];
@@ -53,8 +53,8 @@ export function inspectXlsxPartTree(entries: PartArchive, path: string): XlsxXml
   return parseOoxmlXml(readPartSource(entries, path), path);
 }
 
-export function readXlsxPackageGraph(entries: PartArchive & Pick<ReadonlyMap<string, Uint8Array>, 'has' | 'keys'>) {
-  return parseOoxmlPackageModel(entries as Parameters<typeof parseOoxmlPackageModel>[0], { readXmlPart: (path: string) => inspectXlsxPartTree(entries, path) });
+export function readXlsxPackageGraph(entries: PartArchive & ReadonlyMap<string, Uint8Array>) {
+  return parseOoxmlPackageModel(entries, { readXmlPart: (path: string) => inspectXlsxPartTree(entries, path) });
 }
 
 // A read-only view for both parser and print projections. Keep the lazy
@@ -94,11 +94,12 @@ export function writeXlsxPartTree(
   const normalized = normalizePartPath(path);
   if (!normalized) throw new Error('Invalid OOXML part path: ' + path);
   const drafts = xlsxPartDrafts(entries);
+  const document: XlsxXmlTree = 'kind' in tree ? tree : { ...tree, kind: 'document' };
   if (drafts) {
-    const document = tree.kind === 'document' ? tree : { ...tree, kind: 'document' };
-    return drafts.write(normalized, document as XlsxXmlTree);
+
+    return drafts.write(normalized, document);
   }
-  const serialized = serializeXlsxXmlText(tree as XlsxXmlTree);
+  const serialized = serializeXlsxXmlText(document);
   if (entries.has(normalized) && serialized === readPartSource(entries, normalized)) return false;
   writeArchiveText(entries, normalized, serialized);
   return true;

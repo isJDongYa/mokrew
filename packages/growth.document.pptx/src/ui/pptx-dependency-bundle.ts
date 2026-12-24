@@ -1,3 +1,4 @@
+import { optionalField, hasKey } from '@mokrew/contracts/field-values';
 import { finite, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
@@ -57,7 +58,7 @@ export async function openPptxDependencyBundle(app: Workbench, scope: Scope, sig
     row.dataset.dependencyId = asset.id;
     row.dataset.dependencyStatus = asset.status;
     const name = element('strong','',asset.name);
-    const description = labels[asset.status as keyof typeof labels] ?? labels.missing;
+    const description = hasKey(labels, asset.status) ? labels[asset.status] : labels.missing;
     const details = [officeLabel(app,description),asset.mimeType,
       asset.bytes>0 ? new Intl.NumberFormat(undefined,{ style:'unit',unit:asset.bytes>1024*1024 ? 'megabyte' : 'kilobyte',
         maximumFractionDigits:1 }).format(asset.bytes/(asset.bytes>1024*1024 ? 1024**2 : 1024)) : undefined,
@@ -142,7 +143,7 @@ export async function packagePresentation(app:Workbench,scope:Scope,source:{name
   footer.append(button(app.tr('cancel'),close),textButton(accept,()=>{
     close();
     const name=source.name.replace(/\.pptx$/iu,'')+officeLabel(app,['-打包','-package'])+(archive?'.zip':'');
-    openPathPicker(app, {kind:'save',name,title,accept,path:source.path,workspace:scope.workspace,
+    openPathPicker(app, {kind:'save',name,title,accept,...optionalField('path', source.path),...optionalField('workspace', scope.workspace),
       async confirm([path]){
         await app.api('document.save',{...scope,copy:'pptx-handoff',path,archive,paths:content.paths,revision:source.revision},signal);
       },

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import type {DocxXmlPart} from './xmlPart.js';
 
@@ -77,7 +78,7 @@ function collect(part:DocxXmlPart,family:Family):Field[]{
       if(type==='Guid'||type==='XmlName')effective=trim(raw);
     }
     if(raw===undefined)effective=fallback;
-    fields.push({type:'ST_'+type,path:key+attribute,raw,member,unit,effective,
+    fields.push({type:'ST_'+type,path:key+attribute,...optionalField('raw', raw),...optionalField('member', member),...optionalField('unit', unit),...optionalField('effective', effective),
       status:raw===undefined?fallback===undefined?'missing':'default':valid?'valid':'invalid'});
    };
    function field(attr:string,type:string,required=false,fallback?:string){

@@ -12,7 +12,7 @@ const namespace = (node:Element, families:ReadonlySet<string>) => families.has(n
 const children = (node?:Element, name?:string):Element[] => node ? childOoxmlElements(node,undefined,name) : [];
 const pick = (node:Element|undefined, families:ReadonlySet<string>, name:string) =>
     children(node,name).find(item=>namespace(item,families));
-const wsp = (node:Shape, name:string):Element|undefined => childOoxmlElements(node,wsh,name)[0] as Element;
+const wsp = (node:Shape, name:string):Element|undefined => childOoxmlElements(node,wsh,name)[0];
 const prop = (node:Element|undefined, key:string) => getOoxmlAttribute(node,undefined,key);
 
 // Leave linked stories, rich paragraphs and text-box shapes with the story editor.

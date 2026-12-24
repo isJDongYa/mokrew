@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxCellContentModel, XlsxDynamicArrayMetadataModel, XlsxMergedCellRangeModel, XlsxMetadataModel,
   XlsxWorksheetCellModel, XlsxWorksheetRowModel, XlsxWorksheetChildKind, XlsxWorksheetChildModel,
@@ -181,7 +181,7 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
     const theme = parseXlsxThemeModel(entries);
     if (!sheetData) throw new Error('Missing XLSX sheetData');
     const grid = parseRows(sheetData, stableSheetId, inspection.profile.spreadsheetml, sharedStringCount, dynamicArrayMetadata, metadata, {
-        opaqueValues, inspectMissingArray:options.inspectMissingArray, styles, theme, columnRanges, dateSystem: xlsxCalendarSystem(workbook), displayImages:workbook.displayImages,
+        opaqueValues, ...optionalField('inspectMissingArray', options.inspectMissingArray), styles, theme, columnRanges, dateSystem: xlsxCalendarSystem(workbook), ...optionalField('displayImages', workbook.displayImages),
     });
     const layout = createWorksheetLayout(format, columnRanges, grid.rows, resolveXlsxNormalFont(styles, theme));
     const mergedRanges = parseMergedCellRanges(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'mergeCells'), stableSheetId, inspection.profile.spreadsheetml);
@@ -316,7 +316,7 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
         dataValidations: dataValidations.validations,
         conditionalFormattings: conditionalFormatting.formattings,
         conditionalFormattingRules: Object.freeze(conditionalFormattingRules),
-        conditionalFormattingExtensionPriorities: conditionalFormatting.reservedPriorities,
+        ...optionalField('conditionalFormattingExtensionPriorities', conditionalFormatting.reservedPriorities),
         sparklineGroups: sparklines.groups,
         sparklines: sparklines.sparklines,
         tables,
@@ -525,10 +525,10 @@ export function parseXlsxWorksheetSelection(element: OoxmlXmlElement): XlsxWorks
     const sqref = getOoxmlAttribute(element, undefined, 'sqref');
     const activeCell = getOoxmlAttribute(element, undefined, 'activeCell');
     const activeCellId = optionalUnsignedInteger(element, 'activeCellId');
-    const normalized = worksheetSelection({
+    const normalized = worksheetSelection(omitUndefined({
         pane: getOoxmlAttribute(element, undefined, 'pane'),
         activeCell, activeCellId, ranges: sqref?.trim().split(/\s+/u),
-    }, true);
+    }), true);
     if (!sqref?.includes('$') && !activeCell?.includes('$')) return normalized;
     return Object.freeze({ ...normalized, rawSqref: sqref ?? 'A1', rawActiveCell: activeCell });
 }
@@ -541,7 +541,7 @@ export function parseWorksheetFormat(element: OoxmlXmlElement | undefined): Xlsx
     return Object.freeze({
         baseColumnWidth: constrainedUnsignedInteger(element, 'baseColWidth', 255, false) ?? 8,
         ...(defaultColumnWidth !== undefined ? { defaultColumnWidth } : {}),
-        defaultRowHeight,
+        ...optionalField('defaultRowHeight', defaultRowHeight),
         ...heightAttributes(booleanAttribute(element, 'customHeight', false), dyDescent),
         zeroHeight: booleanAttribute(element, 'zeroHeight', false),
         thickTop: booleanAttribute(element, 'thickTop', false),
@@ -618,7 +618,7 @@ function parseRows(sheetData: OoxmlXmlElement, stableSheetId: string, namespaceU
                 styleSource: Object.freeze({
                     kind: cellStyleIndex !== undefined ? 'cell' : rowStyleIndex !== undefined ? 'row'
                         : inheritedColumnStyle !== undefined ? 'column' : 'default',
-                    cell: cellStyleIndex, row: rowStyleIndex, column: inheritedColumnStyle,
+                    ...omitUndefined({cell: cellStyleIndex, row: rowStyleIndex, column: inheritedColumnStyle}),
                 }),
                 resolvedStyle,
                 ...(styleDiagnostic ? { styleDiagnostic } : {}),
@@ -715,6 +715,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
         if (content?.kind === 'sharedString') return sharedStrings[content.index]?.text;
         if (content?.kind === 'inlineString') return content.value.text ?? content.value.runs?.map((run) => run.text).join('');
         if (content?.kind === 'formulaString') return content.value;
+        return undefined;
     };
     type FormatSource = (cell: XlsxWorksheetCellModel) => string | undefined;
     const bindings = new Map<string, Map<string, FormatSource>>();
@@ -749,6 +750,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                         const row = a.row === b.row ? a.row : a.row + point.row - cell.row;
                         const column = a.column === b.column ? a.column : a.column + point.column - cell.column;
                         if (row <= b.row && column <= b.column) return validated(textAt(sheet,formatXlsxCellReference({row,column})));
+                        return undefined;
                     });
                 } else {
                     const code = validated(format.kind === 'reference' ? textAt(sheet,format.reference) : 'value' in format ? format.value : undefined);
@@ -857,9 +859,11 @@ export function xlsxCellDisplayPresentation(content: {kind:string;value?:unknown
     }
     if (content.kind === 'boolean')
         return { displayValue: content.value ? 'TRUE' : 'FALSE' };
-    if (content.kind === 'inlineString' || content.kind === 'formulaString')
-        return {displayValue:typeof content.value==='string' ? content.value : content.value && typeof content.value==='object'
-            && 'text' in content.value && typeof content.value.text==='string' ? content.value.text : undefined};
+    if (content.kind === 'inlineString' || content.kind === 'formulaString') {
+        const displayValue = typeof content.value==='string' ? content.value : content.value && typeof content.value==='object'
+            && 'text' in content.value && typeof content.value.text==='string' ? content.value.text : undefined;
+        return displayValue === undefined ? {} : { displayValue };
+    }
     return {};
 }
 
@@ -879,7 +883,7 @@ export function createWorksheetLayout(format: XlsxWorksheetFormatModel | undefin
     })]));
     return Object.freeze({
         defaultRowHeight: format?.defaultRowHeight ?? 15,
-        defaultColumnWidth: format?.defaultColumnWidth,
+        ...optionalField('defaultColumnWidth', format?.defaultColumnWidth),
         baseColumnWidth: format?.baseColumnWidth ?? 8,
         normalFont,
         rows: rowMap,
@@ -1012,5 +1016,7 @@ function isWorksheetViewKind(value: string): value is XlsxWorksheetViewKind {
     return value === 'normal' || value === 'pageBreakPreview' || value === 'pageLayout';
 }
 function optionalProperty<Key extends string, Value>(key: Key, value: Value | undefined): { [K in Key]?: Value } {
-    return value === undefined ? {} : { [key]: value } as Partial<Record<Key, Value>>;
+    const property: Partial<Record<Key, Value>> = {};
+    if (value !== undefined) property[key] = value;
+    return property;
 }

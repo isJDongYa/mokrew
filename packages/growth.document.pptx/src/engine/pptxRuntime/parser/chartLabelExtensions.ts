@@ -21,7 +21,7 @@ const bool = (el: Node | undefined) => {
   const value = attr(el) ?? 'true';
   return ['1','true'].includes(value) ? true : ['0','false'].includes(value) ? false : undefined;
 };
-const compact = <T extends object>(fields: T) => {
+const compact = <T extends Record<string, unknown>>(fields: T) => {
   const values = compactPptxFields(fields);
   return Object.keys(values).length ? Object.freeze(values) : undefined;
 };

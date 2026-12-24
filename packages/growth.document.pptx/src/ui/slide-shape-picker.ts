@@ -225,8 +225,8 @@ export async function openSlideShapePicker(tools: OfficeTools, anchor: HTMLEleme
   panel.addEventListener('keydown', event => {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     const tiles = [...panel.querySelectorAll<HTMLButtonElement>('.office-slide-shape-choice:not(:disabled)')];
-    const current = document.activeElement as HTMLButtonElement;
-    const index = tiles.indexOf(current);
+    const current = document.activeElement;
+    const index = tiles.findIndex(tile => tile === current);
     const grid = current?.parentElement;
     const columns = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1;
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[event.key];

@@ -1,6 +1,6 @@
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import { isList, type Fields, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, isList, type Fields, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { cm, openWordSettings, opt, type Values } from './word-settings.js';
 import { wordStyleTemplates } from './word-style-controls.js';
@@ -109,7 +109,7 @@ function thesisPreview(tools:OfficeTools,word:Fields,sample:ReturnType<typeof wo
   let last:{scope:string;formats?:Fields[];action:string}|undefined;
   return (node:HTMLElement,scope:string,formats:Fields[]|undefined,action:string)=>{
     if(last?.scope===scope && last.formats===formats && last.action===action)return;
-    last={scope,formats,action};
+    last={scope,...optionalField('formats', formats),action};
     const sheet=element('div','word-thesis-sheet');
     sheet.dataset.scope=scope;
     sheet.tabIndex=0;

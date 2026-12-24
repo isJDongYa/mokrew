@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -65,6 +66,6 @@ export function writePptxImportedSlides(entries: Map<string, Uint8Array>, edit: 
   if (slides) for (const [index, slide] of declarations.entries()) {
     insertElementAt(slides, 'sldId', position + index, declaration(slides, 'sldId', slide));
   }
-  updateOoxmlRelationships(entries, presentationPart, { upsert: edit.relationships });
+  updateOoxmlRelationships(entries, presentationPart, { ...optionalField('upsert', edit.relationships) });
   writeArchiveText(entries, presentationPart, serializeOoxmlXml(document));
 }
