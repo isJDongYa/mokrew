@@ -123,7 +123,17 @@ jobs:
                 tools="$RUNNER_TEMP/browser-test"
                 npm install --prefix "$tools" --no-save --ignore-scripts playwright@1.66.1
                 "$tools/node_modules/.bin/playwright" install --with-deps --no-shell chromium
-                browser="$(node -p "require('$tools/node_modules/playwright').chromium.executablePath()")"
+                chromium="$(node -p "require('$tools/node_modules/playwright').chromium.executablePath()")"
+                # Ubuntu 24.04 restricts user namespaces for standalone Chrome.
+                # Grant only this root-owned test executable access to its sandbox.
+                sudo cp -R --no-preserve=ownership "$(dirname "$chromium")" /opt/mokrew-ci-chrome
+                browser=/opt/mokrew-ci-chrome/chrome
+                profile="$RUNNER_TEMP/mokrew-ci-chrome.apparmor"
+                printf '%s\n' 'abi <abi/4.0>,' 'include <tunables/global>' \
+                  'profile mokrew-ci-chrome /opt/mokrew-ci-chrome/chrome flags=(unconfined) {' \
+                  '  userns,' '}' > "$profile"
+                sudo apparmor_parser -r "$profile"
+                trap 'sudo apparmor_parser -R "$profile"' EXIT
               else
                 browser="$(command -v google-chrome)"
               fi
