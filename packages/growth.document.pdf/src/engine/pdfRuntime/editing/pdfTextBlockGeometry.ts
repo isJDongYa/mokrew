@@ -1,4 +1,5 @@
-import { strings } from '@mokrew/contracts/field-values';
+import { isMatrix } from '@mokrew/contracts/pdf-values';
+import { itemAt, strings } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { privateValue } from '../privateEntries.js';
 import { objectMatrix } from '../geometry/pdfObjectMatrix.js';
@@ -82,16 +83,16 @@ const measureTolerance = .00001;
 const draft = (operator: string, operands: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue[] = []): Draft => ({ operator, operands });
 const close = (left: number, right: number) => Math.abs(left - right) < measureTolerance;
 const distance = (x: number, y: number, matrix: number[]): Pair => [
-    matrix[0]! * x + matrix[2]! * y, matrix[1]! * x + matrix[3]! * y,
+    itemAt(matrix, 0) * x + itemAt(matrix, 2) * y, itemAt(matrix, 1) * x + itemAt(matrix, 3) * y,
 ];
 function point(x: number, y: number, matrix: number[]): Pair {
     const [dx, dy] = distance(x, y, matrix);
-    return [dx + matrix[4]!, dy + matrix[5]!];
+    return [dx + itemAt(matrix,4), dy + itemAt(matrix,5)];
 }
 
 function geometryMarker(operation: ContentOperation | undefined) {
     const [tag, properties] = operation?.operands ?? [];
-    if (operation?.operator === 'DP' && isPdfName(tag) && (tag as ReturnType<typeof pdfName>).value === widthMarker) {
+    if (operation?.operator === 'DP' && isPdfName(tag) && (tag).value === widthMarker) {
         return pdfDictFromValue(properties)?.entries;
     }
 }
@@ -121,7 +122,7 @@ function showCount(operation: ContentOperation) {
 
 function decorated(nodes: ContentAst['nodes'], first: number) {
     let before = first - 1;
-    while (before >= 0 && paintSetup.has(nodes[before]!.operator)) before--;
+    while (before >= 0 && paintSetup.has(itemAt(nodes, before).operator)) before--;
     const marker = nodes[before];
     if (marker?.operator !== 'BDC') return false;
     const typography = pdfDictFromValue(marker.operands[1])?.entries;
@@ -153,11 +154,11 @@ function sameLayout(left: Run, right: Run) {
     return a.fontName === b.fontName && a.fontSize === b.fontSize && a.charSpacing === b.charSpacing
         && a.wordSpacing === b.wordSpacing && a.horizontalScale === b.horizontalScale && a.textRise === b.textRise
         && a.renderingMode === b.renderingMode
-        && left.sourceMatrix.slice(0, 4).every((value, index) => close(value, right.sourceMatrix[index]!));
+        && left.sourceMatrix.slice(0, 4).every((value, index) => close(value, itemAt(right.sourceMatrix, index)));
 }
 
 function blockLines(runs: Run[], marker?: Record<string, unknown>) {
-    const first = runs[0]!;
+    const first = itemAt(runs, 0);
     const [a, b, c, d] = first.sourceMatrix;
     const scaleX=Math.hypot(a,b),scaleY=Math.hypot(c,d);
     const rotated=!close(b,0)||!close(c,0)||a<=0||d<=0;
@@ -194,7 +195,7 @@ function blockLines(runs: Run[], marker?: Record<string, unknown>) {
     const text = baselines.map(({ text }, index) => (gaps?.[index] ?? (index ? '\n' : '')) + text).join('') + tail;
     const storedLeading = gaps ? marker?.LineHeight : undefined;
     const lineHeight = typeof storedLeading === 'number' && Number.isFinite(storedLeading) ? storedLeading
-        : breakCount ? (baselines[0]!.y - baselines.at(-1)!.y) / breakCount
+        : breakCount ? (itemAt(baselines, 0).y - itemAt(baselines,baselines.length-1).y) / breakCount
             : first.textState.leading > 0 ? first.textState.leading : size * 1.2;
     if (lineHeight < 1 || lineHeight > 720 || !text.trim() || text.length > 4000) return undefined;
     try {
@@ -213,7 +214,7 @@ function blockLines(runs: Run[], marker?: Record<string, unknown>) {
 }
 
 function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sources = ownedSources(model, page)): Block[] {
-    const inverse = invertPdfMatrix(pdfPageUserSpaceTransform(page) as Matrix);
+    const inverse = invertPdfMatrix(pdfPageUserSpaceTransform(page));
     if (!inverse) return [];
     const bySource = new Map<string, Map<number, Run[]>>();
     for (const run of observed) {
@@ -224,7 +225,7 @@ function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sourc
             bySource.set(key, locations);
         }
         const runs = locations.get(run.operatorIndex) ?? [];
-        const sourceMatrix = multiplyPdfMatrix(inverse, multiplyPdfMatrix(run.ctm, run.textMatrix)) as Matrix;
+        const sourceMatrix = multiplyPdfMatrix(inverse, multiplyPdfMatrix(run.ctm, run.textMatrix));
         runs.push({ ...run, sourceMatrix });
         locations.set(run.operatorIndex, runs);
     }
@@ -261,13 +262,13 @@ function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sourc
             const runs = body.flatMap((_op, offset) => locations.get(begin + 1 + offset) ?? []);
             if (runs.length !== expected || !runs.some(run => run.decoded.text.trim())
                 || runs.some(run => run.textState.renderingMode < 0 || run.textState.renderingMode > 2)
-                || !invertPdfMatrix(runs[0]!.ctm)
-                || runs.some(run => !run.ctm.every((value, offset) => close(value, runs[0]!.ctm[offset]!)))) continue;
+                || !invertPdfMatrix(itemAt(runs, 0).ctm)
+                || runs.some(run => !run.ctm.every((value, offset) => close(value, itemAt(itemAt(runs,0).ctm,offset))))) continue;
             const bounds = boundsFor(runs);
             if (!bounds.every(Number.isFinite) || bounds[2] <= bounds[0] || bounds[3] <= bounds[1]) continue;
             const marker = body.map(geometryMarker).find(value => value !== undefined);
-            const firstShow = runs[0]!.operatorIndex;
-            const lastShow = runs.at(-1)!.operatorIndex;
+            const firstShow = itemAt(runs, 0).operatorIndex;
+            const lastShow = itemAt(runs,runs.length-1).operatorIndex;
             const textSafe = runs.every(run => !pdfNativeTextEditRestriction(run.font,run.decoded,run.textState.renderingMode));
             const styleSafe = textSafe && !body.some(op => markupOperators.has(op.operator)) && nodes.slice(firstShow + 1, lastShow).every(op =>
                 showOperators.has(op.operator) || positionOperators.has(op.operator) || textSetup.has(op.operator) || !!geometryMarker(op));
@@ -279,7 +280,7 @@ function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sourc
             const mixedInline = textSafe && !reflow && (marked || runs.length > 1) && runs.every(run =>
                 close(run.sourceMatrix[1], 0) && close(run.sourceMatrix[2], 0) && !run.decoded.vertical
                 && run.sourceMatrix[0] > 0 && run.sourceMatrix[3] > 0 && run.textState.fontSize > 0
-                && run.textState.horizontalScale > 0 && run.sourceMatrix.slice(0,4).every((v,i)=>close(v,runs[0]!.sourceMatrix[i]!)))
+                && run.textState.horizontalScale > 0 && run.sourceMatrix.slice(0,4).every((v,i)=>close(v,itemAt(itemAt(runs,0).sourceMatrix,i))))
                 && !body.some(op => markupOperators.has(op.operator))
                 && nodes.slice(firstShow + 1, lastShow + 1).every(op =>
                     op.operator === 'Tj' || op.operator === 'TJ' || marked && op.operator === 'Tm'
@@ -295,7 +296,8 @@ function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sourc
             if(reflow?.rotated){
                 const {first,scaleX,scaleY,leadingBlanks,lineHeight}=reflow;
                 const m=first.sourceMatrix;
-                const inv=invertPdfMatrix(m)!;
+                const inv=invertPdfMatrix(m);
+                if(!inv)continue;
                 const ys=runs.map(r=>point(r.sourceMatrix[4],r.sourceMatrix[5],inv)[1]);
                 const size=first.textState.fontSize;
                 minimumHeight=(Math.max(...ys)-Math.min(...ys)+size*1.04)*scaleY+blankSpace;
@@ -322,18 +324,18 @@ function documentBlocks(model: Model, page: Page, observed: ObservedRun[], sourc
 
 export function projectPdfTextBlocks(model: Model, page: Page, observed: ObservedRun[], revision: Revision) {
     return documentBlocks(model, page, observed).map(block => {
-        const first = block.runs[0]!;
-        const nodeId = block.stream.nodes[first.operatorIndex]!.meta.nodeId;
+        const first = itemAt(block.runs, 0);
+        const nodeId = itemAt(block.stream.nodes,first.operatorIndex).meta.nodeId;
         // A single TJ can position every glyph independently. Replacing the
         // whole line would lose the original advances of unselected letters.
         const preserveGlyphPositions = block.reflow && block.storedWidth===undefined &&
-            block.runs.length>1 && block.stream.nodes[first.operatorIndex]!.operator==='TJ' &&
+            block.runs.length>1 && itemAt(block.stream.nodes,first.operatorIndex).operator==='TJ' &&
             block.runs.every(run=>run.operatorIndex===first.operatorIndex && !run.decoded.vertical &&
                 run.decoded.glyphs.length===1 && run.decoded.text.length>0) &&
             block.runs.map(run=>run.decoded.text).join('')===block.text;
         let offset = 0;
         const members = block.runs.map(run => {
-            const member = { nodeId:block.stream.nodes[run.operatorIndex]!.meta.nodeId, operand:run.textOperandIndex };
+            const member = { nodeId:itemAt(block.stream.nodes,run.operatorIndex).meta.nodeId, operand:run.textOperandIndex };
             const start = block.text.indexOf(run.decoded.text, offset);
             if (start < 0) return member;
             offset = start + run.decoded.text.length;
@@ -408,7 +410,7 @@ export function spacingBetweenLines(text: string, lines: string[]): string[] {
 function reflowMixedText(block: Block, command: PdfTextBlockGeometryCommand, width: number, height: number | undefined,
     transform: (matrix:number[])=>number[]): Draft[] {
     const { runs, first, last, stream } = block;
-    const baseline = runs[0]!;
+    const baseline = itemAt(runs, 0);
     const contents = (command.text ?? block.text).replace(/\r\n?/gu,'\n').replace(/\t/gu,'    ');
     const original = runs.map(run=>run.decoded.text);
     const gaps = spacingBetweenLines(block.text,original);
@@ -424,18 +426,18 @@ function reflowMixedText(block: Block, command: PdfTextBlockGeometryCommand, wid
     const occupied=top-bottom;
     const leading = Math.max(size*1.2,occupied+size*.16);
     const [sx,,,sy] = baseline.sourceMatrix;
-    const start = (gaps[0]!.split('\n').length-1)*leading;
+    const start = (itemAt(gaps, 0).split('\n').length-1)*leading;
     const displayed: string[] = [];
     const body: Draft[] = [];
     let x=0, line=0, next=0;
     for (let index=first+1;index<last;index++) {
-        const op=stream.nodes[index]!;
+        const op=itemAt(stream.nodes, index);
         if (positionOperators.has(op.operator) || geometryMarker(op)) continue;
         if (!showOperators.has(op.operator)) { body.push(op); continue; }
         let keepId=true;
         while (runs[next]?.operatorIndex===index) {
-            const run=runs[next]!;
-            const piece=pieces[next++]!.replace(/\r\n?/gu,'\n').replace(/\t/gu,'    ');
+            const run=itemAt(runs, next);
+            const piece=itemAt(pieces,next++).replace(/\r\n?/gu,'\n').replace(/\t/gu,'    ');
             const measure=(text:string)=>{
                 const codes=encodePdfTextForFont(text,run.font);
                 const metrics=decodeAndMeasurePdfText(codes,run.font,run.textState);
@@ -523,8 +525,9 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
     if (heightOnly && height+.01<block.minimumHeight) {
         throw new Error('文字超出了当前框的高度。请扩大文字框、减小字号或取消。');
     }
-    const pageMatrix = pdfPageUserSpaceTransform(page) as Matrix;
-    const inverse = invertPdfMatrix(runs[0]!.ctm)!;
+    const pageMatrix = pdfPageUserSpaceTransform(page);
+    const inverse = invertPdfMatrix(itemAt(runs, 0).ctm);
+    if (!inverse) throw new Error('文字块变换矩阵不可逆。');
     const [newDx, newDy] = distance(...distance(dx, dy, pageMatrix), inverse);
     const [left,bottom,right,top]=block.bounds;
     const scaleX=glyphScaling ? width/currentWidth : 1;
@@ -540,21 +543,28 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
     }
     let localTransform: number[] | undefined;
     if (glyphScaling || rotation || command.pageTransform) {
-        const textToPage=multiplyPdfMatrix(invertPdfMatrix(pageMatrix) as Matrix,runs[0]!.ctm) as Matrix;
-        localTransform=multiplyPdfMatrix(invertPdfMatrix(textToPage)!,multiplyPdfMatrix(pageTransform,textToPage));
+        const pageInverse=invertPdfMatrix(pageMatrix);
+        if(!pageInverse)throw new Error('页面变换矩阵不可逆。');
+        const textToPage=multiplyPdfMatrix(pageInverse,itemAt(runs, 0).ctm);
+        const pageToText=invertPdfMatrix(textToPage);
+        if(!pageToText)throw new Error('文字变换矩阵不可逆。');
+        localTransform=multiplyPdfMatrix(pageToText,multiplyPdfMatrix(pageTransform,textToPage));
     }
     const transform = (matrix: number[]) => {
         const result=localTransform ? multiplyPdfMatrix(localTransform,matrix) : [...matrix];
-        result[4]!+=newDx;
-        result[5]!+=newDy;
+        result[4]=itemAt(result,4)+newDx;
+        result[5]=itemAt(result,5)+newDy;
         return result;
     };
-    const shifted = (operation: ContentOperation): Draft => ({ ...operation, operands: transform(operation.operands as number[]) });
+    const shifted = (operation: ContentOperation): Draft => {
+        if(!isMatrix(operation.operands)) throw new Error('文字矩阵需要六个坐标。');
+        return { ...operation, operands: transform(operation.operands) };
+    };
     const body = stream.nodes.slice(first + 1, last);
     let replacement: Draft[];
     if (!resize) {
         const firstMatrix = body.findIndex(op => op.operator === 'Tm');
-        const firstShow = runs[0]!.operatorIndex - first - 1;
+        const firstShow = itemAt(runs, 0).operatorIndex - first - 1;
         let updatedMarker=false;
         replacement = body.map(op => {
             if (op.operator==='Tm') return shifted(op);
@@ -570,8 +580,9 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
     } else if (block.mixedInline) {
         replacement = reflowMixedText(block, command, width, requestedHeight ?? block.storedHeight, transform);
     } else {
-        const { first: baseline, origin, scaleX,scaleY, lineHeight } = reflow!;
-        const contents = text ?? reflow!.text;
+        if(!reflow)throw new Error('无法重新排版当前文字块。');
+        const { first: baseline, origin, scaleX,scaleY, lineHeight } = reflow;
+        const contents = text ?? reflow.text;
         const explicitHeight=requestedHeight ?? block.storedHeight;
         const capacity=explicitHeight===undefined ? 14400 : Math.max(1,Math.min(14400,explicitHeight/scaleY));
         const layout = measurePdfTextBlock(baseline.font, baseline.textState,
@@ -587,7 +598,7 @@ export function planPdfTextBlockGeometry(model: Model, command: PdfTextBlockGeom
         const gaps = spacingBetweenLines(contents, visible.map(line => line.text));
         const marker = draft('DP', [pdfName(widthMarker), pdfDict({ Width: width, LineHeight: lineHeight, Gaps: gaps,
             ...(explicitHeight!==undefined ? {Height:explicitHeight} : {}) })]);
-        const oldFirstShow = stream.nodes[baseline.operatorIndex]!;
+        const oldFirstShow = itemAt(stream.nodes, baseline.operatorIndex);
         const newLines = visible.flatMap(({ x, y, codes }, index) => [
             draft('Tm', transform(multiplyPdfMatrix(origin, [1, 0, 0, 1, x, y]))),
             { ...draft('Tj', [codes]), ...(index === 0 ? { meta: oldFirstShow.meta } : {}) },

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { readPdfDocumentContentStreamAst, createPdfAuthoredContentStreamAst } from '../document/pdfDocumentContentAst.js';
@@ -21,12 +22,12 @@ const indirect=(v:unknown):v is Ref=>isPdfRef(v);
 const dict=isPdfDict;
 
 function point({matrix:m}:Placement,x:number,y:number):[number,number]{
-    return [m[0]!*x+m[2]!*y+m[4]!,m[1]!*x+m[3]!*y+m[5]!];
+    return [itemAt(m, 0)*x+itemAt(m, 2)*y+itemAt(m, 4),itemAt(m, 1)*x+itemAt(m, 3)*y+itemAt(m, 5)];
 }
 function rectangle(place:Placement,box:PdfValue|undefined):[number,number,number,number] {
     if(!Array.isArray(box)||box.length!==4||!box.every((n):n is number=>typeof n==='number' && Number.isFinite(n)))throw new Error('页面区域坐标无效。');
-    const [x,y]=point(place,box[0]!,box[1]!);
-    const [u,v]=point(place,box[2]!,box[3]!);
+    const [x,y]=point(place,itemAt(box, 0),itemAt(box, 1));
+    const [u,v]=point(place,itemAt(box, 2),itemAt(box, 3));
     return [Math.min(x,u),Math.min(y,v),Math.max(x,u),Math.max(y,v)];
 }
 
@@ -37,8 +38,8 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
         throw new RangeError('请按拼接顺序选择 2 至 16 页并指定方向。');
     if(model.catalog.entries.DPartRoot!==undefined)throw new Error('带印刷分段的页面不能直接拼接。');
     const tree=editablePageTreeContext(model,pages);
-    const selected=pageNumbers.map(i=>pages[i-1]!);
-    const anchor=selected[0]!,first=anchor.pageRef;
+    const selected=pageNumbers.map(i=>itemAt(pages, i-1));
+    const anchor=itemAt(selected, 0),first=anchor.pageRef;
     const perRow=direction==='grid'?columns:direction==='horizontal'?selected.length:1;
     if(!perRow||!Number.isSafeInteger(perRow)||perRow<1||perRow>selected.length
         ||direction!=='grid'&&columns!==undefined)throw new RangeError('请检查拼接列数。');
@@ -46,8 +47,8 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
     const widths=Array<number>(perRow).fill(0),heights=Array<number>(Math.ceil(selected.length/perRow)).fill(0);
     sizes.forEach(({width,height},i)=>{
         const col=i%perRow,row=Math.floor(i/perRow);
-        widths[col]=Math.max(widths[col]!,width);
-        heights[row]=Math.max(heights[row]!,height);
+        widths[col]=Math.max(itemAt(widths, col),width);
+        heights[row]=Math.max(itemAt(heights, row),height);
     });
     const sum=(values:number[])=>values.reduce((a,b)=>a+b,0);
     const width=sum(widths),height=sum(heights);
@@ -72,11 +73,11 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
         return Array.isArray(items)?items:items==null?[]:[value];
     };
     for(const [i,page] of selected.entries()){
-        const {width:w,height:h}=sizes[i]!;
+        const {width:w,height:h}=itemAt(sizes, i);
         const x=sum(widths.slice(0,i%perRow));
         const y=height-h-sum(heights.slice(0,Math.floor(i/perRow)));
         const matrix=[...pdfPageUserSpaceTransform(page)];
-        matrix[4]!+=x;matrix[5]!+=y;
+        matrix[4]=itemAt(matrix,4)+x;matrix[5]=itemAt(matrix,5)+y;
         const place={page,matrix,bounds:[x,y,x+w,y+h]};
         placed.set(key(page.pageRef),place);
         const e=page.dict.entries;
@@ -117,7 +118,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
             known.add(key(ref));
             const r=rectangle(place,model.resolve(value.entries.Rect));
             const clipped=[Math.max(x,r[0]),Math.max(y,r[1]),Math.min(x+w,r[2]),Math.min(y+h,r[3])];
-            if(clipped[0]!>=clipped[2]!||clipped[1]!>=clipped[3]!){
+            if(itemAt(clipped, 0)>=itemAt(clipped, 2)||itemAt(clipped, 1)>=itemAt(clipped, 3)){
                 // A cut page may contain an annotation belonging entirely to the other half.
                 const {P:_parent,...detached}=value.entries;
                 put(ref,pdfDict(detached));
@@ -147,7 +148,7 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
         if(Array.isArray(v)){
             const place=indirect(v[0])?placed.get(key(v[0])):undefined;
             const kind=pdfNameValue(v[1]);
-            if(place && ['XYZ','Fit','FitB','FitR','FitV','FitBV','FitH','FitBH'].includes(kind!)){
+            if(place && ['XYZ','Fit','FitB','FitR','FitV','FitBV','FitH','FitBH'].includes(kind ?? '')){
                 if(kind==='FitR') {
                     const rect=v.slice(2);
                     if (!rect.every((n):n is number=>typeof n==='number')) throw new Error('页面区域坐标无效。');
@@ -216,7 +217,8 @@ export function planPdfPageStitch(model:PdfDocumentModel,{pageNumbers,direction,
         const updated=move(object.value);
         if(updated!==object.value){
             const [n,g]=owner.split(' ').map(Number);
-            put({...pdfRef(n!),generationNumber:g!},updated);
+            if(n===undefined || g===undefined)throw new Error('无效的页面引用。');
+            put({...pdfRef(n),generationNumber:g},updated);
         }
     }
     return {objects:[...changes.values()],contentStreams};

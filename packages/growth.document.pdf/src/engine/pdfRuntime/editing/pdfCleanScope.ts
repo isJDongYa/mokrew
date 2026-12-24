@@ -27,7 +27,7 @@ export function inspectCleanScope(model:Model, values=inspectReachablePdfValues(
         const type=pdfNameValue(resolve(d.entries.Subtype));
         if(type==='Widget'||d.entries.FT!==undefined) stack.push(d);
         if((d.entries.Rect!==undefined||pdfNameValue(d.entries.Type)==='Annot') &&
-            (discussionTypes.has(type!)||d.entries.IRT!==undefined)) notes.add(d);
+            (discussionTypes.has(type ?? '')||d.entries.IRT!==undefined)) notes.add(d);
     }
     for(const d of dicts) if(pdfNameValue(resolve(d.entries.Subtype))==='Popup'){
         const parent=resolve(d.entries.Parent);
@@ -92,7 +92,7 @@ export function stripHiddenSections(ast:Parameters<typeof readPdfAstContentStrea
                     if(removing)throw new Error(unsafeLayers);
                     depth++;
                     if(pdfNameValue(operands[0])==='OC'){
-                        const ref=properties?.entries[pdfNameValue(operands[1])!];
+                        const ref=properties?.entries[pdfNameValue(operands[1]) ?? ''];
                         const group=model.resolve(ref);
                         if(!isPdfRef(ref)||!isPdfDict(group)||!refs.some(entry=>model.resolve(entry)===group))throw new Error(unsafeLayers);
                         if(hidden.has(group)){
@@ -181,7 +181,8 @@ export function cleanPolicy(model:Model, values:ReturnType<typeof inspectReachab
         }
         if(form){
             dropKeys(form,['NeedAppearances']);
-            edits.get(form)!.entries.NeedAppearances=true;
+            const edit=edits.get(form);
+            if(edit)edit.entries.NeedAppearances=true;
         }
     }
     // Values and appearances may have another incoming edge. Abort instead of

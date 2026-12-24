@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { decodeAndMeasurePdfText } from '../font/pdfTextRun.js';
 import type { createPdfFontDefinition } from '../font/pdfFontDefinition.js';
 import { encodePdfTextForFont } from './pdfPageTextEditing.js';
@@ -51,17 +52,17 @@ export function pdfLineBreakUnits(text:string):string[] {
   const units:string[]=[];
   const segments=Array.from(clusters.segment(text));
   for (let i=0; i<segments.length; i++) {
-    const {segment,index}=segments[i]!;
+    const {segment,index}=itemAt(segments, i);
     let token=segment;
     numberOrCode.lastIndex=index;
     const found=numberOrCode.exec(text);
     if (found && found[0].length>segment.length) {
       const end=index+found[0].length;
-      while (i+1<segments.length && segments[i+1]!.index<end) token+=segments[++i]!.segment;
+      while (i+1<segments.length && itemAt(segments, i+1).index<end) token+=itemAt(segments, ++i).segment;
     }
     const last=units.at(-1);
     if (last && (nonEnder.test(last) || nonStarter.test(token)
-      || nonBreaking.test(last.slice(-1)) || nonBreaking.test(token[0]!))) units[units.length-1]+=token;
+      || nonBreaking.test(last.slice(-1)) || nonBreaking.test(itemAt(token, 0)))) units[units.length-1]+=token;
     else units.push(token);
   }
   return units;
@@ -118,12 +119,12 @@ export function measurePdfTextBlock(font:Font,state:TextState,layout:PdfTextBloc
   let cursor=0,y=0,processed=0,firstChanged=0,stop=0;
   const widthOf=(text:string)=>{
     const codes=encodePdfTextForFont(text,font);
-    const width=decodeAndMeasurePdfText(codes,font,state as Parameters<typeof decodeAndMeasurePdfText>[2]).advance;
+    const width=decodeAndMeasurePdfText(codes,font,state).advance;
     // Tc advances the final pen too. The alignment box ends at the last glyph.
     return {codes,width:Math.max(0,width-(text && layout.spacing!==undefined ? state.charSpacing*state.horizontalScale/100 : 0))};
   };
   for(const [n,paragraph] of paragraphs.entries()) {
-    const settings=params[n]!;
+    const settings=itemAt(params,n);
     const {lineHeight,align,indent,hanging}=settings;
     y+=settings.before;
     const local:Line[]=[];
@@ -176,7 +177,7 @@ export function measurePdfTextBlock(font:Font,state:TextState,layout:PdfTextBloc
       if(old!==undefined && priorLines) {
         let left=paragraph.length;
         for(let i=priorLines.length-1;i>=1;i--){
-          left-=priorLines[i]!.text.length;
+          left-=itemAt(priorLines, i).text.length;
           tail.set(left,i);
         }
       }
@@ -214,7 +215,7 @@ export function measurePdfTextBlock(font:Font,state:TextState,layout:PdfTextBloc
     y+=settings.after;
   }
   const usedWidth=Math.max(...lines.map(l=>l.x+l.width));
-  const usedHeight=y-params.at(-1)!.lineHeight+state.fontSize;
+  const usedHeight=y-itemAt(params,params.length-1).lineHeight+state.fontSize;
   const work={strategy:prior?'incremental':'full',firstChanged,processed,stop,reused:lines.length-processed,
     stableAfter:processed && stop<lines.length?stop:undefined};
   if(owner)layouts.set(owner.model,{key,text:normalized,rows:structuredClone(rows)});

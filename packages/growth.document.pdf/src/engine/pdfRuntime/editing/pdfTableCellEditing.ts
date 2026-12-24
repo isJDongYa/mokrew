@@ -1,3 +1,6 @@
+import { type Check, shape, text, finite, optional, isObject, list } from '@mokrew/contracts/response-checks';
+import { isBox } from '@mokrew/contracts/pdf-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import {isDeepStrictEqual} from 'node:util';
 import {readPdfSemanticAst} from '../document/pdfSemanticAst.js';
@@ -12,6 +15,18 @@ type Cell={
   text:string;rect:Box;parts:Run[];widgets?:unknown[];
 };
 
+const validRun=shape({text,source:text,rect:isBox,style:optional(isObject),editTarget:optional(isObject)});
+const validCell=shape({
+  id:text,rowIndex:finite,columnIndex:finite,role:text,confidence:text,evidence:text,
+  text,rect:isBox,parts:list(validRun),widgets:optional(isList),
+});
+const validObstacle=shape({rect:isBox,occurrenceId:optional(text)});
+function project<T>(results:readonly unknown[],valid:Check<T>): T[] {
+  return results.map(row=>{
+    if(!valid(row))throw refusal('表格来源或相邻内容不完整，无法安全写入。');
+    return row;
+  });
+}
 function refusal(message:string) {
   return Object.assign(new Error(message),{code:'PDF_TABLE_EDIT_CONFLICT'});
 }
@@ -48,7 +63,7 @@ export function planPdfTableEdit(base:Ast,request:Request,environmentBonds: PdfE
     }
     return result.items;
   };
-  const cells=query(base,'tables',{tableId,tableRow,tableColumn}) as Cell[];
+  const cells:Cell[]=project(query(base,'tables',{tableId,tableRow,tableColumn}),validCell);
   const cell=cells[0],part=cell?.parts[0];
   const approved=request.columnEdges!==undefined||request.confirmBoundaries!==undefined||request.cellId!==undefined
     ? approvedPdfTableBounds(pdfTableBoundaryReview(base,page,{environmentBonds}),request):undefined;
@@ -60,24 +75,25 @@ export function planPdfTableEdit(base:Ast,request:Request,environmentBonds: PdfE
     throw refusal('需要唯一可编辑的原生单行正文，表头、表单、合并格和不确定范围不可直接替换。');
   }
   const target=part.editTarget;
-  const previous=query(base,'text') as Run[];
+  const originalBounds=bounds,originalCell=cell;
+  const previous:Run[]=project(query(base,'text'),validRun);
   const index=previous.findIndex(run=>isDeepStrictEqual(run.editTarget,target));
-  if (index===-1 || previous[index]!.text!==cell.text || !isDeepStrictEqual(previous[index]!.rect,part.rect)) {
+  if (index===-1 || itemAt(previous, index).text!==cell.text || !isDeepStrictEqual(itemAt(previous, index).rect,part.rect)) {
     throw refusal('单元格无法完整对应原生文字。');
   }
-  const obstacles=(query(base,'objects') as {rect:Box;occurrenceId?:string}[])
+  const obstacles=project(query(base,'objects'),validObstacle)
     .filter(item=>!approved?.backing||item.occurrenceId!==approved.backing);
-  const annotations=query(base,'annotations') as {rect:Box}[];
+  const annotations=project(query(base,'annotations'),validObstacle);
   const command={kind:'pdf.replaceText',target,pageNumber:page,text,flow:'inline'};
   function verify(ast:Ast) {
-    const next=query(ast,'text') as Run[];
+    const next=project(query(ast,'text'),validRun);
     const run=next[index];
     if (next.length!==previous.length || !run || run.text!==text || run.source!=='native' ||
-        !isDeepStrictEqual(previous[index]?.style,run.style) || !within(bounds!,run.rect)) {
+        !isDeepStrictEqual(previous[index]?.style,run.style) || !within(originalBounds,run.rect)) {
       throw refusal('内容超出原单元格边界或无法原位写回。');
     }
-    const current=query(ast,'tables',{tableId,tableRow,tableColumn}) as Cell[];
-    if (current.length!==1 || current[0]?.text!==text || current[0].confidence!==cell!.confidence ||
+    const current=project(query(ast,'tables',{tableId,tableRow,tableColumn}),validCell);
+    if (current.length!==1 || current[0]?.text!==text || current[0].confidence!==originalCell.confidence ||
         approved&&current[0].id!==approved.cellId) {
       throw refusal('替换后无法确认单元格归属。');
     }
@@ -86,7 +102,7 @@ export function planPdfTableEdit(base:Ast,request:Request,environmentBonds: PdfE
     }
     for(const [i,other] of next.entries()) {
       if(i===index) continue;
-      const original=previous[i]!;
+      const original=itemAt(previous, i);
       if(other.text!==original.text || !isDeepStrictEqual(other.rect,original.rect) ||
         !isDeepStrictEqual(other.style,original.style) || overlaps(run.rect,other.rect)) {
         throw refusal('替换会改变或遮挡相邻内容。');

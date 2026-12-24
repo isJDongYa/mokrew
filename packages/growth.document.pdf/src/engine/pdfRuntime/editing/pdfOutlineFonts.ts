@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
@@ -21,7 +21,7 @@ function prepareGlyphs(source:TextSource) {
       || glyph.path.some(segment=>!isList(segment)||!Object.hasOwn(operands,segment[0])
         ||segment.length!==operands[segment[0]]+1||segment.slice(1).some(value=>typeof value!=='number'||!Number.isFinite(value)||Math.abs(value)>5000))
       || !glyph.path.length && !/^\s$/u.test(char)) throw new RangeError('无效的 PDF 文字字形');
-    const points=glyph.path.flatMap(segment=>segment.slice(1) as number[]);
+    const points=glyph.path.flatMap(([, ...coordinates])=>coordinates);
     const xs=points.filter((_,i)=>i%2===0),ys=points.filter((_,i)=>i%2===1);
     const bounds=points.length?[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]:[0,0,0,0];
     output.set(char,{...glyph,bounds});
@@ -58,9 +58,11 @@ export function buildPdfOutlineFonts(source:TextSource,add:(value:import('@mokre
     const box=[0,0,0,0];
     const widths:number[]=[];
     const refs=chars.map(char=>{
-      const {width,path,bounds}=prepared.get(char)!;
+      const glyph=prepared.get(char);
+      if(!glyph)throw new RangeError('无效的 PDF 文字字形');
+      const {width,path,bounds}=glyph;
       widths.push(width);
-      for(const i of [0,1,2,3]) box[i]=i<2?Math.min(box[i]!,bounds[i]!):Math.max(box[i]!,bounds[i]!);
+      for(const i of [0,1,2,3]) box[i]=i<2?Math.min(itemAt(box,i),itemAt(bounds,i)):Math.max(itemAt(box,i),itemAt(bounds,i));
       const outline=path.map(([name,...args])=>[...args.map(num),name].join(' '));
       const header=[width,0,...bounds].map(num).join(' ')+' d1';
       return add(pdfAuthoredContentDraft([header,...outline,...(path.length?['f']:[])].join('\n')));

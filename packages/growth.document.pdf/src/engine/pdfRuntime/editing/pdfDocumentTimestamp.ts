@@ -27,7 +27,7 @@ function timestampPlan(source: Uint8Array) {
   if (syntax.pageTreeRepairs.length) return;
   const pades = syntax.effectiveVersion === '1.7' && syntax.extensions.some(({ prefix, baseVersion, level, versionMatches, revisionMatches }) =>
     baseVersion === '1.7' && versionMatches && revisionMatches &&
-    (prefix === 'ESIC' && [1, 2].includes(level as number) || prefix === 'ADBE' && level === 8));
+    (prefix === 'ESIC' && [1, 2].includes(level) || prefix === 'ADBE' && level === 8));
   const permissions = model.resolve(catalog.entries.Perms);
   const usageRights = isPdfDict(permissions) ? [permissions.entries.UR, permissions.entries.UR3].filter(value => value !== undefined) : [];
   if (usageRights.length > 1 || usageRights.some(value => !isPdfRef(value))) return;
@@ -94,7 +94,7 @@ export async function appendPdfDocumentTimestamp(source: Uint8Array, authority: 
   const base = createPdfDocumentAst(model, {repairPageTree:false});
   const candidate = applyPdfDocumentAstMutation(base, { objects, trailerEntries });
   const bytes: Buffer = compilePdfDocumentAst(candidate);
-  const key = pdfSignatureRefKey(signatureRef)!;
+  const key = pdfSignatureRefKey(signatureRef);
   const draft = preparePdfSigningDraft(parsePdfDocumentModel(bytes), key, maxTimestampReply);
   const timestamp = await requestPdfTimestamp(request, authority, mergePdfSignatureParts(draft.parts), signal);
   draft.write(Buffer.from(timestamp.toSchema().toBER(false)));

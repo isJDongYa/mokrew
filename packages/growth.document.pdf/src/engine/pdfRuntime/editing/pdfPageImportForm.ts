@@ -25,6 +25,7 @@ const under = (field: string, parent: string) => field === parent || field.start
 export function prepareImportedAcroForm(destination: PdfDocumentModel, source: PdfDocumentModel) {
   const imported = resolveDict(source, source.catalog.entries.AcroForm);
   if (!imported) return;
+  const defaults = imported.entries;
   const roots = resolveList(source, imported.entries.Fields);
   if (!roots.length) return;
   const target = resolveDict(destination, destination.catalog.entries.AcroForm);
@@ -62,7 +63,8 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
   }
   collect(roots);
   for (const raw of roots) {
-    const root = resolveDict(source, raw)!;
+    const root = resolveDict(source, raw);
+    if(!root)throw new Error('来源 PDF 的表单根字段无效。');
     rootEntries.add(root);
     const rootName = pdfStructureStringValue(source.resolve(root.entries.T));
     if (!rootName || rootName.includes('.') || rootNames.has(rootName)) throw new Error('来源 PDF 的表单根字段名称无效或重复。');
@@ -111,7 +113,7 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
   }
 
   function qualifiedName(name: string) {
-    const rootName = name.split('.')[0]!;
+    const [rootName=''] = name.split('.');
     const replacement = renamed.get(rootName);
     return replacement ? replacement + name.slice(rootName.length) : name;
   }
@@ -132,9 +134,9 @@ export function prepareImportedAcroForm(destination: PdfDocumentModel, source: P
       const name = pdfStructureStringValue(source.resolve(entries.T));
       const replacement = name && renamed.get(name);
       if (replacement) entries.T = encodeFormValue(replacement);
-      if (entries.DA === undefined && imported!.entries.DA !== undefined) entries.DA = imported!.entries.DA;
+      if (entries.DA === undefined && defaults.DA !== undefined) entries.DA = defaults.DA;
     }
-    if (useFormAlignment.has(original)) entries.Q = source.resolve(imported!.entries.Q) ?? 0;
+    if (useFormAlignment.has(original)) entries.Q = source.resolve(defaults.Q) ?? 0;
     if (fields.has(original) && entries.DA !== undefined) entries.DA = defaultAppearance(entries.DA);
     const action = pdfNameValue(source.resolve(entries.S));
     const type = pdfNameValue(source.resolve(entries.Type));

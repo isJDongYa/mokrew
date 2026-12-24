@@ -617,7 +617,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         const page = pdfPageAt(model.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         const subtype = isPdfName(annotation.entries.Subtype) ? annotation.entries.Subtype.value : undefined;
-        if (!PDF_SHAPE_ANNOTATION_TYPES.includes(subtype!)) throw new Error(`PDF shape update requires a ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}, annotation`);
+        if (!PDF_SHAPE_ANNOTATION_TYPES.includes(subtype ?? '')) throw new Error(`PDF shape update requires a ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}, annotation`);
         validatePdfShapeAnnotationCommand({ ...command, shapeType: subtype }, { update: true });
         if (command.text !== undefined) validatePdfTextString(command.text);
         return;
@@ -757,7 +757,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     if (operation.kind === 'pdf.setTextBlockGeometry') return planPdfTextBlockGeometry(model, operation, environmentBonds);
     if (operation.kind==='pdf.replaceImageOccurrence' && operation.target?.nested) return planPdfNestedImageReplacement(model,operation);
     if (operation.kind==='pdf.replaceText' && operation.target?.formText)
-        return planPdfFormTextReplacement(model,operation,environmentBonds!);
+        return planPdfFormTextReplacement(model,operation,environmentBonds);
     switch (operation.kind) {
         case 'pdf.transformPageContent': return planPdfContentTransform(model, operation);
         case 'pdf.importAnnotations': return buildPdfAnnotationImport(model, operation);
@@ -1248,9 +1248,8 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
                     if (!addition.stateModel) {
                         const appearanceRef = ref(nextObjectNumber++);
                         addObject(appearanceRef, createPdfNoteAppearance(reply.Rect, reply.C, 1, true));
-                        (reply as typeof reply & { AP: PdfDictValue }).AP = dict({ N: appearanceRef });
-                    }
-                    addObject(annotationRef, dict(reply));
+                        addObject(annotationRef, dict({...reply, AP: dict({ N: appearanceRef })}));
+                    } else addObject(annotationRef, dict(reply));
                 }
                 else if (addition.kind === 'pdf.addFreeTextAnnotation') {
                     const style = pdfFreeTextStyle(addition);

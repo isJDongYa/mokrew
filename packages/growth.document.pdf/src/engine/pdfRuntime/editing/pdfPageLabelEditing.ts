@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Pdf2DocumentEditCommand } from '../pdfTypes.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { extractPdfPageLabels, type LabelRange } from '../document/pdfPageLabelStructure.js';
@@ -96,7 +97,7 @@ function remapPdfPageLabelRanges(ranges: Map<number, LabelRange>, pageNumbers: n
     const result = new Map<number,LabelRange>();
     let previous: LabelRange | undefined;
     pageNumbers.forEach((original: number, index: number) => {
-        const { style, prefix, pageNumber: first, start } = byPage[original - 1]!;
+        const { style, prefix, pageNumber: first, start } = itemAt(byPage,original - 1);
         const pageNumber = index + 1;
         const ordinal = start + original - first;
         if (previous && previous.style === style && previous.prefix === prefix

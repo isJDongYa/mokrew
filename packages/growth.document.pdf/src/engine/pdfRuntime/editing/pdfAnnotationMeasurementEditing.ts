@@ -25,7 +25,7 @@ export function pdfShapeMeasurement(command: Shape, entries: Partial<Record<stri
     return parsed && /^[a-z0-9^-]+$/iu.test(parsed.unit) ? { measure, label: `${Number(parsed.value.toPrecision(8))} ${parsed.unit}` } : undefined;
 }
 
-export function appendPdfMeasurementCaption(commands: string[], style: ReturnType<typeof import('./pdfShapeAnnotationEditing.js').pdfShapeAnnotationStyle>, width: number, height: number) {
+export function appendPdfMeasurementCaption(commands: string[], style: ReturnType<typeof import('./pdfShapeAnnotationEditing.js').pdfShapeAnnotationStyle>, width: number, height: number): Record<string,PdfValue> {
     if (!style.measurement) return {};
     const caption = style.measurement.label;
     commands.push('0.13 0.18 0.24 rg', '/GS0 gs', 'BT /FMeasure 10 Tf',

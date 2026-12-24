@@ -30,7 +30,7 @@ function isName(value: unknown, name: string): boolean {
   return pdfNameValue(value) === name;
 }
 
-function rect(value: unknown): value is number[] {
+function rect(value: unknown): value is [number, number, number, number] {
   return isList(value) && value.length === 4
     && value.every(item => typeof item === 'number' && Number.isFinite(item) && Math.abs(item) <= 14_400);
 }
@@ -95,7 +95,7 @@ function checkStaticRevision(model: PdfDocumentModel, fieldRef: Ref, signatureRe
   if (!isName(catalog?.Type, 'Catalog') || !isName(pages?.Type, 'Pages')
     || !isList(pages?.Kids) || pages.Kids.length === 0 || pages.Kids.length > 32 || pages.Count !== pages.Kids.length
     || !isList(form?.Fields) || form.Fields.length !== 1 || !samePdfRef(form.Fields[0], fieldRef)
-    || (signatureRef ? form.SigFlags !== 3 : ![undefined, 0, 1, 3].includes(form.SigFlags as number | undefined))) return false;
+    || (signatureRef ? form.SigFlags !== 3 : form.SigFlags!==undefined && form.SigFlags!==0 && form.SigFlags!==1 && form.SigFlags!==3)) return false;
 
   const widget = entriesOf(take(fieldRef), signatureRef ? 'Type Subtype FT T P Rect F V' : 'Type Subtype FT T P Rect F');
   if (!isName(widget?.Type, 'Annot') || !isName(widget?.Subtype, 'Widget') || !isName(widget?.FT, 'Sig')
@@ -105,22 +105,22 @@ function checkStaticRevision(model: PdfDocumentModel, fieldRef: Ref, signatureRe
   let matchedPage = false;
   for (const ref of pages.Kids) {
     const page = entriesOf(take(ref), 'Type Parent MediaBox Resources Contents Annots');
-    if (!page || !isName(page.Type, 'Page') || !samePdfRef(page.Parent as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, catalog?.Pages as Parameters<typeof samePdfRef>[1])
-      || !rect(page.MediaBox) || page.MediaBox[0] !== 0 || page.MediaBox[1] !== 0 || page.MediaBox[2]! <= 0 || page.MediaBox[3]! <= 0
+    if (!page || !isName(page.Type, 'Page') || !samePdfRef(page.Parent, catalog?.Pages)
+      || !rect(page.MediaBox) || page.MediaBox[0] !== 0 || page.MediaBox[1] !== 0 || page.MediaBox[2] <= 0 || page.MediaBox[3] <= 0
       || !entriesOf(page.Resources, '')) return false;
     const value = take(page.Contents);
     if (!isPdfStream(value)) return false;
     const stream = value;
     if (entriesOf(stream.dict, 'Length')?.Length !== stream.data.length
-      || !paintOnly(stream.data, page.MediaBox[2]!, page.MediaBox[3]!)) return false;
-    if (samePdfRef(ref, widget.P as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined)) {
+      || !paintOnly(stream.data, page.MediaBox[2], page.MediaBox[3])) return false;
+    if (samePdfRef(ref, widget.P)) {
       if (!isList(page.Annots) || page.Annots.length !== 1 || !samePdfRef(page.Annots[0], fieldRef)) return false;
       matchedPage = true;
     } else if (page.Annots !== undefined) return false;
   }
 
   if (signatureRef) {
-    if (!samePdfRef(widget.V as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, signatureRef)) return false;
+    if (!samePdfRef(widget.V, signatureRef)) return false;
     const signature = entriesOf(take(signatureRef), 'Type Filter SubFilter M Name Reason ByteRange Contents Prop_Build');
     if (!isName(signature?.Type, 'Sig') || !isName(signature?.SubFilter, staticQualitySubFilter)
       || !signingBuildMatches(signature?.Prop_Build)) return false;

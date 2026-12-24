@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { ObjectIdentifier, OctetString, Sequence } from 'asn1js';
 import { Attribute, ContentInfo, EncapsulatedContentInfo, GeneralName, GeneralNames, IssuerAndSerialNumber,
@@ -97,9 +98,10 @@ async function detachedCms(material: SigningMaterial, parts: readonly Buffer[], 
       signedAttrs: new SignedAndUnsignedAttributes({ type: 0, attributes }),
     })],
   });
-  await signed.sign(material.privateKey!, 0, 'SHA-256');
+  if (!material.privateKey) throw new Error('The selected signing certificate and private key do not match or are unavailable.');
+  await signed.sign(material.privateKey, 0, 'SHA-256');
   if (stamp) {
-    const signer = signed.signerInfos[0]!;
+    const signer = itemAt(signed.signerInfos, 0);
     const token = await stamp(new Uint8Array(signer.signature.getValue()));
     signer.unsignedAttrs = new SignedAndUnsignedAttributes({ type: 1, attributes: [
       new Attribute({ type: signatureTimestampOid, values: [token.toSchema()] }),
@@ -185,7 +187,7 @@ export async function signPdf(source: Uint8Array, pfx: Uint8Array, password: str
   const base = createPdfDocumentAst(model, {repairPageTree:false});
   const candidate = applyPdfDocumentAstMutation(base, { objects, trailerEntries: signingTrailerEntries(model) });
   const bytes: Buffer = compilePdfDocumentAst(candidate);
-  const signatureKey = pdfSignatureRefKey(signatureRef)!;
+  const signatureKey = pdfSignatureRefKey(signatureRef);
   const draftModel = parsePdfDocumentModel(bytes);
   if (staticQuality && !checkedStaticSigningRevision(draftModel, field.ref, signatureRef))
     throw new Error('The PDF/SigQ signed revision exceeds the checked static PDF profile.');

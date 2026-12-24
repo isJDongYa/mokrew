@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { ContentAst } from '../document/pdfDocumentContentAst.js';
 import type { PdfEnvironment, Pdf2DocumentEditCommand } from '../pdfTypes.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
@@ -75,7 +75,7 @@ function normalizeAstTarget(base: PdfDocumentAst, staged: PdfDocumentAst, comman
         let ref: string | undefined;
         if (command.kind==='pdf.setFormFieldValue') {
             const matches=extractPdfAcroFormFields(staged.model).filter(field=>field.terminal && field.name===command.fieldName);
-            if (matches.length===1) ref=matches[0]!.ref;
+            if (matches.length===1) ref=itemAt(matches, 0).ref;
         } else if (typeof command.annotationId==='string' && command.annotationId.startsWith('annot:')) {
             ref=command.annotationId.slice(6);
         }
@@ -345,7 +345,7 @@ export function editPdfDocumentAst(before: PdfDocumentAst, edit: PdfEditInput, {
             if(resolved.decoration?.role==='watermark'){
                 validatePdfDecoration(resolved);
                 if(resolved.decoration.face||/[^\x20-\xff]/u.test(resolved.text))
-                    resolved={...resolved,watermarkGlyphs:pdfSystemGlyphs([resolved.text],environmentBonds!,resolved.decoration.face)};
+                    resolved={...resolved,watermarkGlyphs:pdfSystemGlyphs([resolved.text],environmentBonds,resolved.decoration.face)};
             }
         }
         const prepared = replay ? resolved : preparePdfDocumentOperation(resolved, clock);

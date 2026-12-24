@@ -52,7 +52,7 @@ export function isTagPageEdge(model:Model,edge:{fromKey:string|null;path:(string
     const node=model.objects.get(edge.fromKey)?.value;
     if(!isPdfDict(node)||edge.path.at(-1)!=='Pg')return false;
     const role=pdfNameValue(node.entries.Type);
-    return ['StructElem','MCR','OBJR'].includes(role!) && (edge.path.length===1||edge.path[0]==='K');
+    return ['StructElem','MCR','OBJR'].includes(role ?? '') && (edge.path.length===1||edge.path[0]==='K');
 }
 
 export function projectPageStructure(model:Model,removed:Page[]) {
@@ -82,7 +82,7 @@ export function projectPageStructure(model:Model,removed:Page[]) {
         const node=dict(model,raw).entries;
         const page=node.Pg??owner;
         const detached=isPdfRef(page)&&excluded.has(key(page));
-        if(['MCR','OBJR'].includes(pdfNameValue(node.Type)!))return !detached;
+        if(['MCR','OBJR'].includes(pdfNameValue(node.Type) ?? ''))return !detached;
         if (!isPdfRef(raw)) throw new Error('结构标签的关联对象必须可定位。');
         const id=key(raw);
         if(visited.has(id))throw new Error('结构标签包含循环或重复节点。');
@@ -114,7 +114,8 @@ export function projectPageStructure(model:Model,removed:Page[]) {
 
 export function removePageStructures(model:Model,removed:Page[],put:Write){
     if (!removed.length || model.catalog.entries.StructTreeRoot===undefined)return;
-    const plan=projectPageStructure(model,removed)!;
+    const plan=projectPageStructure(model,removed);
+    if(!plan)return;
     for(const {ref,value} of plan.changed.values())put(ref,value);
     put(plan.rootRef,pdfDict(plan.entries));
 }
@@ -123,8 +124,9 @@ type Copy=(value:PdfValue)=>PdfValue;
 export function importPageStructures(model:Model,source:Model,position:number,pages:Map<string,Ref>,copies:Map<string,Ref>,next:()=>Ref) {
     if(source.catalog.entries.StructTreeRoot===undefined)return;
     const removed=source.getPages().filter((p:Page)=>!pages.has(key(p.pageRef)));
-    const incoming=projectPageStructure(source,removed)!;
-    if(!incoming.branches.length)return;
+    const incoming=projectPageStructure(source,removed);
+    if(!incoming?.branches.length)return;
+    const projection=incoming;
     const prior=model.catalog.entries.StructTreeRoot;
     const candidate=prior===undefined?next():prior;
     if(!isPdfRef(candidate))throw new Error('目标结构根没有可写的对象引用。');
@@ -135,16 +137,16 @@ export function importPageStructures(model:Model,source:Model,position:number,pa
     const ordinal=model.resolve(original.ParentTreeNextKey);
     let cursor=typeof ordinal==='number' && Number.isSafeInteger(ordinal) && ordinal>=0 ? ordinal : 0;
     for(const n of parents.keys())cursor=Math.max(cursor,n+1);
-    for(const n of incoming.parents.keys()){
+    for(const n of projection.parents.keys()){
         if(!Number.isSafeInteger(cursor+1))throw new Error('结构父树已超出支持范围。');
         keyMap.set(n,cursor++);
     }
-    copies.set(key(incoming.rootRef),ref);
+    copies.set(key(projection.rootRef),ref);
     const aliases=new Map<string,string>();
     const reserved=new Set(ids.keys());
-    for(const id of incoming.ids.keys()){
+    for(const id of projection.ids.keys()){
         let alias=id;
-        for(let n=2;reserved.has(alias)||alias!==id && incoming.ids.has(alias);n++)alias=id+'-'+n;
+        for(let n=2;reserved.has(alias)||alias!==id && projection.ids.has(alias);n++)alias=id+'-'+n;
         aliases.set(id,alias);
         reserved.add(alias);
     }
@@ -175,15 +177,19 @@ export function importPageStructures(model:Model,source:Model,position:number,pa
     function merge(catalog:Entries,copy:Copy,put:Write) {
         const merged:Entries={...original,Type:pdfName('StructTreeRoot')};
         const before=kids(model,original.K);
-        const imported=incoming.branches.map(item=>copy(item));
+        const imported=projection.branches.map(item=>copy(item));
         merged.K=position===1?[...imported,...before]:[...before,...imported];
-        for(const [n,value] of incoming.parents)parents.set(keyMap.get(n)!,copy(value));
+        for(const [n,value] of projection.parents){
+            const translated=keyMap.get(n);
+            if(translated===undefined)throw new Error('缺少导入页的父树映射。');
+            parents.set(translated,copy(value));
+        }
         merged.ParentTree=parentTree(parents);
         merged.ParentTreeNextKey=cursor;
-        for(const [name,r] of incoming.ids)ids.set(aliases.get(name)!,copy(r));
+        for(const [name,r] of projection.ids)ids.set(aliases.get(name) ?? name,copy(r));
         if(ids.size)merged.IDTree=idTree(ids);
         for(const name of ['RoleMap','ClassMap']){
-            const src=incoming.entries[name];
+            const src=projection.entries[name];
             if(src===undefined)continue;
             const mapping:Entries=original[name]===undefined?{}:{...dict(model,original[name]).entries};
             for (const [k,v] of Object.entries(dict(source,src).entries)){
@@ -193,8 +199,8 @@ export function importPageStructures(model:Model,source:Model,position:number,pa
             }
             merged[name]=pdfDict(mapping);
         }
-        for(const name of ['Namespaces','AF','PronunciationLexicon'])if(incoming.entries[name]!==undefined){
-            merged[name]=[...kids(model,original[name]),...kids(source,incoming.entries[name]).map(v=>copy(v))];
+        for(const name of ['Namespaces','AF','PronunciationLexicon'])if(projection.entries[name]!==undefined){
+            merged[name]=[...kids(model,original[name]),...kids(source,projection.entries[name]).map(v=>copy(v))];
         }
         put(ref,pdfDict(merged));
         catalog.StructTreeRoot=ref;
@@ -202,5 +208,5 @@ export function importPageStructures(model:Model,source:Model,position:number,pa
         catalog.MarkInfo=pdfDict({...isPdfDict(priorInfo)?priorInfo.entries:{},Marked:true});
         if(catalog.Lang===undefined && source.catalog.entries.Lang!==undefined)catalog.Lang=copy(source.catalog.entries.Lang);
     }
-    return {rewrite,merge,changed:incoming.changed,dropped:incoming.dropped};
+    return {rewrite,merge,changed:projection.changed,dropped:projection.dropped};
 }

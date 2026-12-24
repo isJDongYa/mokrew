@@ -150,14 +150,14 @@ function planCleanCopy(model: PdfDocumentModel, request: PdfCleanCopyRequest, se
         for (const value of values) {
             if (!isPdfDict(value)) continue;
             const action = pdfNameValue(model.resolve(value.entries.S));
-            if (['GoToE','GoToR','Launch','SubmitForm','ImportData'].includes(action!) && removed.has(model.resolve(value.entries.F))) {
+            if (['GoToE','GoToR','Launch','SubmitForm','ImportData'].includes(action ?? '') && removed.has(model.resolve(value.entries.F))) {
                 removed.add(value);
                 continue;
             }
             if (action !== 'GoToE' || value.entries.F !== undefined) continue;
             const target = model.resolve(value.entries.T);
             if (isPdfDict(target) && pdfNameValue(model.resolve(target.entries.R)) === 'C'
-                && removedNames.has(pdfStructureStringValue(model.resolve(target.entries.N))!)) removed.add(value);
+                && removedNames.has(pdfStructureStringValue(model.resolve(target.entries.N)) ?? '')) removed.add(value);
         }
     }
     const remainingNames = entries.filter(({ value }) => !removed.has(model.resolve(value)))

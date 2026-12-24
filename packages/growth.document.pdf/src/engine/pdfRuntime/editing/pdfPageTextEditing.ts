@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { ParsedPdfPage, PdfTextEditTarget, PdfFontDefinition, PdfPageModel, PdfContentStreamAst, PdfContentAstNode } from '../pdfTypes.js';
 import type { PdfIndirectObject, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -137,7 +137,7 @@ export function createPdfPageTextStreamEdits(model: PdfDocumentModel, page: Pars
         const key=objectKey(streamObjectNumber,streamGenerationNumber);
         const owned=sources.filter(source=>source.key===key);
         if (owned.length>1) throw new Error('Cannot replace text in a repeated content stream without isolating its occurrence');
-        if (owned.length) assertPageOwnedContentStream(model,page,owned[0]!);
+        if (owned.length) assertPageOwnedContentStream(model,page,itemAt(owned, 0));
     }
     return textProgramChanges(model,page,commands,environmentBonds,sources);
 }
@@ -156,7 +156,7 @@ export function pdfLocalFormTextProgram(objects: Map<string, PdfIndirectObject>,
         if (!node.supported || node.operandError) return false;
         switch(node.operator) {
             case 'q': if(inside)return false; states.push(local);break;
-            case 'Q': if(inside||!states.length)return false; local=states.pop()!;break;
+            case 'Q': if(inside||!states.length)return false; local=states.pop() ?? false;break;
             case 'BT': if(inside)return false; inside=true;break;
             case 'ET': if(!inside)return false; inside=false;break;
             case 'Tf': {
@@ -298,7 +298,7 @@ export function makePdfTextEncoder(font: PdfFontDefinition) {
     for (const [code, value] of font.subtype==='Type0' ? [] : font.encoding ?? []) {
         if (!Number.isSafeInteger(code) || code<0 || code>255 || typeof value!=='string' || !value.length) continue;
         const hex=code.toString(16).toUpperCase().padStart(2,'0');
-        const actual=font.toUnicode!?.get(hex);
+        const actual=font.toUnicode?.get(hex);
         if (!font.toUnicode?.conflict?.(hex) && (actual===undefined || actual===value)) addShortestEncoding(reverse,value,[code]);
     }
     for (const [text,bytes] of font.verticalCodes??[]) {
@@ -347,7 +347,7 @@ function encodeTokens(text: string,font: PdfFontDefinition,reverse: Map<string, 
             ' cannot encode replacement character at '+label+count+'。请保留草稿或选择可嵌入的替代字体。'),
             {code:'PDF_FONT_UNENCODABLE',unit:'UTF-16',missing});
     }
-    if (font.subtype==='Type3' && output.some(code=>!font.type3CharProcs?.has(font.encodingGlyphNames?.get(code)!))) {
+    if (font.subtype==='Type3' && output.some(code=>!font.type3CharProcs?.has(font.encodingGlyphNames?.get(code) ?? ''))) {
         throw Object.assign(new Error('Type3 字体缺少替换字符的 CharProc，无法修改原生文字。'),
             {code:'PDF_FONT_MISSING_GLYPH'});
     }
@@ -364,8 +364,8 @@ function encodeTokens(text: string,font: PdfFontDefinition,reverse: Map<string, 
             for(const glyph of decoded.glyphs) {
                 const end=start+glyph.text.length;
                 const gid=font.trueTypeFont ? glyph.glyphIndex : glyph.cffGlyphIndex;
-                if (glyph.text.trim() && (gid == null || gid<=0 || (font.trueTypeFont && font.trueTypeFont.advanceWidth!(gid)==null))) {
-                    missing.push({start,end,unicode:'U+'+glyph.text.codePointAt(0)!.toString(16).toUpperCase().padStart(4,'0')});
+                if (glyph.text.trim() && (gid == null || gid<=0 || (font.trueTypeFont && font.trueTypeFont.advanceWidth?.(gid)==null))) {
+                    missing.push({start,end,unicode:'U+'+(glyph.text.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4,'0')});
                 }
                 start=end;
             }
@@ -497,5 +497,5 @@ function addShortestEncoding(map: Map<string, number[]>, text: string, bytes: nu
 function hexBytes(value: string) {
     if (typeof value !== 'string' || value.length === 0 || value.length % 2 !== 0 || !/^[0-9a-f]+$/iu.test(value))
         return undefined;
-    return value.match(/../gu)!.map((pair) => Number.parseInt(pair, 16));
+    return (value.match(/../gu) ?? []).map((pair) => Number.parseInt(pair, 16));
 }

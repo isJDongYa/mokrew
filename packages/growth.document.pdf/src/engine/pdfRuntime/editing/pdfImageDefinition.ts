@@ -58,9 +58,9 @@ export function pdfImageDefinitionUses(model:PdfDocumentModel, ref:Ref) {
     if (depth>16 || !isPdfRef(source) || !isPdfDict(resources)) unsafe();
     const stream=model.resolve(source);
     if (!isPdfStream(stream) || stream.dict.entries.F!==undefined) unsafe();
-    const tree=readPdfDocumentContentStreamAst(model,stream,{ref:source as Ref});
+    const tree=readPdfDocumentContentStreamAst(model,stream,{ref:source});
     if (tree.opaque || (steps+=tree.nodes.length+1)>2_000_000) unsafe();
-    const xobjects=model.resolve((resources as {entries:Record<string,unknown>}).entries.XObject);
+    const xobjects=model.resolve((resources).entries.XObject);
     for (const node of tree.nodes) {
       if (node.operator!=='Do') continue;
       const name=pdfNameValue(node.operands[0]);

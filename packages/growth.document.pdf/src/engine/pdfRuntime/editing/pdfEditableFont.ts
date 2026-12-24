@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isDeepStrictEqual } from 'node:util';
@@ -13,8 +14,8 @@ import { pdfDict, pdfName, pdfRef, pdfStream } from '@mokrew/document/pdf/syntax
 type Ref = ReturnType<typeof pdfRef>;
 type FontObject = { ref: Ref; value: PdfValue };
 
-function postScriptName(data: Buffer, tables: ReturnType<typeof readPdfSfntTables>): string {
-  const names = pdfSfntTableSlice(data, tables!, 'name');
+function postScriptName(data: Buffer, tables: NonNullable<ReturnType<typeof readPdfSfntTables>>): string {
+  const names = pdfSfntTableSlice(data, tables, 'name');
   if (!names || names.length < 6) throw new Error('PDF font has no PostScript name table.');
   const count = names.readUInt16BE(2), storage = names.readUInt16BE(4);
   if (6 + count * 12 > names.length || storage < 6 + count * 12) throw new Error('PDF font name table is malformed.');
@@ -137,16 +138,21 @@ export function planPdfEditableFont(base64: string, text: string, nextRef: () =>
   const metrics = (value: number) => Math.round(value * 1000 / font.unitsPerEm);
   const reuse=existingParts(model,family.value);
   const shaped=complex ? shapePdfText(data,text) : undefined;
-  const chars = shaped?.glyphs.map(g=>g.unicode) ?? [...new Set(text)].sort((a,b)=>a.codePointAt(0)!-b.codePointAt(0)!);
+  const codePoint=(char:string)=>{
+    const code=char.codePointAt(0);
+    if (code===undefined) throw new Error('PDF replacement font requires a non-empty character.');
+    return code;
+  };
+  const chars = shaped?.glyphs.map(g=>g.unicode) ?? [...new Set(text)].sort((a,b)=>codePoint(a)-codePoint(b));
   const cids = new Map<string, number>();
   const gid = Buffer.alloc((chars.length + 1) * 2);
   const widths: number[] = [];
   const mappings = chars.map((char, index) => {
     const cid = index + 1;
     const placed=shaped?.glyphs[index];
-    const glyph = placed?.gid ?? font.glyphIndexForCodePoint(char.codePointAt(0)!);
-    const width = glyph ? font.advanceWidth!(glyph) : null;
-    if (!glyph || width === null) throw new Error('PDF replacement font has no glyph for U+' + char.codePointAt(0)!.toString(16).toUpperCase() + '.');
+    const glyph = placed?.gid ?? font.glyphIndexForCodePoint(codePoint(char));
+    const width = glyph ? font.advanceWidth?.(glyph) ?? null : null;
+    if (!glyph || width === null) throw new Error('PDF replacement font has no glyph for U+' + codePoint(char).toString(16).toUpperCase() + '.');
     gid.writeUInt16BE(glyph, cid * 2);
     if(!shaped)cids.set(char,cid);
     widths.push(placed?.advance ?? metrics(width));
@@ -191,8 +197,12 @@ export function planPdfEditableFont(base64: string, text: string, nextRef: () =>
     ...(shaped ? {MokrewShaped:1} : {}),
     DescendantFonts: [descendant], ToUnicode: add('unicode',pdfStream(Buffer.from(unicode, 'ascii'))),
   }));
-  const ids=shaped ? shaped.glyphs.map((_,i)=>i+1) : [...text].map(char=>cids.get(char)!);
-  const advances=ids.map(id=>widths[id-1]!);
+  const ids=shaped ? shaped.glyphs.map((_,i)=>i+1) : [...text].map(char=>{
+    const cid=cids.get(char);
+    if(cid===undefined)throw new Error('PDF replacement font has no code for a requested glyph.');
+    return cid;
+  });
+  const advances=ids.map(id=>itemAt(widths, id-1));
   return {
     objects, fontRef, family:family.value, advances, shaped,
     advance:advances.reduce((sum,width)=>sum+width,0),

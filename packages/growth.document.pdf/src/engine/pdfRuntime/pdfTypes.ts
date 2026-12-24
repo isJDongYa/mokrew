@@ -1659,6 +1659,9 @@ type PdfTextOrigin = {
 type PdfTextSelection = PdfAstSelection & {textOperandIndex:number;start:number;end:number};
 type PdfDecorations = {underline?:boolean; strike?:boolean};
 export interface PdfTextItemSnapshot extends PdfPageTextItemLike {
+  advances?: [string,number,number][];
+  verticalGlyphs?: { start:number; end:number; points:number[] }[];
+  ocrRecognition?: NonNullable<PdfTextShowingContext['ocr']>['ocrRecognition'];
   /** Paint order before text grouping, retained for slide conversion. */
   paintIndex?: number;
   writingMode?:number;
@@ -1701,7 +1704,8 @@ export interface PdfTextItemSnapshot extends PdfPageTextItemLike {
   layerSources?: PdfLayerSource[];
   paintsVisibleInk?: boolean;
   sourceCodes?: { hex?: string; cid?:number; unicode?: string; mapping?: string; conflict?: boolean; glyphName?: string; outlineSource?: string; gid?: number }[];
-  glyphPositions?: {origin: number[]; baseline: number[]; endPoint: number[]; widthEnd: number[]; emTop: number[]; nativeAdvance: number;
+  glyphPositions?: {origin: [number,number]; baseline: [number,number]; endPoint: [number,number]; widthEnd: [number,number]; emTop: [number,number]; nativeAdvance: number;
+    column?: [number,number][];
     ink?: {matrix: PdfMatrix; box: number[]}; outlineBounds?: ReturnType<typeof import('./geometry/pdfGlyphBounds.js').pdfGlyphBounds>}[];
   editTarget?: PdfTextEditTarget;
 }

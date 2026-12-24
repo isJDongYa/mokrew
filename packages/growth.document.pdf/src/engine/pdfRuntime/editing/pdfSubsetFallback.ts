@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { itemAt, isObject } from '@mokrew/contracts/field-values';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor } from '../font/pdfFontDescriptors.js';
 import { decodeAndMeasurePdfText } from '../font/pdfTextRun.js';
@@ -42,9 +42,9 @@ export function planPdfSubsetFallback(model:Pdf,dictionary:Parameters<typeof pdf
   const scripts=new Set(original.map(g=>script(g.text)).filter(Boolean));
   // Resolve the unchanged edges first so repeated codepoints need not share bytes.
   let prefix=0,suffix=0;
-  while(prefix<original.length && original[prefix]!.text===chars[prefix]) prefix++;
+  while(prefix<original.length && itemAt(original, prefix).text===chars[prefix]) prefix++;
   while(suffix<Math.min(original.length,chars.length)-prefix &&
-    original.at(-1-suffix)!.text===chars.at(-1-suffix)) suffix++;
+    original.at(-1-suffix)?.text===chars.at(-1-suffix)) suffix++;
   const known=new Map<string,{codes:string;width:number}|null>();
   const glyphs=chars.map((char,index)=>{
     const unchanged=index<prefix?original[index]:index>=chars.length-suffix?original[original.length+index-chars.length]:undefined;
@@ -52,7 +52,7 @@ export function planPdfSubsetFallback(model:Pdf,dictionary:Parameters<typeof pdf
     if (!known.has(char)) {
       try {
         const codes=encode(char);
-        const result=decodeAndMeasurePdfText(codes,font,textState as Parameters<typeof decodeAndMeasurePdfText>[2]);
+        const result=decodeAndMeasurePdfText(codes,font,textState);
         if(result.text!==char || result.glyphs.length!==1) throw new Error('原字体的字符映射存在歧义。');
         known.set(char,{codes,width:result.advance});
       } catch(error) {
@@ -72,7 +72,7 @@ export function planPdfSubsetFallback(model:Pdf,dictionary:Parameters<typeof pdf
   const cells:{start:number;end:number;offset:number;width:number}[]=[];
   for (const [i,char] of chars.entries()) {
     const g=glyphs[i];
-    const width=g?.width ?? (embedded.advances[cid]!*fontSize/1000+charSpacing)*horizontalScale/100;
+    const width=g?.width ?? (itemAt(embedded.advances, cid)*fontSize/1000+charSpacing)*horizontalScale/100;
     const codes=g?.codes ?? embedded.encoded.slice(cid*2,cid*2+2);
     if (!g) cid++;
     if (!Number.isFinite(width) || width<=0) throw new Error('缺字的字宽不可靠，已保留草稿。');

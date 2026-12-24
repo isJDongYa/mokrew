@@ -168,7 +168,7 @@ export function materializePdfPageTreeLeafEntries(model: PdfDocumentModel, page:
         else entries[key] = effectivePageEntry(page, key);
     }
     if (entries.Hid === undefined) {
-        const hidden=readPdfLegacyPresentationHidden(model,page.dict,page.inheritance?.ancestors ?? [],effectivePdfVersion(model)!);
+        const hidden=readPdfLegacyPresentationHidden(model,page.dict,page.inheritance?.ancestors ?? [],effectivePdfVersion(model) ?? '');
         if (hidden!==undefined) entries.Hid=hidden;
     }
     return entries;
@@ -212,7 +212,7 @@ export function describePageReferences(model: PdfDocumentModel, page: PdfPageMod
     const named=extractPdfNamedDestinations(model);
     for (const entry of named) if(matches(entry))
         references.push({kind:'named',id:entry.id,label:'命名目标 '+entry.name});
-    if (matches(extractPdfOpenDestination(model,named)!)) references.push({kind:'open',label:'打开视图'});
+    if (matches(extractPdfOpenDestination(model,named))) references.push({kind:'open',label:'打开视图'});
     const walk=(items: PdfOutlineItemSnapshot[])=>{
         for(const item of items) {
             if (matches(item)) references.push({kind:'outline',id:item.id,label:'书签 '+item.title});
@@ -222,7 +222,7 @@ export function describePageReferences(model: PdfDocumentModel, page: PdfPageMod
     walk(extractPdfOutline(model,named));
     for (const [source,annotations] of extractPdfPageAnnotations(model,named)) {
         for(const item of annotations) {
-            if(matches(item.destination!) || matches(item.action?.destination)) {
+            if(matches(item.destination) || matches(item.action?.destination)) {
                 references.push({kind:'link',id:item.id,source,label:'第 '+source+' 页链接 '+item.ref});
             }
         }

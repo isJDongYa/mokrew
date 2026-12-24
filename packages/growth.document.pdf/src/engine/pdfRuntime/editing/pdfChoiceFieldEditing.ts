@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfFormValue, PdfFormFieldSnapshot } from '../pdfTypes.js';
 const PDF_CHOICE_EDIT = 1 << 18;
 const PDF_CHOICE_MULTI_SELECT = 1 << 21;
@@ -8,7 +8,7 @@ export function validatePdfChoiceFieldValue(field: PdfFormFieldSnapshot, value: 
         const values = isList(value) ? value : [value];
         if (!isList(selectedIndexes) || value === null || selectedIndexes.length !== values.length
             || !selectedIndexes.every((index, i) => Number.isSafeInteger(index) && index >= 0 &&
-                (i === 0 || index > selectedIndexes[i - 1]!) && field.options?.[index]?.exportValue === values[i])) {
+                (i === 0 || index > itemAt(selectedIndexes, i - 1)) && field.options?.[index]?.exportValue === values[i])) {
             throw new RangeError('PDF choice indexes must be ordered and match the selected export values');
         }
     }
@@ -34,17 +34,17 @@ export function validatePdfChoiceFieldValue(field: PdfFormFieldSnapshot, value: 
     }
 }
 
-export function pdfChoiceFieldSelection(field: PdfFormFieldSnapshot | undefined, value: string | string[], selectedIndexes?: number[]) {
-    const options = field!.options ?? [];
+export function pdfChoiceFieldSelection(field: PdfFormFieldSnapshot, value: string | string[], selectedIndexes?: number[]) {
+    const options = field.options ?? [];
     const multi = isPdfMultiSelectChoiceField(field);
     if (selectedIndexes !== undefined) {
-        validatePdfChoiceFieldValue(field!, value, selectedIndexes);
+        validatePdfChoiceFieldValue(field, value, selectedIndexes);
         return { value: multi && !isList(value) ? [value] : value, selectedIndexes };
     }
     const requested = new Set(isList(value) ? value : [value]);
     // Preserve the current label on a value-only round trip. For a new
     // ambiguous value choose one item, never every item with the same export.
-    const current = new Map((field!.selectedIndexes ?? []).map((i: number) => [options[i]?.exportValue, i]));
+    const current = new Map((field.selectedIndexes ?? []).map((i: number) => [options[i]?.exportValue, i]));
     const ordered: { exportValue: string; index: number; }[] = [];
     for (const [index, {exportValue}] of options.entries()) {
         if (!requested.has(exportValue) || (current.get(exportValue) ?? index) !== index) continue;
@@ -53,7 +53,7 @@ export function pdfChoiceFieldSelection(field: PdfFormFieldSnapshot | undefined,
     }
     if (!multi) {
         const duplicate = ordered.length && options.filter(o => o.exportValue === value).length > 1;
-        return duplicate ? { value, selectedIndexes: [ordered[0]!.index] } : { value };
+        return duplicate ? { value, selectedIndexes: [itemAt(ordered, 0).index] } : { value };
     }
     return {
         value: ordered.map(({ exportValue }) => exportValue),

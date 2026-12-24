@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { readPdfSemanticAst } from '../document/pdfSemanticAst.js';
 import { readPdfAstOperation } from '../document/pdfDocumentAst.js';
@@ -51,7 +51,7 @@ export function readObjectTransform(request:Record<string,unknown>):Request {
 function userBounds(box:number[],matrix:number[]) {
     const [a,b,c,d,e,f]=objectMatrix(matrix);
     const xs:number[]=[],ys:number[]=[];
-    for (const x of [box[0]!,box[2]!]) for(const y of [box[1]!,box[3]!]){
+    for (const x of [itemAt(box, 0),itemAt(box, 2)]) for(const y of [itemAt(box, 1),itemAt(box, 3)]){
         xs.push(a*x+c*y+e);
         ys.push(b*x+d*y+f);
     }
@@ -109,9 +109,9 @@ function arrange(picks:ObjectPick[],mode:string) {
     if ((!horizontal&&!['bottom','top','centerY','vertical'].includes(mode)) || picks.length<(spacing?3:2))
         throw new Error('对齐至少需要两个对象，等距分布至少需要三个对象。');
     const i=horizontal?0:1;
-    const ordered=picks.map(pick=>({pick,start:pick.bounds[i]!,end:pick.bounds[i+2]!})).sort((a,b)=>a.start-b.start);
-    const min=ordered[0]!.start,max=Math.max(...ordered.map(p=>p.end));
-    const gap=(ordered.at(-1)!.end-min-ordered.reduce((sum,p)=>sum+p.end-p.start,0))/(ordered.length-1);
+    const ordered=picks.map(pick=>({pick,start:itemAt(pick.bounds, i),end:itemAt(pick.bounds, i+2)})).sort((a,b)=>a.start-b.start);
+    const min=itemAt(ordered, 0).start,max=Math.max(...ordered.map(p=>p.end));
+    const gap=(itemAt(ordered,ordered.length-1).end-min-ordered.reduce((sum,p)=>sum+p.end-p.start,0))/(ordered.length-1);
     let cursor=min;
     return ordered.flatMap(({pick,start,end})=>{
         const shift=spacing?cursor-start:['left','bottom'].includes(mode)?min-start:
@@ -129,7 +129,7 @@ export function planPdfObjectTransforms(ast:Ast,request:Request,environmentBonds
     let transform=pageTransform;
     if(request.aroundCenter){
         const [a,b,c,d,e,f]=objectMatrix(pageTransform);
-        const center=(i:number)=>(Math.min(...members.map(p=>p.bounds[i]!))+Math.max(...members.map(p=>p.bounds[i+2]!)))/2;
+        const center=(i:number)=>(Math.min(...members.map(p=>itemAt(p.bounds, i)))+Math.max(...members.map(p=>itemAt(p.bounds, i+2))))/2;
         const x=center(0),y=center(1);
         transform=[a,b,c,d,e+x-a*x-c*y,f+y-b*x-d*y];
     }
@@ -139,7 +139,7 @@ export function planPdfObjectTransforms(ast:Ast,request:Request,environmentBonds
             const index=target.transformOperatorIndex;
             const transform=index!==undefined && readPdfAstOperation(ast,target.nodeId)?.contentAst.nodes[index];
             if (index===undefined || !transform || transform.operator!=='cm') throw new Error('图片实例没有独立的放置矩阵。');
-            const delta=localObjectMatrix(ast.model,ast.pages[pageNumber-1]!,target,index,matrix);
+            const delta=localObjectMatrix(ast.model,itemAt(ast.pages, pageNumber-1),target,index,matrix);
             if (!numbers(transform.operands)) throw new Error('图片实例没有独立的放置矩阵。');
             const placement=decomposePdfImagePlacement(multiplyPdfMatrix(delta,transform.operands));
             if(!placement) throw new Error('图片变换后的几何无效。');

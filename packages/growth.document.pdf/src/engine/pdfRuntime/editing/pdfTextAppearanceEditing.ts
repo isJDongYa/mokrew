@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfFormScalar, PdfFormValue, PdfFormFieldSnapshot, PdfAnnotationSnapshot, PdfEnvironment } from '../pdfTypes.js';
 import type { ObjectWriter, PendingWriter } from './pdfCatalogWriter.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -182,11 +182,11 @@ function replaceVariableText(model: PdfDocumentModel,source: PdfValue,program: s
     const markers=nodes.flatMap((n,i)=>['BMC','BDC'].includes(n.operator) &&
         isPdfName(n.operands[0]) && n.operands[0].value==='Tx'?[i]:[]);
     if(markers.length!==1) return;
-    const start=markers[0]!;
+    const start=itemAt(markers, 0);
     let end=start,depth=1;
     while(++end<nodes.length) {
-        if(['BMC','BDC'].includes(nodes[end]!.operator)) depth++;
-        if(nodes[end]!.operator==='EMC' && --depth===0) break;
+        if(['BMC','BDC'].includes(itemAt(nodes, end).operator)) depth++;
+        if(itemAt(nodes, end).operator==='EMC' && --depth===0) break;
     }
     if(depth) throw new Error('表单外观的可变文字标记不完整。');
     const before=nodes.slice(0,start+1), after=nodes.slice(end);

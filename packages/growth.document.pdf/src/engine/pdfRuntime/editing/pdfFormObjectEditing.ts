@@ -186,7 +186,7 @@ function resourceCopy(model: PdfDocumentModel, value: PdfValue, native: FormWrit
         const dictionary = isPdfStream(value) ? value.dict : value;
         const { Length, ...entries } = dictionary.entries;
         const type = pdfNameValue(entries.Type);
-        if (['Catalog', 'Page', 'Pages', 'StructTreeRoot', 'DPart', 'DPartRoot', 'Annot'].includes(type!)
+        if (['Catalog', 'Page', 'Pages', 'StructTreeRoot', 'DPart', 'DPartRoot', 'Annot'].includes(type ?? '')
             || entries.StructParent !== undefined || entries.StructParents !== undefined || data && entries.F !== undefined) {
             throw new Error('PDF Form resource includes a document-level or external association');
         }

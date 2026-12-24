@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfPageModel } from '../pdfTypes.js';
 import type { PdfStreamValue, PdfValue, PdfDictValue, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -65,7 +65,7 @@ export function jpegDimensions(data: Buffer) {
         const precision = data[segmentLengthOffset + 2];
         const height = data.readUInt16BE(segmentLengthOffset + 3);
         const width = data.readUInt16BE(segmentLengthOffset + 5);
-        const components = data[segmentLengthOffset + 7]!;
+        const components = itemAt(data, segmentLengthOffset + 7);
         if (precision !== 8 || width < 1 || height < 1 || ![1, 3, 4].includes(components)) {
             throw new TypeError('PDF replacement JPEG must use 8-bit Gray, RGB, or CMYK samples');
         }
@@ -78,7 +78,7 @@ export function jpegDimensions(data: Buffer) {
     while (offset < data.byteLength) {
         while (offset < data.byteLength && data[offset] === 0xff) offset += 1;
         if (offset >= data.byteLength) break;
-        const marker = data[offset++]!;
+        const marker = itemAt(data, offset++);
         if (marker === 0xd9 || marker === 0xda) break;
         if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
         if (offset + 2 > data.byteLength) break;
@@ -96,7 +96,7 @@ export function jpegDimensions(data: Buffer) {
     // SOF dimensions while requiring a valid JPEG envelope.
     if (data[data.byteLength - 2] === 0xff && data[data.byteLength - 1] === 0xd9) {
         for (let index = 2; index + 10 < data.byteLength; index += 1) {
-            if (data[index] !== 0xff || !JPEG_SOF_MARKERS.has(data[index + 1]!)) continue;
+            if (data[index] !== 0xff || !JPEG_SOF_MARKERS.has(itemAt(data, index + 1))) continue;
             const frame = readFrame(index);
             if (frame) return frame;
         }
@@ -224,7 +224,7 @@ function retainedMask(source: PdfValue | undefined,model: PdfDocumentModel | und
     const context=createPdfImageEncodingContext(model.objects,undefined,undefined);
     let opacity: ((x:number,y:number)=>number) | undefined;
     if(!soft && isList(hard)){
-        const mask=context.resolveValues!(e.Mask),dimensions=pdfImageDimensions(context,source);
+        const mask=context.resolveValues(e.Mask),dimensions=pdfImageDimensions(context,source);
         const space=resolvePdfImageColorSpace(context.colorContext,e.ColorSpace);
         const n=space && pdfColorComponentCount(space);
         if(!dimensions || !n || !isList(mask) || mask.length!==2*n || !mask.every((v): v is number => typeof v==='number' && Number.isSafeInteger(v)))
@@ -240,7 +240,7 @@ function retainedMask(source: PdfValue | undefined,model: PdfDocumentModel | und
     } else opacity=(pdfImageAlphaMask(context,source,image.width,image.height))?.opacityAt;
     if(!opacity)throw new Error('无法合成原图和新图的透明度。');
     const combined=alpha??Buffer.alloc(pixels,255);
-    for(let i=0;i<pixels;i++)combined[i]=Math.round(combined[i]!*opacity(i%image.width,Math.floor(i/image.width)));
+    for(let i=0;i<pixels;i++)combined[i]=Math.round(itemAt(combined, i)*opacity(i%image.width,Math.floor(i/image.width)));
     return {alpha:compressPdfImageSamples(combined)};
 }
 
@@ -286,10 +286,10 @@ function finiteCoordinate(value: number, property: string) {
 }
 
 function positiveDimension(value: number | undefined, property: string): number {
-    if (!Number.isFinite(value) || value! <= 0 || value! > 10_000_000) {
+    if (value===undefined || !Number.isFinite(value) || value <= 0 || value > 10_000_000) {
         throw new RangeError(`PDF inserted image ${property} must be positive and at most 10000000`);
     }
-    return value!;
+    return value;
 }
 
 function allocatePdfImageResourceName(entries: Record<string, PdfValue>) {

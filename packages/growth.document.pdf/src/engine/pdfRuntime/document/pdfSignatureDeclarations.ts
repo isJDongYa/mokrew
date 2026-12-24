@@ -14,8 +14,11 @@ export type PdfSignatureRules = {
   usageRights?: { version?: string; message?: string; permissions: Record<string, string[]> };
 };
 
-const refKey = (value: unknown): string | undefined => isPdfRef(value)
-  ? objectKey(value.objectNumber, value.generationNumber) : undefined;
+function refKey(value: import('@mokrew/document/pdf/syntax/pdfValues').PdfRefValue): string;
+function refKey(value: unknown): string | undefined;
+function refKey(value: unknown): string | undefined {
+  return isPdfRef(value) ? objectKey(value.objectNumber, value.generationNumber) : undefined;
+}
 
 function entries(document: PdfDocumentModel, value: unknown): Entry['entries'] | undefined {
   const resolved: unknown = document.resolve(value);

@@ -1,3 +1,5 @@
+import { isQuad } from '@mokrew/contracts/pdf-values';
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfEnvironment } from '../pdfTypes.js';
@@ -14,12 +16,10 @@ type Point=[number,number];
 type Quad=Point[];
 type Ink={matrix:number[];box:number[]};
 type Glyph={baseline:Point;endPoint:Point;emTop:Point;origin:Point;ink?:Ink;column?:Quad};
-type Item={writingMode?:number;verticalGlyphs?:{points:number[]}[];text:string;fontName:string;sourceCodes?:{hex?:string;gid?:number}[];advances?:[string,number,number][];glyphPositions?:Glyph[];paintsVisibleInk:boolean;
-  fontSize:number;width:number;height:number;transform:number[];editTarget?:Target;
-  contentSource?:{streamReference?:number[];operatorIndex:number;textOperandIndex:number}};
+type Item=import('../pdfTypes.js').PdfTextItemSnapshot;
 type Shape={matrix:number[];points:number[];stroke?:{width:number};fill?:string};
 type Blocker={kind:string;quad:Quad;index:number;outline?:boolean};
-const transform=(m:number[],x:number,y:number):Point=>[m[0]!*x+m[2]!*y+m[4]!,m[1]!*x+m[3]!*y+m[5]!];
+const transform=(m:number[],x:number,y:number):Point=>[itemAt(m, 0)*x+itemAt(m, 2)*y+itemAt(m, 4),itemAt(m, 1)*x+itemAt(m, 3)*y+itemAt(m, 5)];
 const rect=([x=0,y=0,u=1,v=1]:number[],m:number[])=>[transform(m,x,y),transform(m,u,y),transform(m,u,v),transform(m,x,v)];
 const field=(g:Glyph):Quad=>{
   if (g.column) return g.column;
@@ -31,7 +31,7 @@ const ink=(g:Glyph)=>g.ink?rect(g.ink.box,g.ink.matrix):field(g);
 const length=([x,y]:Point,[u,v]:Point)=>Math.hypot(x-u,y-v);
 function overlaps(a:Quad,b:Quad) {
   for (const q of [a,b]) for (const k of [1,3]) {
-    const first=q[0]!,last=q[k]!,size=length(first,last);
+    const first=itemAt(q, 0),last=itemAt(q,k),size=length(first,last);
     if (size<1e-8) continue;
     const nx=(first[1]-last[1])/size,ny=(last[0]-first[0])/size;
     const axis=([x,y]:Point)=>x*nx+y*ny;
@@ -45,7 +45,8 @@ function extent(shape:Shape) {
   for (let i=0;i<shape.points.length;) {
     const op=shape.points[i++];
     for(let n=op===2?3:op===3?0:1;n>0;n--) {
-      const x=shape.points[i++]!,y=shape.points[i++]!;
+      const x=shape.points[i++],y=shape.points[i++];
+      if (x===undefined || y===undefined)return;
       l=Math.min(l,x);b=Math.min(b,y);r=Math.max(r,x);t=Math.max(t,y);
     }
   }
@@ -58,12 +59,12 @@ function projection(ast:Ast,number:number,environmentBonds: PdfEnvironment | und
   const doc={...createParsedPdfDocumentFromModel(ast.model),inspectLayerGeometry:true,agentReading:true,glyphDetails:true,measureInk:true};
   const result=interpretPdfPage('clearance.pdf',doc,page,undefined,environmentBonds,undefined,'hit',undefined);
   if (!('textItems' in result) || result.unreadableContent)throw new Error('无法核对页面内容与可用空间。');
-  const items=result.textItems as Item[];
+  const items=result.textItems;
   for (const item of items) {
     if (item.writingMode!==1)continue;
     for (const [i,g] of (item.glyphPositions??[]).entries()) {
       const p=item.verticalGlyphs?.[i]?.points;
-      if (p?.length===8)g.column=[0,2,4,6].map(n=>[p[n]!,p[n+1]!]);
+      if (isQuad(p))g.column=[[p[0],p[1]],[p[2],p[3]],[p[4],p[5]],[p[6],p[7]]];
     }
   }
   return {page,items,result};
@@ -74,7 +75,7 @@ function locate(item:Item,t:Target) {
     && src.operatorIndex===t.operatorIndex && src.textOperandIndex===t.textOperandIndex;
 }
 function moved(a:Item,b:Item) {
-  return a.text!==b.text || a.transform.some((v,i)=>Math.abs(v-b.transform[i]!)>.01);
+  return a.text!==b.text || !a.transform || !b.transform || a.transform.some((v,i)=>Math.abs(v-(b.transform?.[i] ?? Infinity))>.01);
 }
 function reject(page:number,start:number,end:number,g:Glyph,obstacle:Blocker):never {
   const conflict={page,start,end,unit:'UTF-16',glyph:ink(g),line:field(g),obstacle};
@@ -105,17 +106,17 @@ export function verifyPdfTextClearance(before:Ast,after:Ast,cmd:Command,environm
     const nodes=source.nodes;
     const end=nodes.findIndex((node:{operator:string},i:number)=>i>operatorIndex && node.operator==='ET');
     while(first+oldCount<previous.length) {
-      const src=previous[first+oldCount]!.contentSource;
+      const src=itemAt(previous,first+oldCount).contentSource;
       if(!src || src.streamReference?.[0]!==objectNumber || src.streamReference?.[1]!==generationNumber || src.operatorIndex>=end)break;
       oldCount++;
     }
   }
-  const last=first+oldCount+delta-1,old=previous[first]!;
+  const last=first+oldCount+delta-1,old=itemAt(previous,first);
   const target=items.slice(first,last+1);
   const extentOf=(item:Item)=>old.writingMode===1?item.height:item.width;
   if (!target.length || !block && !layout && target.reduce((w,item)=>w+extentOf(item),0)<=extentOf(old)+.01) return;
   const changed=new Set<number>();
-  for(let i=first;i<items.length;i++) if(i<=last || moved(previous[i-delta]!,items[i]!))changed.add(i);
+  for(let i=first;i<items.length;i++) if(i<=last || moved(itemAt(previous,i-delta),itemAt(items, i)))changed.add(i);
   const obstacles:Blocker[]=[];
   const {width,height}=pdfPageViewportSize(page);
   const edge={kind:'页面边界',index:0,quad:rect([0,0,width,height],[1,0,0,1,0,0])};
@@ -128,12 +129,12 @@ export function verifyPdfTextClearance(before:Ast,after:Ast,cmd:Command,environm
     }
   }
   for (const [kind,shapes] of [['矢量图形',result.pathHits],['表单对象',result.formHits]] as const) {
-    for(const [index,shape] of ((shapes??[]) as Shape[]).entries()) {
+    for(const [index,shape] of ((shapes??[])).entries()) {
       const quad=extent(shape);
       if(quad)obstacles.push({kind,index,quad});
     }
   }
-  for(const [index,image] of (result.images as {transform?:number[]}[]).entries()) {
+  for(const [index,image] of (result.images).entries()) {
     if (image.transform)obstacles.push({kind:'图片',index,quad:rect([0,0,1,1],image.transform)});
   }
   const annotations=after.model.resolve(page.dict.entries.Annots);
@@ -147,7 +148,7 @@ export function verifyPdfTextClearance(before:Ast,after:Ast,cmd:Command,environm
   let offset=0,checks=0;
   const excluded=new Map<number,Set<Blocker>>();
   for (const index of changed) {
-    const item=items[index]!,prior=index<=last?previous[first+Math.min(index-first,oldCount-1)]!:previous[index-delta]!;
+    const item=itemAt(items, index),prior=itemAt(previous,index<=last?first+Math.min(index-first,oldCount-1):index-delta);
     const key=index;
     const cells=item.glyphPositions??[];
     if (!cells.length) throw new Error('无法核对字形空间。请保留原文或缩短内容。');
@@ -163,7 +164,7 @@ export function verifyPdfTextClearance(before:Ast,after:Ast,cmd:Command,environm
         if (obj.kind==='批注或表单域' || obj.kind==='矢量图形' || obj.kind==='图片') {
           // A link or redaction already over the interior of the same run
           // cannot be a new obstacle when the run grows past its far edge.
-          const a=priorGlyphs[0]!.baseline,b=priorGlyphs.at(-1)!.endPoint;
+          const a=itemAt(priorGlyphs, 0).baseline,b=itemAt(priorGlyphs,priorGlyphs.length-1).endPoint;
           const unit=length(a,b);
           if (!unit) continue;
           const span=obj.quad.map(([x,y])=>((x-a[0])*(b[0]-a[0])+(y-a[1])*(b[1]-a[1]))/unit);
@@ -183,7 +184,7 @@ export function verifyPdfTextClearance(before:Ast,after:Ast,cmd:Command,environm
       if([...outline,...band].some(([x,y])=>x<-.01 || y<-.01 || x>width+.01 || y>height+.01))reject(number,start,end,g,edge);
       for(const obj of obstacles) {
         if(++checks>3_000_000)throw new Error('超出相邻对象核对预算。请缩短文字或缩小选区。');
-        if(excluded.get(key)!.has(obj) || !overlaps(outline,obj.quad) && !overlaps(band,obj.quad))continue;
+        if(excluded.get(key)?.has(obj) || !overlaps(outline,obj.quad) && !overlaps(band,obj.quad))continue;
         if(former && overlaps(ink(former),obj.quad) && length(former.baseline,g.baseline)<.001)continue;
         reject(number,start,end,g,obj);
       }
@@ -216,7 +217,7 @@ export function pdfTextImpact(before:Ast,after:Ast,edit:Edit,environmentBonds: P
   const edits=edit.operation==='batch'?edit.edits??[]:[edit];
   const types=new Set(['replaceText','replaceTextWithFont','reflowTextBlock','setTextBlockGeometry','setTextStyle','clearTextStyle']);
   if (!edits.length || edits.some(c=>!types.has(String(c.operation)) || !Number.isSafeInteger(c.pageNumber)))return;
-  const pages=[...new Set(edits.map(c=>c.pageNumber!))];
+  const pages=[...new Set(edits.map(c=>c.pageNumber).filter((number):number is number=>typeof number==='number'))];
   const changes:{page:number;kind:string;before?:Mark;after?:Mark;delta?:Point}[]=[];
   let affected=0,displaced=0,substitutions=0,maxShift=0;
   for (const page of pages) {
@@ -225,14 +226,14 @@ export function pdfTextImpact(before:Ast,after:Ast,edit:Edit,environmentBonds: P
     const b=glyphs(projection(after,page,environmentBonds).items);
     const fonts=new Set(a.map(g=>g.font));
     let left=0,right=0;
-    while(left<Math.min(a.length,b.length)&&equivalent(a[left]!,b[left]!))left++;
-    while(right<Math.min(a.length,b.length)-left&&equivalent(a.at(-right-1)!,b.at(-right-1)!))right++;
+    while(left<Math.min(a.length,b.length)&&equivalent(itemAt(a, left),itemAt(b, left)))left++;
+    while(right<Math.min(a.length,b.length)-left&&equivalent(itemAt(a,a.length-right-1),itemAt(b,b.length-right-1)))right++;
     const compare=(old?:Mark,next?:Mark)=>{
       const same=old && next && equivalent(old,next);
       const distance=old&&next?length(old.origin,next.origin):0;
       if(same && distance<.001 && length(old.endPoint,next.endPoint)<.001)return;
       const kind=!old?'insert':!next?'delete':same?'move':'replace';
-      const delta=old && next ? [next.origin[0]-old.origin[0],next.origin[1]-old.origin[1]] as Point : undefined;
+      const delta:Point|undefined=old && next ? [next.origin[0]-old.origin[0],next.origin[1]-old.origin[1]] : undefined;
       if (distance>=.001) {displaced++;maxShift=Math.max(distance,maxShift)}
       if (next && (old ? old.font!==next.font : !fonts.has(next.font)))substitutions++;
       affected++;

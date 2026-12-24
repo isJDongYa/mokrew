@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import * as zlib from 'node:zlib';
 import { pdfStreamOutputLimit } from '@mokrew/document/pdf/filters/pdfStreamLimits';
 import { pdfCrc32 } from '../image/pdfCrc32.js';
@@ -35,7 +36,7 @@ export function decodePdfImportedPng(data: Buffer) {
     const width = ihdr.readUInt32BE(0);
     const height = ihdr.readUInt32BE(4);
     const bitDepth = ihdr[8];
-    const colorType = ihdr[9]!;
+    const colorType = itemAt(ihdr, 9);
     const channels = SUPPORTED_COLOR_CHANNELS.get(colorType);
     if (width < 1 || height < 1 || width * height > MAX_PNG_PIXELS) {
         throw new RangeError(`PDF imported PNG must be at most ${MAX_PNG_PIXELS} pixels`);
@@ -89,7 +90,7 @@ function readPngChunks(data: Buffer) {
         if (pdfCrc32([typeBytes, chunkData]) !== data.readUInt32BE(offset + 8 + length)) {
             throw new TypeError(`PDF imported PNG ${type} chunk has an invalid CRC`);
         }
-        if (!['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS'].includes(type) && (typeBytes[0]! & 0x20) === 0) {
+        if (!['IHDR', 'PLTE', 'IDAT', 'IEND', 'tRNS'].includes(type) && (itemAt(typeBytes, 0) & 0x20) === 0) {
             throw new TypeError(`PDF imported PNG uses unsupported critical chunk ${type}`);
         }
         chunks.push({ type, data: chunkData });
@@ -143,7 +144,7 @@ function separatePngSamples(source: Buffer<ArrayBuffer>, width: number, height: 
     for (let pixel = 0; pixel < pixels; pixel += 1) {
         const sourceOffset = pixel * (colorChannels + 1);
         source.copy(samples, pixel * colorChannels, sourceOffset, sourceOffset + colorChannels);
-        alpha[pixel] = source[sourceOffset + colorChannels]!;
+        alpha[pixel] = itemAt(source, sourceOffset + colorChannels);
     }
     return { colorSpace: colorChannels === 1 ? 'DeviceGray' : 'DeviceRGB', samples, alpha };
 }
@@ -164,7 +165,7 @@ function expandIndexedPng(indexes: Uint8Array, pixels: number, palette: Buffer, 
     const samples = Buffer.allocUnsafe(pixels * 3);
     const alpha = transparency ? Buffer.allocUnsafe(pixels) : undefined;
     for (let pixel = 0; pixel < pixels; pixel += 1) {
-        const index = indexes[pixel]!;
+        const index = itemAt(indexes, pixel);
         if (index * 3 + 2 >= palette.byteLength) throw new RangeError('PDF imported indexed PNG references a missing palette entry');
         palette.copy(samples, pixel * 3, index * 3, index * 3 + 3);
         if (alpha && transparency) alpha[pixel] = transparency[index] ?? 255;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfTextString, encodePdfTextStringHex } from '@mokrew/document/pdf/syntax/pdfTextString';
 import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
@@ -37,8 +38,14 @@ export function pdfContentsRows(model:PdfDocumentModel,namePage:(page:number)=>s
   return model.getPages().map((_page:unknown,index:number)=>({title:namePage(index+1),pageNumber:index+1,depth:0}));
 }
 
+function requiredGlyph(glyphs:Record<string,Glyph>,char:string) {
+  const glyph=glyphs[char];
+  if (!glyph) throw new Error('目录字体缺少字形。');
+  return glyph;
+}
+
 function measure(glyphs:Record<string,Glyph>,text:string,size:number) {
-  return Array.from(text).reduce((sum,char)=>sum+glyphs[char]!.width*size/1000,0);
+  return Array.from(text).reduce((sum,char)=>sum+requiredGlyph(glyphs,char).width*size/1000,0);
 }
 
 function lines(value:string,available:number,size:number,glyphs:Record<string,Glyph>) {
@@ -98,7 +105,7 @@ export function planPdfContentsPages(model:PdfDocumentModel, request:Record<stri
   for(let n=1;n<=model.getPages().length;n++) if(!removed.has(n))index.set(n,retained.push(n));
   if(!retained.length)throw new Error('至少需要保留一页正文。');
   const removal=removed.size?[{kind:'pdf.keepPages' as const,pageNumbers:retained}]:[];
-  if(action==='remove')return {page:Math.min(current.pages[0]!,retained.length),count:0,rows:0,
+  if(action==='remove')return {page:Math.min(itemAt(current.pages, 0),retained.length),count:0,rows:0,
     command:{kind:'document.batch' as const,commands:removal}};
   const title=cleaned(request.title??current.title);
   const topLevel=request.topLevel??current.topLevel;
@@ -109,7 +116,10 @@ export function planPdfContentsPages(model:PdfDocumentModel, request:Record<stri
     throw new RangeError('请选择有效的目录插入位置。');
   const entries=pdfContentsRows(model,n=>localPageTitle(index.get(n)??n))
     .filter(row=>index.has(row.pageNumber)&&(!topLevel||row.depth===0))
-    .map(row=>({...row,pageNumber:index.get(row.pageNumber)!}));
+    .flatMap(row=>{
+      const pageNumber=index.get(row.pageNumber);
+      return pageNumber===undefined ? [] : [{...row,pageNumber}];
+    });
   const timestamp='D:'+new Date().toISOString().slice(0,19).replace(/[-:T]/gu,'')+'Z';
   if(!entries.length || entries.length>300 || entries.some(entry=>entry.title.length>1000))
     throw new RangeError('目录支持最多 300 个条目，每个标题最多 1000 字。');
@@ -123,7 +133,7 @@ export function planPdfContentsPages(model:PdfDocumentModel, request:Record<stri
       content.push({text,x:pad,y,size:24});
       y-=31;
     }
-    const plan={content,entries:[] as {x:number;y:number;width:number;height:number;right:number;row:ContentsRow}[]};
+    const plan:typeof plans[number]={content,entries:[]};
     plans.push(plan);
     baseline=y-16;
     return plan;
@@ -155,7 +165,7 @@ export function planPdfContentsPages(model:PdfDocumentModel, request:Record<stri
     }
     const characters=new Set(plan.content.flatMap(run=>Array.from(run.text)));
     return {kind:'pdf.writeContentsPage',title,topLevel,timestamp,pageNumber:position+i,runs:plan.content,links,
-      glyphs:Object.fromEntries([...characters].map(char=>[char,glyphs[char]!]))};
+      glyphs:Object.fromEntries([...characters].map(char=>[char,requiredGlyph(glyphs,char)]))};
   });
   return {page:position,count:created,rows:entries.length,command:{kind:'document.batch' as const,commands:[...removal,...insertions,...writes]}};
 }
@@ -195,8 +205,11 @@ export function buildPdfContentsPage(model:PdfDocumentModel,command:ContentsPage
   const content=command.runs.flatMap(({text,x,y,size,link})=>{
     const pieces:{font:string;hex:string}[]=[];
     for(const char of text) {
-      const {font,hex}=codes.get(char)!;
-      if(pieces.at(-1)?.font===font) pieces.at(-1)!.hex+=hex;
+      const code=codes.get(char);
+      if(!code)throw new Error('目录字体缺少字形。');
+      const {font,hex}=code;
+      const last=pieces.at(-1);
+      if(last?.font===font) last.hex+=hex;
       else pieces.push({font,hex});
     }
     return ['q',link?'0.09 0.24 0.46 rg':'0.09 0.13 0.20 rg','BT','1 0 0 1 '+num(x)+' '+num(y)+' Tm',

@@ -71,7 +71,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
     const value=resolve(item);
     if(!ref(item)||!dict(value)) throw new Error('页面批注不可解析。');
     const e={...value.entries};
-    if(e.P!==undefined && !samePdfRef(e.P as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined,page.pageRef)) throw new Error('批注与页面归属不符。');
+    if(e.P!==undefined && !samePdfRef(e.P,page.pageRef)) throw new Error('批注与页面归属不符。');
     if((Number(resolve(e.F))&128) || e.FixedPrint!==undefined)
       throw new Error('页面含锁定或固定打印位置的批注，已取消整个变换。');
     const box=points(e.Rect);
@@ -99,7 +99,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
     for(const r of contents) {
       const v=resolve(r);
       if(!ref(r)||!isPdfStream(v)) throw new Error('页面内容流缺失。');
-      const stream=readPdfDocumentContentStreamAst(model,v as Parameters<typeof readPdfDocumentContentStreamAst>[1],{ref:r});
+      const stream=readPdfDocumentContentStreamAst(model,v,{ref:r});
       for(const node of stream.nodes) {
         if(node.operator==='q') depth++;
         if(node.operator==='Q' && --depth<0) throw new Error('图形状态栈下溢，不能安全包裹内容。');
@@ -141,7 +141,7 @@ export function planPdfContentTransform(model:PdfDocumentModel,command:Transform
       if(explicit.has(v)) {
         const fit=pdfNameValue(resolve(v[1]));
         if(fit==='Fit'||fit==='FitB') return v;
-        const axes=parameters.get(fit!);
+        const axes=fit ? parameters.get(fit) : undefined;
         if(!axes || v.length!==axes.length+2) throw new Error('链接目标的视图参数不完整。');
         return v.map((p,i)=>i<2 || axes[i-2]==='-' || resolve(p)===null?p:checked(p,axes[i-2]==='x'?dx:dy));
       }

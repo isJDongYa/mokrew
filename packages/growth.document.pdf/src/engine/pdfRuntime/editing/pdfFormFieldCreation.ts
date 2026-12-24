@@ -1,3 +1,4 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { isList } from '@mokrew/contracts/field-values';
 import type { Entries, ObjectWriter } from './pdfCatalogWriter.js';
 import type { PdfPageModel, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -154,7 +155,7 @@ function duplicateFieldPlan(model: PdfDocumentModel, page: PdfPageModel, command
     const {x,y}=command;
     const rect: [number,number,number,number]=[x,y,x+right-left,y+top-bottom];
     if (!rect.every(Number.isFinite) || rect[0]>=rect[2] || rect[1]>=rect[3]
-        || rect[0]<page.cropBox[0]! || rect[1]<page.cropBox[1]! || rect[2]>page.cropBox[2]! || rect[3]>page.cropBox[3]!) {
+        || !isBox(page.cropBox) || rect[0]<page.cropBox[0] || rect[1]<page.cropBox[1] || rect[2]>page.cropBox[2] || rect[3]>page.cropBox[3]) {
         throw new RangeError('Place the copied PDF field completely inside the visible page');
     }
     const field: Entries={FT:name(source.type),T:encodeFormValue(title), Type:name('Annot'),Subtype:name('Widget'),P:page.pageRef,Rect:rect};

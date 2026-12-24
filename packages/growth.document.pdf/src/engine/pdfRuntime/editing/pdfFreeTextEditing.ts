@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { type FreeText, type Rectangle, finiteArray, isRectangle, rgb } from './pdfAnnotationCommands.js';
 import { isPdfName, isPdfDict, type PdfDictValue, type PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
@@ -179,7 +179,7 @@ function wrapAppearanceText(source: string, max: number, rows: number) {
             let width=0;
             let space=-1;
             while (end<paragraph.length) {
-                const char=paragraph[end]!;
+                const char=itemAt(paragraph, end);
                 width+=helvetica[char.charCodeAt(0)-32] ?? 556;
                 if (end>start && width>max) break;
                 if (char===' ') space=end;

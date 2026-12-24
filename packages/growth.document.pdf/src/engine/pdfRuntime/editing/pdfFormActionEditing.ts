@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SetFormAction } from './pdfFormEditingValues.js';
 import type { PdfFormFieldSnapshot } from '../pdfTypes.js';
 import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -34,7 +35,8 @@ function calculationChanges(model: PdfDocumentModel,fields: PdfFormFieldSnapshot
     const append=!current.includes(field.id);
     if(append)current.push(field.id);
     const next: PdfFormFieldSnapshot[]=fields.map(({calculation,...item})=>item);
-    const candidate=next.find(item=>item.id===field.id)!;
+    const candidate=next.find(item=>item.id===field.id);
+    if(!candidate)throw new Error('计算字段已不存在。');
     candidate.additionalActions=[...(candidate.additionalActions??[]).filter(a=>a.event!=='C'),
         {event:'C',action:{type:'JavaScript',script}}];
     describePdfCalculations(next,current);
@@ -71,7 +73,7 @@ export function planPdfFormAction(model: PdfDocumentModel, command: SetFormActio
         const list = names.map((name: string) => {
             const matches = fields.filter(field => field.name === name);
             if (matches.length !== 1) throw new Error(`PDF reset target is ambiguous: ${name}`);
-            return parseRefSnapshot(matches[0]!.ref) ?? encodeFormValue(name);
+            return parseRefSnapshot(itemAt(matches, 0).ref) ?? encodeFormValue(name);
         });
         entries.A = pdfDict({ S: pdfName('ResetForm'), ...(list.length ? { Fields: list, Flags: command.exclude ? 1 : 0 } : {}) });
     } else throw new TypeError('The PDF form action is not supported');

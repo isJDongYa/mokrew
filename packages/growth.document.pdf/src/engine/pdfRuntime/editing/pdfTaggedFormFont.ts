@@ -41,7 +41,8 @@ function unicodeMap(codes:string[]) {
 
 function writeFace(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add:(ref:Ref,value:PdfValue)=>void) {
   const {face,bytes}=packagedFace(bonds);
-  const font=name(face.postScriptName!);
+  if(!face.postScriptName || !face.advanceWidth)throw new Error('可访问表单缺少字体名称或字宽。');
+  const font=name(face.postScriptName);
   const encoding=name('WinAnsiEncoding');
   const {unicode}=buildPdfEncodingMaps(new Map(),dict({Encoding:encoding}));
   const codes:string[]=[],widths:number[]=[];
@@ -49,7 +50,7 @@ function writeFace(model:PdfDocumentModel,bonds:Bonds|undefined,next:()=>Ref,add
     const char=unicode.get(c);
     const point=char?.codePointAt(0);
     const gid=point === undefined ? undefined : face.glyphIndexForCodePoint?.(point);
-    const advance=gid && face.advanceWidth!(gid);
+    const advance=gid && face.advanceWidth(gid);
     widths.push(advance || 0);
     if (advance && char) codes.push('<'+c.toString(16)+'> <'+Buffer.from(char,'utf16le').swap16().toString('hex')+'>');
   }
@@ -88,7 +89,8 @@ export function taggedFormAppearances(model:PdfDocumentModel,bonds:Bonds|undefin
     const {reference,widths,unicode}=fallback??=writeFace(model,bonds,next,add);
     const lines=plan.multiline ? plan.text.split(/\r\n?|\n/u) : [plan.text.replace(/\r\n?|\n/gu,' ')];
     plan.advances=lines.map(line=>[...line].reduce((sum,char)=>{
-      const code=char.codePointAt(0)!;
+      const code=char.codePointAt(0);
+      if(code===undefined)throw new Error('无法映射空字符。');
       const width=widths[code-32];
       if (!width || unicode.get(code)!==char) throw new Error('无法为可访问表单的所有字符生成无损外观。');
       return sum+width/1000;

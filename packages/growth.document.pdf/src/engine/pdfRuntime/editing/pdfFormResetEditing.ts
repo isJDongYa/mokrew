@@ -73,13 +73,13 @@ function validateResettableField(model: PdfDocumentModel, field: PdfFormFieldSna
     }
     if (field.type === 'Ch' && value !== undefined) validatePdfChoiceFieldValue(field, value);
     if (field.type === 'Btn') validatePdfButtonFieldValue(field, value ?? 'Off');
-    if (['Tx', 'Ch'].includes(field.type!) && (field.widgets?.length ?? 0) > 0) {
+    if (['Tx', 'Ch'].includes(field.type ?? '') && (field.widgets?.length ?? 0) > 0) {
         formTextAppearancePlan(model, field, value ?? (field.type === 'Ch' ? [] : ''));
     }
 }
 
 function isResettableField(field: PdfFormFieldSnapshot): field is PdfFormFieldSnapshot & { name: string; ref: string } {
     return Boolean(field.name && field.ref && ((field.flags ?? 0) & 1) === 0
-        && ['Tx', 'Ch', 'Btn'].includes(field.type!)
+        && ['Tx', 'Ch', 'Btn'].includes(field.type ?? '')
         && !(field.type === 'Btn' && isPdfPushbuttonField(field)));
 }

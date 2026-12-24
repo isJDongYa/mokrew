@@ -112,7 +112,7 @@ function appendPdfTextItem(context: PdfTextShowingContext, rawText: string, text
         })) } : {}),
         ...(compound || context.textGeometry === true || context.textGeometry==='hit' || context.textGeometry==='layout' ||
             (!decoded.vertical && (reverse || matrix[0]<=0 || matrix[3]<=0 || Math.abs(matrix[1])+Math.abs(matrix[2])>.0001))
-            ? { advances: decoded.glyphs.map(glyph => [glyph.text, direction*glyph.advance, direction*glyph.width]),
+            ? { advances: decoded.glyphs.map((glyph):[string,number,number] => [glyph.text, direction*glyph.advance, direction*glyph.width]),
                 ...(!decoded.vertical && font.markupBounds ? {markupBounds:font.markupBounds} : {}) } : {}),
         ...(context.semanticTag ? {semanticTag:context.semanticTag} : {}),
         ...context.ocr,
@@ -294,7 +294,7 @@ export function applyPdfTextShowingOperator(context: PdfTextShowingContext, oper
 // Positions are in page points. Origin is the painted glyph origin, not
 // necessarily the cursor (W2 and DW2 can offset it in both directions).
 function pdfGlyphPositions([a,b,c,d,x,y]: [number, number, number, number, number, number],decoded: PdfDecodedTextRun,size: number) {
-    const point=(u: number,v: number)=>[a*u+c*v+x,b*u+d*v+y];
+    const point=(u: number,v: number): [number,number]=>[a*u+c*v+x,b*u+d*v+y];
     let cursor=0;
     return decoded.glyphs.map(glyph=>{
         const [dx,dy]=glyph.origin??[0,0];

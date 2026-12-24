@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { type Link, type LinkTarget } from './pdfAnnotationCommands.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validateCurrentPageNumber } from './pdfPageSequence.js';
@@ -22,8 +22,8 @@ export function validatePdfLinkAnnotationCommand(command: Link, { pageCount, upd
     if (command.x !== undefined && hasQuadPoints) {
         const bounds = pdfLinkQuadPointsRect(quad);
         const epsilon = 0.001;
-        if (bounds[0]! < command.x - epsilon || bounds[1]! < command.y - epsilon
-            || bounds[2]! > command.x + command.width + epsilon || bounds[3]! > command.y + command.height + epsilon) {
+        if (itemAt(bounds, 0) < command.x - epsilon || itemAt(bounds, 1) < command.y - epsilon
+            || itemAt(bounds, 2) > command.x + command.width + epsilon || itemAt(bounds, 3) > command.y + command.height + epsilon) {
             throw new RangeError('PDF Link QuadPoints must be contained by the annotation rectangle');
         }
     }

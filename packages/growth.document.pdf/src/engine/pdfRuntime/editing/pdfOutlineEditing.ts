@@ -42,7 +42,7 @@ function refKey(value: PdfValue | undefined): string | null {
 
 function modelDict(model: PdfDocumentModel, value: PdfValue | undefined, label: string) {
     if (!isPdfRef(value)) throw new Error(`PDF ${label} must be an indirect dictionary`);
-    const object = model.objects.get(refKey(value)!);
+    const object = model.objects.get(objectKey(value.objectNumber,value.generationNumber));
     if (!isPdfDict(object?.value)) throw new Error(`PDF ${label} is not an editable indirect dictionary`);
     return object.value;
 }

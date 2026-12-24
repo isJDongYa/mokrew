@@ -1,3 +1,4 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import type { PdfAnnotationInputs } from './pdfAnnotationCommands.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -25,8 +26,9 @@ export function planPdfAnnotationMove(model: PdfDocumentModel, page: ReturnType<
     }
     const watermark = pdfFixedPrintWatermark(rect,annotation,page,value=>model.resolve(value));
     const location = watermark?.pageRect ?? rect;
-    const dx = command.x - Math.min(location[0]!, location[2]!);
-    const dy = command.y - Math.min(location[1]!, location[3]!);
+    if(!isBox(location))throw new Error('无效的 PDF 批注位置。');
+    const dx = command.x - Math.min(location[0], location[2]);
+    const dy = command.y - Math.min(location[1], location[3]);
     if (watermark) {
         const [a,b,c,d] = watermark.toMedia;
         const [xx,xy,yx,yy,x,y] = watermark.matrix;

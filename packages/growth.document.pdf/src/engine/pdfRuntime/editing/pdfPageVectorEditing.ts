@@ -1,4 +1,5 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isBox } from '@mokrew/contracts/pdf-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { privateValue } from '../privateEntries.js';
 import { localObjectMatrix, objectMatrix } from '../geometry/pdfObjectMatrix.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';
@@ -35,7 +36,6 @@ type VectorOrder = { pageNumber: number; target: VectorTarget; order: 'front' | 
 type VectorSelection = Pick<VectorOutline, 'pageNumber' | 'target'>;
 type PdfDocument = ReturnType<typeof parsePdfDocumentModel>;
 type StreamRef = ReturnType<typeof pdfRef>;
-type Stream = ReturnType<typeof pdfStream> & { kind: 'stream' };
 type ContentAst = ReturnType<typeof createPdfAuthoredContentStreamAst>;
 type Operation = Parameters<typeof createPdfAuthoredContentStreamAst>[2][number];
 const boundaryKey = 'MokrewVectorBoundary';
@@ -88,13 +88,14 @@ function shapePath({ shape, x, y, width, height }: VectorShape): Operation[] {
 
 export function vectorProgram(command: VectorShape): Operation[] {
     const { fillColor, strokeColor, strokeWidth } = command;
+    if(strokeColor && strokeWidth===undefined)throw new RangeError('PDF vector stroke width is required');
     return [operation('q'), ...(fillColor ? [numeric(fillColor, 'rg')] : []),
-        ...(strokeColor ? [numeric(strokeColor, 'RG'), numeric([strokeWidth!], 'w')] : []),
+        ...(strokeColor && strokeWidth!==undefined ? [numeric(strokeColor, 'RG'), numeric([strokeWidth], 'w')] : []),
         ...shapePath(command), operation(fillColor ? strokeColor ? 'B' : 'f' : 'S'), operation('Q')];
 }
 
 function streamMarker(value: unknown, key: string): string | undefined {
-    return isPdfStream(value) ? pdfNameValue(privateValue((value as Stream).dict.entries, key))! : undefined;
+    return isPdfStream(value) ? pdfNameValue(privateValue(value.dict.entries, key)) ?? undefined : undefined;
 }
 
 export function isolateVectorPaint(contents: unknown[], resolveValue: (value: unknown) => unknown,
@@ -102,7 +103,7 @@ export function isolateVectorPaint(contents: unknown[], resolveValue: (value: un
     const isOriginal = (source: unknown) => {
         const stream = resolveValue(source);
         return !streamMarker(stream, pdfVectorShapeKey)
-            && !(isPdfStream(stream) && privateValue((stream as Stream).dict.entries, 'MokrewFormPlacement') === true);
+            && !(isPdfStream(stream) && privateValue((stream).dict.entries, 'MokrewFormPlacement') === true);
     };
     const firstOriginal = contents.find(isOriginal);
     if (firstOriginal === undefined) return;
@@ -146,12 +147,12 @@ function selectedVectorPath(model: PdfDocument, { pageNumber, target }: VectorSe
     if (!page || !isPdfRef(page.pageRef) || !target) throw new RangeError('PDF vector edit requires a page and path target');
     const raw = page.dict.entries.Contents;
     const resolved = model.resolve(raw);
-    const contents: unknown[] = isList(resolved) ? [...resolved] : [raw];
-    const source = { objectNumber: target.streamObjectNumber, generationNumber: target.streamGenerationNumber, kind: 'ref' };
-    const matching = contents.filter(entry => samePdfRef(entry as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, source as Parameters<typeof samePdfRef>[1]));
+    const contents = isList(resolved) ? [...resolved] : raw===undefined ? [] : [raw];
+    const source = { objectNumber: target.streamObjectNumber, generationNumber: target.streamGenerationNumber, kind: 'ref' as const };
+    const matching = contents.filter(entry => samePdfRef(entry, source));
     if (matching.length !== 1) throw new RangeError('PDF vector path does not identify one stream occurrence on the selected page');
-    const reference = matching[0] as StreamRef;
-    const stream = model.resolve(reference) as Stream;
+    const reference = source;
+    const stream = model.resolve(reference);
     if (!isPdfStream(stream) || stream.dict.entries.F !== undefined) throw new TypeError('PDF vector edit requires a local content stream');
     const ast = readPdfDocumentContentStreamAst(model, stream, { ref: reference });
     const { nodes } = ast;
@@ -181,7 +182,7 @@ function requirePageOwnedVector(model: PdfDocument, path: ReturnType<typeof sele
         if ((model.objectReferences.incoming.get(arrayKey) ?? []).every((owner) => owner.fromKey === pageKey)) owners.add(arrayKey);
     }
     const incoming = model.objectReferences.incoming.get(objectKey(reference.objectNumber, reference.generationNumber)) ?? [];
-    if (incoming.some((owner) => !owners.has(owner.fromKey!))) {
+    if (incoming.some((owner) => !owner.fromKey || !owners.has(owner.fromKey))) {
         throw new Error('PDF vector edits require a page-owned stream');
     }
 }
@@ -297,8 +298,9 @@ export function planPdfVectorVertices(model:PdfDocument,command:VectorSelection 
     const path=selectedVectorPath(model,command,clip);
     if(clip){
         const {affected}=inspectPdfClipImpact(model,command);
-        if(!isList(command.expectedAffected)||affected.length!==command.expectedAffected.length ||
-            affected.some((id,i)=>id!==command.expectedAffected![i]))
+        const expected=command.expectedAffected;
+        if(!isList(expected)||affected.length!==expected.length ||
+            affected.some((id,i)=>id!==expected[i]))
             throw new Error('请先核实剪裁影响的绘制节点 '+affected.join(', '));
     }
     const {geometry,nodes,first,last}=path;
@@ -320,9 +322,11 @@ export function planPdfVectorVertices(model:PdfDocument,command:VectorSelection 
         offset+=expanded(node)?8:node.operands.length;
         const values=points.slice(start,offset).map(value=>Number(value.toFixed(6)));
         if(!expanded(node))return [{...node,operands:values}];
-        const [x,y,w,h]=node.operands.map(Number) as [number,number,number,number];
+        const rectangle=node.operands.map(Number);
+        if(!isBox(rectangle))throw new RangeError('PDF rectangle requires four coordinates');
+        const [x,y,w,h]=rectangle;
         const corners=[x,y,x+w,y,x+w,y+h,x,y+h];
-        if(values.every((v,i)=>Math.abs(v-corners[i]!)<1e-6))return [node];
+        if(values.every((v,i)=>Math.abs(v-itemAt(corners, i))<1e-6))return [node];
         return [operation('m',values.slice(0,2)),operation('l',values.slice(2,4)),
             operation('l',values.slice(4,6)),operation('l',values.slice(6,8)),operation('h')];
     });
@@ -351,7 +355,7 @@ export function planPdfVectorMove(model:PdfDocument,command:VectorSelection & {d
     const replacement=geometry.map(node=>({...node,operands:node.operands.map((value,index)=>{
         if (typeof value!=='number') throw new TypeError('PDF 路径包含无效坐标。');
         if (node.operator==='re' && index>=2) return value;
-        return Number((value+local[4+index%2]!).toFixed(6));
+        return Number((value+itemAt(local, 4+index%2)).toFixed(6));
     })}));
     return replaceVectorPath(model,path,[...nodes.slice(0,first),...replacement,...nodes.slice(last)]);
 }
@@ -362,7 +366,7 @@ export function planPdfVectorGroup(model:PdfDocument,command:{kind:string;pageNu
         throw new RangeError('请在同一页选择至少两个独立图形。');
     }
     const paths=command.targets.map(target=>independentVectorPath(model,{pageNumber:command.pageNumber,target}));
-    const {page}=paths[0]!;
+    const {page}=itemAt(paths, 0);
     const members=paths.map(path=>path.reference);
     const keys=new Set(members.map(ref=>objectKey(ref.objectNumber,ref.generationNumber)));
     if (keys.size!==members.length) throw new RangeError('不能重复组合相同的路径。');
@@ -376,7 +380,7 @@ export function planPdfVectorGroup(model:PdfDocument,command:{kind:string;pageNu
     if (command.kind==='pdf.groupVectorShapes') {
         if (affected.length) throw new Error('请先取消已有组合。');
         groups.push(members);
-    } else if (affected.length!==1 || affected[0]!.length!==members.length || !affected[0]!.every(included)) {
+    } else if (affected.length!==1 || itemAt(affected, 0).length!==members.length || !itemAt(affected, 0).every(included)) {
         throw new Error('请选择完整的图形组合。');
     }
     const entries={...page.dict.entries};
@@ -388,7 +392,7 @@ export function planPdfVectorGroup(model:PdfDocument,command:{kind:string;pageNu
 export function planPdfVectorOrder(model: PdfDocument, command: VectorOrder) {
     if (!['front', 'back'].includes(command.order)) throw new TypeError('Unknown PDF vector stacking order');
     const {page,contents,reference}=independentVectorPath(model,command);
-    const ordered = contents.filter(entry => !samePdfRef(entry as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, reference));
+    const ordered = contents.filter(entry => !samePdfRef(entry, reference));
     const objects: { ref: StreamRef; value: ReturnType<typeof pdfStream> | ReturnType<typeof pdfDict> }[] = [];
     const contentStreams: { ref: StreamRef; ast: ContentAst }[] = [];
     if (command.order === 'back') ordered.unshift(reference);

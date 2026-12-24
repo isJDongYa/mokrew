@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfImageEdit, PdfPageModel, Pdf2DocumentEditCommand } from '../pdfTypes.js';
 import type { PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -104,7 +105,7 @@ export function writePdfImageOccurrenceCommands({
         const nodes: Draft[] = [...source.ast.nodes];
         if (command.kind === 'pdf.setImagePlacement') {
             const index = command.target.transformOperatorIndex;
-            const transform = nodes[index]!;
+            const transform = itemAt(nodes, index);
             const existing = transform.operands.every((v):v is number=>typeof v==='number') ? decomposePdfImagePlacement(transform.operands) : undefined;
             nodes[index] = { ...transform, operands: pdfImagePlacementMatrix({
                 ...command,
@@ -115,7 +116,7 @@ export function writePdfImageOccurrenceCommands({
         }
         else if (command.kind === 'pdf.setImageCrop') {
             const replacement = pdfImageCropNodes(command);
-            const cropEnd = command.target.operatorIndex - Number(Boolean(pdfImageOpacityResource(nodes[command.target.operatorIndex - 1]!)));
+            const cropEnd = command.target.operatorIndex - Number(Boolean(pdfImageOpacityResource(nodes[command.target.operatorIndex - 1])));
             nodes.splice(
                 command.target.transformOperatorIndex + 1,
                 cropEnd - command.target.transformOperatorIndex - 1,
@@ -135,7 +136,7 @@ export function writePdfImageOccurrenceCommands({
             if (!Object.hasOwn(states, name)) states[name] = pdfDict({ Type: pdfName('ExtGState'), ca: command.opacity });
             entries.Resources = pdfDict({ ...resources.entries, ExtGState: pdfDict(states) });
             const index = command.target.operatorIndex;
-            const replacing = Number(Boolean(pdfImageOpacityResource(nodes[index - 1]!)));
+            const replacing = Number(Boolean(pdfImageOpacityResource(itemAt(nodes, index - 1))));
             nodes.splice(index - replacing, replacing, { ...(replacing ? nodes[index - 1] : {}),
                 operator: 'gs', operands: [pdfName(name)] });
         }
@@ -147,11 +148,11 @@ export function writePdfImageOccurrenceCommands({
             let suffix = 1;
             while (Object.hasOwn(entriesByName, `MokrewImage${suffix}`)) suffix += 1;
             const name = `MokrewImage${suffix}`;
-            const prior=nodes[command.target.operatorIndex]!.operator==='Do'?resolveValue(entriesByName[command.imageName]):undefined;
+            const prior=nodes[command.target.operatorIndex]?.operator==='Do'?resolveValue(entriesByName[command.imageName]):undefined;
             entriesByName[name] = addPdfImageObjects(replacement, nextRef, addObject,prior,model);
             entries.Resources = pdfDict({ ...resources.entries, XObject: pdfDict(entriesByName) });
             const index = command.target.operatorIndex;
-            const { inlineImage: _inlineImage, ...draw } = nodes[index]!;
+            const { inlineImage: _inlineImage, ...draw } = itemAt(nodes, index);
             nodes[index] = { ...draw, operator:'Do', operands: [pdfName(name)] };
             if (command.fit === 'contain' || command.fit === 'cover') fitReplacement(nodes, command, replacement);
         }
@@ -215,7 +216,7 @@ function isPageOwnedStream(model: PdfDocumentModel, pageRef: PdfRefValue, conten
         const arrayKey = objectKey(contents.objectNumber, contents.generationNumber);
         if ((incoming.get(arrayKey) ?? []).every(owner => owner.fromKey === pageKey)) owners.add(arrayKey);
     }
-    return (incoming.get(key) ?? []).every(owner => owners.has(owner.fromKey!));
+    return (incoming.get(key) ?? []).every(owner => owner.fromKey!==null && owners.has(owner.fromKey));
 }
 
 function pageContentSources(model: PdfDocumentModel, rawContents: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined, resolveValue: ResolveValue) {
