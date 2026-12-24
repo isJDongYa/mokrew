@@ -97,12 +97,11 @@ export function getUnsupportedPdfStreamFilters(dict: PdfFilterDict): string[] {
     });
 }
 type DecodeLimits = { [K in keyof typeof PDF_STREAM_DECODE_LIMITS]:number };
-type DecodeOptions = {
+export type PdfStreamDecodeOptions = {
     limits?:Partial<DecodeLimits>;
     strict?:boolean;
-    environmentBonds?:import('../pdfTypes.js').PdfEnvironment;
 };
-export function decodePdfStreamDataWithDiagnostics(data: Buffer, dict: PdfFilterDict, options: DecodeOptions = {}): PdfStreamDecodeResult {
+export function decodePdfStreamDataWithDiagnostics(data: Buffer, dict: PdfFilterDict, options: PdfStreamDecodeOptions = {}): PdfStreamDecodeResult {
     const rawFilters = dict.entries.Filter;
     const list=Array.isArray(rawFilters) ? rawFilters : rawFilters==null ? [] : [rawFilters];
     const invalid=list.findIndex(item=>!isPdfName(item));
@@ -165,7 +164,6 @@ export function decodePdfStreamDataWithDiagnostics(data: Buffer, dict: PdfFilter
                 width: numericFilterValue(dict.entries.Width) ?? 0,
                 height: numericFilterValue(dict.entries.Height) ?? 0,
                 globals: jbig2Globals(params),
-                environmentBonds: options.environmentBonds,
             });
         }
         else if (canonicalFilter === 'CCITTFaxDecode' && isCcittFaxDecodeSupported(params)) {
@@ -226,7 +224,7 @@ function decodePdfCompressed(data: Buffer, outputLimit: { maximum: number; reaso
         throw error;
     }
 }
-export function decodePdfStreamData(data: Buffer, dict: PdfFilterDict, options: DecodeOptions = {}): Buffer {
+export function decodePdfStreamData(data: Buffer, dict: PdfFilterDict, options: PdfStreamDecodeOptions = {}): Buffer {
     const decoded = decodePdfStreamDataWithDiagnostics(data, dict, options);
     if (decoded.unsupportedFilters.length > 0) {
         throw new Error(`Unsupported PDF stream filters: ${decoded.unsupportedFilters.join(', ')}`);

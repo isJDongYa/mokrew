@@ -4,7 +4,7 @@
     "software/mermaid.json": "d87c6ee5c5758f2f1b8dcf87ef1eb9336e4f33a9a7bb73ca1466b0db6ad0c526",
     "native/canvas.json": "c3a8b3c0998503d94acbce08a279af9400ce6dd151376c245398646afb0006d2",
     "sources/archives.json": "1e6b40391f970d4a744043984a073a2de19fb226ea81c00053a9dedf943c777f",
-    "assets.json": "084b464cda57cc8b964da069af72cb7b6960ad338c39c6e79e920433cd874182",
+    "assets.json": "f1269c64621ca679520acd8197c0d4b1533ea634064261d52354d86ac52f156a",
     "sources/README.txt": "daa9069a2ac62e3203f575ab71530adc9e4eacdacbc5c51b183d82fec1df2ec3"
   },
   "components": [
@@ -39,30 +39,87 @@
     },
     {
       "id": "pdf-tables",
-      "name": "Mozilla PDF.js and Adobe glyph data",
-      "version": "Glyph List 2.0 and font metrics",
-      "license": "Apache-2.0 AND BSD-3-Clause",
+      "name": "Adobe Glyph List and Zapf Dingbats mappings",
+      "version": "2.0",
+      "license": "BSD-3-Clause",
       "category": "datasets",
       "usedBy": [
         "@mokrew/growth.document.pdf"
       ],
-      "source": "https://github.com/mozilla/pdf.js",
+      "source": "https://github.com/adobe-type-tools/agl-aglfn",
       "notice": "datasets/pdf-tables.txt",
-      "sha256": "83bd3489fbb063bae0135a94a35e46ac9f4ff725805cbe6da0ce111e6e1a73ee",
+      "sha256": "3b54095add5cb3c41a0d7ce2727d82d4c463357e5fa7513b2750e0c3347eaa0c",
       "modified": true
     },
     {
-      "id": "pdfjs",
-      "name": "PDF.js bundled resources",
-      "version": "6.1.200",
-      "license": "LicenseRef-PDFjs-Resources",
-      "category": "software",
+      "id": "reportlab",
+      "name": "ReportLab font encodings and widths",
+      "version": "4.4.4",
+      "license": "BSD-3-Clause",
+      "category": "datasets",
       "usedBy": [
-        "pdfjs-dist@6.1.200"
+        "@mokrew/growth.document.pdf"
       ],
-      "source": "https://www.npmjs.com/package/pdfjs-dist/v/6.1.200",
-      "notice": "software/pdfjs.txt",
-      "sha256": "051bc4b96b74e96462e2f7f64bd6c87e53c2591c0ce9bd3d97c9d5a9c5d2860f"
+      "source": "https://pypi.org/project/reportlab/4.4.4/",
+      "notice": "datasets/reportlab.txt",
+      "sha256": "a2bb251e421142af003131ade392add4a75f551efde03cc83f40a6ca6a17400c",
+      "modified": true
+    },
+    {
+      "id": "hayro-jbig2",
+      "name": "Hayro JBIG2, CCITT and JPEG 2000 decoders",
+      "version": "0.5.0 / 0.6.0 / 0.6.0",
+      "license": "MIT",
+      "category": "native",
+      "usedBy": [
+        "@mokrew/growth.document.pdf"
+      ],
+      "source": "https://github.com/LaurenzV/hayro",
+      "notice": "native/hayro.txt",
+      "sha256": "faee133e85679e10cac3aa50a4d1dc60492a91715953bf733b03cec668255a5d",
+      "modified": true
+    },
+    {
+      "id": "jpeg-decoder",
+      "name": "JPEG decoder",
+      "version": "0.3.2",
+      "license": "MIT",
+      "category": "native",
+      "usedBy": [
+        "@mokrew/growth.document.pdf"
+      ],
+      "source": "https://github.com/image-rs/jpeg-decoder",
+      "notice": "native/jpeg-decoder.txt",
+      "sha256": "4e0e73cda2199883aa866186675e8ea5a826b63bab445aadc5f80f8c959b2faf",
+      "modified": true
+    },
+    {
+      "id": "qcms",
+      "name": "QCMS",
+      "version": "0.3.0",
+      "license": "MIT",
+      "category": "native",
+      "usedBy": [
+        "@mokrew/growth.document.pdf"
+      ],
+      "source": "https://github.com/FirefoxGraphics/qcms",
+      "notice": "native/qcms.txt",
+      "sha256": "5360ec404c998ccc3a81e9c54fc76e28fefd07d758e802f0d205413409cc1bf4",
+      "modified": true
+    },
+    {
+      "id": "pdf-rust",
+      "name": "Rust standard library for the PDF codecs",
+      "version": "1.99.1",
+      "license": "MIT",
+      "category": "native",
+      "usedBy": [
+        "@mokrew/growth.document.pdf"
+      ],
+      "source": "https://github.com/rust-lang/rust",
+      "notice": "native/pdf-rust.txt",
+      "sha256": "df04bfcdf0adbaa24b6c61ee3b71addb4694bbb448e63da2d4a531c0032ba746",
+      "modified": true
     },
     {
       "id": "libxml",

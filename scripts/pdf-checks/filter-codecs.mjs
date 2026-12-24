@@ -8,6 +8,7 @@ import * as files from 'node:fs';
 import * as modules from 'node:module';
 import {join} from 'node:path';
 import {test} from 'node:test';
+import {deflateSync} from 'node:zlib';
 
 const { createCanvas, loadImage } = canvas;
 
@@ -15,6 +16,8 @@ const { parsePdfDocumentModel } = await engine('document/pdfDocumentModel');
 const { createPdf2DocumentSession } = await engine('editing/pdfDocumentSession');
 const { createPdfPreviewDocumentSourceFromModel, readPdfDocumentModel } = await engine('pdfEngine');
 const { decodePdfStreamDataWithDiagnostics } = await engine('filters/pdfFilters');
+const { createPdfImageEncodingContext } = await engine('content/pdfStreamContexts');
+const { decodePdfEmbeddedStreamData } = await engine('filters/pdfEmbeddedStreamData');
 const { writePdfWithFullCrossReference } = await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 const path = filename => join(fixtures,filename);
 
@@ -105,6 +108,43 @@ test('PDF-P160–P164 renders all four image filters including two JBIG2 images 
   assert.deepEqual(render(target,'pdf-codec-saved-independent'),render(path(fixture),'pdf-codec-source-independent'));
 });
 
+test('JBIG2 shared symbols decode identically with optional page and dictionary headers', () => {
+  const {objects} = parsePdfDocumentModel(sample(fixture));
+  const shared = objects.get('10 0');
+  const headers = [
+    Buffer.alloc(0),
+    Buffer.from('974a42320d0a1a0a03', 'hex'), // Sequential, page count unknown.
+    Buffer.from('974a42320d0a1a0a0100000001', 'hex'),
+  ];
+  for (const key of ['9 0', '11 0']) {
+    const image = objects.get(key).value;
+    const expected = createPdfImageEncodingContext(objects).decodeStream(image);
+    assert.ok(expected.some(byte => byte !== 255), 'the symbol dictionary must paint ink');
+    for (const header of headers) for (const compressed of [false, true]) {
+      const symbols = Buffer.concat([header, shared.value.data]);
+      const data = compressed ? deflateSync(symbols) : symbols;
+      const original = Buffer.from(data);
+      const entries = { Length: data.length };
+      if (compressed) entries.Filter = { kind:'name', value:'FlateDecode' };
+      const value = { ...shared.value, data, dict:{kind:'dict', entries} };
+      const table = new Map(objects).set('10 0', { ...shared, value });
+      const context = createPdfImageEncodingContext(table);
+      for (const pageHeader of headers) {
+        const stream = { ...image, data: Buffer.concat([pageHeader, image.data]) };
+        const label = key + ' globals=' + header.length + ' page=' + pageHeader.length + ' flate=' + compressed;
+        assert.ok(context.decodeStream(stream).equals(expected), label);
+        const {Filter, DecodeParms} = stream.dict.entries;
+        const layered = { ...stream, data:deflateSync(stream.data), dict:{kind:'dict', entries:{
+          ...stream.dict.entries, Filter:[{kind:'name', value:'FlateDecode'}, Filter], DecodeParms:[null, DecodeParms],
+        }} };
+        assert.ok(decodePdfEmbeddedStreamData(table,layered).equals(expected), label);
+        assert.ok(context.decodeStream(layered,{withoutLastFilter:true}).equals(stream.data), label);
+      }
+      assert.deepEqual(data, original);
+    }
+  }
+});
+
 test('PDF-V003 registers valid and damaged inputs for every standard stream filter and the Brotli extension',async()=>{
   const damagedModel = parsePdfDocumentModel(sample(damagedText));
   for (const [index,[name,healthy,objectNumber,error]] of registry.entries()) {
@@ -122,7 +162,7 @@ test('PDF-V003 registers valid and damaged inputs for every standard stream filt
     const dict = index===3 ? {...stream.dict,entries:{...stream.dict.entries,DecodeParms:{
       kind:'dict',entries:{JBIG2Globals:healthy.objects.get('10 0').value},
     }}} : stream.dict;
-    assert.ok(decodePdfStreamDataWithDiagnostics(stream.data,dict,{environmentBonds}).appliedFilters.includes(item.name));
+    assert.ok(decodePdfStreamDataWithDiagnostics(stream.data,dict).appliedFilters.includes(item.name));
     await assert.rejects(reader.readImageResourceBuffer('pdf-image:'+item.key.replace(' ',':')+':1:I'+index),item.damaged);
   }
   const protectedBytes = sample(encrypted);

@@ -1,42 +1,45 @@
-import type { PdfEnvironment } from '../pdfTypes.js';
-import { isPdfDict, isPdfStream, type PdfIndirectObject } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfFilterDict } from '../pdfTypes.js';
+import { isPdfDict, isPdfName, isPdfStream, type PdfIndirectObject, type PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { decodePdfStreamData } from './pdfFilters.js';
+import { decodePdfStreamData, type PdfStreamDecodeOptions } from './pdfFilters.js';
 
 type ObjectTable = Parameters<typeof resolvePdfValue>[0];
 type Stream = Extract<Parameters<typeof resolvePdfValue>[1], {kind:'stream'}>;
-type DecodeOptions = {
-    environmentBonds?: PdfEnvironment;
-    limits?: {
-        maxDecodedBytes?: number;
-        maxFilterCount?: number;
-        maxExpansionRatio?: number;
-        minimumExpansionBytes?: number;
-    };
-};
 
 const embeddedLimit = 24 * 1024 * 1024;
 const emptyObjects = new Map<string, PdfIndirectObject>();
 
-function normalizedDictionary(objects: ObjectTable, dict: import("../pdfTypes.js").PdfFilterDict) {
-    const resolve = (value: Parameters<typeof resolvePdfValue>[1]) => resolvePdfValue(objects, value);
-    const resolveArray = (value: Parameters<typeof resolvePdfValue>[1]) => {
+function normalizedDictionary(objects: ObjectTable, dict: PdfFilterDict, options: PdfStreamDecodeOptions, withoutLastFilter = false) {
+    const resolve = (value: PdfValue | undefined) => resolvePdfValue(objects, value);
+    const resolveArray = (value: PdfValue | undefined) => {
         const entry = resolve(value);
         return Array.isArray(entry) ? entry.map(item=>resolve(item) ?? null) : entry;
     };
-    const normalParams = (value: Parameters<typeof resolvePdfValue>[1]) => {
+    const selected = (value: PdfValue | undefined) => withoutLastFilter
+        ? (Array.isArray(value) ? value.slice(0,-1) : []) : value;
+    const filters = selected(resolveArray(dict.entries.Filter));
+    const params = selected(resolve(dict.entries.DecodeParms ?? dict.entries.DP));
+    const normalParams = (value: PdfValue | undefined, index: number) => {
         const entry = resolve(value);
-        return isPdfDict(entry) ? { kind:'dict' as const, entries:Object.fromEntries(
-            Object.entries(entry.entries).map(([key,item])=>[key,resolveArray(item) ?? null]),
-        ) } : entry;
+        if (!isPdfDict(entry)) return entry;
+        const entries = Object.fromEntries(Object.entries(entry.entries).map(([key,item])=>[key,resolveArray(item) ?? null]));
+        const filter = Array.isArray(filters) ? filters[index] : filters;
+        const globals = entries.JBIG2Globals;
+        // The symbol dictionary can have its own filter pipeline. Decode it once before parsing its header.
+        if (isPdfName(filter) && filter.value === 'JBIG2Decode' && isPdfStream(globals) && globals.dict.entries.Filter != null) {
+            const source = globals.dict.entries;
+            const resolved = { kind:'dict' as const, entries:{ ...source, Filter:resolveArray(source.Filter),
+                DecodeParms:resolveArray(source.DecodeParms ?? source.DP) } };
+            entries.JBIG2Globals = { ...globals, data:decodePdfStreamData(globals.data,resolved,options) };
+        }
+        return { kind:'dict' as const, entries };
     };
-    const params = resolve(dict.entries.DecodeParms ?? dict.entries.DP);
     return { kind:'dict' as const, entries:{
         ...dict.entries,
         Width:resolve(dict.entries.Width),
         Height:resolve(dict.entries.Height),
-        Filter:resolveArray(dict.entries.Filter),
-        DecodeParms:Array.isArray(params) ? params.map(item=>normalParams(item) ?? null) : normalParams(params),
+        Filter:filters,
+        DecodeParms:Array.isArray(params) ? params.map((item,index)=>normalParams(item,index) ?? null) : normalParams(params,0),
     } };
 }
 
@@ -47,7 +50,7 @@ export function pdfStreamStorageDictionary(dict: Stream['dict']) {
     } };
 }
 
-export function resolvePdfStreamStorage(objects: ObjectTable, stream: Stream, options: DecodeOptions = {}) {
+export function resolvePdfStreamStorage(objects: ObjectTable, stream: Stream, options: PdfStreamDecodeOptions = {}) {
     if (stream.dict.entries.F == null) return { data:stream.data, dict:stream.dict, options };
 
     // The reader resolves only PDF-embedded files. A path or URL in /F is never opened here.
@@ -63,11 +66,13 @@ export function resolvePdfStreamStorage(objects: ObjectTable, stream: Stream, op
         ...options.limits,
         maxDecodedBytes:Math.min(options.limits?.maxDecodedBytes ?? embeddedLimit, embeddedLimit),
     } };
-    const data = decodePdfStreamData(payload.data, normalizedDictionary(objects,payload.dict), bounded);
+    const data = decodePdfStreamData(payload.data, normalizedDictionary(objects,payload.dict,bounded), bounded);
     return { data, dict:pdfStreamStorageDictionary(stream.dict), options:bounded };
 }
 
-export function decodePdfEmbeddedStreamData(objects: ObjectTable = emptyObjects, stream: Stream, options: DecodeOptions = {}) {
+export function decodePdfEmbeddedStreamData(objects: ObjectTable = emptyObjects, stream: Stream,
+    options: PdfStreamDecodeOptions & { withoutLastFilter?: boolean } = {}) {
     const source = resolvePdfStreamStorage(objects,stream,options);
-    return decodePdfStreamData(source.data,normalizedDictionary(objects,source.dict),source.options);
+    const dict = normalizedDictionary(objects,source.dict,source.options,options.withoutLastFilter);
+    return decodePdfStreamData(source.data,dict,source.options);
 }

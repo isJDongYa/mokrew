@@ -1,5 +1,6 @@
-import type { JpxTile, PdfJpxImageData } from '../pdfTypes.js';
-import { JpxImage } from 'jpeg2000';
+import type { PdfJpxImageData } from '../pdfTypes.js';
+import { createPdfCodec } from './pdfCodecs.js';
+
 function* jpxBoxes(data: Buffer) {
     for (let offset = 0; offset + 8 <= data.length;) {
         let length = data.readUInt32BE(offset);
@@ -45,7 +46,7 @@ function jpxContainer(data: Buffer) {
     }
     throw new Error('JPEG 2000 image is missing its codestream');
 }
-function jpxSampleCount(stream: Buffer) {
+function jpxGeometry(stream: Buffer) {
     if (stream.length < 42 || stream.readUInt32BE(0) !== 0xff4fff51 || stream.readUInt16BE(stream.length-2) !== 0xffd9) {
         throw new Error('JPEG 2000 image is missing its size or end marker');
     }
@@ -56,68 +57,23 @@ function jpxSampleCount(stream: Buffer) {
     if (width <= 0 || height <= 0 || components <= 0 || sizeLength !== 38 + components * 3 || 4 + sizeLength > stream.length) {
         throw new Error('Invalid JPEG 2000 image geometry');
     }
-    return width * height * components;
+    return { width, height, components };
 }
-function validateJpxImage(image: JpxImage): { width: number; height: number; components: number; tiles: JpxTile[] } {
-    const width = image.width;
-    const height = image.height;
-    const components = image.componentsCount;
-    const tiles = image.tiles;
-    if (!Number.isInteger(width)
-        || !Number.isInteger(height)
-        || !Number.isInteger(components)
-        || width <= 0
-        || height <= 0
-        || components <= 0
-        || tiles.length === 0) {
-        throw new Error('Invalid JPXDecode image dimensions');
-    }
-    return { width, height, components, tiles };
-}
+
 export function decodePdfJpxImage(bytes: Buffer | Uint8Array, maxOutputBytes = 256 * 1024 * 1024): PdfJpxImageData {
     const data=Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
     const {stream,channelDefinition}=jpxContainer(data);
-    if (jpxSampleCount(stream) > maxOutputBytes) throw new RangeError('PDF JPEG 2000 raster exceeds the resource budget');
-    const componentCount = stream.readUInt16BE(40);
-    const componentDepths = Array.from({ length: componentCount }, (_, index) => (stream.readUInt8(42 + index * 3) & 0x7f) + 1);
-    let decoderInput = data;
-    if (componentDepths.includes(1)) {
-        // The decoder uses signed JS shifts to narrow to eight bits, which zeroes one-bit channels.
-        // Read these channels at an eight-bit level shift and expand samples around the midpoint below.
-        decoderInput = Buffer.from(stream);
-        for (const [index, depth] of componentDepths.entries()) {
-            if (depth === 1) decoderInput[42 + index * 3] = (stream.readUInt8(42 + index * 3) & 0x80) | 7;
-        }
-    }
-    const image = new JpxImage();
-    if (!('failOnCorruptedImage' in image)) throw new Error('The JPEG 2000 decoder does not expose its error policy');
-    image.failOnCorruptedImage = true;
-    image.parse(decoderInput);
-    const { width, height, components, tiles } = validateJpxImage(image);
+    const { width, height, components } = jpxGeometry(stream);
+    const samples = width * height * components;
+    if (samples > maxOutputBytes) throw new RangeError('PDF JPEG 2000 raster exceeds the resource budget');
+    const componentDepths = Array.from({ length: components }, (_, index) => (stream.readUInt8(42 + index * 3) & 0x7f) + 1);
+    const codec = createPdfCodec(stream);
+    const address = codec.jpx(samples);
+    if (!address) throw new Error('Invalid JPEG 2000 image data');
+    const output = Buffer.from(new Uint8Array(codec.memory.buffer, address, samples));
     const channels=channelDefinition ? [channelDefinition.alpha,...channelDefinition.colors] : [];
     const layout=channels.length===components && new Set(channels).size===components
         && channels.every(index=>index<components) ? channelDefinition:undefined;
-    const first=tiles[0];
-    const singleTile = first && tiles.length === 1 && first.left === 0 && first.top === 0
-        && first.width === width && first.height === height;
-    const output = singleTile ? Buffer.from(first.items) : Buffer.alloc(width * height * components);
-    if (!singleTile) {
-        for (const tile of tiles) {
-            const tileRowSize = tile.width * components;
-            for (let row = 0; row < tile.height; row += 1) {
-                const sourceStart = row * tileRowSize;
-                const sourceEnd = sourceStart + tileRowSize;
-                const targetStart = ((tile.top + row) * width + tile.left) * components;
-                output.set(tile.items.subarray(sourceStart, sourceEnd), targetStart);
-            }
-        }
-    }
-    for (const [index, depth] of componentDepths.entries()) {
-        if (depth !== 1) continue;
-        for (let sample = index; sample < output.length; sample += components) {
-            output[sample] = output.readUInt8(sample) >= 128 ? 255 : 0;
-        }
-    }
     return {
         width,
         height,

@@ -12,7 +12,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-core.syntax'],
             featureKeys: ['document-model'],
             scope: ['tokens', 'primitive objects', 'arrays', 'dictionaries', 'streams', 'stream boundaries', 'indirect objects', 'PDFDocEncoding text strings', 'UTF-8 BOM text strings', 'UTF-16 text strings', 'UTF-16BE incremental text-string writing'],
-            references: ['pdf.js/core/parser.js', 'PDFBox COSParser'],
+            references: ['PDFBox COSParser'],
         },
         {
             id: 'pdf-core.xref',
@@ -23,7 +23,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-core.cross-reference'],
             featureKeys: ['cross-reference'],
             scope: ['classic xref', 'xref stream', 'hybrid-reference xref', 'revision history', 'object source tracking', 'compressed entries', 'object stream validation'],
-            references: ['pdf.js/core/xref.js', 'PDFBox COSParser', 'qpdf'],
+            references: ['PDFBox COSParser', 'qpdf'],
         },
         {
             id: 'pdf-core.stream-filters',
@@ -34,7 +34,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-image.stream-filter', 'pdf-image.stream-filter.Crypt'],
             featureKeys: ['stream-filter', 'stream-filter:Crypt'],
             scope: ['standard stream filters', 'predictors', 'Crypt filter dispatch', 'filter-chain depth budget', 'decoded-byte budget', 'expansion-ratio budget'],
-            references: ['pdf.js/core/stream.js', 'PDFBox filters'],
+            references: ['PDFBox filters'],
         },
         {
             id: 'pdf-security.standard-aes256',
@@ -45,7 +45,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-core.encryption'],
             featureKeys: ['encryption'],
             scope: ['Standard Security Handler revision 5', 'Standard Security Handler revision 6', 'AES-256 crypt filters', 'Perms validation', 'EncryptMetadata', 'embedded-file crypt filter'],
-            references: ['pdf.js/core/crypto.js', 'PDFBox StandardSecurityHandler'],
+            references: ['PDFBox StandardSecurityHandler'],
         },
         {
             id: 'pdf-document.structure',
@@ -56,7 +56,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-core.document-structure'],
             featureKeys: ['document-outlines', 'embedded-files'],
             scope: ['catalog', 'Catalog PageLayout read/write', 'ViewerPreferences Direction read/write', 'page tree', 'page-tree inheritance sources', 'resource inheritance sources', 'outline stable identities', 'outline direct and named internal destinations', 'Name Tree and Catalog Dests named destinations', 'all eight explicit destination view forms', 'name tree full traversal', 'name tree node limits', 'metadata', 'metadata stream refs', 'output intents', 'attachments', 'Catalog associated files', 'AFRelationship', 'object source index', 'object reference index', 'stream filter index'],
-            references: ['PDFBox PDDocumentCatalog', 'pdf.js catalog.js'],
+            references: ['PDFBox PDDocumentCatalog'],
         },
         {
             id: 'pdf-document.logical-structure',
@@ -67,7 +67,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-core.logical-structure'],
             featureKeys: ['logical-structure'],
             scope: ['StructTreeRoot', 'RoleMap', 'ClassMap', 'ClassMap attributes', 'ParentTree', 'ParentTree mappings', 'IDTree', 'structure elements', 'marked content associations'],
-            references: ['PDFBox structure tree', 'pdf.js struct_tree.js'],
+            references: ['PDFBox structure tree'],
         },
         {
             id: 'pdf-document.optional-content',
@@ -78,7 +78,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-core.optional-content'],
             featureKeys: ['optional-content'],
             scope: ['OCProperties', 'OCG', 'OCMD', 'default configuration', 'alternate configurations', 'usage dictionaries', 'visibility expressions'],
-            references: ['pdf.js optional_content_config.js', 'PDFBox PDOptionalContentProperties'],
+            references: ['PDFBox PDOptionalContentProperties'],
         },
         {
             id: 'pdf-content.ast',
@@ -89,7 +89,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-content.unsupported-operator'],
             featureKeys: ['content-stream-ast'],
             scope: ['operator tokens', 'operands', 'inline images', 'source spans', 'binary round-trip serialization'],
-            references: ['pdf.js evaluator operator list', 'PDFBox PDFStreamParser'],
+            references: ['PDFBox PDFStreamParser'],
         },
         {
             id: 'pdf-imaging.graphics-state',
@@ -100,7 +100,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-imaging.graphics-state'],
             featureKeys: ['graphics-state'],
             scope: ['CTM', 'stroke parameters', 'clipping path', 'external graphics state subset', 'ExtGState full parameter model', 'overprint state', 'text clipping modes'],
-            references: ['pdf.js evaluator.js', 'PDFBox graphics state'],
+            references: ['PDFBox graphics state'],
         },
         {
             id: 'pdf-imaging.transparency-groups',
@@ -111,7 +111,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-imaging.transparency-model-missing'],
             featureKeys: ['graphics-state-transparency'],
             scope: ['soft masks', 'soft mask model', 'transparency groups', 'Form XObject transparency groups', 'isolation', 'knockout', 'group color space'],
-            references: ['pdf.js canvas backend transparency handling', 'PDFBox transparency group'],
+            references: ['PDFBox transparency group'],
         },
         {
             id: 'pdf-imaging.patterns-shadings',
@@ -122,7 +122,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-imaging.shading-pattern-renderer-missing'],
             featureKeys: ['page-shading-patterns'],
             scope: ['tiling patterns', 'shading patterns', 'mesh shadings', 'function evaluation'],
-            references: ['pdf.js pattern_helper.js', 'PDFBox shading resources'],
+            references: ['PDFBox shading resources'],
         },
         {
             id: 'pdf-image.image-xobjects',
@@ -133,7 +133,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-image.image-xobject'],
             featureKeys: ['image-xobject'],
             scope: ['Image XObject', 'inline image', 'image mask', 'SMask', 'Decode array', 'Decode arrays', 'color-key masks', 'soft masks', 'bit depths'],
-            references: ['pdf.js image_utils.js', 'PDFBox PDImageXObject'],
+            references: ['PDFBox PDImageXObject'],
         },
         {
             id: 'pdf-font.type0-cid',
@@ -144,7 +144,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-font.type0-descendantfonts-invalid'],
             featureKeys: ['font-type0-descendantfonts'],
             scope: ['Type0 fonts', 'CIDFont descendants', 'CIDToGIDMap', 'CMap', 'widths', 'vertical metrics', 'CIDSet'],
-            references: ['pdf.js fonts.js', 'PDFBox PDCIDFont'],
+            references: ['PDFBox PDCIDFont'],
         },
         {
             id: 'pdf-font.glyph-outlines',
@@ -155,7 +155,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-font.glyph-outline-renderer-missing', 'pdf-font.system-substitution'],
             featureKeys: ['font-glyph-outlines'],
             scope: ['TrueType outlines', 'CFF outlines', 'Type1 outlines', 'Type3 charprocs', 'system substitution diagnostics'],
-            references: ['pdf.js fonts.js', 'PDFBox fontbox'],
+            references: ['PDFBox fontbox'],
         },
         {
             id: 'pdf-render-ops.semantic-commands',
@@ -166,7 +166,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-render-ops.semantic-command'],
             featureKeys: ['render-op'],
             scope: ['renderer-independent paint operations', 'resource references', 'state stack', 'source tracing'],
-            references: ['pdf.js operator list', 'MuPDF render ops'],
+            references: ['MuPDF render ops'],
         },
         {
             id: 'pdf-editor.annotation-appearance',
@@ -177,7 +177,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-editor.annotations'],
             featureKeys: ['annotations'],
             scope: ['annotation dictionaries', 'annotation object references', 'Text annotation create/update/delete', 'Text reply/group create/update/delete with IRT and RT R/Group', 'Text reply Marked and Review StateModel with all Table 174 states', 'all ten standard annotation F flag bits with view-layer visibility filtering', 'markup annotation T author and Subj subject read/write', 'markup annotation CreationDate and M timestamps from an injected clock', 'FreeText geometry/text/style create/update/delete', 'FreeText self-contained Base14 appearance generation', 'Link geometry create/update/delete', 'Link multi-segment QuadPoints create/update and segmented activation', 'Link text-selection authoring', 'safe HTTP/HTTPS/mailto URI Link targets', 'internal page Link destinations', 'Link direct move/resize with QuadPoints transformation', 'standard Stamp name/geometry/comment/style create/update/delete', 'Stamp self-contained Base14 appearance generation', 'Stamp direct move/resize', 'Caret None/P symbol geometry/comment/style create/update/delete', 'Caret self-contained appearance generation', 'Caret direct move/resize', 'Popup geometry/open create/update/delete', 'Popup Parent and parent Popup bidirectional reference maintenance', 'Popup direct move/resize', 'FileAttachment embedded file create/update/delete', 'FileAttachment standard icon appearance generation', 'FileAttachment direct move/resize and resource download', 'Highlight/Underline/StrikeOut/Squiggly QuadPoints create/update/delete', 'text-markup selection coordinate mapping', 'text-markup type-specific appearance generation', 'InkList path create/update/delete', 'direct page ink capture', 'Ink stroke appearance generation', 'Line/Square/Circle/Polygon/PolyLine geometry and style create/update/delete', 'drag geometry capture for Line/Square/Circle', 'point-by-point Vertices capture for Polygon/PolyLine', 'Polygon/PolyLine whole-object move/resize', 'Polygon/PolyLine vertex move/insert/delete', 'Line/Square/Circle/Polygon/PolyLine appearance generation', 'page annotation-array mutation', 'appearance streams', 'appearance stream references', 'appearance states', 'actions', 'additional actions', 'popup and reply relationships', 'reply relationships', 'destinations'],
-            references: ['PDFBox PDAnnotation', 'pdf.js annotation_layer.js'],
+            references: ['PDFBox PDAnnotation'],
         },
         {
             id: 'pdf-editor.acroform-appearance',
@@ -188,7 +188,7 @@ export const PDF2_CONFORMANCE_LEDGER = {
             diagnostics: ['pdf-editor.interactive-forms'],
             featureKeys: ['interactive-forms'],
             scope: ['field tree', 'field inheritance', 'widget annotations', 'widget annotation model', 'default appearance', 'default resources', 'field flags', 'Tx/Ch value writeback', 'Tx/Ch Form XObject appearance generation from declared default font resources', 'NeedAppearances synchronization', 'unsupported font failure'],
-            references: ['PDFBox PDAcroForm', 'pdf.js annotation_storage.js'],
+            references: ['PDFBox PDAcroForm'],
         },
         {
             id: 'pdf-editor.content-stream-edits',

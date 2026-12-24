@@ -1,8 +1,6 @@
-import {createRequire} from 'node:module';
-import {packageFile} from '../../document-check.mjs';
+import tiff from 'utif';
 import {renderProof} from './ink-comparison.mjs';
 
-const tiff = createRequire(packageFile('growth.document.pdf/dist/format.js'))('utif');
 
 export async function separations(source, output, fastColor = false) {
   const args = ['-q', '-dSAFER', '-dNOPAUSE', '-dBATCH', '-sDEVICE=tiffsep1', '-sCompression=none', '-r288'];

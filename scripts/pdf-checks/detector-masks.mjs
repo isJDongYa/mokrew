@@ -8,7 +8,6 @@ import { packageFile } from '../document-check.mjs';
 import { compareFileEdit } from './support/compare-render.mjs';
 import { calibration } from './support/detector-fixtures.mjs';
 import { checkedEdit } from './support/history.mjs';
-import { environmentBonds } from './support/raster.mjs';
 import { engine, fixtures, out, sample, save, sha, verifier } from './support/runtime.mjs';
 
 const { decodePdfEmbeddedStreamData: decode } = await engine('filters/pdfEmbeddedStreamData');
@@ -20,7 +19,7 @@ const manifest = JSON.parse(sample(directory + 'manifest.json'));
 const authored = [calibration('1.4', false), calibration('2.0', false), calibration('2.0', true)];
 
 function inspect(path, { model, page }, record, edited) {
-  execFileSync(packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 30000 });
+  execFileSync(process.env.MOKREW_TEST_QPDF ?? packageFile('sand.process/qpdf/bin/qpdf'), ['--check', path], { timeout: 30000 });
   assert.ok(target(page));
   assert.equal(model.header.version, record.version);
   assert.equal(model.getPages().length, 1);
@@ -50,7 +49,7 @@ function inspect(path, { model, page }, record, edited) {
     assert.equal(fields.F, undefined);
     assert.equal(sha(mask.data), record.storedSha256);
   }
-  const values = decode(model.objects, mask, { environmentBonds });
+  const values = decode(model.objects, mask);
   assert.equal(sha(values), record.alphaSha256);
   const decoded = execFileSync(verifier, [independent, path, JSON.stringify(record)], { timeout: 15000 });
   assert.deepEqual(Buffer.from(values), decoded);

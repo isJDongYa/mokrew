@@ -1,22 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { canvas as surfaceKit, environmentBonds } from './support/raster.mjs';
+import { pdfjsReference } from './support/pdfjs-reference.mjs';
 import { installed, packageFile, buildId } from '../document-check.mjs';
 import { engine, out as output, sha as digest } from './support/runtime.mjs';
 import { original as registered, archive } from './support/arlington-fixtures.mjs';
 
-const { createCanvas, DOMMatrix, Image, ImageData, Path2D, loadImage } = surfaceKit;
+const { createCanvas, DOMMatrix, Image, loadImage } = surfaceKit;
 const group = 'arlington-jpx-graphics-state';
 const manifest = JSON.parse(registered(group,'manifest.json'));
 const fixtures = archive(group, ...manifest.map(row => row.filename));
-assert.ok(process.env.MOKREW_REFERENCE_PDFJS,'Supply the unpacked PDF.js 6.5.438 reference package in MOKREW_REFERENCE_PDFJS');
-const reference=resolve(process.env.MOKREW_REFERENCE_PDFJS);
-Object.assign(globalThis,{DOMMatrix,ImageData,Path2D});
-const PDFJS=await import(pathToFileURL(join(reference,'legacy/build/pdf.mjs')));
-assert.equal(PDFJS.version,'6.5.438');
 const {parsePdfDocumentModel}=await engine('document/pdfDocumentModel');
 const {createPdfIncrementalUpdate}=await installed('document/dist/pdf/document/pdfIncrementalUpdate.js');
 const {createPdf2DocumentSession}=await engine('editing/pdfDocumentSession');
@@ -39,20 +34,6 @@ async function echo(file,bytes) {
     const canvas=createCanvas(1,1);
     await renderPdfPageToCanvas({canvas,page,renderResources:preview.renderResources,scale:1,browserRuntime});
     return {page,canvas,bytes:canvas.toBuffer('image/png'),runs:document.comparisonSnapshot(1,(_,id)=>id).runs};
-}
-
-async function referenceJpx(bytes) {
-    const opening=PDFJS.getDocument({data:new Uint8Array(bytes),wasmUrl:join(reference,'wasm')+'/',
-        standardFontDataUrl:join(reference,'standard_fonts')+'/',isEvalSupported:false,useSystemFonts:false});
-    try {
-        const document=await opening.promise;
-        const page=await document.getPage(1),viewport=page.getViewport({scale:1});
-        const canvas=createCanvas(viewport.width,viewport.height);
-        await page.render({canvas,canvasContext:canvas.getContext('2d'),viewport}).promise;
-        return {canvas,bytes:canvas.toBuffer('image/png')};
-    } finally {
-        await opening.destroy();
-    }
 }
 
 async function referenceGraphics(file) {
@@ -141,19 +122,22 @@ async function inspect(path,bytes,record,label,updated=false) {
     assert.equal(model.getPages().length,1);
     const native=await echo(path,bytes);
     const jpx=Boolean(record.straightSha256);
-    const independent=jpx ? await referenceJpx(bytes) : await referenceGraphics(path);
     const existing=join(output,label+'-'+record.filename.replace(/\.pdf$/u,''));
     writeFileSync(existing+'-echo.png',native.bytes);
-    writeFileSync(existing+(jpx?'-pdfjs.png':'-poppler.png'),independent.bytes);
-    const render={echo:sha(native.bytes),[jpx?'pdfjs':'poppler']:sha(independent.bytes)};
+    const render={echo:sha(native.bytes)};
     if (jpx) {
         jpxGraph(model,record);
         const selected=native.page.images.find(image=>image.name==='Alpha2');
         assert.ok(selected?.editTarget,JSON.stringify(selected));
         const opacity=updated ? .5 : 1;
+        const echoProbes=jpxPixels(native.canvas,opacity);
+        const pdfjs=await pdfjsReference(path,existing+'-pdfjs.png',native.canvas);
         return {command:{kind:'pdf.setImageOpacity',pageNumber:1,imageName:selected.name,target:selected.editTarget,opacity:.5},
-            render,echoProbes:jpxPixels(native.canvas,opacity),referenceProbes:jpxPixels(independent.canvas,opacity)};
+            render,echoProbes,reference:{pdfjs}};
     }
+    const independent=await referenceGraphics(path);
+    writeFileSync(existing+'-poppler.png',independent.bytes);
+    render.poppler=sha(independent.bytes);
     graphicsGraph(model,record);
     const text=updated?'Survey approved':'Survey boundary';
     assert.deepEqual(native.runs.map(run=>[run.text,run.fontName,run.fontSize]),[[text,'Courier',19],
@@ -184,7 +168,7 @@ for (const record of manifest) {
     writeFileSync(reopened,edited);
     const after=await inspect(reopened,readFileSync(reopened),record,'native-saved',true);
     assert.notEqual(after.render.echo,before.render.echo);
-    for (const renderer of Object.keys(after.render)) assert.notEqual(after.render[renderer],before.render[renderer]);
+    if (before.render.poppler) assert.notEqual(after.render.poppler,before.render.poppler);
     assert.deepEqual(readFileSync(source),input);
     const {command,...sourceRender}=before;
     const {command:unused,...reopenedRender}=after;
@@ -193,4 +177,4 @@ for (const record of manifest) {
 }
 const treeLock=buildId();
 writeFileSync(join(output,'roundtrip.json'),JSON.stringify({summary:{treeLock,files:results.length,verified:results.length,unverified:0},results},null,2)+'\n');
-console.log(`Verified ${results.length} image and graphics-state PDFs with native edits and independent pixel checks.`);
+console.log(`Verified ${results.length} image and graphics-state PDFs with native edits and pixel checks.`);

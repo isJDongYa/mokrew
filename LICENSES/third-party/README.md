@@ -46,13 +46,21 @@ npm run license:verify -- dist/tree-headless
 
 For a designated release, build from a clean commit. Verify each installed application, the headless tree, official standalone Growth archives and npm tarballs. Publish checksums together with the exact project archive, third-party sources, notices and platform bills of materials. Test access from the recipient’s distribution channel. A local checkout or a hash alone does not establish that a recipient has access. Private contracts, grants and signing keys stay outside this directory.
 
+### 重建 PDF 资源 / Rebuilding PDF assets
+
+常规构建使用已登记的 `packages/growth.document.pdf/assets/codecs/mokrew-pdf.wasm`。PDF.js 仅供独立对照测试。更新编解码器时，以 Rust 1.99.1 和 `wasm32-unknown-unknown` 目标运行 `node scripts/build-pdf-codecs.mjs`。依赖版本和校验值见 [Cargo.lock](../../scripts/pdf-codecs/Cargo.lock)。
+
+重建字体表时，把 [ReportLab 4.4.4 源码包](https://pypi.org/project/reportlab/4.4.4/#files)、[glyphlist.txt](https://github.com/adobe-type-tools/agl-aglfn/blob/master/glyphlist.txt) 和 [zapfdingbats.txt](https://github.com/adobe-type-tools/agl-aglfn/blob/master/zapfdingbats.txt) 放在同一目录。运行 `python3 scripts/pdf-font-tables.py <目录>`，脚本会在生成前核对三份输入的 SHA-256。更新材料后核对 `assets.json` 和 `registry.json`，再运行 `npm run license:check`。
+
+Normal builds use the pinned WebAssembly module. Only comparison tests use PDF.js. To reproduce the module, run `node scripts/build-pdf-codecs.mjs` with Rust 1.99.1 and the `wasm32-unknown-unknown` target. To regenerate the tables, place the three linked source files in one directory and run `python3 scripts/pdf-font-tables.py <directory>`. Check the recorded hashes and notices before releasing changes.
+
 ## 来源与修改记录 / Provenance and changes
 
 - ECMA-376 第五版的 Strict、Transitional、样式和艺术边框附档按原字节保存。仅用于对应格式的解析、验证和绘制。适用说明见 [Ecma 默认版权文本](standards/ecma.txt) 第 (iv) 项和各资源旁的 SOURCES.md。艺术边框只作为 Word 内置样式实现交付，不另作图片库授权。商业渠道应核实实施范围，另行提取、独立售卖或用于宣传需要单独审查。
 - DrawingML 形状基础来自 Ecma 2016 年版附件。向上箭头由向下箭头镜像并调整路径绕序得到。矩形标注线使用边缘裁剪，椭圆标注线用两个半径和方向求交，圆形箭头避免退化半径。ISO/IEC 29500-1 第五版只作为互操作比对依据。独立的标准参考附件不进产品。回归入口为 `scripts/check-pptx-annex-h.mjs`、`scripts/docx-checks/preset-annex.mjs` 和 `scripts/xlsx-checks/drawing-annex.mjs`。
-- W3C 原档和加载时的调整见 [W3C 许可](standards/w3c.txt)。PDF.js 和 Adobe 表的转换、署名及全文见 [PDF 数据](datasets/pdf-tables.txt)。PDF 标签层次按行内、块级、表格、列表、注音及特殊容器分别计算，兼容性对照为 [ISO 32000-2 Annex L 更正](https://pdf-issues.pdfa.org/32000-2-2020/clauseAnnexL.html)、[ISO/TS 32005 更正](https://pdf-issues.pdfa.org/32005-2023/clause07.html) 和 [PDF Association Tagging PDF School](https://taggedpdfschool.pdfa.org/)。不附带网站数据库或标准正文。
+- W3C 原档和加载时的调整见 [W3C 许可](standards/w3c.txt)。PDF 字体数据来自 [Adobe](datasets/pdf-tables.txt) 和 [ReportLab](datasets/reportlab.txt)。JBIG2 和 JPEG 2000 解码使用 [Hayro](native/hayro.txt)，JPEG 解码使用 [jpeg-decoder](native/jpeg-decoder.txt)，ICC 色彩转换使用 [QCMS](native/qcms.txt)。PDF 标签层次按行内、块级、表格、列表、注音及特殊容器分别计算，兼容性对照为 [ISO 32000-2 Annex L 更正](https://pdf-issues.pdfa.org/32000-2-2020/clauseAnnexL.html)、[ISO/TS 32005 更正](https://pdf-issues.pdfa.org/32005-2023/clause07.html) 和 [PDF Association Tagging PDF School](https://taggedpdfschool.pdfa.org/)。不附带网站数据库或标准正文。
 - PPTX 与 DOCX 的 OpenCC 词典来源按版本分开。DOCX 上游声明了 opencc-data ~1.0.7，保留该系列的 Apache 文本。不能由这个版本范围推定上游当时的确切补丁版本。DOMPurify 采用可选的 Apache-2.0 授权。
-- Fira Code、Sarasa、TeX Gyre、KaTeX 与 PDF.js 内含字体分别保留许可。`fsType` 仅是技术限制。文档预览、编辑、子集化、位图使用与单独导出字体分开判断。用户提供的字体仍应遵守实际授权。
+- Fira Code、Sarasa、TeX Gyre 与 KaTeX 字体分别保留许可。`fsType` 仅是技术限制。文档预览、编辑、子集化、位图使用与单独导出字体分开判断。用户提供的字体仍应遵守实际授权。
 - 文件类型关联保留 Material Icon Theme 的 MIT 声明。`scripts/file-type-icons.mjs` 绘制通用文档、代码、媒体和数据图形，替代选定的供应商品牌图样。Codicons 用于 Monaco 编辑器，见 [图形署名及许可](icons/codicons.txt)。Mokrew 自身字标和图形的 SVG 源文件与摘要随仓库保留。商标名称仅用于识别，不表示认可或合作。
 - [Mermaid 内联版本清单](software/mermaid.json) 根据实际 ESM 源映射核验。[@napi-rs/canvas 清单](native/canvas.json) 保留上游原生构建记录，包含构建工具和宏。四个 MPL 条目的源码全部提供。SBOM 中的 `canvas-build` 不代表这些记录全都是静态链接组件。
 - QPDF 使用上游平台包。Windows 仅包含主程序、qpdf30 及三个必要运行库。MSYS2 16.2.0-4 中 libgcc 与 libstdc++ 的二进制摘要分别为 `d7e343dd266747177c3699bc3201ea36eceef158e98530e089263bc55bb2a6d7`、`494bd9045948198ef4d3bc838c7362d4cfd49c890b439c096b1817aa7c7fa6ff`。终端保留 winpty、ConPTY 与 OpenConsole 的独立声明。

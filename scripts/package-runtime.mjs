@@ -144,6 +144,13 @@ export function includeHelper(path, target, selection) {
 export function verifyPlatformContents(program, target) {
   const modules = join(program, 'node_modules');
   const { packages, selection } = JSON.parse(readFileSync(join(program, 'tree-lock.json'), 'utf8'));
+  for (const name of ['pdfjs-dist', 'jpeg2000']) {
+    if (existsSync(join(modules, name))) throw new Error('安装程序包含不应随附的 PDF 依赖 ' + name);
+  }
+  const pdf = '@mokrew/growth.document.pdf';
+  if (existsSync(join(modules, pdf, 'assets/codecs/mokrew-pdf.wasm')) !== Object.hasOwn(packages, pdf)) {
+    throw new Error('PDF 编解码模块与已安装的组件不符');
+  }
   for (const path of Object.keys(helpers)) {
     const owner = '@mokrew/' + path.split('/')[0];
     const expected = Object.hasOwn(packages, owner) && includeHelper(path, target, selection);

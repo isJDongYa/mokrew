@@ -12,7 +12,8 @@ const version=name=>JSON.parse(readFileSync(join(tree,'node_modules',name,'packa
 const environment={os:platform(),release:release(),arch:arch(),node:process.version,
   locale:Intl.DateTimeFormat().resolvedOptions().locale,cpu:cpus()[0]?.model,cores:cpus().length,
   canvas:version('@napi-rs/canvas'),fonts:canvas.GlobalFonts.families.length,
-  packages:Object.fromEntries(['fflate','bidi-js','harfbuzzjs','pkijs','utif','jpeg2000'].map(k=>[k,version(k)]))};
+  pdfCodecs:sha(readFileSync(packageFile('growth.document.pdf/assets/codecs/mokrew-pdf.wasm'))),
+  packages:Object.fromEntries(['fflate','bidi-js','harfbuzzjs','pkijs'].map(k=>[k,version(k)]))};
 const build=buildId();
 assert.equal(sha(readFileSync(treeLock)),build);
 const identity={};

@@ -64,15 +64,6 @@ export interface PdfJbig2DecodeOptions {
   width: number;
   height: number;
   globals?: Buffer;
-  environmentBonds?: PdfEnvironment;
-}
-
-export interface JpxTile {
-  width: number;
-  height: number;
-  left: number;
-  top: number;
-  items: Uint8Array;
 }
 
 export interface PdfJpxImageData {

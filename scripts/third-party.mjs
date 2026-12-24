@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { digest, local, read, root, text } from './license-policy.mjs';
+import { digest, local, policy, read, root, text } from './license-policy.mjs';
 
 export const folder = 'LICENSES/third-party';
 export const noticesFile = folder + '/THIRD-PARTY-NOTICES.txt';
@@ -25,6 +25,7 @@ const split = '\n\n--------------------\n\n';
 const approved = new Set(['MIT','Apache-2.0','BSD-3-Clause','BSD-2-Clause','ISC','BlueOak-1.0.0','(MIT AND Zlib)',
   'MIT AND Apache-2.0','0BSD','Zlib','Unlicense','CC0-1.0','Python-2.0','MIT-0','(MIT OR Apache-2.0)']);
 const assetOrigin = [
+  ['codecs/mokrew-pdf.wasm','Mokrew PDF codecs (Hayro, jpeg-decoder, QCMS and Rust)','LicenseRef-Mokrew-1.0 AND MIT',policy.repository+'/tree/main/scripts/pdf-codecs'],
   ['editor-fonts/FiraCode','Fira Code','OFL-1.1','https://github.com/tonsky/FiraCode'],
   ['editor-fonts/Sarasa','Sarasa Gothic','OFL-1.1','https://github.com/be5invis/Sarasa-Gothic'],
   ['standard-fonts/texgyre','TeX Gyre','LicenseRef-GUST','https://mirrors.ctan.org/fonts/tex-gyre.zip'],
@@ -126,6 +127,7 @@ function vendor(directory) {
   const entry=lock[path];
   if (!entry?.integrity || !entry.resolved?.startsWith('https://')) throw new Error('未锁定的 npm 材料 '+path);
   const meta=read(join(directory,'package.json'));
+  if (meta.name==='pdfjs-dist' || meta.name==='jpeg2000') throw new Error('PDF.js 仅供开发验证，不能纳入发行包');
   const id=label(meta);
   if (entry.version!==meta.version || !path.endsWith('node_modules/'+meta.name)) throw new Error('npm 版本或路径不符 '+id);
   const license=meta.name==='dompurify' && meta.license==='(MPL-2.0 OR Apache-2.0)' ? 'Apache-2.0' : meta.license;

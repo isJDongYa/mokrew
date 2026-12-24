@@ -1,11 +1,10 @@
-import { createRequire } from 'node:module';
+import tiff from 'utif';
 import { deflateSync } from 'node:zlib';
-import { packageFile } from '../../document-check.mjs';
 import { iccFixture } from '../../pdf-icc-intent-fixture.mjs';
 import { dict as d, name as n, modelFile } from './model-file.mjs';
 import { parse, sample } from './runtime.mjs';
 
-export const tiff = createRequire(packageFile('growth.document.pdf/dist/format.js'))('utif');
+export { tiff };
 const date = 'D:20261203122500Z';
 const label = (text, x, y, size, color = '.15 .22 .30') =>
   color + ' rg BT /Caption ' + size + ' Tf ' + x + ' ' + y + ' Td (' + text + ') Tj ET';

@@ -1,27 +1,22 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
 import { installed, packageFile, buildId } from '../document-check.mjs';
 import { engine, out as output, sha as digest } from './support/runtime.mjs';
 import { original as registered, archive } from './support/arlington-fixtures.mjs';
 import { canvas as surfaceKit, environmentBonds } from './support/raster.mjs';
+import { pdfjsReference } from './support/pdfjs-reference.mjs';
 
 const group = 'arlington-legacy-transfer';
 const manifest = JSON.parse(registered(group,'manifest.json'));
 const fixtures = archive(group, ...manifest.map(row => row.filename));
-assert.ok(process.env.MOKREW_REFERENCE_PDFJS,'Set MOKREW_REFERENCE_PDFJS to the unpacked PDF.js 6.5.438 package');
-const reference=resolve(process.env.MOKREW_REFERENCE_PDFJS);
 const {parsePdfDocumentModel}=await engine('document/pdfDocumentModel');
 const {createPdf2DocumentSession}=await engine('editing/pdfDocumentSession');
 const {createPdfPreviewDocumentSource}=await engine('pdfEngine');
 const {applyPdfPreviewRgbTransfer}=await engine('display/pdfPreviewRgbTransfer');
 const {renderPdfPageToCanvas}=await installed('document/dist/canvas/pdfCanvasDevice.js');
-const {createCanvas,DOMMatrix,Image,ImageData,Path2D}=surfaceKit;
-Object.assign(globalThis,{DOMMatrix,ImageData,Path2D});
-const PDFJS=await import(pathToFileURL(join(reference,'legacy/build/pdf.mjs')));
-assert.equal(PDFJS.version,'6.5.438');
+const {createCanvas,DOMMatrix,Image}=surfaceKit;
 const qpdf=process.env.MOKREW_TEST_QPDF??packageFile('sand.process/qpdf/bin/qpdf');
 const sha = digest;
 const browserRuntime={window:{Image,DOMException,DOMMatrix},document:{createElement:()=>createCanvas(1,1)}};
@@ -64,20 +59,6 @@ async function native(file,bytes,usage='View') {
     assert.deepEqual(page.renderOps,comparison.preview.pages[0].renderOps);
     await renderPdfPageToCanvas({canvas,page,renderResources:preview.renderResources,scale:1,browserRuntime});
     return {canvas,bytes:canvas.toBuffer('image/png'),ops:page.renderOps,runs:comparison.runs};
-}
-
-async function pdfjs(bytes) {
-    const opening=PDFJS.getDocument({data:new Uint8Array(bytes),isEvalSupported:false,
-        standardFontDataUrl:join(reference,'standard_fonts')+'/',useSystemFonts:false});
-    try {
-        const document=await opening.promise;
-        const page=await document.getPage(1),viewport=page.getViewport({scale:1});
-        const canvas=createCanvas(viewport.width,viewport.height);
-        await page.render({canvas,canvasContext:canvas.getContext('2d'),viewport}).promise;
-        return {canvas,bytes:canvas.toBuffer('image/png')};
-    } finally {
-        await opening.destroy();
-    }
 }
 
 function pixel(canvas,x,y) {
@@ -125,26 +106,20 @@ async function inspect(path,bytes,record,label,updated=false) {
     execFileSync(qpdf,['--check',path]);
     nativeGraph(parsePdfDocumentModel(bytes),record);
     const echo=await native(path,bytes);
-    const independent=await pdfjs(bytes);
     const program=echo.ops.filter(operation=>operation.type==='setTransferFunction').map(operation=>operation.transferFunction.kind);
     assert.deepEqual(program,record.version==='1.2'?['lookup','lookup','identity']:
         ['lookup','lookup','identity','lookup','default','component','lookup','lookup']);
     const obstructed=[...echo.ops,{type:'setGraphicsAlpha',fillAlpha:.5,strokeAlpha:1}];
     assert.equal(applyPdfPreviewRgbTransfer(obstructed),obstructed);
-    const image={echo:sha(echo.bytes),pdfjs:sha(independent.bytes)};
+    const image={echo:sha(echo.bytes)};
     const prefix=join(output,label+'-'+record.filename.slice(0,-4));
     writeFileSync(prefix+'-echo.png',echo.bytes);
-    writeFileSync(prefix+'-pdfjs.png',independent.bytes);
     const echoPaint=checkPaint(echo.canvas,record);
-    const pdfjsPaint=checkPaint(independent.canvas,record);
-    for (const [index,panel] of echoPaint.entries()) {
-        near(panel.fill,pdfjsPaint[index].fill,panel.label+' reference fill');
-        near(panel.stroke,pdfjsPaint[index].stroke,panel.label+' reference stroke');
-    }
     const firstGlyph=echo.runs.find(run=>run.text===(updated?'Measured':'Calibrate'));
     assert.ok(firstGlyph?.editTarget);
-    const textInk={echo:checkGlyphs(echo.canvas,record),pdfjs:checkGlyphs(independent.canvas,record)};
-    return {image,program,echoPaint,pdfjsPaint,textInk,target:firstGlyph.editTarget};
+    const textInk={echo:checkGlyphs(echo.canvas,record)};
+    const pdfjs=await pdfjsReference(path,prefix+'-pdfjs.png',echo.canvas);
+    return {image,program,echoPaint,textInk,reference:{pdfjs},target:firstGlyph.editTarget};
 }
 
 const results=[];
@@ -167,11 +142,10 @@ for (const record of manifest) {
     const {target:replacement,...reopenedRender}=await inspect(reopened,readFileSync(reopened),record,'native-saved',true);
     assert.ok(replacement);
     assert.deepEqual(sourceRender.echoPaint,reopenedRender.echoPaint);
-    assert.deepEqual(sourceRender.pdfjsPaint,reopenedRender.pdfjsPaint);
-    for (const renderer of Object.keys(sourceRender.image)) assert.notEqual(sourceRender.image[renderer],reopenedRender.image[renderer]);
+    assert.notEqual(sourceRender.image.echo,reopenedRender.image.echo);
     assert.deepEqual(readFileSync(source),input);
     results.push({status:'verified',source,sourceSha256:sha(input),reopened,reopenedSha256:sha(saved),version:record.version,pages:1,
-        command:command.kind,sourceRender,reopenedRender,printPaint,renderers:['echo','pdfjs']});
+        command:command.kind,sourceRender,reopenedRender,printPaint,renderers:['echo']});
 }
 const treeLock=buildId();
 writeFileSync(join(output,'roundtrip.json'),JSON.stringify({summary:{treeLock,files:results.length,

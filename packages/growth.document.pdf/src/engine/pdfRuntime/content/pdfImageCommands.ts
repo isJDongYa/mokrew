@@ -102,7 +102,7 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
     const mimeType = pdfImageMimeType(imageEncodingContext, stream);
     const resourceId = pdfImageResourceId(name, pageNumber, ref);
     const byteLengthSource = mimeType.startsWith('image/')
-        ? resolvePdfStreamStorage(objects,stream,{environmentBonds}).data : imageEncodingContext.decodeStream(stream);
+        ? resolvePdfStreamStorage(objects,stream).data : imageEncodingContext.decodeStream(stream);
     const decode = numberArray(resolveValues(stream.dict.entries.Decode)) ?? undefined;
     const interpolate = resolve(stream.dict.entries.Interpolate);
     const jbigIndex = filters.findIndex(filter => canonicalPdfStreamFilterName(filter)==='JBIG2Decode');

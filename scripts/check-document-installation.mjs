@@ -69,7 +69,8 @@ const report = { tree: basename(tree), evidence: readFileSync(join(tree, 'tree-l
   selection: manifest.selection, modules: manifest.browser.length, files: {} };
 const delivered = Object.entries(manifest.packages);
 const installed = name => existsSync(join(tree, 'node_modules', name));
-report.pdfCodec = installed('pdfjs-dist');
+assert.equal(installed('pdfjs-dist'), false);
+report.pdfCodec = installed('@mokrew/growth.document.pdf/assets/codecs/mokrew-pdf.wasm');
 assert.equal(report.pdfCodec, formats.includes('pdf'));
 if (process.platform === 'darwin') {
   const native = { 'word-grammar': 'docx', 'print-slides-macos': 'pptx' };
