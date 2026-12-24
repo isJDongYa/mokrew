@@ -1,15 +1,9 @@
-import { isToolResult } from '@mokrew/contracts/json-values';
 import { isObject } from '@mokrew/contracts/field-values';
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { State, ToolResult } from '@mokrew/contracts/schema';
-import { toolResultMime, toolResultPreviewBytes } from '@mokrew/contracts/schema';
-import { conversationEvidenceVersion } from '@mokrew/contracts/diagnostics';
-import { utf8Prefix } from '@mokrew/contracts/file-text';
-import { prepareProfile, type ProfileUpgrade } from './profile-upgrade.js';
+import type { State } from '@mokrew/contracts/schema';
 import { Persistence } from './persistence.js';
-import { collaborationReadTools, removeCopiedDiagnostics } from './conversation-content.js';
 import { dataDirectory, storagePaths } from './paths.js';
 export { dataDirectory, storagePaths } from './paths.js';
 
@@ -116,10 +110,9 @@ export class Store {
   private readonly release: () => void;
   private state: State;
   private closed = false;
-  private readonly upgrade?: ProfileUpgrade;
   readonly listeners = new Set<() => void>();
 
-  constructor(directory = dataDirectory(), onStartup?: (complete: () => void) => void) {
+  constructor(directory = dataDirectory()) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.directory = realpathSync.native(directory);
     this.paths = storagePaths(this.directory);
@@ -128,19 +121,15 @@ export class Store {
     this.release = acquire(this.paths.run);
     let persistence: Persistence | undefined;
     try {
-      this.upgrade = prepareProfile(this.paths, !!onStartup, atomicWrite);
+      const data = lstatSync(this.paths.data, { throwIfNoEntry: false });
+      if (data && !data.isDirectory()) throw new Error('数据目录无效');
       mkdirSync(this.resources, { recursive: true, mode: 0o700 });
       this.vault = new Vault(this.paths.credentials);
       this.persistence = persistence = new Persistence(this.paths);
       this.state = persistence.load();
-      if (this.state.conversationEvidenceVersion !== conversationEvidenceVersion) this.migrateConversationEvidence();
-      if (this.upgrade) onStartup?.(() => {
-        if (this.closed) throw new Error('运行端已关闭');
-        this.upgrade!.commit();
-      });
     } catch (error) {
       try { this.finish(persistence) }
-      catch (failure) { throw new AggregateError([error, failure], '无法完成数据迁移或回退', { cause: error }) }
+      catch (failure) { throw new AggregateError([error, failure], '无法关闭数据存储', { cause: error }) }
       throw error;
     }
   }
@@ -148,53 +137,10 @@ export class Store {
   private finish(persistence: Persistence | undefined) {
     try {
       persistence?.close();
-      this.upgrade?.abort();
     } finally { this.release() }
   }
 
   read(): Readonly<State> { return this.state }
-
-  private migrateConversationEvidence(): void {
-    this.write(next => {
-      for (const session of next.sessions) for (const turn of session.turns) for (const step of turn.steps) {
-        if (step.kind !== 'assistant') continue;
-        for (const call of step.tools) {
-          if (!call.result?.ok || !collaborationReadTools.has(call.name)) continue;
-          const { detailResource } = call.result;
-          if (!detailResource) { call.result = removeCopiedDiagnostics(call.result); continue }
-          const asset = next.resources.find(item => item.id === detailResource && item.mime === toolResultMime);
-          let original: ToolResult | undefined;
-          try {
-            if (asset) {
-              const value: unknown = JSON.parse(readFileSync(this.resourceFile(asset.file), 'utf8'));
-              if (isToolResult(value)) original = value;
-            }
-          }
-          catch (error) {
-            if (!(error instanceof SyntaxError) && !systemError(error, 'ENOENT')) throw error;
-          }
-          if (!asset || !original || typeof original.text !== 'string') {
-            const { detailResource: _unavailable, resources, ...result } = call.result;
-            call.result = { ...result, text: '工具结果的原文不可用。', resources: resources?.filter(id => id !== detailResource) };
-            continue;
-          }
-          const clean = removeCopiedDiagnostics(original);
-          if (clean === original) continue;
-          const bytes = Buffer.from(JSON.stringify(clean));
-          const hash = createHash('sha256').update(bytes).digest('hex');
-          const file = this.resourceFile(hash);
-          if (!existsSync(file)) {
-            mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-            atomicWrite(file, bytes);
-          }
-          asset.file = hash;
-          const preview = utf8Prefix(Buffer.from(clean.text).subarray(0, toolResultPreviewBytes));
-          call.result = { ...call.result, text: preview + '\n完整结果资源 ' + detailResource + '，可用 file_read 的 resource 参数分页读取。' };
-        }
-      }
-      next.conversationEvidenceVersion = conversationEvidenceVersion;
-    });
-  }
 
   write<T>(update: (next: State) => T): T {
     if (this.closed) throw new Error('运行端已关闭');

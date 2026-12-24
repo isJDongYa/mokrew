@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -64,4 +64,39 @@ test('program preferences require a registration list and valid program kinds', 
     } finally { store.close() }
     assert.throws(() => new Store(paths.root), /数据版本不受支持/)
   }
+})
+
+test('opening current data does not create an upgrade journal or rewrite the revision', t => {
+  const paths = profile(t)
+  const store = new Store(paths.root)
+  const revision = store.read().revision
+  try {
+    assert.throws(() => new Store(paths.root), /已由运行端/)
+  } finally { store.close() }
+  const reopened = new Store(paths.root)
+  try { assert.equal(reopened.read().revision, revision) } finally { reopened.close() }
+  assert.equal(existsSync(join(paths.root, 'recovery')), false)
+  assert.equal(existsSync(join(paths.data, 'profile-format.json')), false)
+})
+
+test('unsupported state and evidence versions release the writer without conversion', t => {
+  for (const key of ['version', 'conversationEvidenceVersion']) {
+    const paths = profile(t)
+    const db = new DatabaseSync(paths.app)
+    try {
+      db.prepare("UPDATE records SET value=json_set(value,?,999) WHERE collection='state'").run('$.' + key)
+    } finally { db.close() }
+    assert.throws(() => new Store(paths.root), /数据版本不受支持/)
+    assert.equal(existsSync(join(paths.run, 'runtime.lock')), false)
+  }
+})
+
+test('data writes cannot follow a linked profile directory', { skip: process.platform === 'win32' }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'mokrew-data-link-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const external = join(root, 'external')
+  mkdirSync(external)
+  symlinkSync(external, join(root, 'data'))
+  assert.throws(() => new Store(root), /数据目录无效/)
+  assert.equal(existsSync(join(external, 'app.sqlite3')), false)
 })

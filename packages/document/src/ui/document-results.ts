@@ -31,7 +31,7 @@ export const viewFields = {
   revision: finite, path: optional(text), name: text, version: text,
   format: choice('xlsx', 'pptx', 'docx', 'pdf'), mode: choice('edit', 'read'), id: text,
   workspaceId: optional(text), cursor: finite, resourceId: optional(text), lineage: optional(strings),
-  schema: optional(choice(1)), shared: optional(choice(true)), liveSource: optional(choice(true)),
+  schema: choice(1), shared: optional(choice(true)),
   recoveryBase: optional(text), pdfInstance: optional(text),
   pdfCertificateSession: optional(choice(true)), pdfEditorOwner: optional(text),
   pdfTransactions: optional(list(nullable(shape({

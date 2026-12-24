@@ -87,7 +87,6 @@ export class RunningTree {
   private readonly entry: Entry & ServerEntry;
   private readonly catalogue: GrowthCatalogue;
   private readiness?: Promise<void>;
-  private completeUpgrade?: () => void;
   private closing?: Promise<void>;
 
   constructor(directory?: string, browserHost?: BrowserHost) {
@@ -99,7 +98,7 @@ export class RunningTree {
       licenseAction: request => request.action === 'growth-notices'
         ? this.catalogue.notices(request.evidence) : licensing(this.directory,info,request),
     };
-    this.store = new Store(directory, complete => { this.completeUpgrade = complete });
+    this.store = new Store(directory);
     let tree: Tree | undefined;
     let trial: GrowthCatalogue | undefined;
     try {
@@ -162,8 +161,6 @@ export class RunningTree {
   prepare(): Promise<void> {
     return this.readiness ??= this.entry.recover().then(() => {
       if (this.closing) throw new Error('运行端正在退出');
-      this.completeUpgrade?.();
-      this.completeUpgrade = undefined;
       this.catalogue.confirm();
     }).catch(error => {
       if (!this.catalogue.pending) throw error;

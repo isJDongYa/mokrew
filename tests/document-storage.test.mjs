@@ -22,24 +22,21 @@ function fixture(t, overrides = {}) {
   const { dev, ino } = fs.statSync(temp);
   const staging = storage.verifyStaging(temp, { dev, ino }, target, hash, 'docx');
   assert.deepEqual(staging, { dev, ino, id });
-  return { dir, storage, target, bytes, temp, pending: { path: target, hash, staging },
-    legacy: { path: target, hash, docxStage: { name, dev, ino } } };
+  return { dir, storage, target, bytes, temp, pending: { path: target, hash, staging } };
 }
 
 test('publication recovery uses the recorded identity even when another editor writes the same bytes', t => {
-  const { storage, target, bytes, temp, pending, legacy } = fixture(t);
+  const { storage, target, bytes, temp, pending } = fixture(t);
   fs.writeFileSync(target, bytes);
   assert.equal(storage.reconcile(pending), false);
   assert.equal(fs.existsSync(temp), false);
-  assert.equal(storage.reconcile(legacy), false);
   assert.deepEqual(fs.readFileSync(target), bytes);
   assert.ok(storage.reconcile({ path: target, hash: pending.hash }));
 });
 
-test('both the stored legacy DOCX name and current record confirm our own publication on restart', t => {
-  const { storage, target, bytes, temp, pending, legacy } = fixture(t);
+test('the staged file identity confirms our own publication on restart', t => {
+  const { storage, target, bytes, temp, pending } = fixture(t);
   fs.renameSync(temp, target);
-  assert.equal(storage.reconcile(legacy), true);
   assert.equal(storage.reconcile(pending), true);
   fs.writeFileSync(target, 'unrelated');
   assert.equal(storage.reconcile(pending), false);

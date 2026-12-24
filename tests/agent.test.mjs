@@ -1116,26 +1116,23 @@ test('a truncated DeepSeek step grows its budget and keeps the committed tool re
   assert.deepEqual(runtime.snapshot().diagnostics.notices, []);
 });
 
-test('restarting removes legacy notices from turns, summary caches and stored collaboration output', async t => {
+test('restart preserves collaboration evidence and genuine tool failures without replaying transient notices', async t => {
   const { runtime, folder } = runtimeFixture(t);
   const url = await fakeProvider(t, () => text('Original conversation evidence.'));
   await choose(runtime, url);
-  const session = await runtime.dispatch('session.new', { name: 'Old conversation evidence' });
-  const sent = await runtime.dispatch('message.send', { session: session.id, text: 'Prepare an old history fixture' });
+  const session = await runtime.dispatch('session.new', { name: 'Conversation evidence' });
+  const sent = await runtime.dispatch('message.send', { session: session.id, text: 'Read the saved evidence' });
   const completed = await runtime.dispatch('message.wait', { requestId: sent.requestId });
-  const value = { turns: [{ id: completed.turn.id, error: 'stale-runtime-notice', steps: [{ text: 'Read original evidence.' }] }] };
+  const value = { turns: [{ id: completed.turn.id, steps: [{ text: 'Read original evidence.' }] }] };
   const full = { ok: true, value: { ...value, long: 'x'.repeat(80_000) } };
-  const asset = runtime.resources.create('old-collaboration.json', Buffer.from(JSON.stringify({ ...full, text: JSON.stringify(full.value) })),
+  const asset = runtime.resources.create('collaboration.json', Buffer.from(JSON.stringify({ ...full, text: JSON.stringify(full.value) })),
     { sessionId: session.id, workspaceId: session.workspaceId }, toolResultMime);
   runtime.store.write(next => {
-    delete next.conversationEvidenceVersion;
     const saved = next.sessions.find(item => item.id === session.id);
-    saved.summaries = [{ turnIds: [completed.turn.id], sourceVersion: 'old', text: 'stale-runtime-notice' }];
     const turn = saved.turns[0];
-    turn.error = 'stale-runtime-notice';
     turn.steps[0].tools = [
-      { id: 'old-inline', name: 'session_read_turns', input: {}, state: 'done', result: { ok: true, value, text: JSON.stringify(value) } },
-      { id: 'old-external', name: 'subtask_read_turns', input: {}, state: 'done',
+      { id: 'inline', name: 'session_read_turns', input: {}, state: 'done', result: { ok: true, value, text: JSON.stringify(value) } },
+      { id: 'external', name: 'subtask_read_turns', input: {}, state: 'done',
         result: { ok: true, text: JSON.stringify(value), detailResource: asset.id, resources: [asset.id] } },
       { id: 'tool-failure', name: 'session_wait', input: {}, state: 'done', result: { ok: false, text: 'Genuine tool failure.' } },
     ];
@@ -1144,14 +1141,14 @@ test('restarting removes legacy notices from turns, summary caches and stored co
   const reopened = new RunningTree(join(folder, 'data'));
   try {
     const saved = await reopened.dispatch('session.show', { id: session.id });
-    assert.doesNotMatch(JSON.stringify(saved), /stale-runtime-notice/u);
-    assert.deepEqual(saved.summaries, []);
+    assert.deepEqual(saved.turns[0].supplements, []);
+    assert.deepEqual(saved.turns[0].cancelledSupplements, []);
     const [inline, external, failure] = saved.turns[0].steps[0].tools;
     assert.equal(inline.result.value.turns[0].steps[0].text, 'Read original evidence.');
     assert.equal(external.result.detailResource, asset.id);
     const resource = JSON.parse(reopened.resources.bytes(asset.id).toString());
     assert.equal(resource.value.long.length, 80_000);
-    assert.doesNotMatch(JSON.stringify(resource), /stale-runtime-notice/u);
+    assert.deepEqual(resource.value.turns, value.turns);
     assert.equal(failure.result.text, 'Genuine tool failure.');
     assert.deepEqual(reopened.snapshot().diagnostics.notices, []);
   } finally { await reopened.close() }

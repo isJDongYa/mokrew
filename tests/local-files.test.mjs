@@ -198,11 +198,10 @@ test('local previews are shared by canonical path without a durable copy, and ed
     assert.deepEqual(readdirSync(runtime().store.paths.documents), []);
   }));
 
-test('older independent drafts retain their edits and share a recovery base until the last draft is discarded', () => fixture(
+test('independent drafts retain their edits across restarts and share a recovery base until the last draft is discarded', () => fixture(
   async ({ call, project, first, second, restart, runtime }) => {
     const path = join(project, 'draft.docx');
     await call('tool.invoke', { name: 'document_create', session: first.id, input: { path } });
-    const original = readFileSync(path);
     const handles = [];
     for (const [session, text] of [[first, 'First unsaved draft'], [second, 'Second unsaved draft']]) {
       const opened = await call('document.open', { path, session: session.id });
@@ -213,13 +212,8 @@ test('older independent drafts retain their edits and share a recovery base unti
     }
     const folder = runtime().store.paths.documents;
     assert.equal(readdirSync(folder).length, 1);
-    for (const { scope } of handles) writeFileSync(join(folder, scope.id), original);
-    runtime().store.write(state => {
-      for (const entry of state.documents) {
-        delete entry.liveSource;
-        delete entry.recoveryBase;
-      }
-    });
+    const bases = runtime().store.read().documents.map(entry => entry.recoveryBase);
+    assert.deepEqual(bases, [readdirSync(folder)[0], readdirSync(folder)[0]]);
     await restart();
     assert.equal(readdirSync(folder).length, 1);
     rmSync(path);

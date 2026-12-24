@@ -195,10 +195,9 @@ function pdfRequestIdentity(args:Fields, actor:PdfTransaction['actor']) {
 export interface DocumentEntry {
   lineage?: string[];
   id: string;
-  schema?: 1;
+  schema: 1;
   path?: string;
   shared?: true;
-  liveSource?: true;
   recoveryBase?: string;
   pdfInstance?: string;
   pdfCertificateSession?: true;
@@ -226,7 +225,7 @@ export interface DocumentEntry {
   modifyPasswordCredential?: string;
   pdfXrefCompanions?: PdfXrefCompanion[];
   pending?: { saveId?: string; node?: string; revision?: number; hash: string; path: string; cursor: number; wordBackup?: string;
-    staging?: {id:string; dev:number; ino:number}; docxStage?: { name: string; dev: number; ino: number } };
+    staging?: {id:string; dev:number; ino:number} };
 }
 
 interface PptxRequest {
@@ -291,7 +290,6 @@ export class Documents {
   private bytes(entry: DocumentEntry): Buffer {
     const loaded = this.originals.get(entry.id);
     if (loaded) return loaded;
-    if (!entry.liveSource) return this.files.readFileSync(join(this.folder, entry.id));
     if (entry.recoveryBase) {
       const data=this.files.readFileSync(join(this.folder, entry.recoveryBase));
       if (entry.format==='xlsx' && 'base-'+versionOf(data)!==entry.recoveryBase)
@@ -321,17 +319,11 @@ export class Documents {
     for (const entry of entries) this.checkState(entry);
     for (const entry of entries) if (entry.pending) this.get(entry.id);
     const current = this.store.read().documents ?? [];
-    const oldFiles = current.filter(entry => !entry.liveSource);
-    const retained = new Map(oldFiles.filter(entry => entry.cursor !== entry.cleanCursor)
-      .map(entry => [entry.id, this.keepBase(this.bytes(entry))]));
     const clean = current.filter(entry => entry.cursor === entry.cleanCursor && this.historyLength(entry) > 0);
-    if (oldFiles.length || clean.length || current.some(entry => entry.schema === undefined)) {
+    if (clean.length) {
       const reset = new Set(clean.map(entry => entry.id));
       this.store.write(state => {
         for (const entry of state.documents ?? []) {
-          entry.schema = 1;
-          entry.liveSource = true;
-          entry.recoveryBase ??= retained.get(entry.id);
           if (reset.has(entry.id)) {
             entry.history = [];
             delete entry.docxSelections;
@@ -347,10 +339,6 @@ export class Documents {
       });
       for (const entry of clean) if (entry.protectedHistory) this.credentials.remove(entry.protectedHistory.credential);
     }
-    for (const entry of oldFiles) {
-      const file = join(this.folder, entry.id);
-      if (this.files.existsSync(file)) this.files.unlinkSync(file);
-    }
     this.files.cleanBackups();
     const companionIds = new Set(entries.flatMap(entry => entry.pdfXrefCompanions?.map(item => item.id) ?? []));
     const recoveryBases = new Set((this.store.read().documents ?? []).map(entry => entry.recoveryBase));
@@ -362,7 +350,7 @@ export class Documents {
   private checkState(entry: DocumentEntry): void {
     const sealed = entry.protectedHistory;
     const length = this.historyLength(entry);
-    if ((entry.schema !== undefined && entry.schema !== 1) || !Array.isArray(entry.history)
+    if (!Array.isArray(entry.history)
       || entry.recoveryBase && !/^base-[a-f0-9]{64}$/u.test(entry.recoveryBase)
       || sealed && (!['pdf','xlsx','docx'].includes(entry.format) || entry.history.length || !Number.isSafeInteger(sealed.length) || sealed.length < 1)
       || entry.pdfXrefCompanions && (entry.format !== 'pdf' || !Array.isArray(entry.pdfXrefCompanions)
@@ -697,7 +685,7 @@ export class Documents {
   private view(entry: DocumentEntry) {
     const { lineage: _lineage, history: _history, docxSelections: _docxSelections, xlsxAudit: _audit, xlsxJournal: _journal, protectedHistory: _protectedHistory, password: _password, pending: _pending,
       modifyPasswordCredential: _modifyPasswordCredential, pdfXrefCompanions: _pdfXrefCompanions,
-      pdfCertificateSession: _certificate, recoveryBase: _recoveryBase, liveSource: _liveSource, peerDiskVersion, pdfTransactions, pdfEditorOwner: _owner, ...display } = entry;
+      pdfCertificateSession: _certificate, recoveryBase: _recoveryBase, peerDiskVersion, pdfTransactions, pdfEditorOwner: _owner, ...display } = entry;
     const current=pdfTransactions?.[entry.cursor-1];
     const peerChanges = entry.format === 'xlsx' && entry.path ? {
       drafts: (this.store.read().documents ?? []).filter(peer => peer.id !== entry.id && peer.path === entry.path
@@ -826,7 +814,7 @@ export class Documents {
         history: [], cleanCursor: 0, cursor: 0 } satisfies OpenDocument;
       const companions = await this.openWithPdfXrefCompanions(provider, input, format, data.pdfExternalXrefPaths, context, client);
       const entry: DocumentEntry = {
-        id, schema: 1, liveSource: true, shared, name, path, resourceId, sessionId, homeWorkspaceId,
+        id, schema: 1, shared, name, path, resourceId, sessionId, homeWorkspaceId,
         ...(shared && format==='pdf'?{pdfEditorOwner:this.pdfEditorOwner(context)}:{}),
         workspaceId: shared ? undefined : context.session.workspaceId, format,
         version: versionOf(bytes), history: [], cursor: 0, cleanCursor: 0, revision: 0, mode: 'read',
@@ -3462,7 +3450,7 @@ export class Documents {
     const entry = state.documents?.find(doc => doc.id === id);
     const live = this.engines.get(id);
     if (!entry?.shared || entry.format !== 'pptx'
-      || !entry.liveSource || !entry.path || entry.revision !== revision || entry.pending
+      || !entry.path || entry.revision !== revision || entry.pending
       || entry.cursor !== entry.cleanCursor || entry.history.length || entry.protectedHistory
       || entry.password || entry.modifyPasswordCredential || entry.recoveryBase || this.pptxRequests.has(id)
       || !live || live !== binding || live.provider !== this.formatEngine('pptx') || hasPresentationReferences(state, id)) {

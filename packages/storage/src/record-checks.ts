@@ -1,13 +1,19 @@
+import { conversationEvidenceVersion } from '@mokrew/contracts/diagnostics';
 import type { Resource, State } from '@mokrew/contracts/schema';
 import { programKinds, type ProgramDefaults } from '@mokrew/contracts/programs';
 import { isAccountProfile, isModelSelection, isStoredProvider, isWorkspace } from '@mokrew/contracts/action-results';
 import { isJsonValue } from '@mokrew/contracts/json-values';
-import { choice, finite, flag, isObject, list, nullable, optional, shape, strings, text, valuesOf } from '@mokrew/contracts/response-checks';
+import { type Check, type Checks, choice, finite, flag, isObject, list, nullable, optional, shape, strings, text, valuesOf } from '@mokrew/contracts/response-checks';
 
 const stringField = optional(text), numberField = optional(finite), trueField = optional(choice(true));
 type Item<K extends keyof State> = NonNullable<State[K]> extends (infer T)[] ? T : never;
 type AppRecord = Omit<State, 'sessions' | 'receipts' | 'effects' | 'drafts' | 'approvals' | 'documents'
   | 'workbench' | 'resources' | 'settings'> & { optional: { approvals: boolean; documents: boolean; workbench: boolean } };
+
+export function storedRecord<T extends object>(fields: Checks<T>): Check<T> {
+  const check = shape<T>(fields);
+  return (value): value is T => check(value) && Object.keys(value).every(key => Object.hasOwn(fields, key));
+}
 
 const mcpServer = shape<Item<'mcpServers'>>({
   id: text, transport: optional(choice('stdio', 'http', 'sse')), revision: stringField, title: stringField,
@@ -39,7 +45,7 @@ const isProgramKind = choice(...programKinds);
 function programDefaults(value: unknown): value is ProgramDefaults {
   return isObject(value) && Object.entries(value).every(([kind, path]) => isProgramKind(kind) && text(path));
 }
-export const isAppRecord = shape<AppRecord>({
+export const isAppRecord = storedRecord<AppRecord>({
   version: choice(1), revision: finite, treeId: text, workspaces: list(isWorkspace), providers: list(isStoredProvider),
   optional: shape({ approvals: flag, documents: flag, workbench: flag }),
   mediaModels: optional(shape({ image: optional(isModelSelection), audio: optional(isModelSelection) })),
@@ -47,8 +53,8 @@ export const isAppRecord = shape<AppRecord>({
     origin: text, credential: text, profile: isAccountProfile,
     avatar: optional(shape({ mime: choice('image/png', 'image/jpeg', 'image/webp'), data: text })),
   })),
-  conversationEvidenceVersion: numberField,
-  environment: optional(shape({
+  conversationEvidenceVersion: choice(conversationEvidenceVersion),
+  environment: optional(storedRecord({
     revision: finite, registrations: list(shape({ kind: isProgramKind, path: text })),
     defaults: programDefaults, workspaces: valuesOf(programDefaults),
   })),
@@ -79,7 +85,7 @@ const pdfTransaction = shape({
   })),
 });
 export const isDocumentEntry = shape<Item<'documents'>>({
-  lineage: optional(strings), id: text, schema: optional(choice(1)), path: stringField, shared: trueField, liveSource: trueField,
+  lineage: optional(strings), id: text, schema: choice(1), path: stringField, shared: trueField,
   recoveryBase: stringField, pdfInstance: stringField, pdfCertificateSession: trueField, pdfEditorOwner: stringField,
   pdfTransactions: optional(list(nullable(pdfTransaction))), sessionId: stringField, homeWorkspaceId: stringField,
   workspaceId: stringField, resourceId: stringField, name: text, format: choice('docx', 'xlsx', 'pptx', 'pdf'), version: text,
@@ -92,9 +98,8 @@ export const isDocumentEntry = shape<Item<'documents'>>({
   protectedHistory: optional(shape({ credential: text, length: finite })), cursor: finite, cleanCursor: finite,
   revision: finite, mode: choice('read', 'edit'), peerDiskVersion: stringField, password: stringField, modifyPasswordCredential: stringField,
   pdfXrefCompanions: optional(list(shape({ id: text, name: text, path: text, hash: text }))),
-  pending: optional(shape({
+  pending: optional(storedRecord({
     saveId: stringField, node: stringField, revision: numberField, hash: text, path: text, cursor: finite,
     wordBackup: stringField, staging: optional(shape({ id: text, dev: finite, ino: finite })),
-    docxStage: optional(shape({ name: text, dev: finite, ino: finite })),
   })),
 });

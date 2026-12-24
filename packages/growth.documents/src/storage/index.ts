@@ -9,8 +9,6 @@ interface Publication {
   path: string;
   hash: string;
   staging?: Stage;
-  // Persisted journals from earlier releases contain a DOCX filename here.
-  docxStage?: Identity & { name: string };
 }
 
 const stageName = /^\.([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\.tmp$/u;
@@ -76,13 +74,12 @@ export function createStorage(files: StorageFiles) {
       return { id, dev: identity.dev, ino: identity.ino };
     },
     reconcile(pending: Publication): boolean {
-      const { path, hash } = pending;
-      const stage = pending.staging ? { ...pending.staging, name: '.' + pending.staging.id + '.tmp' } : pending.docxStage;
+      const { path, hash, staging: stage } = pending;
       const target = readVersion(path);
       // Two writers may produce identical bytes. Only our staged file may advance our history.
       const saved = target.state === 'available' && target.file.version === hash && (!stage || matches(path, stage));
-      if (stage && stageName.test(stage.name)) {
-        const temporary = join(dirname(path), stage.name);
+      if (stage && stageName.test('.' + stage.id + '.tmp')) {
+        const temporary = join(dirname(path), '.' + stage.id + '.tmp');
         if (temporary !== path && matches(temporary, stage)) {
           const leftover = readVersion(temporary);
           if (leftover.state === 'available' && leftover.file.version === hash && matches(temporary, stage)) files.unlinkSync(temporary);

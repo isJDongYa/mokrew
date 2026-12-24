@@ -453,7 +453,7 @@ export interface WorkbenchRecord {
 export interface State {
   mediaModels?: Partial<Record<MediaKind, ModelSelection>>;
   account?: import('./account.js').SavedAccount;
-  conversationEvidenceVersion?: number;
+  conversationEvidenceVersion: typeof import('./diagnostics.js').conversationEvidenceVersion;
   workbench?: WorkbenchRecord[];
   approvals?: ApprovalRule[];
   environment?: import('./programs.js').EnvironmentPreferences;

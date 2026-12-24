@@ -26,7 +26,7 @@ const readReference = reader(shape({ contentId: text }), 'file reference');
 const readTurn = reader(isStoredTurn, 'stored turn');
 const readDraft = reader(isDraft, 'stored draft');
 function storedDocument(value: unknown) {
-  if (isObject(value) && value.schema !== undefined && value.schema !== 1) throw new Error('文档状态版本无效');
+  if (isObject(value) && value.schema !== 1) throw new Error('文档状态版本无效');
   return reader(isDocumentEntry, 'stored document')(value);
 }
 
@@ -196,7 +196,10 @@ function project(state: State): Databases {
 
 function reconstruct(rows: Row[]): State {
   const metadata = rows.find(row => row.collection === 'state' && row.id === 'app');
-  if (!metadata) return initialState();
+  if (!metadata) {
+    if (rows.length) throw new Error('缺少运行端数据记录');
+    return initialState();
+  }
   const data: unknown = JSON.parse(metadata.value);
   if (!isAppRecord(data)) throw new Error('数据版本不受支持');
   const { optional, ...app } = data;

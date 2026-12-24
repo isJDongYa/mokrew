@@ -722,7 +722,7 @@ test('real DOCX edits survive an unsuccessful provider replacement and reopen on
   } finally { await runtime.close() }
 });
 
-test('document state is upgraded before listeners open and invalid state releases the writer', async t => {
+test('current document state survives restart and an unsupported schema releases the writer', async t => {
   const home = scratch(t);
   const data = join(home, 'state');
   const path = join(home, 'fixture.docx');
@@ -732,7 +732,7 @@ test('document state is upgraded before listeners open and invalid state release
   try {
     const workspace = await initial.dispatch('workspace.add', { path: home });
     id = (await initial.dispatch('document.open', { path, workspace: workspace.id })).id;
-    initial.store.write(state => { delete state.documents[0].schema });
+    assert.equal(initial.store.read().documents[0].schema, 1);
   } finally { await initial.close() }
   const host = await Host.open(data);
   try {
