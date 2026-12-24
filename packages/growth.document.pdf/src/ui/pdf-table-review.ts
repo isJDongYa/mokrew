@@ -1,3 +1,4 @@
+import type { PdfEdit } from './pdf-edit.js';
 import { type PdfTableCellEdit } from './pdf-edit.js';
 import { reader, shape, finite, text, flag, list } from '@mokrew/contracts/response-checks';
 import { isBox } from '@mokrew/contracts/pdf-values';
@@ -25,7 +26,7 @@ export type TableReviewService={
   commit(edit:PdfTableCellEdit,revision:number,signal:AbortSignal):Promise<void>;
 };
 
-export async function showPdfTableReview(tools:OfficeTools,page:number,service:TableReviewService){
+export async function showPdfTableReview(tools:OfficeTools<PdfEdit>,page:number,service:TableReviewService){
   tools.app.popups.closeAll();
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const {signal}=service;

@@ -39,7 +39,12 @@ type TextReplacement = Targeted & (
   | { operation: 'setTextBlockGeometry'; text: string }
 );
 export type PdfOperationInput = PdfOperation | ImageAdjustment | TextReplacement;
-export type PdfEdit = PdfOperationInput | PdfTableCellEdit | { operation: 'batch'; edits: PdfOperationInput[] };
+type TransformObjects = {
+  operation: 'transformPageObjects'; pageNumber: number; aroundCenter: boolean;
+  members: { type: 'path' | 'form'; target: ReturnType<typeof readPdfTarget> }[];
+  pageTransform: number[];
+};
+export type PdfEdit = PdfOperationInput | PdfTableCellEdit | TransformObjects | { operation: 'batch'; edits: PdfOperationInput[] };
 
 export type PdfPlacement = { x: number; y: number; width: number; height: number; rotation?: number };
 

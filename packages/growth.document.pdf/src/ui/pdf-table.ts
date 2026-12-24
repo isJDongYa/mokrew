@@ -1,10 +1,10 @@
+import { type PdfOperation, type PdfEdit } from './pdf-edit.js';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-export function pdfTableEditor(tools:OfficeTools,pageNumber:number,box:number[],point:{x:number;y:number}) {
+export function pdfTableEditor(tools:OfficeTools<PdfEdit>,pageNumber:number,box:number[],point:{x:number;y:number}) {
   const label=(caption:Caption)=>tools.label(caption);
   tools.app.popups.closeAll();
   const dialog=element('dialog','pdf-table-editor');
@@ -123,7 +123,7 @@ export function pdfTableEditor(tools:OfficeTools,pageNumber:number,box:number[],
       message.textContent=label(['表格超出页面或文字超过行高。请调整位置及尺寸。','Adjust the position or dimensions to fit the page and font.']);
       return;
     }
-    const edits:Fields[]=[];
+    const edits:PdfOperation[]=[];
     const rule=(x:number,y:number,width:number,height:number)=>edits.push({operation:'addVectorShape',pageNumber,
       shape:'rectangle',x,y,width,height,fillColor:[.12,.15,.19]});
     for(let i=0;i<=n;i++)rule(a,b-i*h-(i===n?0:line),m*w,line);

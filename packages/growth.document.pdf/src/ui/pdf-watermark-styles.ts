@@ -1,3 +1,4 @@
+import type { PdfEdit } from './pdf-edit.js';
 import { isList, isObject, stringFields } from '@mokrew/contracts/field-values';
 import {button,field,input} from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -7,9 +8,9 @@ type Style={name:string;values:Record<string,string>;image?:WatermarkImage};
 type Control={id:string;control:HTMLInputElement|HTMLSelectElement};
 const textKeys=['text','face','size','color','offsetX','offsetY','angle','opacity','pattern','spacing'];
 const imageKeys=['x','y','opacity','angle','layer'];
-const storage=(tools:OfficeTools)=>tools.app.storage(':pdf-watermark-styles');
+const storage=(tools:OfficeTools<PdfEdit>)=>tools.app.storage(':pdf-watermark-styles');
 
-export function watermarkStyles(tools:OfficeTools):Style[] {
+export function watermarkStyles(tools:OfficeTools<PdfEdit>):Style[] {
   try{
     const items:unknown=JSON.parse(localStorage.getItem(storage(tools))??'[]');
     if(isList(items))return items.filter((item):item is Style=>{
@@ -25,7 +26,7 @@ export function watermarkStyles(tools:OfficeTools):Style[] {
 
 // Keep style data separate from page identity, document paths and group names.
 // Only an explicit save attaches a local image to the user's profile.
-export function watermarkStyleControls(tools:OfficeTools,settings:HTMLElement,inputs:Control[],status:HTMLElement,
+export function watermarkStyleControls(tools:OfficeTools<PdfEdit>,settings:HTMLElement,inputs:Control[],status:HTMLElement,
   prepare:()=>unknown,image?:WatermarkImage){
   const label=tools.label.bind(tools);
   const key=storage(tools);

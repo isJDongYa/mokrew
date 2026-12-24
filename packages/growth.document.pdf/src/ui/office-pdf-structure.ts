@@ -1,8 +1,9 @@
+import { pdfId, type PdfEdit } from './pdf-edit.js';
 import { isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-export function pdfStructureControls(tools: OfficeTools, value: unknown): HTMLButtonElement[] {
+export function pdfStructureControls(tools: OfficeTools<PdfEdit>, value: unknown): HTMLButtonElement[] {
   const structure = object(value);
   const elements = records(structure.elements);
   const name = (item: Fields) => [stringValue(item.type), stringValue(item.title ?? item.alternateDescription),
@@ -14,7 +15,7 @@ export function pdfStructureControls(tools: OfficeTools, value: unknown): HTMLBu
       tools.app.form(current, [
         { id: 'role', label: tools.label(['角色', 'Role']), value: stringValue(item.type) },
         { id: 'alt', label: tools.label(['替代文字', 'Alternate description']), value: stringValue(item.alternateDescription), type: 'textarea' },
-      ], values => tools.dispatch({ operation: 'setStructureElement', elementId: item.id,
+      ], values => tools.dispatch({ operation: 'setStructureElement', elementId: pdfId(item.id),
         ...(values.role !== item.type ? { role: values.role } : {}),
         ...(values.alt !== stringValue(item.alternateDescription) ? { alternateDescription: values.alt || null } : {}),
       }));
@@ -37,7 +38,7 @@ export function pdfStructureControls(tools: OfficeTools, value: unknown): HTMLBu
         if (sorted.some((entry, index) => numeric(entry.position) !== index + 1)) {
           throw new Error(tools.label(['每个位置应有一个结构标签。', 'Each position must contain exactly one structure tag.']));
         }
-        return tools.dispatch({ operation: 'setStructureOrder', parentId: item.id, order: sorted.map(entry => entry.id) });
+        return tools.dispatch({ operation: 'setStructureOrder', parentId: pdfId(item.id), order: sorted.map(entry => pdfId(entry.id)) });
       });
     } })));
   }, { disabled: !parents.length });
@@ -65,8 +66,8 @@ export function pdfStructureControls(tools: OfficeTools, value: unknown): HTMLBu
       tools.app.form(anchor.getBoundingClientRect(), choices.map(header => ({
         id: stringValue(header.id), label: name(header), value: typeof header.structureId === 'string' && keys.has(header.structureId) ? 'yes' : 'no',
         options: [{ value:'no', label:tools.label(['不关联', 'Unlinked']) }, { value:'yes', label:tools.label(['关联', 'Linked']) }],
-      })), values => tools.dispatch({ operation:'setStructureTableHeaders', elementId:item.id,
-        headerIds:choices.filter(header => values[stringValue(header.id)] === 'yes').map(header => header.id) }));
+      })), values => tools.dispatch({ operation:'setStructureTableHeaders', elementId:pdfId(item.id),
+        headerIds:choices.filter(header => values[stringValue(header.id)] === 'yes').map(header => pdfId(header.id)) }));
     } })));
   }, { disabled:!cells.length });
   return elements.length ? [edit, order, ...(cells.length ? [headerLinks] : [])] : [];

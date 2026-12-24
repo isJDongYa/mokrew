@@ -1,8 +1,9 @@
+import type { PdfEdit } from './pdf-edit.js';
 import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-export function pdfBookmarkTools(tools: OfficeTools, outline: unknown, currentPage: number) {
+export function pdfBookmarkTools(tools: OfficeTools<PdfEdit>, outline: unknown, currentPage: number) {
   const options: OfficeOption[] = [];
   const byId = new Map<string, Fields>();
   const parents = new Map<string, string>();
@@ -20,7 +21,7 @@ export function pdfBookmarkTools(tools: OfficeTools, outline: unknown, currentPa
   }
   collect(records(outline));
   const initial = options.find(([id]) => numeric(byId.get(id)?.pageNumber) === currentPage)?.[0] ?? options[0]?.[0] ?? '';
-  const bookmark = { id: 'bookmark', label: ['书签', 'Bookmark'] as const, value: initial, options };
+  const bookmark = { id: 'bookmark' as const, label: ['书签', 'Bookmark'] as const, value: initial, options };
   const rootOption: OfficeOption = ['', ['顶级书签', 'Top-level bookmark']];
   return [
     tools.form(['添加书签', 'Add bookmark'], 'bookmark-plus', [

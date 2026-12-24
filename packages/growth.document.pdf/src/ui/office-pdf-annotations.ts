@@ -1,3 +1,4 @@
+import { pdfId, pdfOperation, type PdfOperation, type PdfEdit } from './pdf-edit.js';
 import { optionalField, itemAt, isList, numbers } from '@mokrew/contracts/field-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
@@ -129,9 +130,9 @@ const markups = new Set(['Highlight', 'Underline', 'StrikeOut', 'Squiggly']);
 const shapes = new Set(['Line', 'Square', 'Circle', 'Polygon', 'PolyLine']);
 const updates: Readonly<Record<string, string>> = { Text: 'updateTextAnnotation', FreeText: 'updateFreeTextAnnotation',
   Ink: 'updateInkAnnotation', Stamp: 'updateStampAnnotation', Caret: 'updateCaretAnnotation', FileAttachment: 'updateFileAttachmentAnnotation' };
-const previousPlacement = new WeakMap<OfficeView['tools']['app'],number>();
-const shapeStyles=new WeakMap<OfficeView['tools']['app'],PdfShapeStyle>();
-const measurementScales=new WeakMap<OfficeView['tools']['app'],PdfDrawingCalibration>();
+const previousPlacement = new WeakMap<OfficeView<PdfEdit>['tools']['app'],number>();
+const shapeStyles=new WeakMap<OfficeView<PdfEdit>['tools']['app'],PdfShapeStyle>();
+const measurementScales=new WeakMap<OfficeView<PdfEdit>['tools']['app'],PdfDrawingCalibration>();
 const defaultShapeStyle:PdfShapeStyle={color:[.85,.2,.15],width:1,opacity:1,borderStyle:'S'};
 const endings: OfficeOption[] = [['None', ['无', 'None']], ['OpenArrow', ['开放箭头', 'Open arrow']], ['ClosedArrow', ['闭合箭头', 'Closed arrow']],
   ['Square', ['方形', 'Square']], ['Circle', ['圆形', 'Circle']], ['Diamond', ['菱形', 'Diamond']], ['Butt', ['端线', 'Butt']],
@@ -154,11 +155,11 @@ export function pdfAnnotationUpdateOperation(subtype: string) {
     ? 'updateTextMarkupAnnotation' : Object.hasOwn(updates,subtype) ? updates[subtype] : undefined;
 }
 
-export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point: { x: number; y: number }, review?: PdfReviewTools) {
+export function pdfAnnotationTools(view: OfficeView<PdfEdit>, target: PdfSelection, point: { x: number; y: number }, review?: PdfReviewTools) {
   const { tools } = view;
   const form = (caption: Caption, glyph: string, fields: OfficeField[], run: Parameters<typeof tools.form>[3]) =>
     tools.form(caption, glyph, fields, run, 'position');
-  const dispatch = (kind: string, fields: Fields, pageNumber = target.page) => tools.dispatch({ operation: kind, pageNumber, ...fields });
+  const dispatch = (kind: PdfOperation['operation'], fields: Fields, pageNumber = target.page) => tools.dispatch(pdfOperation({ operation: kind, pageNumber, ...fields }));
   const field = (id: string, label: Caption, value = '', type = 'text', options?: OfficeOption[]): OfficeField => ({ id, label, value, type, ...(options && { options }) });
   const annotation = object(target.annotation);
   const subtype = stringValue(annotation.subtype);
@@ -168,9 +169,9 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   const rect = numbers(annotation.rect) ? annotation.rect : [];
   const contents = stringValue(annotation.contents);
   const update = pdfAnnotationUpdateOperation(subtype);
-  const makeNote = (caption: Caption, glyph: string, kind: string, dimensions: Fields) => form(caption, glyph, [
+  const makeNote = (caption: Caption, glyph: string, kind: 'addTextAnnotation' | 'addFreeTextAnnotation', dimensions: Fields) => form(caption, glyph, [
     field('text', ['内容', 'Contents'], '', 'textarea'), ...(kind === 'addTextAnnotation' ? [field('author', ['作者', 'Author'])] : []),
-  ], values => ({ operation: kind, pageNumber: target.page, ...dimensions, text: values.text,
+  ], values => pdfOperation({ operation: kind, pageNumber: target.page, ...dimensions, text: values.text,
     ...(values.author?.trim() ? { authorName: values.author.trim() } : {}) }));
   const addNote = makeNote(['便笺', 'Sticky note'], 'sticky-note', 'addTextAnnotation', { ...point, width: 24, height: 24 });
   const addTextBox = makeNote(['文本框批注', 'Text box annotation'], 'text-cursor-input', 'addFreeTextAnnotation', geometry);
@@ -224,7 +225,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     review?.placeAnnotation?.(kind!=='Text',label,placement=>{
       const [x,y,right,top]=placement.box;
       const base={pageNumber:placement.page,x,y,width:right-x,height:top-y};
-      const apply=(edit:Fields)=>review.addPlacedAnnotation?.(edit) ?? tools.dispatch(edit);
+      const apply=(edit:Fields)=>review.addPlacedAnnotation?.(edit) ?? tools.dispatch(pdfOperation(edit));
       if (kind==='Square' || kind==='Circle') {
         tools.app.act(async()=>{
           const resume=review.repeatAction?.(()=>launch(index));
@@ -298,13 +299,13 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
         if (mode === 'arrow' || mode==='line') {
           const edit={operation:'addShapeAnnotation',pageNumber:page,shapeType:'Line',geometry:vertices,width:2,
             lineEndings:['None',mode==='arrow'?'OpenArrow':'None']};
-          repeat(()=>review.addPlacedAnnotation?.(edit) ?? tools.dispatch(edit));
+          repeat(()=>review.addPlacedAnnotation?.(edit) ?? tools.dispatch(pdfOperation(edit)));
           return;
         }
         if (mode==='polygon' || mode==='cloud') {
           const edit={operation:'addShapeAnnotation',pageNumber:page,shapeType:'Polygon',geometry:vertices,
             ...(mode==='cloud' ? {cloudIntensity:1} : {})};
-          repeat(()=>review.addPlacedAnnotation?.(edit) ?? tools.dispatch(edit));
+          repeat(()=>review.addPlacedAnnotation?.(edit) ?? tools.dispatch(pdfOperation(edit)));
           return;
         }
         if (calibration) tools.app.form(location,scaleFields(calibration),async values=>{
@@ -323,7 +324,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   };
   const stamp = form(['图章', 'Stamp'], 'stamp', [field('style', ['图章类型', 'Stamp type'], 'Approved', 'text', [
     ['Approved', ['已批准', 'Approved']], ['Draft', ['草案', 'Draft']], ['Final', ['定稿', 'Final']], ['Confidential', ['机密', 'Confidential']],
-  ]), field('text', ['说明', 'Description'])], values => ({ operation: 'addStampAnnotation', pageNumber: target.page,
+  ]), field('text', ['说明', 'Description'])], values => pdfOperation({ operation: 'addStampAnnotation', pageNumber: target.page,
     ...geometry, stampName: values.style, text: values.text }));
   const stampGallery = tools.action(['图章库', 'Stamp gallery'], 'stamp', anchor => {
     openPdfStampGallery(tools, anchor, choice => review?.placeAnnotation?.(false, choice.caption, placement => {
@@ -333,7 +334,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
         stampName:choice.name, text:choice.description, createdAt:choice.createdAt, modifiedAt:choice.createdAt,
         ...(choice.author ? { authorName:choice.author } : {}) };
       tools.app.act(async () => {
-        try { await (review.addPlacedAnnotation?.(edit) ?? tools.dispatch(edit)) }
+        try { await (review.addPlacedAnnotation?.(edit) ?? tools.dispatch(pdfOperation(edit))) }
         finally { placement.anchor.remove() }
       });
     }, {width:choice.width,height:choice.height,element:choice.sample}));
@@ -341,7 +342,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   const caretLabel:Caption=['插字符号','Caret'];
   const insertSuggestion=(text='')=>{
     if (!text?.trim()) throw new Error(tools.label(['请填写建议文字。','Enter the suggested text.']));
-    return {operation:'addCaretAnnotation',symbol:'None',text,color:[.85,.2,.15]};
+    return {operation:'addCaretAnnotation' as const,symbol:'None' as const,text,color:[.85,.2,.15]};
   };
   const caret=tools.action(caretLabel,'remove-formatting',()=>review?.placeAnnotation?.('caret',caretLabel,placement=>{
     const [x,y,right,top]=placement.box;
@@ -370,7 +371,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
       const [left,bottom,right,top]=end.box;
       openPdfPlacementForm(tools.app,end,[{id:'text',label:tools.label(['说明文字','Callout text']),type:'textarea'}],values=>
         tools.dispatch({operation:'addFreeTextAnnotation',pageNumber:end.page,x:left,y:bottom,width:right-left,height:top-bottom,
-          calloutTarget:[x,y],text:values.text,borderColor:[.1,.32,.68],fontSize:12}));
+          calloutTarget:[x,y],text:values.text ?? '',borderColor:[.1,.32,.68],fontSize:12}));
     });
   }),{disabled:!review?.placeAnnotation});
   callout.title=tools.label(['先点目标位置，再在同一页拖出说明框','Click a target, then drag a text box on the same page']);
@@ -417,22 +418,22 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
     if (values.border !== undefined && values.border !== border) patch.borderStyle = values.border;
     if (values.start !== undefined && values.end !== undefined && (values.start !== (lineEnds[0] ?? 'None') || values.end !== (lineEnds[1] ?? 'None'))) patch.lineEndings = [values.start, values.end];
     if (!Object.keys(patch).length) throw new Error(tools.label(['请修改一项批注属性', 'Change an annotation property']));
-    return { operation: update, pageNumber: target.page, annotationId: annotation.id, ...patch };
+    return pdfOperation({ operation: update, pageNumber: target.page, annotationId: pdfId(annotation.id), ...patch });
   } : undefined);
   const move = form(['移动批注', 'Move annotation'], 'move', [field('x', ['左位置', 'Left position'], String(rect[0] ?? 0), 'number'),
     field('y', ['下位置', 'Bottom position'], String(rect[1] ?? 0), 'number')], selected && rect.length === 4 ? values => ({
-    operation: 'moveAnnotation', pageNumber: target.page, annotationId: annotation.id, x: Number(values.x), y: Number(values.y),
+    operation: 'moveAnnotation', pageNumber: target.page, annotationId: pdfId(annotation.id), x: Number(values.x), y: Number(values.y),
   }) : undefined);
   const followup = (caption: Caption, glyph: string, state?: string) => form(caption, glyph, [
     field('author', ['作者', 'Author'], 'mokrew'), ...(state ? [] : [field('text', ['回复内容', 'Reply'], '', 'textarea')]),
-  ], selected && rect.length === 4 && !['Popup', 'Link', 'Widget'].includes(subtype) ? values => ({
-    operation: 'addReplyAnnotation', pageNumber: target.page, parentAnnotationId: annotation.id, replyType: 'R',
+  ], selected && rect.length === 4 && !['Popup', 'Link', 'Widget'].includes(subtype) ? values => pdfOperation({
+    operation: 'addReplyAnnotation', pageNumber: target.page, parentAnnotationId: pdfId(annotation.id), replyType: 'R',
     x: itemAt(rect, 2) + 4, y: itemAt(rect, 1), width: 22, height: 22, authorName: values.author, text: values.text ?? '', ...(state ? { stateModel: 'Review', state } : {}),
   }) : undefined);
   const deletion = tools.command(['删除当前批注', 'Delete selected annotation'], 'trash-2', selected
-    ? { operation: 'deleteAnnotation', pageNumber: target.page, annotationId: annotation.id } : undefined);
+    ? { operation: 'deleteAnnotation', pageNumber: target.page, annotationId: pdfId(annotation.id) } : undefined);
   const eraseInk = tools.command(['擦除所选墨迹', 'Erase selected ink'], 'eraser', selected && subtype === 'Ink'
-    ? { operation: 'deleteAnnotation', pageNumber: target.page, annotationId: annotation.id } : undefined);
+    ? { operation: 'deleteAnnotation', pageNumber: target.page, annotationId: pdfId(annotation.id) } : undefined);
   const inkEraser=tools.action(['墨迹橡皮擦','Ink eraser'],'eraser',anchor=>tools.app.popups.menu(anchor,[{
     label:tools.label(['擦除整条墨迹','Erase entire ink strokes']),run:()=>review?.eraseInkPath?.('stroke'),
   },{
@@ -445,7 +446,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
       review?.placeAnnotation?.(true,label,placement=>tools.app.act(async()=>{
         const edit={operation:'addShapeAnnotation',pageNumber:placement.page,shapeType:'Square',geometry:placement.box,...style,
           text:tools.label(['仅遮盖，底层内容仍可读取','Appearance only. Underlying content remains readable.'])};
-        try{await (review.addPlacedAnnotation?.(edit)??tools.dispatch(edit))}
+        try{await (review.addPlacedAnnotation?.(edit)??tools.dispatch(pdfOperation(edit)))}
         finally{placement.anchor.remove()}
       }),undefined,{shape:'Square',...style});
     },

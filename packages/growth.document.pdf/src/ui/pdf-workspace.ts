@@ -50,7 +50,7 @@ type Preview<T> = (fields:Fields, signal?:AbortSignal) => Promise<{document:T; c
 type WorkspaceHost = Omit<OutputHost, 'document'> & {
   readonly document?: PdfDocument | undefined;
   tab: Tab;
-  view: OfficeView;
+  view: OfficeView<PdfEdit>;
   host: HTMLElement;
   documentRoot: HTMLElement;
   ribbon: HTMLElement;

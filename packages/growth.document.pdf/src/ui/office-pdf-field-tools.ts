@@ -1,3 +1,4 @@
+import { pdfOperation, type PdfOperation, type PdfEdit } from './pdf-edit.js';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import type { PdfSelectedWidget } from './pdf-selection.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -50,7 +51,7 @@ function fieldLayoutOffsets(entries: SelectedGeometry[], alignment: WidgetAlignm
   });
 }
 
-export function pdfFieldGroupTools(view:OfficeView, entries:readonly PdfSelectedWidget[], all:Fields[],
+export function pdfFieldGroupTools(view:OfficeView<PdfEdit>, entries:readonly PdfSelectedWidget[], all:Fields[],
   pageNumber:number,crop:number[],rotation:number) {
   const {tools}=view;
   const selected=entries.flatMap(entry=>{
@@ -59,7 +60,7 @@ export function pdfFieldGroupTools(view:OfficeView, entries:readonly PdfSelected
   });
   if(!isBox(crop))return [];
   const [left,bottom,right,top]=crop;
-  const dispatch=(edits:Fields[])=>edits.length ? tools.dispatch(edits.length===1 ? itemAt(edits, 0) : {operation:'batch',edits}) : undefined;
+  const dispatch=(edits:Fields[])=>edits.length ? tools.dispatch(edits.length===1 ? pdfOperation(itemAt(edits, 0)) : {operation:'batch',edits:edits.map(pdfOperation)}) : undefined;
   const layout=tools.action(['对齐或分布字段','Align or distribute fields'],'align-start-vertical',anchor=>
     tools.app.popups.menu(anchor.getBoundingClientRect(),fieldAlignments.map(([key,label,icon])=>({
       label:tools.label(label),icon,disabled:selected.length<(key==='left'||key==='top' ? 2 : 3),
@@ -110,10 +111,10 @@ export function pdfFieldGroupTools(view:OfficeView, entries:readonly PdfSelected
   return [layout,duplicate];
 }
 
-export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: number, point: { x: number; y: number },
+export function pdfFieldTools(view: OfficeView<PdfEdit>, fields: Fields[], pageNumber: number, point: { x: number; y: number },
   fieldOptions: (field: Fields) => OfficeOption[], place?: (label:Caption, setup:(placement:PdfPagePlacement)=>void)=>void) {
   const { tools } = view;
-  const dispatch = (operation: string, values: Fields) => tools.dispatch({ operation, pageNumber, ...values });
+  const dispatch = (operation: PdfOperation['operation'], values: Fields) => tools.dispatch(pdfOperation({ operation, pageNumber, ...values }));
   const text = (id: string, label: Caption, value = ''): OfficeField => ({ id, label, value });
   const size = (id: string, label: Caption, value: number): OfficeField => ({ id, label, type: 'number', value: String(value) });
   const controls = (spec: OfficeField[]) => spec.map(item => omitUndefined({ ...item, label: tools.label(item.label), step: item.type === 'number' ? 'any' : undefined,
@@ -133,12 +134,12 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
             ? ['共享字段选项（每行一个）','Shared field options (one per line)'] : ['选项（每行一个）','Options (one per line)'],
             type:'textarea',value:type==='radio' ? 'Option 1\nOption 2' : ''});
           if (type==='button') input.push(text('caption',['按钮文字','Button caption'],'Button'));
-          const configure=(values:Record<string,string>)=>tools.dispatch({ operation:'addFormField',
+          const configure=(values:Record<string,string>)=>tools.dispatch(pdfOperation({ operation:'addFormField',
             pageNumber:placement?.page ?? pageNumber, ...(box ? {x:box[0],y:box[3]} : point),fieldType:type,
             name:values.name,description:values.description,width:Number(values.width),height:Number(values.height),
             ...(values.caption===undefined ? {} : {caption:values.caption}),
             ...(values.options===undefined ? {} : {options:values.options.split(/\r?\n/u).map(value=>value.trim()).filter(Boolean)}),
-          });
+          }));
           if (placement) openPdfPlacementForm(tools.app,placement,controls(input),configure);
           else tools.app.form(anchor,controls(input),configure);
         };
