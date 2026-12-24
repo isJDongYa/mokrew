@@ -36,6 +36,7 @@ function linearizedBase(buffer: Buffer | undefined,sections: readonly PdfXrefSec
     const end=buffer.toString('latin1',Math.max(main.startOffset,L-1024),L);
     const footer=/[\r\n]startxref\s+(\d+)\s+%%EOF[\0\t\n\f\r ]*$/u.exec(end);
     if (footer && Number(footer[1])===front.startOffset)return front;
+    return undefined;
 }
 export function buildPdfXrefRevisions(sections: PdfXrefSection[],buffer: Buffer | undefined = undefined) {
     const linearized=linearizedBase(buffer,sections);

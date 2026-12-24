@@ -53,6 +53,7 @@ function millimetres(measure: unknown) {
     || typeof measure.unit !== 'string' || typeof measure.value !== 'number') return;
   const length = measure.value * (unitMM[measure.unit] ?? 0);
   if (Number.isFinite(length) && length > 0) return length;
+  return undefined;
 }
 
 export function sheetPaperDimensions(setup: {

@@ -575,6 +575,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         };
         if(chosen?.image)return show(chosen.image);
         view.file(caption,anchor,['png','jpeg','jpg'],data=>show({mimeType:data.mime,dataBase64:data.base64}));
+        return undefined;
       });
     });
   };

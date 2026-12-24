@@ -15,6 +15,7 @@ type Entry={id:string;parent:string;page:Page;anchor:Box;box?:Box;open:boolean;n
 const svg='http://www.w3.org/2000/svg';
 function rect(value:unknown):Box|undefined {
   if (isBox(value) && value[2]>value[0] && value[3]>value[1]) return value;
+  return undefined;
 }
 
 export function pdfCommentPopups(app:Workbench,viewport:HTMLElement,signal:AbortSignal,

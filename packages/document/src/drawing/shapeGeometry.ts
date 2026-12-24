@@ -70,4 +70,5 @@ export function readDrawingTextWarpProperties(properties: Xml | undefined) {
   const warp = child(properties, 'prstTxWarp');
   const preset = attr(warp, 'prst');
   if (preset) return Object.freeze({ preset, adjustments: Object.freeze(guides(child(warp, 'avLst'))) });
+  return undefined;
 }

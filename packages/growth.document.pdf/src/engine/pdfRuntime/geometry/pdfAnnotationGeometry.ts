@@ -55,4 +55,5 @@ export function pdfAppearancePlacement(rect: number[], bbox: number[], matrix?: 
   const fit = [xScale, 0, 0, yScale, Math.min(rect[0], rect[2]) - left * xScale, Math.min(rect[1], rect[3]) - bottom * yScale];
   const transform = multiplyPdfMatrix(fit, appearanceMatrix);
   if (transform.every(Number.isFinite)) return { fit, transform };
+  return undefined;
 }

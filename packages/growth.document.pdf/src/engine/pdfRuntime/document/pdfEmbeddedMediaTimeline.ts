@@ -106,6 +106,7 @@ export function readPdfWebmTimeline(bytes: Buffer): Timeline | undefined {
         }
         checked.sort((a,b)=>a-b);
         if (checked.length && checked.every((time,index)=>index===0 || time>itemAt(checked, index-1))) return checked;
+        return undefined;
     }
 
     const section=segment.find(item=>item.id===i.chapters);

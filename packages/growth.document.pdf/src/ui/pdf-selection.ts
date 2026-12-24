@@ -56,6 +56,7 @@ export function pdfSelectionCaption(selection: PdfSelection): Caption | undefine
   if (selection.form) return ['复用图形', 'Form XObject'];
   if (selection.path) return ['自由路径','Drawing path'];
   if (selection.selectedArea) return ['区域', 'Area'];
+  return undefined;
 }
 
 export function samePdfEditorNode(previous: unknown, current: unknown): boolean {
@@ -91,6 +92,7 @@ export function restorePdfSelection(prior: PdfSelection, projection: Fields, for
         const run=items.find(text=>text.textBlockId===item.textBlockId && typeof text.textBlockStart==='number'
           && typeof text.text==='string' && position>=text.textBlockStart && position<=text.textBlockStart+text.text.length);
         if (run) return {item:run,offset:position-number(run.textBlockStart)};
+        return undefined;
       };
       const anchor=locate(prior.nativeTextRange.anchor),focus=locate(prior.nativeTextRange.focus);
       if (anchor && focus) {
@@ -140,6 +142,7 @@ export function restorePdfSelection(prior: PdfSelection, projection: Fields, for
     const annotation = list(projection.annotations).find(item=>item.id===prior.annotation?.id);
     if (annotation) return {page,annotation};
   }
+  return undefined;
 }
 
 export function pdfTextCarets(selection:PdfSelection, edit:Fields) {

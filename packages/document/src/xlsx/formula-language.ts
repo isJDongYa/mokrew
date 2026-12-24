@@ -254,6 +254,7 @@ function axisRange(source: string) {
     const row = /^(\$?[1-9]\d*)\s*:\s*(\$?[1-9]\d*)(?![\d.Ee!])/u.exec(source);
     if (row && [row[1], row[2]].every(value => value !== undefined && Number(value.replace('$', '')) <= MAX_XLSX_ROW))
         return { kind: 'row' as const, length: row[0].length, start: itemAt(row, 1), end: itemAt(row, 2) };
+    return undefined;
 }
 
 function bracketEnd(source: string, start: number): number {

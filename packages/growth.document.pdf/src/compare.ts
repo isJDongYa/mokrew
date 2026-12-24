@@ -137,6 +137,7 @@ function sparseMatches(left: Token[], right: Token[], start: number, leftEnd: nu
       return matches.reverse();
     }
   }
+  return undefined;
 }
 
 function matchedTokens(left: Token[], right: Token[]): [number, number][] {

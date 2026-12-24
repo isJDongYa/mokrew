@@ -38,6 +38,7 @@ function sshExecutable(): string | undefined {
       return program;
     } catch { /* Continue looking for the system SSH client. */ }
   }
+  return undefined;
 }
 
 export function sshAvailable(): boolean { return sshExecutable() !== undefined }

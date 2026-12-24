@@ -68,6 +68,7 @@ export class View {
     for (const { target } of this.controls.values()) {
       if (!target.disabled && this.regionAt(target.x, target.y)?.id === id) return target.id;
     }
+    return undefined;
   }
 
   focusablePager(id: string, turn: (region: PageRegion, step: number) => void): void {

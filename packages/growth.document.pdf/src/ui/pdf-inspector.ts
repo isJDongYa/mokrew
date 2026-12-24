@@ -161,6 +161,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
   function selectedRegion(): PdfOcrBox | undefined {
     const {selectedArea, box} = session.selection;
     if (selectedArea && box) return [box.x, box.y, box.x + box.width, box.y + box.height];
+    return undefined;
   }
   function open(next: Section) {
     app.popups.closeAll();

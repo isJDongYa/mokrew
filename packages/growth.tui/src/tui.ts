@@ -832,6 +832,7 @@ class Tui {
         if (!models.length) { this.configureProvider(); return }
         if (models.length === 1) return this.chooseModel({ providerId: item.id, modelId: itemAt(models, 0).id });
         this.modelMenu(item.id);
+        return undefined;
       },
     }));
     choices.push({ id: 'configure', label: this.tr('tuiNoProvider'), use: () => this.configureProvider() });
@@ -872,6 +873,7 @@ class Tui {
       id: mode, label: this.tr(label), use: () => {
         if (session) return this.call('session.permissionMode', { id: session.id, mode });
         this.setDraft({ ...this.draft(), permissionMode: mode, submission: undefined });
+        return undefined;
       },
     })), current, 'permission');
   }
@@ -1080,7 +1082,7 @@ class Tui {
     const { turnId, menu, disabled, busy, stopLabel } = this.composerState(session);
     const actions: Choice[] = [];
     if (turnId && menu.includes('steer') && !disabled) {
-      const send = (mode: SendMode) => { if (this.composerState().turnId === turnId) return this.send(mode) };
+      const send = (mode: SendMode) => this.composerState().turnId === turnId ? this.send(mode) : undefined;
       actions.push({ id: 'queue-send', label: this.tr('queueMessage'), use: () => send('send') },
         { id: 'steer', label: this.tr('steer'), use: () => send('steer') });
     }

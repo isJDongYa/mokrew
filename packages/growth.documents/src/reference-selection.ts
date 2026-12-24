@@ -13,4 +13,5 @@ export async function readOfficeSelection(project: Project, anchor: OfficeAnchor
     throw new Error('文档选区已失效，请重新选择');
   }
   if (materialize && result.text.trim()) return result.text.slice(0, 100_000);
+  return undefined;
 }

@@ -118,6 +118,7 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
     const active = document.activeElement;
     if (!lifetime.aborted && session.document?.revision === revision && app.activeEditorFile()?.resource === tab.resource
         && host.isConnected && !host.closest('[hidden]') && (active === held.owner || active === document.body)) return held.caret;
+    return undefined;
   }
 
   return { pending, begin, takeCaret, switchMode, clear() { history.clear(); focus = undefined } };

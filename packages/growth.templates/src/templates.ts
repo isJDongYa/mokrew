@@ -44,6 +44,7 @@ function languageOf(suffix?: string): string | undefined {
     const locale = new Intl.Locale(suffix);
     if (locale.baseName === locale.toString() && locale.language !== 'und' && languageNames.of(locale.language)) return locale.baseName;
   } catch { return }
+  return undefined;
 }
 
 function requestedLanguage(value: unknown): string | undefined {

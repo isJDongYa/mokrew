@@ -22,6 +22,7 @@ function triple(value:unknown):Vector3|undefined {
   if(!numbers(value)||value.length!==3)return;
   const [x,y,z]=value;
   if(x!==undefined && y!==undefined && z!==undefined)return [x,y,z];
+  return undefined;
 }
 
 function localMatrix(node: Fields): number[] {

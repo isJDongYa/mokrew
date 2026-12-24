@@ -77,6 +77,7 @@ function candidates(commands:Field[],glyphPaths:unknown[],height:number) {
     }
   }
   if(paths.length&&!stack.length)return {paths,boxes,indexes};
+  return undefined;
 }
 
 export async function preparePrintRegions(blob:Blob,prepared:PdfPreviewPage,resources:PdfRenderResources,

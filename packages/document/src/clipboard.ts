@@ -32,4 +32,5 @@ export function clipboardHref(value: string | null): string | undefined {
   if (!href || href.length > 8192) return;
   if (/^#[\p{L}\p{N}_][\p{L}\p{N}_.:-]*$/u.test(href)) return href;
   if (URL.canParse(href) && ['http:', 'https:', 'mailto:'].includes(new URL(href).protocol)) return href;
+  return undefined;
 }

@@ -17,6 +17,7 @@ const files = new Map([
 export function licenseText(key: string, release = installation()): string | undefined {
   const path = files.get(key);
   if (path) return readFileSync(release.legalMaterial(path),'utf8');
+  return undefined;
 }
 
 export function licenseInfo(release = installation()): LicenseInfo {

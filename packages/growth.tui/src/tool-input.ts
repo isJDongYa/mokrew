@@ -39,6 +39,7 @@ export function showToolInput(host: SettingsHost & { showText(title: string, lin
       }));
       return resolve('accept', content);
     } });
+    return undefined;
   };
   host.menu(title, [
     ...[request.message, request.url].filter((label): label is string => !!label).map((label, index) => ({ id: 'description:' + index, label, disabled: true, use() {} })),

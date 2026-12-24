@@ -10,6 +10,7 @@ export type MarkdownFile = Pick<Tab, 'resource' | 'workspaceId' | 'sessionId' | 
 function localReference(value: string | null): string | undefined {
   const link = value?.trim();
   if (link && !/^(?:[/\\#?]|[a-z][a-z\d+.-]*:)/iu.test(link)) return link;
+  return undefined;
 }
 
 function videoReference(link: string): boolean {

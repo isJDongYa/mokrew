@@ -300,6 +300,7 @@ export function createPdfInlineTextEditor(options: {
     const text=edit.input.value;
     const page = text===edit.original ? edit.sourcePage : text===edit.projectedText ? edit.projectedPage : undefined;
     if (page && !edit.composing) return edit.layout?.(page,text);
+    return undefined;
   }
 
   const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'});

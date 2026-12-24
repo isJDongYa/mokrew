@@ -48,6 +48,7 @@ type Match = (node: Element) => boolean;
 
 function find(node: Element, match: Match) {
   for (const child of elements(node)) if (match(child)) return child;
+  return undefined;
 }
 
 function closest(node: Element, match: Match) {
@@ -56,6 +57,7 @@ function closest(node: Element, match: Match) {
     if (match(parent)) return parent;
     parent = parent.parentNode;
   }
+  return undefined;
 }
 
 function google(title: Element): Candidate | undefined {

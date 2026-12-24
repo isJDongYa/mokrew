@@ -202,6 +202,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     blurOfficeInput(host);
     if (wait && wordEditor) return wordEditor.pair.flushWindow();
     if (wait && pdfSurface) return pdfSurface.commit();
+    return undefined;
   }
   function save(): Promise<void> {
     if (pdfSurface) return pdfSurface.activity.save(persistDocument);

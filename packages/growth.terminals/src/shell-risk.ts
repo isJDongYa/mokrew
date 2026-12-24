@@ -61,6 +61,7 @@ function removal(name: string, args: Words): Risk | undefined {
   if (args.some(arg => arg && systemRoot(arg))) return block('禁止删除系统目录或磁盘根目录');
   if (args.includes(undefined)) return confirm('无法核实删除命令的参数，需要单次授权');
   if (recursive || force) return confirm('递归或强制删除需要单次授权');
+  return undefined;
 }
 
 const gitValues = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env']);
@@ -90,6 +91,7 @@ function gitRisk(args: Words): Risk | undefined {
       verb === 'checkout' && (shortFlag(options, 'f') || options.includes('--force'))) {
     return confirm('丢弃 Git 工作内容需要单次授权');
   }
+  return undefined;
 }
 
 function inspectCall(words: Words, depth: number): Risk | undefined {
@@ -188,6 +190,7 @@ function inspectCall(words: Words, depth: number): Risk | undefined {
         /^\d{4,}(?:\.\d+)?$/u.test(arg ?? '') && !['-r', '-v', '-d', '--reference', '--date'].includes(args[index - 1] ?? ''))) {
     return confirm('修改系统状态需要单次授权');
   }
+  return undefined;
 }
 
 function nativeSystemRisk(kind: Exclude<ShellKind, 'posix'>, words: Words): Risk | undefined {
@@ -205,6 +208,7 @@ function nativeSystemRisk(kind: Exclude<ShellKind, 'posix'>, words: Words): Risk
     return confirm('修改系统状态或批量覆盖文件需要单次授权');
   }
   if (kind === 'powershell' && name === 'start-process' && args.includes('runas')) return confirm('提升系统权限需要单次授权');
+  return undefined;
 }
 
 export function inspectNativeRisk(kind: Exclude<ShellKind, 'posix'>, syntax: NativeShellSyntax, depth = 0): Risk | undefined {

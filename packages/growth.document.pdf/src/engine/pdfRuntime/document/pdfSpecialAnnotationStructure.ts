@@ -668,4 +668,5 @@ export function readPdfInitialModelSource(document: PdfDocumentModel,annotationI
             transparent:classic?.controls?.transparent===true,
             box:classic?.displayBox ?? annotation.numbers('Rect') ?? undefined};
     }
+    return undefined;
 }

@@ -34,6 +34,7 @@ function unmarkedUtf16(buffer: Buffer): UnicodeEncoding | undefined {
   }
   if (odd >= length * 0.18 && even <= length * 0.02) return 'utf-16le';
   if (even >= length * 0.18 && odd <= length * 0.02) return 'utf-16be';
+  return undefined;
 }
 
 export function binaryTextSample(buffer: Buffer): boolean {

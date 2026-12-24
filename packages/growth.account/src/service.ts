@@ -159,5 +159,6 @@ export class AccountService {
     }
     const data = await bytes(response, 512 * 1024);
     if (data.length) return { mime, data: data.toString('base64') };
+    return undefined;
   }
 }

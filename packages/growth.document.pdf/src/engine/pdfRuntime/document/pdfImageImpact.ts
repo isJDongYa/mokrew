@@ -54,6 +54,7 @@ function visibleImage(ast:Ast,pageNumber:number,index:number) {
   const box=[Math.max(l,Math.min(...xs)),Math.max(bottom,Math.min(...ys)),
     Math.min(r,Math.max(...xs)),Math.min(top,Math.max(...ys))];
   if(rectangle(box)&&box[0]<box[2]&&box[1]<box[3])return Object.freeze(box);
+  return undefined;
 }
 
 export function imageImpact(before:Ast,after:Ast,command?:ImageCommand) {

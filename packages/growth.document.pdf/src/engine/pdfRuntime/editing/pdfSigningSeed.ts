@@ -70,6 +70,7 @@ function list<T>(model: PdfDocumentModel, raw: unknown, key: string, parse: (val
 
 function text(value: unknown): string | undefined {
   if (typeof value === 'string' && value.length <= 4096) return decodePdfTextString(value);
+  return undefined;
 }
 
 function certificateValue(value: unknown): X509Certificate | undefined {
@@ -79,6 +80,7 @@ function certificateValue(value: unknown): X509Certificate | undefined {
     const certificate = new X509Certificate(bytes);
     if (certificate.raw.equals(bytes)) return certificate;
   } catch { /* An unparseable certificate does not match a signing identity. */ }
+  return undefined;
 }
 
 function certificatePolicyOid(value: unknown): string | undefined {
@@ -168,6 +170,7 @@ function httpsEndpoint(value: unknown): string | undefined {
   if (typeof value !== 'string' || !/^[\x21-\x7e]{1,2048}$/u.test(value)) return;
   const url = URL.parse(value);
   if (url?.protocol === 'https:' && !url.username && !url.password && !url.hash) return url.href;
+  return undefined;
 }
 
 export function parsePdfSigningSeed(model: PdfDocumentModel, raw: unknown): PdfSigningSeed {

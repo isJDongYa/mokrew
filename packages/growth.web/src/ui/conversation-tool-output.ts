@@ -167,6 +167,7 @@ function fileOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult, ma
   if (name === 'file_mkdir' || name === 'file_delete' || name === 'image_view') {
     return toolFields([[app.tr('toolPath'), str(value.path ?? input.path)], [app.tr('fileFormat'), str(value.mime)]]);
   }
+  return undefined;
 }
 
 function documentOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult): HTMLElement | undefined {
@@ -318,6 +319,7 @@ function serviceOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult)
   if (tool.name.startsWith('mcp_server_')) return toolFields([[app.tr('name'), server(value) ?? str(tool.input.id)],
     [app.tr('toolMcpTransport'), str(value.transport)], [app.tr('url'), str(value.url)], [app.tr('toolStatus'), statusText(display, value.status)],
     [app.tr('toolCommand'), str(value.command)], [app.tr('toolWorkingDirectory'), str(value.cwd)]]);
+  return undefined;
 }
 
 function collaborationOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult, markdown: Markdown): HTMLElement | undefined {

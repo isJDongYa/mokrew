@@ -146,6 +146,7 @@ export async function readSystemPrompt(prompt: ReturnType<typeof selectedSystemP
   const value = await load({ id: prompt.id, language: prompt.language ?? locale });
   // Existing conversations keep their exact ID and language even if the catalog changes.
   if (value.id === prompt.id && (!prompt.language || value.language === prompt.language)) return value;
+  return undefined;
 }
 
 export const composerPermissions = [
@@ -408,6 +409,7 @@ export function pendingApproval(session?: Session) {
     const call = step.tools.find(tool => tool.state === 'permission' && tool.authorization && !tool.authorization.decision);
     if (call?.authorization) return { session, turn, call, request: call.authorization };
   }
+  return undefined;
 }
 
 export function approvalOptions(pending: NonNullable<ReturnType<typeof pendingApproval>>, workspaces: readonly Workspace[]) {

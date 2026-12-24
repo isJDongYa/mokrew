@@ -150,4 +150,5 @@ function partitionFromRects(docks: OccupiedDock[], rect: Rect): Partition | unde
       if (first && second) return { axis, share: length / rect[span], first, second };
     }
   }
+  return undefined;
 }

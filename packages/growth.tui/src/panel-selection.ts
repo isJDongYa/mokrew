@@ -16,6 +16,7 @@ export function pageKey(event: Key): { step: number; horizontal: boolean; symbol
     return { step: 1, horizontal: Boolean(event.alt), symbol: true };
   }
   if (backward.has(key) || backward.has(event.name)) return { step: -1, horizontal: Boolean(event.alt), symbol: true };
+  return undefined;
 }
 
 export function withInsertion(editor: TuiTextEditor, text: string): string {

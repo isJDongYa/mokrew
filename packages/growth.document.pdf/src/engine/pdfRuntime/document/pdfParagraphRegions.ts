@@ -75,6 +75,7 @@ function continuation(last:Tail, next:Tail) {
   const wrap=/\p{Ll}$/u.test(last.text) && /^\p{Ll}/u.test(next.text);
   if (hyphen || wrap) return {kind:hyphen?'hyphen':'wrap',from,to,readOnly:true,confidence:'inferred',
     text:(hyphen ? last.text.slice(0,-1) : last.text+' ')+next.text};
+  return undefined;
 }
 
 // Keep only one page of full paragraphs plus the previous page's marginalia.

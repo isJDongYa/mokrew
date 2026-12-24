@@ -19,6 +19,7 @@ export function pdfStandardDateFormat(actions: FieldAction[] = []): PdfDateForma
     if (format && keystroke && format[2] !== keystroke[2]) return;
     const pattern = format?.[2] ?? keystroke?.[2];
     if (pattern === 'yyyy-mm-dd' || pattern === 'm/d/yyyy' || pattern === 'mm/dd/yyyy') return pattern;
+    return undefined;
 }
 
 export function validPdfStandardDate(value: string, format: PdfDateFormat): boolean {
@@ -46,6 +47,7 @@ export function pdfStandardCalculation(actions: FieldAction[] = []): Calculation
             return {operation, names};
         }
     } catch { /* The declaration is outside the supported subset. */ }
+    return undefined;
 }
 
 // A bounded declarative rule only. Names are serialized as one JSON array,
@@ -85,6 +87,7 @@ export function pdfStandardNumberRule(actions:FieldAction[]=[]):NumericRule|unde
         }
     }
     if(rule.format||rule.range)return rule;
+    return undefined;
 }
 
 export function pdfNumberAppearance(text:string,rule?:NumericRule) {

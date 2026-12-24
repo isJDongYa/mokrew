@@ -203,6 +203,7 @@ export function pdfNativeTextEditRestriction(font: PdfFontDefinition, decoded: P
     if (decoded.glyphs.some(isPdfLigature)) {
         return 'ligature';
     }
+    return undefined;
 }
 export function pdfTextRenderingModePaints(mode: number): boolean {
     return mode === 0 || mode === 1 || mode === 2 || mode === 4 || mode === 5 || mode === 6;

@@ -137,6 +137,7 @@ function pendingTerminalId(call: ToolCall) {
   const summary = call.result?.summary;
   if (!call.completion && typeof summary?.runId === 'string' && terminalJobTool.test(call.name)
     && (summary.status === 'starting' || summary.status === 'running')) return summary.runId;
+  return undefined;
 }
 // A PTY cannot be reattached after a runtime restart. Older sessions may
 // already contain a final observation made by a later terminal_read.

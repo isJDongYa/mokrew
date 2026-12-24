@@ -137,6 +137,7 @@ function matchesRequiredMediaFields(presentation: Fields, name: string): boolean
 function floatingMediaDimensions(floating: Fields): [number, number] | undefined {
   const size = floating.dimensions;
   if (isPair(size) && size.every(value=>Number.isSafeInteger(value) && value>0)) return [size[0],size[1]];
+  return undefined;
 }
 
 function moviePlayback(details: Fields): Fields {

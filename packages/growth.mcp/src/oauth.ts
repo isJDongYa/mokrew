@@ -48,6 +48,7 @@ class Login implements OAuthClientProvider {
   clientInformation(context?: { issuer?: string }) {
     if (this.registration.oauthClientId) return { client_id: this.registration.oauthClientId };
     if (!context?.issuer || !this.data.issuer || context.issuer === this.data.issuer) return this.data.client;
+    return undefined;
   }
   saveClientInformation(client: StoredOAuthClientInformation, context?: { issuer?: string }) {
     this.data.client = client;
@@ -55,6 +56,7 @@ class Login implements OAuthClientProvider {
   }
   tokens(context?: { issuer?: string }) {
     if (!context?.issuer || !this.data.issuer || context.issuer === this.data.issuer) return this.data.tokens;
+    return undefined;
   }
   saveTokens(tokens: StoredOAuthTokens, context?: { issuer?: string }) {
     if (tokens.token_type.toLowerCase() !== 'bearer') throw new Error('MCP OAuth 服务要求当前未启用的令牌类型');
@@ -129,6 +131,7 @@ export class McpOAuth {
     const login = new Login(config, challenge, saved);
     const result = await auth(login, this.options(login, signal));
     if (result === 'AUTHORIZED' && login.data.tokens) return this.credentials.put(JSON.stringify(login.data));
+    return undefined;
   }
 
   close(): void { this.pending.clear() }

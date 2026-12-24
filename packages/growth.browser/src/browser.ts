@@ -41,6 +41,7 @@ function externalTab(value: unknown): ExternalTab | undefined {
     webAddress(target.url);
     return { id: target.targetId, title: str(target.title) ?? '', url: target.url };
   } catch { /* only web pages are exposed to tools */ }
+  return undefined;
 }
 function webAddress(value: string): string {
   if (value === 'about:blank') return value;
@@ -367,6 +368,7 @@ export class Browser {
         return grant.nativeWindow = window.id;
       }
     }
+    return undefined;
   }
   private async scopedTabs(grant: BrowserGrant, state: ExtensionInventory, signal: AbortSignal): Promise<ExtensionTab[]> {
     if (grant.kind === 'tab') return state.tabs.filter(tab => tab.id === grant.selector);

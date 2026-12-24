@@ -76,4 +76,5 @@ export function pdfPathAt(context:CanvasRenderingContext2D, shapes:PdfHitShape[]
       if (context.isPointInStroke(shape.local.path,x,y)) return shape.source;
     }
   } finally { context.restore(); }
+  return undefined;
 }

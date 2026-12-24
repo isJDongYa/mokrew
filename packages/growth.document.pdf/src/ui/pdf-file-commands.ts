@@ -194,6 +194,7 @@ export function createPdfFileCommands(session: PdfSession, services:FileServices
   function download() {
     const source = session.document;
     if (source) return {name:source.name, request:{...scope,revision:source.revision}};
+    return undefined;
   }
 
   return {

@@ -68,6 +68,7 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
   function ancestor(element:Element,roles:string[]) {
     let e=parents.get(element.treeParentId??'');
     for(let depth=0;e && depth<80;depth++,e=parents.get(e.treeParentId??'')) if(roles.includes(role(e)))return e;
+    return undefined;
   }
   for(const element of parents.values()) {
     if(!['Table','THead','TBody','TFoot','TR','TD','TH'].includes(role(element)))continue;

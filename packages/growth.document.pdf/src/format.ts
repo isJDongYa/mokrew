@@ -202,6 +202,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const protectedPdf = loadProtectedPdfForReading(bytes, password);
         if (protectedPdf) protectedModels.set(source, protectedPdf);
       }
+      return undefined;
     },
     async projection({ source, native }, request, signal) {
       if (request.view === 'ocr-languages') return ocr.languages(signal);
@@ -1399,6 +1400,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const {canvas} = await raster({...content,pages:[background]},async id=>{
           const image=await document.readImageResourceBuffer(id);
           if(image)return {mimeType:image.mimeType,bytes:image.buffer};
+          return undefined;
         },cancel,1400,2);
         return {labels,bytes:canvas.toBuffer('image/png')};
       }

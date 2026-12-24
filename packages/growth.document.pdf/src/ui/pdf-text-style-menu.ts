@@ -14,6 +14,7 @@ export function parsePdfFontSize(value:string):string|undefined {
   if (!match) return;
   const n=Number(match[1]);
   if (n>=1 && n<=300)return String(n);
+  return undefined;
 }
 export function pdfNamedSizes():string[] {return Object.keys(chineseSizes)}
 export function describePdfSize(value:string):string {

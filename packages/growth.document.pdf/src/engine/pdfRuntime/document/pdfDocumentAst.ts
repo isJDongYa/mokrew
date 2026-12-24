@@ -351,6 +351,7 @@ export function readPdfPageContentMember(ast: PdfDocumentAst,pageNumber:number,s
     if(view.opaque)throw new Error('无法确定前置内容流的兼容范围');
     depth=view.compatibilityDepth;
   }
+  return undefined;
 }
 
 export function readPdfAstOperation(ast: PdfDocumentAst, nodeId: string,signal?:Pick<AbortSignal,'throwIfAborted'>) {

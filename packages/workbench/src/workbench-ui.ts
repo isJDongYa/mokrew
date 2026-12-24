@@ -792,4 +792,5 @@ export async function runPalette(input: string, surface: WorkbenchActions): Prom
       return;
     }
   }
+  return undefined;
 }

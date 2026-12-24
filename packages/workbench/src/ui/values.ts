@@ -11,6 +11,7 @@ export function officeLinkTarget(value: string): string | undefined {
     const url = new URL(value);
     if (['http:', 'https:', 'mailto:'].includes(url.protocol)) return url.href;
   } catch { /* Only absolute links can be opened. */ }
+  return undefined;
 }
 
 // Encode all fragments together so a partial three-byte group continues into the next fragment.

@@ -195,6 +195,7 @@ export function localMaterial(pack: GrowthPackage): GrowthMaterial {
       if (!scripts.has(entry) || !/^(?:[\w-]+\/)*[\w.-]+\.js$/u.test(file)) return;
       const key = entry.slice(2, -'index.js'.length) + file;
       if (pack.files?.has(key)) return readFileSync(checkedFile(pack, key));
+      return undefined;
     },
   };
 }

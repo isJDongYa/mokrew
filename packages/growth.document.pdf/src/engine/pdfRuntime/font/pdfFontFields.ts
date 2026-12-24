@@ -50,6 +50,7 @@ function latinGlyph(model:PdfDocumentModel,font:PdfDictValue,role:string):Repert
             if (glyph !== null && glyph>0 && cff.glyphPath(glyph)?.length) return {character,glyph,source:'cid-cmap'};
         }
     }
+    return undefined;
 }
 
 export function inspectPdfFontFields(model:PdfDocumentModel,fontRef:unknown) {

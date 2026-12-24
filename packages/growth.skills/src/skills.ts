@@ -108,6 +108,7 @@ export class Skills {
         || this.packageFile(root, main) !== main || !this.files.statSync(path).isFile()) return;
       return { root, readOnly: scope === 'bundled' };
     }
+    return undefined;
   }
   createSkill(input: unknown): ReturnType<Skills['readSkill']> {
     const args = record(input);

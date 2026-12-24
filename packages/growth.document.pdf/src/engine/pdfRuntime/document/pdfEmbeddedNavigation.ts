@@ -47,6 +47,7 @@ function relatedFile(document:Model, entries:Record<string, PdfValue>) {
     if (candidates.length!==1) return;
     const target=document.resolve(candidates[0]);
     if (isPdfDict(target) && pdfNameValue(document.resolve(target.entries.Subtype))==='FileAttachment') return target.entries.FS;
+    return undefined;
 }
 
 function readChild(parent:Model, authored:PdfValue | undefined, remaining:number):Frame & { bytes:number } | undefined {

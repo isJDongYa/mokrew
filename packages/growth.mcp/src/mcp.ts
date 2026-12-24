@@ -72,6 +72,7 @@ function isElicitContent(value: Obj): value is NonNullable<ElicitResult['content
 function fixedStatus(config: McpServer): ServerStatus | undefined {
   if (config.enabled === false) return 'disabled';
   if (config.transport === 'stdio' && config.startApproved !== true) return 'approval-required';
+  return undefined;
 }
 
 function credentialIds(config: McpServer): string[] {

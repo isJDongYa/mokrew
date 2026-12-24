@@ -95,6 +95,7 @@ function geometryMarker(operation: ContentOperation | undefined) {
     if (operation?.operator === 'DP' && isPdfName(tag) && (tag).value === widthMarker) {
         return pdfDictFromValue(properties)?.entries;
     }
+    return undefined;
 }
 
 function ownedSources(model: Model, page: Page): Source[] {

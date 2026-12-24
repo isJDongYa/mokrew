@@ -213,6 +213,7 @@ export function createPdfWindow(session: PdfSession, controls: WindowControls, e
     },
     commitTool(tab:string) {
       if (session.document?.mode === 'edit') return session.reader?.commitBeforeToolChange(tools.toolForTab(tab));
+      return undefined;
     },
     focusFromFile(row:HTMLElement) {
       if (!lifetime.aborted && documentRoot.isConnected && row === documentRoot.ownerDocument.activeElement

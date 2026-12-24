@@ -1650,6 +1650,7 @@ export class Workbench {
         if (!scope.id) return;
         if (attachment) attachment.bindWorkbookFile(this, scope.id, scope.workspace, saved.path);
         this.syncDocumentFile(scope.id, saved, false);
+        return undefined;
       }, accepted });
   }
 

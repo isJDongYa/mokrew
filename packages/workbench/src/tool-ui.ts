@@ -74,6 +74,7 @@ function operationLabel(name: string, input: ToolCall['input']): Label | undefin
 export function approvalCapability(target?: ApprovalTarget): [Label, Label] | undefined {
   if (target?.capability === 'browser.tab') return ['approvalBrowserTab', 'approvalBrowserTabHelp'];
   if (target?.capability === 'computer.control') return ['approvalComputerWindow', 'approvalComputerWindowHelp'];
+  return undefined;
 }
 
 export function toolSession(state: Snapshot | undefined, tool: ToolCall): Session | undefined {

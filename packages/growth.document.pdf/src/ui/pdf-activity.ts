@@ -95,6 +95,7 @@ export function createPdfActivity(session:PdfSession, controls:ActivityControls,
       case 'companion-missing': return local(['PDF 配套交叉引用文件已移除，请恢复原文件','The PDF cross-reference file is missing. Restore the original file.']);
       case 'companion-changed': return local(['PDF 配套交叉引用文件已更改，请恢复或重新打开','The PDF cross-reference file changed. Restore it or reopen the PDF.']);
     }
+    return undefined;
   }
 
   async function startEditing(source:NonNullable<PdfSession['document']>, preservePosition=false) {

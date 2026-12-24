@@ -64,6 +64,7 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
     const row=rows[options.active];
     if(row?.box.checked&&!row.box.disabled&&rows.every(other=>other===row||!other.box.checked))
       return {match:row.match,after:replacement.value};
+    return undefined;
   }
   const apply=textButton(local('替换已确认项目','Replace confirmed occurrences'),()=>app.act(async()=>{
     if (!plan || apply.disabled || applying) return;
