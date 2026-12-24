@@ -765,7 +765,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     grid.toggleAttribute('data-page-lines',pageLines&&!showPageBreaks&&!paperLayout);
   }
   if (options.companion) {
-    const splitView = button(label('工作簿视图', 'Workbook views'), event => app.popups.menu(event.currentTarget as HTMLElement, [
+    const splitView = button(label('工作簿视图', 'Workbook views'), event => event.currentTarget instanceof HTMLElement && app.popups.menu(event.currentTarget, [
       { label: label('打开另一视图','Open another view'), icon: 'panel-right', run: () => options.companion?.('new') },
       { label: label('并排比较工作表','Compare sheets side by side'), icon: 'columns-2',
         disabled: available.length < 2, run: () => options.companion?.('compare') },
@@ -1041,10 +1041,11 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   }
   applyColors();
   const display = button(label('网格显示和复制', 'Grid display and copy'), event => {
-    const anchor = event.currentTarget as HTMLElement;
+    if (!(event.currentTarget instanceof HTMLElement)) return;
+    const anchor = event.currentTarget;
     app.popups.menu(anchor, [
-      ...Object.entries(displayModes).map(([id, caption]) => {
-        const key = id as keyof GridPreferences;
+      ...(['row','column','eye'] as const).map(key => {
+        const caption = displayModes[key];
         return { label: caption, icon: prefs[key] ? 'check' : undefined, run: () => toggleMode(key) };
       }),
       { label:label('定位条件','Go To Special'),icon:'locate',disabled:!selectedRanges.length,run:()=>{},children:[
@@ -1207,7 +1208,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       'month-day-year': label('月 / 日 / 年','Month / day / year'),
       'day-month-year': label('日 / 月 / 年','Day / month / year'),
     };
-    dateControl = button(label('日期录入格式','Date entry order'), event => app.popups.menu(event.currentTarget as HTMLElement, [
+    dateControl = button(label('日期录入格式','Date entry order'), event => event.currentTarget instanceof HTMLElement && app.popups.menu(event.currentTarget, [
       { label: label('按原样录入','Enter as typed'), icon: dateOrder ? undefined : 'check', run: () => {
         dateOrder = undefined;
         localStorage.removeItem(dateSetting);
@@ -1303,7 +1304,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     changeSheet(index);
   }
   const addTab = options.sheetTools ? button(label('新建工作表','New sheet'),
-    event=>options.sheetTools?.(event.currentTarget as HTMLElement,undefined,event.shiftKey),'plus','worksheet-new-tab') : undefined;
+    event=>event.currentTarget instanceof HTMLElement&&options.sheetTools?.(event.currentTarget,undefined,event.shiftKey),'plus','worksheet-new-tab') : undefined;
   if(addTab){
     addTab.dataset.hint=label('新建工作表 · 右键指定名称','New worksheet · Right-click to specify a name');
     addTab.oncontextmenu=event=>{event.preventDefault();if(!addTab.disabled)options.sheetTools?.(addTab,undefined,true)};
@@ -1731,13 +1732,13 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       pane.frame.toggleAttribute('data-active-pane', pane === activePane);
       pane.corner.setAttribute('aria-pressed', String(selectedRanges.length === 1 && selectedRanges[0] === 'A1:XFD1048576'));
       for (const heading of pane.rowHeads.children) {
-        const row = Number((heading as HTMLElement).dataset.index);
+        const row = Number(heading.getAttribute('data-index'));
         heading.toggleAttribute('data-active-heading', exactMerge?row>=exactMerge.startRow&&row<=exactMerge.endRow:row===active.row);
         heading.toggleAttribute('data-selected-heading', highlighted.some(({ start, end }) =>
           row >= start.row && row <= end.row && start.column === 1 && end.column === sheetLimits.columns));
       }
       for (const heading of pane.columnHeads.children) {
-        const column = Number((heading as HTMLElement).dataset.index);
+        const column = Number(heading.getAttribute('data-index'));
         heading.toggleAttribute('data-active-heading', exactMerge?column>=exactMerge.startColumn&&column<=exactMerge.endColumn:column===active.column);
         heading.toggleAttribute('data-selected-heading', highlighted.some(({ start, end }) =>
           column >= start.column && column <= end.column && start.row === 1 && end.row === sheetLimits.rows));
@@ -2392,7 +2393,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const latest = currentEntry();
       if (latest?.sheetId !== target.sheetId || latest.cell !== target.cell || validationList.hidden) return;
       const values: unknown[] = isList(result.options) ? result.options : [];
-      const items = values.map(value => ({ label: scalar(value), icon: scalar(value)===target.original?'check':undefined as string | undefined, run: () => {
+      const items = values.map(value => ({ label: scalar(value), icon: scalar(value)===target.original?'check':undefined, run: () => {
         const now=currentEntry();
         if (writing || now?.sheetId!==target.sheetId || now.cell!==target.cell || !now.writable || validationList.hidden) return;
         focusGrid();
@@ -3189,7 +3190,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const kind = horizontal ? 'column' : 'row';
       node.dataset.axis = kind;
       node.addEventListener('pointerdown', event => {
-        if (event.button !== 0 || (event.target as HTMLElement).closest('button')) return;
+        if (!(event.target instanceof Element)) return;
+        if (event.button !== 0 || event.target.closest('button')) return;
         event.preventDefault();
         if (writing || composing || cellDrag || rangeDrag || fillDrag) return;
         activePane = pane;
@@ -3557,7 +3559,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           if (link.kind === 'internal') followSheetLocation(destination);
           else if (link.activation === 'confirmation-required' && link.localPath && options.openLocalLink) {
             const path = link.localPath;
-            app.popups.menu(event.currentTarget as HTMLElement, [
+            if (!(event.currentTarget instanceof HTMLElement)) return;
+            app.popups.menu(event.currentTarget, [
               { label: label('打开本地文件 ', 'Open local file ') + path, icon: 'open',
                 run: () => app.act(() => options.openLocalLink?.(path)) },
             ]);
@@ -3576,7 +3579,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           && !(link.activation === 'confirmation-required' && link.localPath && options.openLocalLink);
         td.append(marker);
         if (sheet && link.ref && options.editHyperlink) td.addEventListener('contextmenu',event=>{
-          if (entry || composing || writing || (event.target as Element).closest('input,textarea,.worksheet-review-marker,.worksheet-filter-button')) return;
+          if (!(event.target instanceof Element)) return;
+          if (entry || composing || writing || event.target.closest('input,textarea,.worksheet-review-marker,.worksheet-filter-button')) return;
           event.preventDefault();
           event.stopPropagation();
           choose(position,true);
@@ -3602,7 +3606,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         event.stopPropagation();
         reviewBubbles.hover();
         choose(position, true);
-        options.openAnnotation?.(event.currentTarget as HTMLElement, sheet.id, reference);
+        if (!(event.currentTarget instanceof HTMLElement)) return;
+        options.openAnnotation?.(event.currentTarget, sheet.id, reference);
       }, undefined, 'worksheet-review-marker');
       marker.textContent = '';
       marker.dataset.annotation = review.kind;
@@ -3704,7 +3709,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       return bounds && selectionContains(bounds,position.row,position.column);
     }))) return;
     const code = stored?'numberStoredAsText':scalar(model.value);
-    const description = ({
+    const descriptions:Record<string,string> = {
       numberStoredAsText:label('数字以文本形式存储','Number stored as text'),
       '#DIV/0!':label('公式除以零或空白值','The formula divides by zero or a blank value'),
       '#VALUE!':label('公式遇到不支持的值类型','The formula encountered an unsupported value type'),
@@ -3713,7 +3718,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       '#NAME?':label('公式中的名称无法识别','A name in the formula is unrecognized'),
       '#NUM!':label('计算结果超出数值范围','The calculation is outside the numeric range'),
       '#SPILL!':label('数组结果无法放入目标区域','The array result cannot fit in its destination'),
-    } as Record<string,string>)[code] ?? label('请检查当前单元格的值和公式','Review the value and formula for this cell');
+    };
+    const description=descriptions[code] ?? label('请检查当前单元格的值和公式','Review the value and formula for this cell');
     const caption = stored?description+' · '+model.ref:label('检查单元格错误 ','Inspect cell error ')+model.ref+' · '+code;
     const marker = button(caption,()=>{
       if (entry || writing || composing || current?.sheet.id!==sheet.id) return;
@@ -4660,7 +4666,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         }
         drawingActivators.set(node,select);
         node.addEventListener('click',event=>{
-          if (!isPivotControl || !(event.target as Element).closest('.worksheet-slicer-items,.worksheet-timeline-controls,button,input,select')) select();
+          if (!(event.target instanceof Element)) return;
+          if (!isPivotControl || !event.target.closest('.worksheet-slicer-items,.worksheet-timeline-controls,button,input,select')) select();
         });
         const copyChart = drawing.chart && options.copyChart && width>0 && height>0
           ? () => app.act(() => options.copyChart?.(sheet.id,stringValue(drawing.id),width,height)) : undefined;
@@ -5013,7 +5020,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           schedule();
         },{passive:false,signal:options.signal});
         pane.frame.addEventListener('pointerdown',event => {
-          if (!(event.target as Element).closest('.worksheet-outline')) activatePane(pane);
+          if (!(event.target instanceof Element)) return;
+          if (!event.target.closest('.worksheet-outline')) activatePane(pane);
         },{capture:true});
         if (split) {
           let mounted = false;
@@ -5108,8 +5116,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         const common = parsed.find(range=>range?.sheet)?.sheet;
         const targetSheet = common === undefined ? current?.sheet
           : available.find(({sheet})=>sheet.name.toLowerCase()===common.toLowerCase())?.sheet;
-        if (targetSheet && parsed.every(range=>range && (range.sheet===undefined || range.sheet.toLowerCase()===targetSheet.name.toLowerCase()))) {
-          const ranges = combineSheetSelections(parsed as SelectionRange[]);
+        if (targetSheet && parsed.every(range=>range!==undefined) && parsed.every(range=>range && (range.sheet===undefined || range.sheet.toLowerCase()===targetSheet.name.toLowerCase()))) {
+          const ranges = combineSheetSelections(parsed);
           const [primary,...additional] = ranges;
           if (primary && ranges.length<=64) {
             restoreSelection({sheet:targetSheet.id,active:primary.start,origin:primary.start,extent:primary.end,additional});
@@ -5206,7 +5214,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (match?.[2]) return { qualifier:match[1] ?? '',first:match[2],last:match[3] ?? match[2] };
   }
   function beginReferenceAdjustment(event: PointerEvent, pane: GridPane, target: Address): boolean {
-    const hit = (event.target as Element).closest<HTMLElement>('.worksheet-reference-hit');
+    if (!(event.target instanceof Element)) return false;
+    const hit = event.target.closest<HTMLElement>('.worksheet-reference-hit');
     if (!hit || !entry || !current || !activeReference || !activeReferenceOperands) return false;
     const {start,end,area} = activeReference;
     const source = entry.input.value;
@@ -5629,7 +5638,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   grid.addEventListener('pointerleave',event=>{ if (!event.buttons) hoverDrawing(undefined) },{signal:options.signal});
   mountSheetTouch(grid,event=>{
     if (print || entry || writing || composing || touchSelectionDrag || endChartRangeDrag || cellDrag || fillDrag || rangeDrag) return;
-    const target=event.target as Element;
+    if (!(event.target instanceof Element)) return;
+    const target=event.target;
     const controlScroll=target.closest<HTMLElement>('.worksheet-slicer-items');
     if (controlScroll) {
       const original=controlScroll.scrollTop;
@@ -5690,9 +5700,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   grid.addEventListener('lostpointercapture', event => finishRangeDrag(event,false),{signal:options.signal});
   window.addEventListener('pointercancel', event => finishRangeDrag(event,false),{signal:options.signal});
   grid.addEventListener('contextmenu', event => {
-    const cell = cellAtPoint(event,(event.target as Element).closest<HTMLTableCellElement>('td[data-cell]'));
+    if (!(event.target instanceof Element)) return;
+    const cell = cellAtPoint(event,event.target.closest<HTMLTableCellElement>('td[data-cell]'));
     const pane = paneAt(event.target);
-    if (!options.cellMenu || !pane || !cell || (event.target as Element).closest('input,textarea,button,.worksheet-link,.worksheet-drawing')) return;
+    if (!options.cellMenu || !pane || !cell || event.target.closest('input,textarea,button,.worksheet-link,.worksheet-drawing')) return;
     event.preventDefault();
     closeQuickFormat?.();
     activatePane(pane);
@@ -5703,9 +5714,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   });
   grid.addEventListener('pointerdown', event => {
     const pane = paneAt(event.target);
-    const cell = cellAtPoint(event,(event.target as Element).closest<HTMLTableCellElement>('td[data-cell]'));
+    if (!(event.target instanceof Element)) return;
+    const cell = cellAtPoint(event,event.target.closest<HTMLTableCellElement>('td[data-cell]'));
     if (!pane || !cell || event.button !== 0
-      || (event.target as Element).closest('input, textarea, button, .worksheet-review-marker, .worksheet-link')) return;
+      || event.target.closest('input, textarea, button, .worksheet-review-marker, .worksheet-link')) return;
     if (writing || composing || cellDrag || rangeDrag || fillDrag) { event.preventDefault(); return }
     const target = anchorOf(cellPosition(cell));
     if (!entry && !selectable(target)) { event.preventDefault(); return }
@@ -5763,7 +5775,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   });
   grid.addEventListener('click', event => {
     const pane = paneAt(event.target);
-    const cell = (event.target as Element).closest<HTMLTableCellElement>('td[data-cell]');
+    if (!(event.target instanceof Element)) return;
+    const cell = event.target.closest<HTMLTableCellElement>('td[data-cell]');
     if (pane && event.detail === 0 && cell && !(event.target instanceof HTMLInputElement)) {
       activePane = pane;
       choose({ row: Number(cell.dataset.row), column: Number(cell.dataset.column) }, false, event.shiftKey);
@@ -5773,7 +5786,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   grid.addEventListener('pointermove', event => {
     if (!(event.buttons & 1)) return;
     if (axisDrag?.pointer === event.pointerId) {
-      const head = (event.target as Element).closest<HTMLElement>('[data-axis][data-index]');
+      if (!(event.target instanceof Element)) return;
+      const head = event.target.closest<HTMLElement>('[data-axis][data-index]');
       const index = Number(head?.dataset.index);
       if (head?.dataset.axis === axisDrag.kind && index && index !== axisDrag.index) {
         axisDrag.index = index;
@@ -5801,8 +5815,9 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   window.addEventListener('pointercancel', stopDragging, { signal: options.signal });
   grid.addEventListener('lostpointercapture', stopDragging, { signal: options.signal });
   grid.addEventListener('dblclick', event => {
-    const cell = cellAtPoint(event,(event.target as Element).closest<HTMLTableCellElement>('td[data-cell]'));
-    if (!cell || (event.target as Element).closest('button, input, textarea') || entry) return;
+    if (!(event.target instanceof Element)) return;
+    const cell = cellAtPoint(event,event.target.closest<HTMLTableCellElement>('td[data-cell]'));
+    if (!cell || event.target.closest('button, input, textarea') || entry) return;
     const caret = document.caretRangeFromPoint(event.clientX, event.clientY);
     const container = caret?.startContainer;
     const base = (container instanceof HTMLElement ? container : container?.parentElement)?.closest<HTMLElement>('.worksheet-cell-base');
@@ -6435,7 +6450,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         element('span','',message||(zh?'输入与该单元格的验证规则不符。':'The value does not meet this cell’s validation rule.')));
       grid.append(node);
       positionNotice();
-      document.addEventListener('pointerdown',event=>{if(!node.contains(event.target as Node))dismiss()},
+      document.addEventListener('pointerdown',event=>{if(!(event.target instanceof Node)||!node.contains(event.target))dismiss()},
         {capture:true,signal:events.signal});
       document.addEventListener('keydown',event=>{
         if(event.key==='Escape'){event.stopImmediatePropagation();event.preventDefault()}

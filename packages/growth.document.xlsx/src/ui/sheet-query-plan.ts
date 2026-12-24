@@ -61,20 +61,21 @@ function convert(value:QueryValue,type:QueryType):QueryValue {
   return n;
 }
 
-function headers(row:QueryValue[]|undefined):string[]{
+export function queryColumns(row: QueryValue[] | undefined): string[] {
   if(!isList(row)||!row.length)throw Error('查询至少需要一列。');
   const used=new Set<string>();
-  return Array.from(row,value=>{
-    if(typeof value!=='string'||!value.trim())throw Error('查询首行需要非空列名。');
+  if (!row.every(value=>typeof value==='string')) throw Error('查询首行需要非空列名。');
+  for (const value of row) {
+    if(!value.trim())throw Error('查询首行需要非空列名。');
     const normalized=value.trim().toLowerCase();
     if(used.has(normalized))throw Error('列名重复：'+value);
     used.add(normalized);
-    return value;
-  });
+  }
+  return row;
 }
 function verify(matrix:QueryMatrix){
   if(!isList(matrix))throw Error('无效的查询数据。');
-  const fields=headers(matrix[0]);
+  const fields=queryColumns(matrix[0]);
   for(let i=1;i<matrix.length;i++){
     const row=matrix[i];
     if(!isList(row)||row.length!==fields.length)throw Error('第 '+(i+1)+' 行的列数与表头不一致。');
@@ -106,7 +107,7 @@ export function queryPivot(matrix:QueryMatrix,selection?:QueryPivot):QueryPivot{
 }
 
 function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
-  const names=matrix[0] as string[],body=matrix.slice(1);
+  const names=queryColumns(matrix[0]),body=matrix.slice(1);
   // Enforce the local query result capacity before a sparse pivot or split
   // can expand to a much larger dense array. Larger inputs can be reduced.
   const expansion=(rows:number,columns:number)=>{

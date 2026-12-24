@@ -168,7 +168,7 @@ export function editAllowedRanges(view:SheetWorkbench,anchor:HTMLElement,sheetId
     go.disabled=!draft[selected];
     for(const [i,row] of Array.from(rows.children).entries()){
       row.setAttribute('aria-selected',String(selected===i));
-      (row as HTMLElement).tabIndex=selected===i?0:-1;
+      if(row instanceof HTMLElement)row.tabIndex=selected===i?0:-1;
     }
   }
   function refresh(){
@@ -185,7 +185,8 @@ export function editAllowedRanges(view:SheetWorkbench,anchor:HTMLElement,sheetId
         if(['ArrowUp','ArrowDown'].includes(e.key)){
           e.preventDefault();
           select(Math.min(draft.length-1,Math.max(0,i+(e.key==='ArrowDown'?1:-1))));
-          (rows.children[selected] as HTMLElement)?.focus();
+          const active=rows.children[selected];
+          if(active instanceof HTMLElement)active.focus();
         }
         if(e.key==='Delete'&&!locked){e.preventDefault();remove.click()}
       };
@@ -196,7 +197,7 @@ export function editAllowedRanges(view:SheetWorkbench,anchor:HTMLElement,sheetId
   function manager(){
     screen('list',title,root);
     refresh();
-    (rows.children[selected] as HTMLElement|undefined)?.scrollIntoView({block:'nearest'});
+    rows.children[selected]?.scrollIntoView({block:'nearest'});
   }
   function edit(index:number){
     const item=draft[index];

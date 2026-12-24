@@ -298,9 +298,10 @@ function paintDiagonal(td: HTMLTableCellElement, size: SheetCellSize, border: No
   svg.setAttribute('preserveAspectRatio', 'none');
   svg.setAttribute('stroke', border.color);
   svg.setAttribute('stroke-width', String(border.width * scale));
-  const dash = ({ dashed: [4, 3], mediumDashed: [5, 3], dotted: [1, 2], hair: [1, 2], dashDot: [4, 2, 1, 2],
+  const patterns:Readonly<Record<string, readonly number[]>> = { dashed: [4, 3], mediumDashed: [5, 3], dotted: [1, 2], hair: [1, 2], dashDot: [4, 2, 1, 2],
     mediumDashDot: [5, 3, 1, 3], slantDashDot: [5, 2, 1, 2], dashDotDot: [4, 2, 1, 2, 1, 2],
-    mediumDashDotDot: [5, 3, 1, 3, 1, 3] } as Record<string, number[]>)[border.style];
+    mediumDashDotDot: [5, 3, 1, 3, 1, 3] };
+  const dash = patterns[border.style];
   if (dash) svg.setAttribute('stroke-dasharray', dash.map(length => length * scale).join(' '));
   for (const [direction, slopingDown] of [['up', false], ['down', true]] as const) {
     if (!border[direction]) continue;

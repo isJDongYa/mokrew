@@ -156,7 +156,7 @@ export async function printWorkbook(session: WorkbookOutput, action: SheetPrintA
   pageFit.setAttribute('aria-pressed', 'false');
   function activePaper() {
     const box = output.sheets.getBoundingClientRect();
-    const visible = [...output.sheets.children].map(node => ({ element: node as HTMLElement, box: node.getBoundingClientRect() }));
+    const visible = [...output.sheets.children].filter(node=>node instanceof HTMLElement).map(node => ({ element: node, box: node.getBoundingClientRect() }));
     return visible.find(item => item.box.bottom > box.top + 16)?.element;
   }
   const locateGrid = button(local(['定位到该页网格', 'Go to this page in the grid']), () => {
@@ -206,7 +206,8 @@ export async function printWorkbook(session: WorkbookOutput, action: SheetPrintA
           const start = page.gridStart ?? { row: page.rows[0]?.index ?? 1, column: page.columns[0]?.index ?? 1 };
           holder.dataset.sheetId = text(source.id);
           holder.dataset.cell = sheetColumn(start.column) + start.row;
-          const copy = node.cloneNode(true) as HTMLElement;
+          const copy = node.cloneNode(true);
+          if (!(copy instanceof HTMLElement)) continue;
           resizePage(holder, copy, printable);
           holder.append(copy);
           output.sheets.append(holder);

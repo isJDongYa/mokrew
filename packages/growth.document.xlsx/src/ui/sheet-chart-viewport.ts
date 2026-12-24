@@ -17,7 +17,8 @@ export function mountSheetChartViewport(viewport: HTMLElement, charts: ChartPrev
   };
   const observer = new IntersectionObserver(entries => {
     for (const entry of entries) {
-      const node = entry.target as HTMLElement;
+      const node = entry.target;
+      if (!(node instanceof HTMLElement)) continue;
       const chart = preview.get(node);
       if (!chart) continue;
       if (!entry.isIntersecting || !visible(node)) {

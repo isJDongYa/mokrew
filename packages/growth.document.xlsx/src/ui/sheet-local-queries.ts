@@ -446,8 +446,8 @@ export function localQueries(host:Host){
       const submit=button(t('刷新','Refresh'),async()=>{
         submit.disabled=close.disabled=true;
         p.panel.oncancel=e=>e.preventDefault();
-        const exit=p.panel.querySelector('header button') as HTMLButtonElement;
-        exit.disabled=true;
+        const exit=p.panel.querySelector<HTMLButtonElement>('header button');
+        if(exit)exit.disabled=true;
         let successes=0,version=initial;
         p.body.replaceChildren();
         for(const row of list){
@@ -459,7 +459,7 @@ export function localQueries(host:Host){
           }
         }
         p.status.textContent=t('刷新完成','Refresh complete')+' '+successes+' / '+list.length;
-        p.panel.oncancel=null;submit.remove();exit.disabled=false;
+        p.panel.oncancel=null;submit.remove();if(exit)exit.disabled=false;
         close.replaceWith(button(t('关闭','Close'),()=>p.panel.close()));
       },undefined,'primary-button');
       p.actions.append(submit);

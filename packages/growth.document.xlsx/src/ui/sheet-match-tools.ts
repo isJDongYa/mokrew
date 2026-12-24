@@ -192,7 +192,7 @@ export function sheetMatchTools(tools:OfficeTools,selected:()=>SheetSelection|un
     function resetKeys(){left.replaceChildren();right.replaceChildren()}
     function request():MatchRequest {
       return {first:first.value,second:second.value,left:left.value?Number(left.value):undefined,right:right.value?Number(right.value):undefined,
-        common:common.checked,duplicates:method.value as MatchRequest['duplicates'],name:name.value||undefined};
+        common:common.checked,duplicates:method.value==='first'||method.value==='last'?method.value:'skip',name:name.value||undefined};
     }
     function show(plan:Plan){
       current=plan;

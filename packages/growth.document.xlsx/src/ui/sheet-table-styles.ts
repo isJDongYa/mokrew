@@ -1,7 +1,14 @@
+import { either, finite, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
+
+const sampleStyle=shape({
+  backgroundColor: optional(text), color: optional(text), fontWeight: optional(either(text,finite)),
+  fontStyle: optional(text), borderBottom: optional(text), borderTop: optional(text),
+});
+const readSamples=reader(list(shape({cells:list(shape({value:text,style:optional(sampleStyle)}))})), 'table sample');
 
 const families=[['Light',21],['Medium',28],['Dark',11]] as const;
 const entries=families.flatMap(([family,count])=>Array.from({length:count},(_,i)=>({
@@ -79,14 +86,14 @@ export function tableStyleTools(tools:OfficeTools, style:Fields, colors:string[]
         const result=await sample(name);
         if(!panel.isConnected||ticket!==turn)return;
         caption.textContent=name;
-        const rows=(result.rows??[]) as {cells:{value:string;style?:Record<string,string>}[]}[];
+        const rows=readSamples(result.rows??[]);
         body.replaceChildren(...rows.map(row=>{
           const tr=element('tr');
           for(const cell of row.cells){
             const td=element('td','',cell.value);
             for(const prop of ['backgroundColor','color','fontWeight','fontStyle','borderBottom','borderTop'] as const){
               const value=cell.style?.[prop];
-              if(value)td.style[prop]=value;
+              if(value)td.style[prop]=String(value);
             }
             tr.append(td);
           }

@@ -1,3 +1,4 @@
+import { choiceSelect } from './sheet-inputs.js';
 import { readSheetLayout } from './sheet-grid-results.js';
 import { sheetRevision } from './sheet-inputs.js';
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
@@ -18,11 +19,11 @@ type Resource=(id:string)=>Promise<string>;
 const ref=(row:number,column:number)=>sheetColumn(column)+row;
 const stem=(s:string)=>s.replace(/\.(?:png|jpe?g|gif)$/iu,'');
 const key=(s:string)=>stem(s.trim()).normalize('NFC').toLowerCase();
-const select=(name:string,items:string[][],value?:string)=>{
+const select=<T extends string>(name:string,items:[T,string][],value?:string)=>{
   const control=element('select');control.setAttribute('aria-label',name);
   for(const item of items)control.append(new Option(item[1],item[0]));
   if(value!==undefined)control.value=value;
-  return control;
+  return choiceSelect(control,items);
 };
 
 async function pin(read:Read,sheet:string,t:Label) {
@@ -284,7 +285,7 @@ function pictureAction(view:SheetWorkbench,selected:()=>SheetSelection|undefined
       queue.append(bar,list,drop,preview);
       form.classList.add('picture-placement');form.append(queue);
       dialog.style.inlineSize='min(920px,94vw)';
-      function options(label:string,choices:[string,string][],initial:string,segments=false){
+      function options<T extends string>(label:string,choices:[T,string][],initial:T,segments=false){
         const panel=element('fieldset','picture-choices'+(segments?' segmented':''));
         panel.append(element('legend','',label));
         const inputs=choices.map(([key,text])=>{
@@ -294,9 +295,9 @@ function pictureAction(view:SheetWorkbench,selected:()=>SheetSelection|undefined
           return radio;
         });
         params.append(panel);
-        return {panel,get value(){return inputs.find(item=>item.checked)?.value??initial}};
+        return {panel,get value(){return choices.find((_,index)=>inputs[index]?.checked)?.[0]??initial}};
       }
-      const insertion=options(t('插入方式','Placement'),[['float',t('浮于单元格','Float over cells')],['cell',t('嵌入单元格','In cells')],['stack',t('悬浮叠放','Stack')]],mode,true);
+      const insertion=options(t('插入方式','Placement'),[['float',t('浮于单元格','Float over cells')],['cell',t('嵌入单元格','In cells')],['stack',t('悬浮叠放','Stack')]],action.mode,true);
       const start=location(t('起始单元格','Starting cell'),absolute(selection.cell),true);
       const direction=options(t('排列方向','Direction'),[['column',t('按列竖排','Down')],['row',t('按行横排','Across')]],'column');
       const count=input(t('列数或行数','Columns or rows'),'1','number');count.min='1';
@@ -323,9 +324,9 @@ function pictureAction(view:SheetWorkbench,selected:()=>SheetSelection|undefined
         if(!origin||origin.start.row!==origin.end.row||origin.start.column!==origin.end.column||
           origin.sheet!==undefined&&origin.sheet.toLowerCase()!==sheetName?.toLowerCase())
           throw Error(t('请选择当前工作表的一个起始格','Select one starting cell on this sheet'));
-        const options:ImportOptions={mode:insertion.value as Mode,start:ref(origin.start.row,origin.start.column),direction:direction.value as ImportOptions['direction'],
+        const options:ImportOptions={mode:insertion.value,start:ref(origin.start.row,origin.start.column),direction:direction.value,
           count:stack?1:Number(count.value),rowHeight:shape.value==='custom'?Number(height.value):undefined,
-          names:stack?'none':names.value as ImportOptions['names'],match:stack?'none':match.value as ImportOptions['match'],keys:keys.value.value};
+          names:stack?'none':names.value,match:stack?'none':match.value,keys:keys.value.value};
         const plan=await planPictureImport(read,sheet,files,options,t);
         if(token!==generation)return;
         const table=element('table','sheet-range-preview');
@@ -354,8 +355,8 @@ function pictureAction(view:SheetWorkbench,selected:()=>SheetSelection|undefined
       draw=async token=>{
         source.row.hidden=scope.value==='sheet';
         itemAt(scope.options, 0).textContent=t('选中的区域','Selected range')+'('+source.value.value+')';
-        const options:ExportOptions={source:source.row.hidden?'*':source.value.value,format:format.value as ExportOptions['format'],
-          color:color.value as ExportOptions['color'],scale:Number(scale.value),watermark:watermark.value};
+        const options:ExportOptions={source:source.row.hidden?'*':source.value.value,format:format.selectedValue(),
+          color:color.selectedValue(),scale:Number(scale.value),watermark:watermark.value};
         const capture=await planPictureExport(read,sheet,options.source,options.scale,t);
         if(token!==generation)return;
         const canvas=await renderPictureExport(capture,options,pictureUrl??(async()=>{throw new Error('Image resource unavailable')}),controller.signal);

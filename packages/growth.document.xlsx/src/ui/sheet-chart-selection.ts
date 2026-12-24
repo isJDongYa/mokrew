@@ -58,7 +58,10 @@ export function installSheetChartSelection(node:HTMLElement,regions:ChartHitList
   }
   node.addEventListener('worksheet-chart-target',event=>{
     if(!active())return;
-    const [kind,source,point]=(event as CustomEvent<string>).detail.split(':');
+    if (!(event instanceof CustomEvent)) return;
+    const detail: unknown = event.detail;
+    if(typeof detail!=='string')return;
+    const [kind,source,point]=detail.split(':');
     if(kind==='chart'){show();return}
     if(kind==='series'){show(series(Number(source)));return}
     if(kind==='axis'||kind==='grid'){

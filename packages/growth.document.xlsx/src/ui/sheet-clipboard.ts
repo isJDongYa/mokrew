@@ -344,7 +344,8 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       const rows = selected.end.row-selected.start.row+1, columns = selected.end.column-selected.start.column+1;
       const transpose = modes.indexOf('transpose');
       if (transpose>=0 && (rows>1 || columns>1) && rows!==columns) modes.splice(transpose,1);
-      if (special || modes.length<2 || !modes.includes(mode as PasteChoiceMode) && mode!=='all') {
+      const selectedMode=mode==='all' ? modes.includes('all')?'all':'values' : modes.find(entry=>entry===mode);
+      if (special || modes.length<2 || !selectedMode) {
         await model.dispatch(command,area);
         return;
       }
@@ -358,7 +359,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       const range = first===last ? first : first+':'+last;
       const receipt: PastPaste = {interaction:id,revision:updated.revision,range,targetCell:sheetColumn(area.active.column)+area.active.row,
         selection,copied,plain};
-      model.offerChoice({sheet:area.sheet,range,revision:updated.revision,mode:mode==='all' && !modes.includes('all')?'values':mode as PasteChoiceMode,
+      model.offerChoice({sheet:area.sheet,range,revision:updated.revision,mode:selectedMode,
         modes,choose:next=>paste(next,receipt)});
     };
     if(mode==='text'&&!copied?.cut){

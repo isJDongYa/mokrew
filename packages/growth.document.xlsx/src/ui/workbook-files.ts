@@ -58,7 +58,8 @@ export function createWorkbookFiles(shared: WorkbookContext & { current: number 
   }
   const printActive = () => app.act(() => print({ kind: 'print', scope: 'sheet' }));
   const quickSheetPdf=button(local(['导出 PDF','Export PDF']),event=>{
-    app.form(event.currentTarget as HTMLElement,[
+    if (!(event.currentTarget instanceof HTMLElement)) return;
+    app.form(event.currentTarget,[
       {id:'scope',value:'sheet',label:local(['导出范围','Export range']),options:[
         {value:'sheet',label:local(['当前工作表','Active sheet'])},
         {value:'workbook',label:local(['整个工作簿','Entire workbook'])},
@@ -72,7 +73,8 @@ export function createWorkbookFiles(shared: WorkbookContext & { current: number 
   const openSheetFile = button(local(['打开', 'Open']), () => chooseWorkbook(app, tab), 'folder-open');
   const directPrint = button(local(['直接打印', 'Quick print']), printActive, 'printer-check');
   const manualDuplex = button(local(['手动双面打印', 'Manual duplex printing']), event => {
-    app.form(event.currentTarget as HTMLElement, [{ id: 'parity', label: local(['当前工作表页码', 'Active worksheet pages']),
+    if (!(event.currentTarget instanceof HTMLElement)) return;
+    app.form(event.currentTarget, [{ id: 'parity', label: local(['当前工作表页码', 'Active worksheet pages']),
       value: 'odd', options: [
         { value: 'odd', label: local(['第一遍 · 打印奇数页', 'First pass · Odd pages']) },
         { value: 'even', label: local(['翻面后 · 打印偶数页', 'After turning paper · Even pages']) },

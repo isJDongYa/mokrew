@@ -23,7 +23,7 @@ function relative(axis: string, value: number, origin: number, absolute: boolean
 export function showR1C1Formula(source: string, origin: Address): string {
   if (!source.startsWith('=')) return source;
   let tokens: readonly { type: string; value: string; start: number; end: number; axis?: string; first?:string; last?:string }[];
-  try { tokens = tokenizeXlsxFormula(source) as typeof tokens } catch { return source }
+  try { tokens = tokenizeXlsxFormula(source) } catch { return source }
   let output = source;
   for (const token of tokens.toReversed()) {
     let value: string;

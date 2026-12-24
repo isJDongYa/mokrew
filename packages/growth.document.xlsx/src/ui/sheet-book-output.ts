@@ -266,7 +266,7 @@ export function bookOutputMenu(tools:OfficeTools,services:Services){
       reset();
       try{
         const active=entries.filter(e=>e.box.checked&&!e.wrap.hidden);
-        jobs=outputPlan(mode.value as Mode,active,Number(first.value),prefix.value,t);
+        jobs=outputPlan(mode.selectedValue(),active,Number(first.value),prefix.value,t);
         previewJobs(panel,sample,jobs,directory,t);
       }catch(error){panel.status.textContent=outputError(error)}
     });

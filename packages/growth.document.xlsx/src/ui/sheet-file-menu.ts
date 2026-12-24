@@ -40,7 +40,7 @@ function sheetMenu(app: Workbench, anchor: Anchor, body: HTMLElement): void {
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const entries = [...body.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-    const index = entries.indexOf(document.activeElement as HTMLButtonElement);
+    const index = entries.findIndex(item=>item===document.activeElement);
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? entries.length - 1
       : (index + (event.key === 'ArrowDown' ? 1 : -1) + entries.length) % entries.length;
     entries[next]?.focus();

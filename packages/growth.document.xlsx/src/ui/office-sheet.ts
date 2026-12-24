@@ -525,7 +525,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       more.append(element('span','',tools.label(['其他数字格式…','More number formats…'])));panel.append(more);
       const controls=[...buttons.map(entry=>entry.item),more];
       panel.addEventListener('keydown',event=>{
-        const index=controls.indexOf(document.activeElement as HTMLButtonElement);
+        const index=controls.findIndex(item=>item===document.activeElement);
         const next=event.key==='ArrowUp'?Math.max(0,index-1):event.key==='ArrowDown'?Math.min(controls.length-1,index+1):
           event.key==='Home'?0:event.key==='End'?controls.length-1:undefined;
         if(next===undefined)return;
@@ -1305,8 +1305,12 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
           ...(!target?.visibleRange ? [{value:'all',label:tools.label(['所有单元格','All cells'])}] : []),
           {value:'visible',label:tools.label(['仅可见单元格','Visible cells only'])},
         ]},
-      ], values=>fillSelection({mode:values.mode as SheetFillEdit['mode'],step:Number(values.step),unit:values.unit,
-        visibleOnly:values.visibility==='visible'})),{disabled:!target || (target.ranges?.length ?? 1)>1 && !target.visibleRange});
+      ], values=>{
+        const mode=values.mode;
+        if(mode!=='linear' && mode!=='growth' && mode!=='date' && mode!=='repeat') return;
+        return fillSelection({mode,step:Number(values.step),unit:values.unit,
+        visibleOnly:values.visibility==='visible'});
+      }),{disabled:!target || (target.ranges?.length ?? 1)>1 && !target.visibleRange});
   const fills=seriesTools({tools,selected,grouped:formulaTools.groupedSheets,read:formulaTools.read});
   const directionFill=()=>{
     const directions=([
@@ -2152,7 +2156,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const seriesField = (series: Fields[]) => field('series', ['数据系列', 'Series'], String(numeric(drawing.seriesIndex??series[0]?.index)), 'text', seriesOptions(series));
     const numberOrAuto = (value: string | undefined) => value?.trim() ? Number(value) : null;
     const legend = stringValue(object(chart.legend).position);
-    const legendOption = ({ bottom: 'b', top: 't', left: 'l', right: 'r' } as Record<string, string>)[legend] ?? 'none';
+    const legendOption = ({ bottom: 'b', top: 't', left: 'l', right: 'r' })[legend] ?? 'none';
     const firstLabels = object(chartSeries[0]?.dataLabels);
     const priorError = records(chartSeries[0]?.errorBars).find(error => error.type === 'fixedVal' && error.direction === 'y');
     const nextChartSheetName=()=>{

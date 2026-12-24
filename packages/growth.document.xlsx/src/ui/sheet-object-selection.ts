@@ -133,7 +133,7 @@ export function worksheetObjectSelection(grid:HTMLElement,source:ObjectSelection
   }
   grid.addEventListener('pointerdown',begin,{capture:true,signal});
   grid.addEventListener('keydown',event=>{
-    if(event.key!=='Escape'||(!cancel&&!grid.hasAttribute('data-object-marquee')&&!toolbar?.contains(event.target as Node)))return;
+    if(event.key!=='Escape'||(!cancel&&!grid.hasAttribute('data-object-marquee')&&(!(event.target instanceof Node)||!toolbar?.contains(event.target))))return;
     event.preventDefault();event.stopPropagation();
     source.clear();source.focus();
   },{capture:true,signal});

@@ -33,7 +33,8 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
       if(!addr)return;
       const box=cell.getBoundingClientRect();
       const dist={left:e.clientX-box.left,right:box.right-e.clientX,top:e.clientY-box.top,bottom:box.bottom-e.clientY};
-      const side=itemAt((Object.keys(dist) as Edge[]).sort((a,b)=>dist[a]-dist[b]), 0);
+      const sides:Edge[]=['left','right','top','bottom'];
+      const side=itemAt(sides.sort((a,b)=>dist[a]-dist[b]), 0);
       return {...addr,side,box,distance:dist[side]};
     };
     const color=mode==='erase'?'var(--worksheet-paper, white)':pen.color;

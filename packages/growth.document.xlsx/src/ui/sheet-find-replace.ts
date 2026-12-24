@@ -145,7 +145,8 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
     const index=Array.from(tabs.children).findIndex(tab=>tab===event.target);
     if(index<0)return;
     event.preventDefault();
-    (tabs.children[(index+(event.key==='ArrowRight'?1:2))%3] as HTMLElement).focus();
+    const next=tabs.children[(index+(event.key==='ArrowRight'?1:2))%3];
+    if(next instanceof HTMLElement)next.focus();
   });
   selectPage();
   const expand=button(label(['选项','Options']),()=>{

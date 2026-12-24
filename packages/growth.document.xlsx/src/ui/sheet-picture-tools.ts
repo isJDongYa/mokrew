@@ -150,7 +150,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
       label.style.display='flex';label.style.gap='6px';label.append(c,element('span','',name));controls.append(label);inputs.set(id,c);
     };
     const get=(key:string)=>inputs.get(key)?.value??'';
-    const checked=(key:string)=>(inputs.get(key) as HTMLInputElement|undefined)?.checked??false;
+    const checked=(key:string)=>{const field=inputs.get(key);return field instanceof HTMLInputElement&&field.checked};
     const n=(key:string,other=0)=>inputs.has(key)?Number(get(key)):other;
     const show=(key:string,visible:boolean)=>{
       const row=inputs.get(key)?.parentElement;
@@ -211,7 +211,8 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
       if(original)toggleOriginal(false);
       apply.disabled=output.disabled=true;
       for(const row of rows){row.result=undefined;row.status.textContent=''}
-      const mode=(get('mode')||initial) as PictureMode;
+      const compressionMode=get('mode');
+      const mode=compressionMode==='each'||compressionMode==='total'||compressionMode==='compress'||compressionMode==='quality' ? compressionMode : initial;
       const limited=mode==='each'||mode==='total';
       if(compression){show('amount',limited);show('unit',limited)}
       if(initial==='resize')for(const k of ['width','height','lock','scale'])show(k,(k==='scale')===(get('method')==='ratio'));

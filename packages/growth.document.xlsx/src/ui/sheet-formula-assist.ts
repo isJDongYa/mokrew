@@ -44,10 +44,10 @@ const fallback = new Map(functions.map(item=>[item.name,item]));
 function currentFunction(value: string, caret: number) {
   if (!value.startsWith('=')) return;
   let tokens: readonly Token[];
-  try { tokens = tokenizeXlsxFormula(value.slice(0,caret)) as readonly Token[] }
+  try { tokens = tokenizeXlsxFormula(value.slice(0,caret)) }
   catch (error) {
     if (!(error instanceof Error) || !('offset' in error) || typeof error.offset !== 'number' || error.offset <= 1) return;
-    try { tokens = tokenizeXlsxFormula(value.slice(0,error.offset)) as readonly Token[] } catch { return }
+    try { tokens = tokenizeXlsxFormula(value.slice(0,error.offset)) } catch { return }
   }
   const stack: ({ name: string; argument: number } | undefined)[] = [];
   let before: Token | undefined;

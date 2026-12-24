@@ -275,7 +275,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         const numbers=values.filter((v):v is number=>typeof v==='number'&&Number.isFinite(v));
         const ranks=new Map<number,number>();
         numbers.sort((a,b)=>descending.value==='asc'?a-b:b-a).forEach((v,i)=>{if(!ranks.has(v))ranks.set(v,i+1)});
-        return {values:values.map(v=>[v,typeof v==='number'?ranks.get(v)??null:null]),ranges:[] as string[]};
+        return {values:values.map(v=>[v,typeof v==='number'?ranks.get(v)??null:null]),ranges:[]};
       }
       const indices=perCell()?[0]:checks.flatMap((c,i)=>c.checked?[i]:[]);
       const identity=(row:Block['rows'][number])=>{
