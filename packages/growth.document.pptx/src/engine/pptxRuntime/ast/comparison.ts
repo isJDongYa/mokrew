@@ -4,36 +4,70 @@ import { hasPptxStagedResources, readPptxResourceBytes } from './resourceBytes.j
 import { effectivePptxRun } from './textCascade.js';
 import { pptxTimingRecords } from './timingStructure.js';
 import { comparePresentationExtensions } from './comparisonExtensions.js';
-import { selectPptxPage } from './agentView.js';
+import { selectSlideByIdOrPage } from './agentView.js';
 
-type Node = Readonly<Record<string, any>>;
-type Version = { initialSlides?: readonly Node[]; sourceDigest?: string; readComments?: boolean; ast: Node; entries: ReadonlyMap<string, Uint8Array>; snapshot: string; origin: string };
-type Match = { previous: Node; current: Node; from: number; to: number; basis: string; moved?: boolean };
-type Emit = (kind: string, target: Node, oldValue?: unknown, newValue?: unknown, command?: Node) => void;
+import type {PresentationSnapshot, PresentationSlide, PresentationDrawing, PresentationCell, PresentationEdit} from '../presentationTypes.js';
+import type {PresentationParagraph} from '../presentation/drawingModel.js';
+
+type Deck = PresentationSnapshot['presentation'];
+type Drawing = PresentationDrawing;
+type Drawings = readonly Drawing[];
+type TextOwner = Drawing | PresentationCell;
+type Theme = PresentationSlide['theme'];
+type Identity = Pick<PresentationSlide,'id'> & Partial<Pick<PresentationSlide,'name'|'elements'|'layout'>> &
+  Partial<Pick<Drawing,'bounds'|'type'|'text'|'rows'|'columns'|'resourceId'|'geometry'|'placeholder'|'children'|'chartType'|'title'>>;
+type Location = {
+  slideId?:string; shapeId?:string; field?:string; basis?:string; requiresConfirmation?:boolean; slideBasis?:string;
+  hostKind?:string; partPath?:string; page?:number; previousPage?:number; previousSlideId?:string; previousShapeId?:string;
+  paragraph?:number; run?:number; series?:number; role?:string; groupPath?:readonly string[]; cellId?:string;
+  previousRange?:{start:number;end:number}; range?:{start:number;end:number};
+  name?:string; position?:number; parent?:string; hostShapeId?:string; path?:string; inheritedFromTheme?:string; kind?:string;
+  beforeIsFallback?:boolean; afterIsFallback?:boolean;
+};
+export type ComparisonOptions = {
+  slideId?:string; shapeId?:string; page?:number; offset?:number; limit?:number; ignoreStyles?:boolean;
+  snapshot?:string; baselineSnapshot?:string;
+};
+export type Version = { initialSlides?: readonly PresentationSlide[]; sourceDigest?: string; readComments?: boolean; ast: PresentationSnapshot; entries: ReadonlyMap<string, Uint8Array>; snapshot: string; origin: string };
+type Match<T extends Identity> = { previous: T; current: T; from: number; to: number; basis: string; moved?: boolean };
+type Emit = (kind: string, target: Location, oldValue?: unknown, newValue?: unknown, command?: PresentationEdit) => void;
 
 const digest = (input: string | Uint8Array) => createHash('sha256').update(input).digest('hex');
-const select = (node: Node | undefined, keys: string) => Object.fromEntries(keys.split(' ').filter(k =>
-  node?.[k] !== undefined).map(k => [k, node![k]]));
-const id = (n: Node) => n.id as string;
-const body = (n?: Node): Node[] => n?.textBody?.paragraphs ?? [];
-const members = (n: Node): Node[] => n.elements ?? n.children ?? [];
-const text = (n: Node) => n.text ?? n.rows?.flatMap((r: Node) => r.cells.map((c: Node) => c.text)).join('\n') ?? n.title ?? '';
+function hasKey<T extends object>(node:T, key:string):key is keyof T & string {
+  return Object.hasOwn(node,key);
+}
+function property<T extends object>(node:T, key:string) {
+  return hasKey(node,key) ? node[key] : undefined;
+}
+function select<T extends object>(node:T | undefined, keys:string) {
+  const subset: Partial<T> = {};
+  if (node) for (const key of keys.split(' ')) {
+    if (hasKey(node,key) && node[key] !== undefined) subset[key] = node[key];
+  }
+  return subset;
+}
+const id = (n: Identity) => n.id;
+const body = (n?: TextOwner) => n?.textBody?.paragraphs ?? [];
+const members = (n: Identity) => n.elements ?? n.children ?? [];
+const text = (n: Identity) => n.text ?? n.rows?.flatMap(r => r.cells.map(c => c.text)).join('\n') ?? n.title ?? '';
 const styleKeys = 'fontFamily resolvedFontFamily fontSize fontRoles textPaint color transparency bold italic underline strike baseline spacing language kerning capitalization';
 const semanticPaint = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(semanticPaint);
   if (!value || typeof value !== 'object') return value;
-  const source = value as Node;
-  const alias = source.scheme ?? source.textPaint?.scheme;
-  return Object.fromEntries(Object.entries(source).filter(([k]) => k !== 'resolvedFontFamily' &&
+  const nested = 'textPaint' in value ? value.textPaint : undefined;
+  const alias = ('scheme' in value ? value.scheme : undefined) ??
+    (nested && typeof nested === 'object' && 'scheme' in nested ? nested.scheme : undefined);
+  return Object.fromEntries(Object.entries(value).filter(([k]) => k !== 'resolvedFontFamily' &&
     !(alias && k === 'color')).map(([k, v]) => [k, semanticPaint(v)]));
 };
-const styles = (node?: Node) => select(node, styleKeys);
-const shapeKey = (n: Node) => [n.type, n.placeholder?.type, n.placeholder?.index, n.geometry?.preset, n.chartType, n.rows?.length, n.columns?.length];
-const structure = (n: Node): unknown => [shapeKey(n), n.layout?.type, members(n).map(structure)];
-const anchor = (n: Node) => JSON.stringify([structure(n), n.bounds, members(n).map(m => m.bounds)]);
+const styles = (node?: object) => select(node, styleKeys);
+const shapeKey = (n: Identity) => [n.type, n.placeholder?.type, n.placeholder?.index, n.geometry?.preset, n.chartType, n.rows?.length, n.columns?.length];
+type Structure = [ReturnType<typeof shapeKey>, string | undefined, Structure[]];
+const structure = (n: Identity): Structure => [shapeKey(n), n.layout?.type, members(n).map(structure)];
+const anchor = (n: Identity) => JSON.stringify([structure(n), n.bounds, members(n).map(m => m.bounds)]);
 // Identical repeated slide bodies share only the digest of their exact
 // signature within this call. Resource bytes are still read on each side.
-function fingerprint(n: Node, version: Version, digests:Map<string,string>): string {
+function fingerprint(n: Identity, version: Version, digests:Map<string,string>): string {
   const image = n.resourceId && readPptxResourceBytes(version.ast, version.entries, n.resourceId);
   const signature = JSON.stringify([shapeKey(n), text(n), image ? digest(image) : undefined,
     members(n).map(m => fingerprint(m, version, digests))]);
@@ -47,7 +81,7 @@ function fingerprint(n: Node, version: Version, digests:Map<string,string>): str
 
 // Only the relative order of matched nodes counts. An insertion alone cannot
 // move every following slide. Mark indices outside a longest increasing subsequence.
-function moves(matches: Match[]) {
+function moves(matches: Match<Identity>[]) {
   const tails: number[] = [], parent: number[] = [];
   for (const [i, match] of matches.entries()) {
     let a = 0, b = tails.length;
@@ -63,9 +97,9 @@ function moves(matches: Match[]) {
   for (let i = tails.at(-1) ?? -1; i >= 0; i = parent[i]!) matches[i]!.moved = false;
 }
 
-function align(old: Node[], next: Node[], base: Version, live: Version, lineage: boolean, kind: string, target: Node, emit: Emit, selectedSlide?: string) {
-  const a = new Set(old.keys()), b = new Set(next.keys()), pairs: Match[] = [];
-  function index(nodes: Node[], indices: Set<number>, key: (n: Node) => string) {
+function align<T extends Identity>(old: readonly T[], next: readonly T[], base: Version, live: Version, lineage: boolean, kind: string, target: Location, emit: Emit, selectedSlide?: string) {
+  const a = new Set(old.keys()), b = new Set(next.keys()), pairs: Match<T>[] = [];
+  function index(nodes: readonly T[], indices: Set<number>, key: (n: Identity) => string) {
     const map = new Map<string, number[]>();
     for (const i of indices) {
       const k = key(nodes[i]!);
@@ -109,7 +143,7 @@ function align(old: Node[], next: Node[], base: Version, live: Version, lineage:
     for (const [from, to] of resolved) pair(from, to, 'content-and-position');
     return true;
   }
-  function match(basis: string, left: (n: Node) => string, right = left, ambiguous = false) {
+  function match(basis: string, left: (n: Identity) => string, right = left, ambiguous = false) {
     const leftKeys = index(old, a, left), rightKeys = index(next, b, right);
     for (const key of new Set([...leftKeys.keys(), ...rightKeys.keys()])) {
       const xs = leftKeys.get(key) ?? [], ys = rightKeys.get(key) ?? [];
@@ -128,10 +162,10 @@ function align(old: Node[], next: Node[], base: Version, live: Version, lineage:
     // different SVG sources. A resave can drop one fallback and re-encode the
     // other. Compare each picture in its fixed slot before tying on the bytes.
     if (kind === 'shape') {
-      const pictureKey = (nodes: Node[], indices: Set<number>) => {
-        const position = (n: Node) => n.type === 'image' && n.bounds ? anchor(n) : '';
+      const pictureKey = (nodes: readonly T[], indices: Set<number>) => {
+        const position = (n: Identity) => n.type === 'image' && n.bounds ? anchor(n) : '';
         const slots = index(nodes, indices, position);
-        return (n: Node) => {
+        return (n: Identity) => {
           const key = position(n);
           return key && slots.get(key)?.length === 1 && n.id && n.name
             ? JSON.stringify([n.id, n.name, key]) : '';
@@ -160,8 +194,8 @@ function align(old: Node[], next: Node[], base: Version, live: Version, lineage:
   return pairs;
 }
 
-function paragraphDiff(previous: Node, current: Node, oldDirect: Node | undefined, newDirect: Node | undefined,
-  target: Node, ignoreStyles: boolean, emit: Emit, allowRestore: boolean, oldTheme?: Node, newTheme?: Node) {
+function paragraphDiff(previous: TextOwner, current: TextOwner, oldDirect: TextOwner | undefined, newDirect: TextOwner | undefined,
+  target: Location, ignoreStyles: boolean, emit: Emit, allowRestore: boolean, oldTheme?: Theme, newTheme?: Theme) {
   const a = body(previous), b = body(current);
   const before = body(oldDirect), after = body(newDirect);
   for (let paragraph = 0; paragraph < Math.max(a.length, b.length); paragraph++) {
@@ -176,7 +210,7 @@ function paragraphDiff(previous: Node, current: Node, oldDirect: Node | undefine
       while (start + suffix < Math.min(l.length, r.length) && l.at(-1 - suffix) === r.at(-1 - suffix)) suffix++;
       const begin = l.slice(0, start).join('').length;
       const range = (s: string[]) => ({ start: begin, end: s.slice(0, s.length - suffix).join('').length });
-      const oldRuns: Node[] = left.runs ?? [], newRuns: Node[] = right.runs ?? [];
+      const oldRuns = left.runs ?? [], newRuns = right.runs ?? [];
       const simple = allowRestore && oldRuns.length === newRuns.length && oldRuns.every((run, i) =>
         [run, newRuns[i]!].every(v => typeof v.text === 'string' && !v.math && !v.field && !v.break));
       const replacements = simple ? oldRuns.flatMap((run, runIndex) => run.text !== newRuns[runIndex]!.text ?
@@ -189,9 +223,9 @@ function paragraphDiff(previous: Node, current: Node, oldDirect: Node | undefine
     if (ignoreStyles) continue;
     const fields = 'alignment level marginLeft marginRight indent rightToLeft spaceBefore spaceAfter lineSpacing';
     emit('paragraph-style', location, select(left, fields), select(right, fields));
-    const describe = (para: Node, direct: Node | undefined, theme?: Node) => {
+    const describe = (para: PresentationParagraph, direct: PresentationParagraph | undefined, theme?: Theme) => {
       let offset = 0;
-      return (para.runs ?? []).map((run: Node, i: number) => {
+      return (para.runs ?? []).map((run, i) => {
         const start = offset;
         offset += run.text?.length ?? 0;
         const { values, sources } = effectivePptxRun(para, run, theme?.fonts);
@@ -209,16 +243,30 @@ function paragraphDiff(previous: Node, current: Node, oldDirect: Node | undefine
   }
 }
 
-function timing(slide: Node) {
-  return new Map(pptxTimingRecords(slide as Parameters<typeof pptxTimingRecords>[0]).map(n => [n.path, {
+function timing(slide: PresentationSlide) {
+  return new Map(pptxTimingRecords(slide).map(n => [n.path, {
     kind: n.kind, text: n.text, attributes: Object.fromEntries(n.attributes.map(attr => [attr.name.qualifiedName, attr.value])),
   }]));
 }
-function bounded(value: unknown) {
+type SnapshotValue = null | boolean | number | string | SnapshotValue[] | { [key:string]:SnapshotValue };
+function isSnapshotValue(value:unknown):value is SnapshotValue {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string' || typeof value === 'number') return true;
+  return typeof value === 'object' && Object.values(value).every(isSnapshotValue);
+}
+type Difference = Location & {
+  kind:string; before:SnapshotValue; after:SnapshotValue;
+  conflict?:string;
+  restore?:{command:PresentationEdit; snapshot:string; requiresPreflight:true; impacts:(string|undefined)[];
+    baseRevision?:number; changedNodeIds?:readonly string[]; validated?:true};
+};
+
+function bounded(value: unknown):SnapshotValue {
   if (value === undefined) return null;
-  const json = JSON.stringify(value, (key, v) => /^(?:markup|syntax|sourceAnchor|workbookAst|dataBase64|meta|bytes|rawXml)$/iu.test(key) ? undefined : v);
+  const json = JSON.stringify(value, (key, v:unknown) => /^(?:markup|syntax|sourceAnchor|workbookAst|dataBase64|meta|bytes|rawXml)$/iu.test(key) ? undefined : v);
   if (json.length > 8192) return { truncated: true, length: json.length, sha256: digest(json) };
-  return JSON.parse(json);
+  const parsed:unknown = JSON.parse(json);
+  if (!isSnapshotValue(parsed)) throw new TypeError('Invalid PPTX comparison data');
+  return parsed;
 }
 
 // Two independent sessions can start from identical bytes. Skip the nested
@@ -228,7 +276,7 @@ function originalPairs(base: Version, live: Version) {
   if (!base.initialSlides || !live.initialSlides || !base.sourceDigest || base.sourceDigest !== live.sourceDigest ||
     base.ast.identityConflicts?.length || live.ast.identityConflicts?.length ||
     hasPptxStagedResources(base.ast) || hasPptxStagedResources(live.ast)) return;
-  const pairs = new Map<Node, Node>();
+  const pairs = new Map<PresentationSlide,PresentationSlide>();
   for (const [i, original] of base.initialSlides.entries()) {
     const other = live.initialSlides[i];
     if (other && other.id === original.id) pairs.set(original,other);
@@ -239,13 +287,13 @@ function originalPairs(base: Version, live: Version) {
 // A drawing ID is local to its slide. Check both revisions so a deleted shape
 // can still be selected without accidentally returning a same-numbered sibling
 // from another slide. Never infer a page from its ordinal in the other deck.
-function comparisonSlide(previous: Node, current: Parameters<typeof selectPptxPage>[0], selector: Node, signal?: AbortSignal) {
-  if (selector.slideId!==undefined || selector.page!==undefined) return selectPptxPage(current,selector).slide.id;
+function comparisonSlide(previous: Deck, current: Deck, selector: ComparisonOptions, signal?: AbortSignal) {
+  if (selector.slideId!==undefined || selector.page!==undefined) return selectSlideByIdOrPage(current,selector).slide.id;
   const requested=selector.shapeId;
   if (requested===undefined) return;
   if (typeof requested!=='string' || !requested || requested.length>256) throw new TypeError('需要有效的 PPTX 对象 ID。');
   const owners = new Set<string>();
-  function visit(elements: readonly Node[], slideId: string) {
+  function visit(elements: Drawings, slideId: string) {
     for (const shape of elements) {
       if (shape.id===requested) {
         owners.add(slideId);
@@ -260,16 +308,16 @@ function comparisonSlide(previous: Node, current: Parameters<typeof selectPptxPa
   }
   const [slideId]=owners;
   if (!slideId) throw new Error('两份演示文稿中都未找到此对象，请重新选择。');
-  if (!current.slides.some((s:Node)=>s.id===slideId)) throw new Error('对象所在的幻灯片已删除，请改为整稿比对。');
-  return selectPptxPage(current,{slideId}).slide.id;
+  if (!current.slides.some(s=>s.id===slideId)) throw new Error('对象所在的幻灯片已删除，请改为整稿比对。');
+  return selectSlideByIdOrPage(current,{slideId}).slide.id;
 }
 
 // A selected child is only comparable after its containing groups have been
 // paired. A missing child of a matched group is a deletion. An unpaired group,
 // or a move between different groups, requires confirmation instead.
-function selectedParents(previous: Node[], current: Node[], requested: string) {
-  type Owner = { elements: Node[]; path: string[] };
-  function parents(elements: Node[], found: Owner[] = [], path: string[] = []) {
+function selectedParents(previous: Drawings, current: Drawings, requested: string) {
+  type Owner = { elements: Drawings; path: string[] };
+  function parents(elements: Drawings, found: Owner[] = [], path: string[] = []) {
     for (const shape of elements) {
       if (shape.id === requested) found.push({elements,path});
       if (shape.children) parents(shape.children,found,[...path,shape.id]);
@@ -282,13 +330,13 @@ function selectedParents(previous: Node[], current: Node[], requested: string) {
   return {
     left, right,
     resolved: unique && left[0]?.elements === right[0]?.elements,
-    match(x: Node[], y: Node[]) {
+    match(x: Drawings, y: Drawings) {
       if (unique && (!left.length || left[0]?.elements === x) && (!right.length || right[0]?.elements === y)) this.resolved = true;
     },
   };
 }
 
-function extensionShape(node: Node): string | undefined {
+function extensionShape(node: NonNullable<PresentationSnapshot['source']['opaqueMarkup']>[number]): string | undefined {
   if (node.shapeIds.length===1) return node.shapeIds[0];
   if (node.boundary!=='identity' || !node.drawingCreationId || !node.shapeIds.length) return;
   // For a creation ID nested in a group, the collector includes each ancestor.
@@ -297,7 +345,7 @@ function extensionShape(node: Node): string | undefined {
   if (owners.length===node.shapeIds.length && owners.every((id,index)=>id===node.shapeIds[index])) return owners.at(-1);
 }
 
-export function compareVersions(live: Version, base: Version, selector: Node, sameSession: boolean, signal?: AbortSignal,
+export function compareVersions(live: Version, base: Version, selector: ComparisonOptions, sameSession: boolean, signal?: AbortSignal,
   review?: (kind: string, field?: string) => boolean) {
   const { offset = 0, limit = 24, ignoreStyles = false } = selector;
   if (![offset, limit].every(Number.isSafeInteger) || offset < 0 || limit <= 0 || limit > 100) throw new RangeError('比较分页无效。');
@@ -307,7 +355,7 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
   const scope = comparisonSlide(a,b,selector,signal);
   let total = 0;
   const counts: Record<string, number> = {};
-  const items: Node[] = [];
+  const items: Difference[] = [];
   let parents: ReturnType<typeof selectedParents> | undefined;
   const emit: Emit = (kind, target, before, after, command) => {
     if (parents && !parents.resolved && target.basis !== 'unmatched-parent') return;
@@ -330,8 +378,8 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
     items.push({ kind, ...target, before: bounded(before), after: bounded(after),
       ...(command ? { restore: { command, snapshot: live.snapshot, requiresPreflight: true, impacts: [target.slideId, target.shapeId] } } : {}) });
   };
-  const changes = (kind: string, target: Node, x: Node, y: Node, keys: string) => {
-    for (const field of keys.split(' ')) emit(kind, { ...target, field }, x[field], y[field]);
+  const changes = (kind: string, target: Location, x: object, y: object, keys: string) => {
+    for (const field of keys.split(' ')) emit(kind, { ...target, field }, property(x,field), property(y,field));
   };
   const assets = new Map<Version, Map<string, string>>();
   function asset(version: Version, resource: string | undefined) {
@@ -344,8 +392,8 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
     }
     return { resource, sha256: cache.get(resource) };
   }
-  function shapes(x: Node[], y: Node[], left: Node[], right: Node[], page: Node, groupPath: string[], trusted: boolean,
-    oldTheme: Node, newTheme: Node, explain: Emit) {
+  function shapes(x: Drawings, y: Drawings, left: Drawings, right: Drawings, page: Location, groupPath: string[], trusted: boolean,
+    oldTheme: Theme, newTheme: Theme, explain: Emit) {
     parents?.match(x,y);
     const oldDirect = new Map(left.map(n => [n.id, n])), newDirect = new Map(right.map(n => [n.id, n]));
     for (const pair of align(x, y, base, live, trusted, 'shape', { ...page, groupPath }, emit)) {
@@ -360,21 +408,25 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
       changes('object', target, u, v, 'type name hidden description title hyperlink action');
       const transform = 'bounds rotation flipHorizontal flipVertical';
       emit('transform', target, select(u, transform), select(v, transform), editable && u.bounds ? {
-        kind: 'presentation.setShapeTransform', ...address, ...select(u, transform),
+        kind: 'presentation.setShapeTransform', ...address, bounds:u.bounds,
         rotation: u.rotation ?? 0, flipHorizontal: !!u.flipHorizontal, flipVertical: !!u.flipVertical,
       } : undefined);
       emit('crop', target, u.crop, v.crop, editable && v.type === 'image' ? {
         kind: 'presentation.setImageCrop', ...address, crop: u.crop ?? { left: 0, top: 0, right: 0, bottom: 0 },
       } : undefined);
-      if (!ignoreStyles) for (const field of ['fill', 'line', 'effects', 'transparency', 'pictureEffects', 'appearance3d']) {
+      if (!ignoreStyles) for (const field of ['fill', 'line', 'effects', 'transparency', 'pictureEffects', 'appearance3d'] as const) {
         explain('appearance', { ...target, field }, u[field], v[field]);
       }
       changes('geometry', target, u, v, 'geometry childBounds fillMode tile');
-      const related = (n: Node, field: string) => n[field] ?? (field === 'fallbackResourceId'
-        ? n.pictureSources?.fallbackResourceId : n.pictureSources?.[field]?.resourceId);
-      const isFallback = (n: Node) => !!n.resourceId && n.resourceId === related(n, 'fallbackResourceId');
+      const related = (n: Drawing, field: 'resourceId'|'posterResourceId'|'fallbackResourceId'|'vector'|'original'|'embedded') => {
+        const direct = property(n,field);
+        if (typeof direct === 'string') return direct;
+        if (field === 'resourceId' || field === 'posterResourceId') return;
+        return field === 'fallbackResourceId' ? n.pictureSources?.fallbackResourceId : n.pictureSources?.[field]?.resourceId;
+      };
+      const isFallback = (n: Drawing) => !!n.resourceId && n.resourceId === related(n, 'fallbackResourceId');
 
-      for (const field of ['resourceId', 'posterResourceId', 'fallbackResourceId', 'vector', 'original', 'embedded']) {
+      for (const field of ['resourceId', 'posterResourceId', 'fallbackResourceId', 'vector', 'original', 'embedded'] as const) {
         const oldKey = related(u, field), newKey = related(v, field);
         if ((field === 'embedded' || field === 'fallbackResourceId') && oldKey === u.resourceId && newKey === v.resourceId) continue;
         const before = asset(base, oldKey), after = asset(live, newKey);
@@ -385,16 +437,16 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
       changes('link', target, u, v, 'externalSource linkTarget clickAction hoverAction');
       emit('link', { ...target, field: 'pictureSources.link' }, u.pictureSources?.link?.target, v.pictureSources?.link?.target);
       // Compare the external SVG relationship without following or disclosing its URL.
-      const vectorTarget = (node: Node) => {
+      const vectorTarget = (node: Drawing) => {
         const url = node.pictureSources?.vectorLink?.target;
         return typeof url === 'string' ? { sha256: digest(url) } : undefined;
       };
       emit('link', { ...target, field: 'pictureSources.vectorLink' }, vectorTarget(u), vectorTarget(v));
       paragraphDiff(u, v, dx, dy, target, ignoreStyles, explain, editable && v.type === 'shape', oldTheme, newTheme);
       if (u.rows || v.rows) {
-        const grid = (n: Node) => ({ rows: n.rows?.map((r: Node) => r.height), columns: n.columns?.map((c: Node) => c.width) });
+        const grid = (n: Drawing) => ({ rows: n.rows?.map(r => r.height), columns: n.columns?.map(c => c.width) });
         emit('table-grid', target, grid(u), grid(v));
-        const cells = (n?: Node) => new Map<string, Node>((n?.rows ?? []).flatMap((row: Node) => row.cells.map((c: Node) => [c.id, c])));
+        const cells = (n?: Drawing) => new Map<string, PresentationCell>((n?.rows ?? []).flatMap(row => row.cells.map(c => [c.id, c])));
         const l = cells(u), r = cells(v), dl = cells(dx), dr = cells(dy);
         for (const key of new Set([...l.keys(), ...r.keys()])) {
           const old = l.get(key), next = r.get(key), cell = { ...target, cellId: key };
@@ -409,9 +461,12 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
       for (let series = 0; series < Math.max(u.series?.length ?? 0, v.series?.length ?? 0); series++) {
         changes('chart-series', { ...target, series }, u.series?.[series] ?? {}, v.series?.[series] ?? {},
           'index order name categories values nameFormula valueFormula categoryFormula bubbleSizes xValues yValues');
-        const inputs = (n: Node) => n.series?.[series]?.sources ?? {};
+        const inputs = (n: Drawing) => {
+          const item = n.series?.[series];
+          return item && 'sources' in item && item.sources ? item.sources : {};
+        };
         for (const role of new Set([...Object.keys(inputs(u)), ...Object.keys(inputs(v))])) {
-          const source = (n: Node) => select(inputs(n)[role], 'kind formula formatCode');
+          const source = (n: Drawing) => select(property(inputs(n),role), 'kind formula formatCode');
           emit('chart-source', { ...target, series, role }, source(u), source(v));
         }
       }
@@ -426,7 +481,7 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
     comparePresentationExtensions(base.ast,live.ast,emit,signal);
   }
   const themes = new Set<string>();
-  const dependents = new Map<string, { partPath: string; count: number; samples: Node[] }>();
+  const dependents = new Map<string, { partPath?: string; count: number; samples: Location[] }>();
   const originals = sameSession && base.ast !== live.ast ? originalPairs(base, live) : undefined;
   for (const pair of align(a.slides, b.slides, base, live, sameSession, 'slide', {}, emit, scope)) {
     signal?.throwIfAborted();
@@ -448,7 +503,7 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
     const explain: Emit = (kind, location, before, after, command) => {
       if (changedTheme && !isDeepStrictEqual(before, after) && isDeepStrictEqual(semanticPaint(before), semanticPaint(after))) {
         if (selector.shapeId !== undefined) return emit(kind, { ...location, inheritedFromTheme: v.theme?.partPath }, before, after);
-        const row = dependents.get(key) ?? { partPath: v.theme?.partPath, count: 0, samples: [] as Node[] };
+        const row = dependents.get(key) ?? { partPath: v.theme?.partPath, count: 0, samples: [] };
         row.count++;
         if (row.samples.length < 16) row.samples.push({ ...location, kind });
         dependents.set(key, row);
@@ -461,7 +516,7 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
         themes.add(key);
         changes('theme', { ...(scope ? {slideId:scope} : {}), partPath: v.theme?.partPath }, u.theme ?? {}, v.theme ?? {}, 'colors fonts colorMap');
       }
-      const inheritance = (n: Node) => ({ master: n.master?.partPath, layout: n.layout?.partPath, theme: n.theme?.partPath });
+      const inheritance = (n: PresentationSlide) => ({ master: n.master?.partPath, layout: n.layout?.partPath, theme: n.theme?.partPath });
       emit('inheritance', target, inheritance(u), inheritance(v));
       explain('background', target, u.background?.fill, v.background?.fill);
     }
@@ -490,8 +545,8 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
   // comment content or an unbounded subtree in the comparison projection.
   if (base.ast.source !== live.ast.source) {
     const index = (version: Version) => {
-      const records = new Map<string, { location: Node; digest: string }>();
-      const byPath = new Map<string, string>(version.ast.presentation.slides.map((s: Node) => [s.partPath, s.id]));
+      const records = new Map<string, { location: Location; digest: string }>();
+      const byPath = new Map<string, string>(version.ast.presentation.slides.map(s => [s.partPath, s.id]));
       for (const node of version.ast.source?.opaqueMarkup ?? []) {
         const slideId = byPath.get(node.partPath);
         if (!slideId || scope && slideId !== scope) continue;

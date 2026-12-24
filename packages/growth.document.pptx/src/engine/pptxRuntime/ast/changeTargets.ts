@@ -14,19 +14,19 @@ type Change = {
 type Identified = { id: string; partPath?: string };
 type Shape = Identified & { type: string; drawingCreationId?: string; children?: readonly Shape[] };
 type Comment = Identified & {
-  authorId: string; index?: string; replies?: readonly Comment[];
+  authorId?: string; index?: string; replies?: readonly Comment[];
   threading?: { malformed?: boolean; timeZoneBias?: number; parent?: {authorId:number;index:number} };
 };
 type Owner = {
   id?: string; creationId?: number; partPath: string; elements: readonly Shape[];
   comments?: readonly Comment[]; modernComments?: readonly Comment[];
-  layoutDeclarations?: readonly Identified[];
+  layoutDeclarations?: readonly Partial<Identified>[];
 };
 type Snapshot = {
   source: { opaqueMarkup?: readonly PptxOpaqueMarkup[] };
   presentation: {
     partPath: string; changesInfo?: { partPath: string; slideBaseMonikers?: readonly import('./slideBaseMonikers.js').SlideBaseRecord[]; changeLists: readonly { documentChanges: readonly Change[] }[] };
-    slides: readonly Owner[]; masters: readonly Owner[]; layouts: readonly Owner[]; commentAuthors: readonly (Identified & {userId?:string;providerId?:string})[];
+    slides: readonly Owner[]; masters: readonly Owner[]; layouts: readonly Owner[]; commentAuthors: readonly import('../presentationTypes.js').LegacyAuthor[];
   };
 };
 type Status = 'matched' | 'missing' | 'ambiguous' | 'wrong-kind' | 'stale' | 'unverified';

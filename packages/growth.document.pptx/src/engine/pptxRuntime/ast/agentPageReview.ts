@@ -1,9 +1,15 @@
 import { staticModelPreview } from './model3d.js';
 import { AUDIO_FORMATS, VIDEO_FORMATS } from '../presentation/editorConstants.js';
 import { pptxMediaPlaybackDefaults } from './mediaPlayback.js';
-import type { Shape, Slide } from './agentView.js';
+import type { Shape } from './agentView.js';
+import type { PresentationDrawing, PresentationSlide } from '../presentationTypes.js';
 
-export function staticMediaReview(shape: Shape) {
+function narration(playback: Shape['playback']) {
+  if (playback && typeof playback === 'object' && 'narration' in playback && typeof playback.narration === 'boolean')
+    return playback.narration;
+}
+
+export function staticMediaReview(shape: Shape | PresentationDrawing) {
   const formats = shape.type === 'audio' ? AUDIO_FORMATS : VIDEO_FORMATS;
   // A saved WAV can use the alias already accepted by drawingAction. Preserve
   // the declared MIME and keep the insertion allowlist separate from review.
@@ -18,7 +24,7 @@ export function staticMediaReview(shape: Shape) {
     poster:shape.posterResourceId ? 'embedded' : shape.posterExternalSource ? 'external' : 'missing',
     posterResourceId:shape.posterResourceId, posterRelationshipId:shape.posterRelationshipId,
     ...(shape.type === 'audio' ? {
-      shapeNarration:shape.shapeNarration, narration:shape.shapeNarration ?? (shape.playback as {narration?:boolean} | undefined)?.narration ?? false,
+      shapeNarration:shape.shapeNarration, narration:shape.shapeNarration ?? narration(shape.playback) ?? false,
     } : {}),
     trim:shape.mediaTrim, fade:shape.mediaFade, playback:shape.playback ?? pptxMediaPlaybackDefaults(shape.type),
     playbackCheck:source !== 'embedded' ? 'unavailable' : knownMime ? 'not-tested' : 'unsupported-container',
@@ -37,14 +43,14 @@ const textChecks = new Set(['bidi-selection', 'estimated-cluster-advances', 'mis
 
 // Only augment the Agent response. Cache entries and the print renderer still
 // use "incomplete" to mean an actual raster failure.
-export function agentPageReview(slide: Slide, metadata: Metadata) {
+export function agentPageReview(slide: PresentationSlide, metadata: Metadata) {
   const { limitations, failureCount, failures, unchecked } = metadata;
   const status = failureCount ? 'failed-objects' : limitations.length ? 'limited' : 'unchecked';
   const base = { status, requiresAstReview: !!(failureCount || limitations.length || unchecked.length),
     unchecked, visualFidelityVerified:false };
   if (!limitations.length && !failureCount) return { ...base, objects: [], truncated:false };
-  const targets = new Map<string, {shape: Shape; inherited: boolean}[]>();
-  const visit = (elements: readonly Shape[], inherited: boolean) => {
+  const targets = new Map<string, {shape: PresentationDrawing; inherited: boolean}[]>();
+  const visit = (elements: readonly PresentationDrawing[], inherited: boolean) => {
     for (const shape of elements) {
       const items = targets.get(shape.id) ?? [];
       items.push({shape, inherited});

@@ -2,7 +2,7 @@ import { fontEmbeddingRights } from '@mokrew/contracts/pdf-font-embedding';
 import { basename, extname } from 'node:path';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
-import type { parsePptxPresentationAst } from '../parser/presentation.js';
+import type { PresentationSnapshot } from '../presentationTypes.js';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { pptxDependencyUsage } from '../ast/dependencies.js';
 import { projectPptxPresentationAst } from '../render/presentationProjection.js';
@@ -14,11 +14,8 @@ type Dependency = FontNotice & {
   id: string; name: string; category: 'font' | 'image' | 'audio' | 'video' | 'caption';
   bytes: number; mimeType: string; status: AssetStatus; digest?: string;
 };
-type PreviewResource = { mimeType?: string };
 type SelectedDependency = { id: string; digest: string; permission: true; licenseNotice?: string };
-type Variant = { partPath?: string; relationshipId: string; status: string };
-type FontFamily = { typeface: string; variants: Record<string, Variant> };
-type Request = { view?: string; selected?: SelectedDependency[] };
+type Request = { view?: string; selected?: readonly SelectedDependency[] };
 type Candidate = { asset: Dependency; data?: Buffer };
 
 const fontExtensions: Record<string,string> = { 'font/ttf':'.ttf','font/otf':'.otf','font/collection':'.ttc' };
@@ -109,7 +106,8 @@ const fileName = (name: string, fallback: string) => name.normalize('NFC').repla
   .replace(/^[. ]+|[. ]+$/gu,'').slice(0,140) || fallback;
 
 function packDependencies(sourceName: string, items: Candidate[], request: Request, external: number, embedded: number) {
-  if (!Array.isArray(request.selected) || !request.selected.length || request.selected.length>items.length) {
+  const selected:readonly SelectedDependency[] = request.selected ?? [];
+  if (!Array.isArray(request.selected) || !selected.length || selected.length>items.length) {
     throw new Error('Select one or more authorized presentation dependencies');
   }
   const candidates = new Map(items.map(item => [item.asset.id,item]));
@@ -117,7 +115,7 @@ function packDependencies(sourceName: string, items: Candidate[], request: Reque
   const archive = new Map<string,Uint8Array>();
   const manifest = [];
   let total = 0;
-  for (const reference of request.selected) {
+  for (const reference of selected) {
     const item = reference && candidates.get(reference.id);
     if (!item?.data || item.asset.status !== 'confirm-rights' || seen.has(reference.id) ||
       reference.permission !== true || item.asset.digest !== reference.digest) {
@@ -163,13 +161,13 @@ function packDependencies(sourceName: string, items: Candidate[], request: Reque
   return { name:sourceName.replace(/\.[^.]+$/u,'')+'-dependencies.zip',mime:'application/zip',base64:writeOoxmlArchive(archive).toString('base64') };
 }
 
-export function previewPptxDependencies(ast: ReturnType<typeof parsePptxPresentationAst> & Parameters<typeof readPptxResourceBytes>[0],
+export function previewPptxDependencies(ast: PresentationSnapshot,
   entries: ReadonlyMap<string,Uint8Array>, filePath: string, request: Request) {
   const { resources } = projectPptxPresentationAst({ ast,filePath,resourceUrlBuilder:() => '' });
   const live = pptxDependencyUsage(ast.presentation);
   const items: Candidate[] = [];
   const parts = new Set<string>();
-  for (const family of ast.presentation.embeddedFonts as FontFamily[]) {
+  for (const family of ast.presentation.embeddedFonts) {
     for (const [style,variant] of Object.entries(family.variants)) {
       const id = variant.partPath ?? 'font:' + variant.relationshipId;
       if (parts.has(id)) continue;
@@ -184,7 +182,7 @@ export function previewPptxDependencies(ast: ReturnType<typeof parsePptxPresenta
       },data });
     }
   }
-  for (const [id,entry] of Object.entries(resources as Record<string,PreviewResource>)) {
+  for (const [id,entry] of Object.entries(resources)) {
     if (!live.resources.has(id)) continue;
     const mimeType = entry.mimeType ?? '';
     const category = mediaCategory(mimeType);
@@ -209,7 +207,7 @@ export function previewPptxDependencies(ast: ReturnType<typeof parsePptxPresenta
 /** Only user-confirmed local relative links can accompany the compiled draft.
  * The caller owns file access and validates every path before reading. */
 export function previewPresentationHandoff(
-  documentAst: ReturnType<typeof parsePptxPresentationAst>,
+  documentAst: PresentationSnapshot,
   serializePackage: () => Uint8Array,
   publish?: (bytes: Uint8Array, paths: string[], archive: typeof writeOoxmlArchive) => void,
 ) {

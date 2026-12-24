@@ -1,9 +1,7 @@
 {
   "packages/bond/src/activity.ts": {"unsafe-value":2},
   "packages/bond/src/index.ts": {"unsafe-value":1},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/ast/comparison.ts": {"explicit-any":1,"unsafe-value":331},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/ast/comparisonExtensions.ts": {"explicit-any":1,"unsafe-value":36},
-  "packages/growth.document.pptx/src/engine/pptxRuntime/compatibility/review.ts": {"explicit-any":1,"unsafe-value":62},
+  "packages/growth.document.pptx/src/engine/pptxRuntime/compatibility/review.ts": {"unsafe-value":11},
   "packages/growth.document.pptx/src/engine/pptxRuntime/compatibility/textFit.ts": {"explicit-any":1,"unsafe-value":20},
   "packages/growth.document.pptx/src/engine/pptxRuntime/render/authorFrames.ts": {"unsafe-value":85},
   "packages/growth.document.pptx/src/engine/pptxRuntime/render/delivery.ts": {"unsafe-value":67},

@@ -4,7 +4,7 @@ import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { pptxIdentityExtension } from './nodeIdentity.js';
 
 
-type Fields = Readonly<Record<string, any>>;
+import type { PresentationSnapshot } from '../presentationTypes.js';
 export type ComparisonExtension = Readonly<{
   partPath: string; hostKind: string; hostShapeId?: string; parent: string;
   name: string; position: number; key: string; fingerprint: string;
@@ -118,26 +118,26 @@ export function captureComparisonExtensions(document: OoxmlXmlDocument, partPath
   walk(root,root.name.localName);
 }
 
-type Emit = (kind:string, target:Fields, before?:unknown, after?:unknown)=>void;
-export function comparePresentationExtensions(base: Fields, live: Fields, emit: Emit, signal?: AbortSignal) {
+type Emit = (kind:string, target:{hostKind:string; partPath?:string; hostShapeId?:string; parent?:string; name?:string; position?:number; field?:string}, before?:unknown, after?:unknown)=>void;
+export function comparePresentationExtensions(base: PresentationSnapshot, live: PresentationSnapshot, emit: Emit, signal?: AbortSignal) {
   const before = base.presentation, after = live.presentation;
   const partPath = live.source?.presentationPropertiesPart ?? base.source?.presentationPropertiesPart;
   const settings = {hostKind:'presentationProperties',partPath};
-  for (const field of ['defaultImageDpi','discardImageEditData']) {
+  for (const field of ['defaultImageDpi','discardImageEditData'] as const) {
     emit('presentation',{...settings,field},before.properties?.[field],after.properties?.[field]);
   }
   emit('presentation',{...settings,field:'chartTrackingRefBased'},before.chartTrackingRefBased,after.chartTrackingRefBased);
-  function owners(ast: Fields) {
+  function owners(ast: PresentationSnapshot) {
     const {presentation,source} = ast;
     const paths = new Map<string,string>();
-    function allow(record: Fields | undefined, kind: string) {
+    function allow(record: {partPath?:string} | undefined, kind: string) {
       if (record?.partPath) paths.set(record.partPath,kind);
     }
     allow(presentation,'presentation');
     if (source?.presentationPropertiesPart) paths.set(source.presentationPropertiesPart,'presentationProperties');
     if (source?.viewPropertiesPart) paths.set(source.viewPropertiesPart,'viewProperties');
-    for (const kind of ['master','layout','notesMaster','handoutMaster']) {
-      for (const item of presentation[kind+'s'] ?? []) allow(item,kind);
+    for (const [kind,group] of [['master',presentation.masters],['layout',presentation.layouts],['notesMaster',presentation.notesMasters],['handoutMaster',presentation.handoutMasters]] as const) {
+      for (const item of group) allow(item,kind);
     }
     for (const page of presentation.slides) {
       allow(page,'slide');
@@ -154,10 +154,10 @@ export function comparePresentationExtensions(base: Fields, live: Fields, emit: 
     return paths;
   }
   const previousHosts = owners(base), currentHosts = owners(live);
-  function families(doc: Fields, hosts: Map<string,string>) {
+  function families(doc: PresentationSnapshot['presentation'], hosts: Map<string,string>) {
     const byPart = new Map<string,string>();
     for (const theme of doc.themes ?? []) {
-      if (hosts.get(theme.partPath)==='theme' && theme.family) byPart.set(theme.partPath,hash(JSON.stringify(theme.family)));
+      if (theme.partPath && hosts.get(theme.partPath)==='theme' && theme.family) byPart.set(theme.partPath,hash(JSON.stringify(theme.family)));
     }
     return byPart;
   }
@@ -166,9 +166,9 @@ export function comparePresentationExtensions(base: Fields, live: Fields, emit: 
     emit('extension',{hostKind:'theme',partPath,field:'family',name:'thm15:themeFamily'},old.get(partPath),current.get(partPath));
   }
   if (base.source===live.source) return;
-  function index(ast: Fields, hosts: Map<string,string>) {
+  function index(ast: PresentationSnapshot, hosts: Map<string,string>) {
     const records = new Map<string,ComparisonExtension>();
-    for (const record of (ast.source?.comparisonExtensions ?? []) as ComparisonExtension[]) {
+    for (const record of ast.source?.comparisonExtensions ?? []) {
       signal?.throwIfAborted();
       if (hosts.get(record.partPath)!==record.hostKind) continue;
       records.set(JSON.stringify([record.partPath,record.key,record.position]),record);

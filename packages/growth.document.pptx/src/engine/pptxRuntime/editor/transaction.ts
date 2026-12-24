@@ -151,8 +151,13 @@ function checkTargetLocks(ast: PresentationSnapshot, command: PresentationEdit) 
   if (command.shapeId) targets.add(command.shapeId);
   if (!targets.size) return;
   const slide = ast.presentation.slides.find((s: PresentationSlide) => s.id === command.slideId);
-  if (slide && structural.has(command.kind!)) {
-    const unsafe = retainedDrawingOwner(ast, slide, targets);
+  if (slide && command.kind && structural.has(command.kind)) {
+    // A single-result merge keeps the first drawing, its parent, and the
+    // original fallback markup. Only the remaining shapes are removed.
+    // Fragmentation can duplicate the first owner, so keep its guard.
+    const displaced = command.kind === 'presentation.mergeShapes' && command.operation !== 'fragment'
+      && command.shapeIds ? command.shapeIds.slice(1) : targets;
+    const unsafe = retainedDrawingOwner(ast, slide, displaced);
     if (unsafe) throw new Error('PPTX 保留扩展依赖该对象，无法安全删除或改变层级。' + unsafe.partPath + ' ' + unsafe.name);
   }
   function visit(elements: readonly PresentationDrawing[], groupLock: boolean) {

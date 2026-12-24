@@ -364,7 +364,8 @@ export type PresentationEdit = import('./ast/tableStructure.js').TableGridMarkup
   theme?: string;
   partPaths?: readonly string[];
   slideNumbers?: readonly number[];
-  background?: import('./ast/pictureFills.js').PictureFillProjection | null | Readonly<{
+  background?: import('./ast/pictureFills.js').PictureFillProjection | null |
+    (import('./ast/pictureFills.js').PictureFillAsset & {mode:'stretch'; kind?:never}) | Readonly<{
     kind:'solid'|'gradient'|'pattern'|'none'|'group'; scheme?:string; color?:string; transparency?:number;
   }>;
   transition?: Partial<import('./ast/transitionMarkup.js').ProjectedTransition> | null;

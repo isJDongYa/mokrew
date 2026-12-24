@@ -6,15 +6,15 @@ import { slideRenderOptions, type SlideRules } from './profiles.js';
 import { renderPage } from '../render/pageRaster.js';
 import { chartSourceOwners } from '../ast/chartSharing.js';
 
-type Node = Readonly<Record<string, any>>;
-type Draft = {ast: Node; sourceEntries: ReadonlyMap<string,Uint8Array>};
-type Owner = {slide:Node; shape?:Node; id:string};
+import type { PresentationSnapshot, PresentationSlide, PresentationDrawing } from '../presentationTypes.js';
+type Draft = {ast: PresentationSnapshot; sourceEntries: ReadonlyMap<string,Uint8Array>};
+type Owner = {slide:PresentationSlide; shape?:PresentationDrawing; id:string};
 type Context = {
   draft:Draft; version:string; rules?: SlideRules; canvas:boolean;
   restricted:boolean; hidden:boolean; writable:boolean;
 };
 
-function scope(deck:Node, object:string|undefined, hidden:boolean) {
+function scope(deck:PresentationSnapshot['presentation'], object:string|undefined, hidden:boolean) {
   const owners:Owner[]=[];
   let matched=0;
   for(const slide of deck.slides) {
@@ -23,7 +23,7 @@ function scope(deck:Node, object:string|undefined, hidden:boolean) {
     const selected=page===object;
     if(selected) matched++;
     if(!object || selected) owners.push({id:page,slide});
-    function visit(shape:Node, inside:boolean) {
+    function visit(shape:PresentationDrawing, inside:boolean) {
       const id=shape.meta?.nodeId ?? 'pptx:shape:'+slide.id+':'+shape.id;
       if(id===object) matched++;
       const include=inside || object===id;
@@ -36,9 +36,9 @@ function scope(deck:Node, object:string|undefined, hidden:boolean) {
   return owners;
 }
 
-function containsMath(shape:Node) {
-  const math=(body?:Node)=>body?.paragraphs?.some((p:Node)=>p.runs?.some((run:Node)=>run.math));
-  return math(shape.textBody) || shape.rows?.some((row:Node)=>row.cells?.some((cell:Node)=>math(cell.textBody)));
+function containsMath(shape:PresentationDrawing) {
+  const math=(body?:{paragraphs?:readonly {runs?: readonly {math?:object}[]}[]})=>body?.paragraphs?.some(p=>p.runs?.some(run=>run.math));
+  return math(shape.textBody) || shape.rows?.some(row=>row.cells?.some(cell=>math(cell.textBody)));
 }
 
 // A read-only view of the current root. No source XML, relationship targets,
@@ -51,7 +51,7 @@ export function reviewPresentation(context: Context, query:ReviewContext):Review
   const owners=scope(deck,object,context.hidden);
   const checked:string[]=[], unchecked:string[]=[], issues:CompatibilityIssue[]=[];
   const decisions:TargetDecision[]=[...query.decisions];
-  const fonts = new Map<string,Node>();
+  const fonts = new Set<string>();
   const generation=localFontGeneration();
   const options=slideRenderOptions(target,rules);
   const source={ast:draft.ast,entries:draft.sourceEntries,snapshot:version};
@@ -68,7 +68,7 @@ export function reviewPresentation(context: Context, query:ReviewContext):Review
   if(draft.ast.identityConflicts?.length) issue(whole,'ambiguous-drawing-identity',stage==='save'?'blocked':'unknown');
   if(!owners.length && !object) checked.push(whole);
   if(!canvas && (stage==='display' || stage==='print')) unchecked.push('device-measurement');
-  let page:Node|undefined, raster:ReturnType<typeof renderPage>|undefined;
+  let page:PresentationSlide|undefined, raster:ReturnType<typeof renderPage>|undefined;
   const measured=canvas && (stage==='display' || stage==='print' || !!object && !!target);
   let fitPolicy:string|undefined;
   for(const {id,shape,slide} of owners) {
@@ -95,7 +95,7 @@ export function reviewPresentation(context: Context, query:ReviewContext):Review
     const boxes=raster?.boxes.filter(b=>!b.cellId && !b.inherited && b.shapeId===shape.id);
     if(boxes?.length!==1) { issue(id,'unmeasured-text','unknown'); continue }
     const box=boxes[0]!;
-    for(const font of box.fonts) fonts.set(JSON.stringify([font.family,font.variant,font.digest,font.face]),font);
+    for(const font of box.fonts) fonts.add(JSON.stringify([font.family,font.variant,font.digest,font.face]));
     if(!box.measured || box.fonts.some(f=>f.fallback || !f.digest)) issue(id,'substitute-or-unavailable-face','unknown');
     if(target && target.fonts!=='device' && target.fonts!=='local' && box.fonts.some(f=>f.family!==target.fonts))
       issue(id,'target-font-mismatch','unknown');

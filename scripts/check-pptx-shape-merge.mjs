@@ -201,7 +201,13 @@ test('Contour replacement keeps the original compatibility fallback and unaffect
   const session = open(input);
   try {
     const source = shape(session, 0, '5');
-    session.apply(commandFor(slides(session)[0].id, ['5', '4']));
+    const before = session.ast();
+    const slideId = slides(session)[0].id;
+    assert.throws(() => session.apply(commandFor(slideId, ['4','5'])), /mc:Fallback/u);
+    assert.throws(() => session.apply(commandFor(slideId, ['5','4'], 'fragment')), /mc:Fallback/u);
+    assert.strictEqual(session.ast(), before);
+    assert.deepEqual(session.save(), Buffer.from(input));
+    session.apply(commandFor(slideId, ['5', '4']));
     const output = session.save();
     const xml = strFromU8(unzipSync(output)[part]);
     assert.ok(xml.includes(fallback));
