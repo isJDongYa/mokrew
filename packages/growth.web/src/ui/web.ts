@@ -24,7 +24,7 @@ import type { OccupiedDock, WindowAction, WindowKind, WindowLayout, WindowLayout
 import { eventReader } from '@mokrew/contracts/entries';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
 import { obj, isToolResult, parseJson, type JsonValue } from '@mokrew/contracts/json-values';
-import { isObject, strings } from '@mokrew/contracts/field-values';
+import { tableKeys, isObject, strings } from '@mokrew/contracts/field-values';
 import { errorText } from '@mokrew/contracts/schema';
 import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { availableViews, say, viewTab } from '@mokrew/workbench/workbench-ui';
@@ -33,7 +33,7 @@ import type { ResultView, Session, ToolResult, WorkbenchRecord } from '@mokrew/c
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
 import { Popups } from './dom.js';
-import { requiredElement, button, cursor, element, field, icon, input, resourceIcon } from '@mokrew/workbench/ui/elements';
+import { eventElement, requiredElement, button, cursor, element, field, icon, input, resourceIcon } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import { createSessionView, createTreeView } from './conversation.js';
 import type { ComposerDraft, DraftInput } from './composer.js';
@@ -166,7 +166,7 @@ function updateTabOverflow(strip: HTMLElement, revealActive = false): void {
   if (row?.hasAttribute('data-editor-tabs')) {
     const controls = [...row.querySelectorAll<HTMLButtonElement>('.tab-pagination')];
     const room = strip.clientWidth + controls.reduce((sum, control) => sum + control.offsetWidth, 0);
-    const content = [...strip.children].reduce((sum, tab) => sum + (tab as HTMLElement).offsetWidth, 0);
+    const content = [...strip.children].reduce((sum, tab) => sum + (tab instanceof HTMLElement ? tab.offsetWidth : 0), 0);
     row.toggleAttribute('data-tab-overflow', content > room + 1);
     if (revealActive) revealActiveTab(strip);
     const previous = controls[0];
@@ -1712,8 +1712,8 @@ export class Workbench {
     return { theme: this.themePreference, language: this.language };
   }
   async savePreferences(previous: Preferences, preference: Preferences): Promise<void> {
-    const appearance = Object.fromEntries(Object.entries(preference)
-      .filter(([key, value]) => previous[key as keyof Preferences] !== value));
+    const appearance = Object.fromEntries(tableKeys(preference)
+      .filter(key => previous[key] !== preference[key]).map(key => [key, preference[key]] as const));
     if (Object.keys(appearance).length) await this.api('settings.set', { values: { appearance } });
   }
   private showPreferences(preference: Preferences): boolean {
@@ -1792,7 +1792,7 @@ export class Workbench {
   }
   private showTypography(fonts: TypographyPreferences): void {
     const previous = this.fonts;
-    if ((Object.keys(fonts) as (keyof TypographyPreferences)[]).every(key => fonts[key] === previous[key])) return;
+    if (tableKeys(fonts).every(key => fonts[key] === previous[key])) return;
     this.typography = fonts;
     installTypography(fonts);
     if (fonts.editorSize !== previous.editorSize || fonts.editorFont !== previous.editorFont || fonts.editorLigatures !== previous.editorLigatures) {
@@ -1883,7 +1883,7 @@ export class Workbench {
   }
   private mountActivity(entries: typeof windowEntries[number][]): void {
     this.railMore?.close();
-    const previous = (document.activeElement as HTMLElement | null)?.dataset.railView;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.railView : undefined;
     const navigation = element('div', 'rail-main');
     const utility = element('div', 'rail-utility');
     const more = createRailMore(this.tr('more'));
@@ -2478,7 +2478,7 @@ export class Workbench {
       board.append(this.preview);
     });
     node.addEventListener('dragleave', event => {
-      if (!node.contains(event.relatedTarget as Node)) this.clearPreview();
+      if (!(event.relatedTarget instanceof Node && node.contains(event.relatedTarget))) this.clearPreview();
     });
     node.addEventListener('drop', event => {
       const window = this.draggedWindow;
@@ -2577,7 +2577,7 @@ export class Workbench {
     heading.ondragend = () => { this.draggedWindow = undefined; this.clearPreview() };
   }
   private windowMenuButton(dock: OccupiedDock): HTMLButtonElement {
-    return button(this.tr('more'), event => this.dockMenu(dock, event.currentTarget as HTMLElement), 'ellipsis', 'dock-nav-menu');
+    return button(this.tr('more'), event => this.dockMenu(dock, eventElement(event)), 'ellipsis', 'dock-nav-menu');
   }
   private editorHeader(dock: OccupiedDock): HTMLElement {
     const editor: EditorTabs = this.editorTabs() ?? { files: [] };
@@ -2697,7 +2697,7 @@ export class Workbench {
     if (!editor.files.length) tabs.append(element('h2', 'window-title', this.tr('editor')));
     const step = (direction: number) => tabs.scrollBy({ left: direction * Math.max(65, tabs.clientWidth * .75), behavior: 'instant' });
     const list = currentWord ? button(this.language==='en'?'Browse tabs':'访问标签页', event=>{
-      const anchor = event.currentTarget as HTMLElement;
+      const anchor = eventElement(event);
       this.act(async () => {
         const { openWordTabList } = await loadDocumentClient('docx');
         if (!anchor.isConnected || this.editorTabs() !== editor) return;
@@ -2711,7 +2711,7 @@ export class Workbench {
         };
         }),restore);
       });
-    },'list','word-tab-access window-action') : button(this.tr('openFiles'), event => this.popups.menu(event.currentTarget as HTMLElement,
+    },'list','word-tab-access window-action') : button(this.tr('openFiles'), event => this.popups.menu(eventElement(event),
       editor.files.map(file => {
         const context = this.fileContext(file);
         return { label: file.name + (context ? ' · ' + context : ''), icon: tabKey(file) === editor.activeFile ? 'check' : undefined,

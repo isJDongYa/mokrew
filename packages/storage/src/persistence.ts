@@ -124,7 +124,7 @@ function diff(previous: Rows, next: Rows): Change {
 }
 
 function project(state: State): Databases {
-  const databases: Databases = new Map([[global, new Map()]]);
+  const databases: Databases = new Map([[global, new Map<string, Row>()]]);
   const sessions = new Map(state.sessions.map(session => [session.id, session]));
   const protectedPdfIds=new Set(state.documents?.filter(doc=>doc.format==='pdf' &&
     (doc.password || doc.pdfCertificateSession || doc.protectedHistory)).map(doc=>doc.id));

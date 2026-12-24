@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isObject, itemAt } from '@mokrew/contracts/field-values';
 import { isBrowserPage } from '@mokrew/workbench/action-results';
 import { finite, flag, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { FitAddon } from '@xterm/addon-fit';
@@ -6,7 +6,7 @@ import type { Terminal } from '@xterm/xterm';
 import { getTerminalThemePalette } from '@mokrew/workbench/theme/terminalTheme';
 import { browserSearchEngines, browserSearchUrl } from '@mokrew/contracts/browser-search';
 import type { BrowserSearchEngine } from '@mokrew/contracts/browser-search';
-import { button, element, field, icon, input } from '@mokrew/workbench/ui/elements';
+import { eventElement, button, element, field, icon, input } from '@mokrew/workbench/ui/elements';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { vendorModules } from './panels.js';
 import type { Panel } from './panels.js';
@@ -26,6 +26,11 @@ type TerminalModules = [
   { Terminal: typeof Terminal },
   { FitAddon: typeof FitAddon },
 ];
+function hasTerminalModules(modules: unknown[]): modules is TerminalModules {
+  const [terminal, fit] = modules;
+  return modules.length === 2 && isObject(terminal) && typeof terminal.Terminal === 'function'
+    && isObject(fit) && typeof fit.FitAddon === 'function';
+}
 let terminalScripts: Promise<TerminalModules> | undefined;
 
 type TerminalViewHost = Pick<Workbench, 'state' | 'theme' | 'fonts' | 'api' | 'refresh' | 'act' | 'alert' | 'tr' | 'storage'
@@ -211,7 +216,10 @@ export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLEl
     void updateText();
   };
   app.act(async () => {
-    terminalScripts ??= vendorModules<TerminalModules>(['/vendor/xterm.js', '/vendor/fit.js']);
+    terminalScripts ??= vendorModules(['/vendor/xterm.js', '/vendor/fit.js']).then(modules => {
+      if (!hasTerminalModules(modules)) throw new Error('Invalid terminal modules');
+      return modules;
+    });
     const family = fontFamily('terminal');
     const [[{ Terminal }, { FitAddon }]] = await Promise.all([
       terminalScripts, loadFont(family, fontSize), loadFont(family, fontSize, 700),
@@ -386,7 +394,7 @@ export function createBrowserView(app: Workbench, tab: Tab, host: HTMLElement): 
   const tools = button(app.tr('browserPageActions'), event => {
     const id = selected;
     if (!id) return;
-    const anchor = event.currentTarget as HTMLElement;
+    const anchor = eventElement(event);
     app.popups.menu(anchor, [
       { label: app.tr('downloadLink'), icon: 'download', run: () => app.form(anchor, [{ id: 'url', label: app.tr('url') }], async values => {
         const asset = readDownload(await api('browser.download', {

@@ -2,7 +2,7 @@ import { flag, isObject, list, reader, shape, text } from '@mokrew/contracts/res
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
 import { errorText } from '@mokrew/contracts/schema';
 import { array, obj, str, parseJson, type Obj } from '@mokrew/contracts/json-values';
-import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
+import { eventElement, button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
@@ -273,7 +273,7 @@ export function createMcpSettings(app: Workbench, parent: HTMLElement, revealCon
       const request = mcpDialog(app, str(item.title ?? item.name) ?? name, copy('预览', 'Preview'), () => action(false));
       request.content.append(...(kind === 'prompts' ? Object.entries(argumentFields).map(([key, control]) => field(key, control)) : [field('URI', uri)]));
       request.content.append(button(copy('加入会话引用', 'Add to conversation'), event => {
-        if ((event.currentTarget as HTMLElement).closest('form')?.reportValidity()) app.act(async () => { await action(true); request.close() });
+        if (eventElement(event).closest('form')?.reportValidity()) app.act(async () => { await action(true); request.close() });
       }, undefined, 'flat-button'));
       request.open();
     }
@@ -311,7 +311,7 @@ export function createMcpSettings(app: Workbench, parent: HTMLElement, revealCon
     }
     actions.append(button(app.tr('edit'), () => edit(entry), 'pencil-line'),
       button(copy('更多操作', 'More actions'), event => {
-        app.popups.menu(event.currentTarget as HTMLElement, [
+        app.popups.menu(eventElement(event), [
           ...(entry.status !== 'approval-required' && entry.enabled ? [{
             label: app.tr('testMcp'), run: () => app.act(async () => {
               await app.api('mcp.test', { id: entry.id }); await app.refresh(); update();

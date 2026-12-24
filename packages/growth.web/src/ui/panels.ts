@@ -7,7 +7,7 @@ import type { TemplateSummary, ToolResult } from '@mokrew/contracts/schema';
 import { say } from '@mokrew/workbench/workbench-ui';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { archivedSessionTreeRows, tabKey, toolOwnerKey } from '@mokrew/workbench/workbench';
-import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
+import { eventElement, button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import { createEditorPanel } from './editor.js';
 import { createFilePanel, createSearchPanel } from './explorer.js';
@@ -62,15 +62,18 @@ interface ModuleLoader {
   (ids: string[], loaded: (...modules: unknown[]) => void, failed: (error: unknown) => void): void;
   config(options: { paths: Record<string, string> }): void;
 }
+declare global {
+  interface Window { require?: ModuleLoader }
+}
 let moduleLoader: Promise<ModuleLoader> | undefined;
-export async function vendorModules<T extends unknown[]>(ids: string[]): Promise<T> {
+export async function vendorModules(ids: string[]): Promise<unknown[]> {
   const require = await (moduleLoader ??= script('/vendor/monaco/vs/loader.js').then(() => {
-    const require = (window as typeof window & { require?: ModuleLoader }).require;
-    if (typeof require?.config !== 'function') throw new Error(say(document.documentElement.lang, 'loadEditor'));
+    const require = window.require;
+    if (typeof require !== 'function' || typeof require.config !== 'function') throw new Error(say(document.documentElement.lang, 'loadEditor'));
     require.config({ paths: { vs: new URL('/vendor/monaco/vs', location.origin).href } });
     return require;
   }));
-  return new Promise((resolve, reject) => require(ids, (...modules) => resolve(modules as T), reject));
+  return new Promise((resolve, reject) => require(ids, (...modules) => resolve(modules), reject));
 }
 
 function archivedPanel(app: Workbench, host: HTMLElement): Panel {
@@ -166,7 +169,7 @@ export function templatesPanel(app: Workbench, host: HTMLElement, beforeOpen?: (
   const search = input(app.tr('searchPromptFiles'), '', 'search');
   search.autocomplete = 'off';
   searchField.append(icon('search'), search);
-  const add = button(app.tr('addTemplate'), event => create(event.currentTarget as HTMLElement), 'plus', 'window-action');
+  const add = button(app.tr('addTemplate'), event => create(eventElement(event)), 'plus', 'window-action');
   toolbar.append(searchField, add);
   const rows = element('div', 'file-list');
   const collapsed = new Set<string>();
@@ -268,7 +271,7 @@ export function templatesPanel(app: Workbench, host: HTMLElement, beforeOpen?: (
         const line = element('div', 'prompt-directory-row');
         line.append(toggle);
         if (source === 'user') line.append(button(app.tr('more'), event => {
-          const anchor = event.currentTarget as HTMLElement;
+          const anchor = eventElement(event);
           app.popups.menu(anchor, [
             { label: app.tr('addPromptLanguage'), run: () => create(anchor, item) },
             { label: app.tr('delete') + ' ' + title, danger: true, run: () => app.act(async () => {

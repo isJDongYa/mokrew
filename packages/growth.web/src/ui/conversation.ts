@@ -8,7 +8,7 @@ import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import type { TurnDiagnostic } from '@mokrew/workbench/session-ui';
 import { sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, cursor, element, icon, syncChildren } from '@mokrew/workbench/ui/elements';
+import { eventElement, button, cursor, element, icon, syncChildren } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
@@ -55,7 +55,7 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
     if (!forced && latest === recent) return;
     latest = recent;
     const scroll = root.scrollTop;
-    const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement) : undefined;
+    const focused = document.activeElement instanceof HTMLElement && list.contains(document.activeElement) ? document.activeElement : undefined;
     const focusedKey = focused?.closest<HTMLElement>('[data-tree-key]')?.dataset.treeKey;
     const focusedLabel = focused?.getAttribute('aria-label');
     let restore = () => {};
@@ -120,7 +120,7 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
         );
         app.popups.menu(anchor, actions, { caption: name, session: Boolean(session) });
       };
-      const more = button(app.tr('more'), event => commands(event.currentTarget as HTMLElement), 'ellipsis', 'tree-more');
+      const more = button(app.tr('more'), event => commands(eventElement(event)), 'ellipsis', 'tree-more');
       more.setAttribute('aria-haspopup', 'menu');
       const state = checkingGoal(session) ? 'checking' : session?.turns.find(turn => turn.id === session.activeTurnId)?.status;
       if (expandable) row.append(toggle);

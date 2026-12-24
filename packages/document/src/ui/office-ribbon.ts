@@ -1,4 +1,4 @@
-import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
+import { eventElement, button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -309,7 +309,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     const items = activeTab()?.groups.flatMap((group, index) => (groupViews[index]?.slot.inert || groupViews[index]?.slot.hasAttribute('data-word-condensed')) ? [{
       label: group.caption, run: () => openGroup(itemAt(groupViews, index), overflow),
     }] : []) ?? [];
-    app.popups.menu(event.currentTarget as HTMLElement, items);
+    app.popups.menu(eventElement(event), items);
   }, 'ellipsis', 'office-group-overflow');
   overflow.setAttribute('aria-haspopup', 'menu');
   body.append(groups, overflow);
@@ -555,7 +555,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     }));
   }
   const allTabs = button(officeLabel(app, ['更多选项卡', 'More tabs']), event => {
-    app.popups.menu(event.currentTarget as HTMLElement, displayedTabs().map(tab => ({
+    app.popups.menu(eventElement(event), displayedTabs().map(tab => ({
       label: tab.caption, icon: tab.id === current ? 'check' : undefined, run: () => activate(tab.id, true, true),
     })));
   }, 'chevron-down', 'office-tab-overflow');
@@ -873,7 +873,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     }, {signal:session.signal});
     searchControls();
     const restore=(event:KeyboardEvent)=>{
-      if(event.key!=='Escape'||event.isComposing||pinFormat()!=='sheet'||!(event.target===query||panel.contains(event.target as Node)))return;
+      if(event.key!=='Escape'||event.isComposing||pinFormat()!=='sheet'||!(event.target===query||event.target instanceof Node && panel.contains(event.target)))return;
       event.preventDefault();event.stopPropagation();app.popups.close();requestAnimationFrame(()=>focusSheet?.());
     };
     window.addEventListener('keydown',restore,{capture:true,signal:session.signal});
@@ -1005,7 +1005,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       const inset = Math.max(0, ribbon.clientWidth / 4 - (tabs.getBoundingClientRect().left - ribbon.getBoundingClientRect().left) - 16);
       tabTrack.style.marginInlineStart = Math.floor(Math.min(free / 2, inset)) + 'px';
     } else tabTrack.style.removeProperty('margin-inline-start');
-    const tabEntries = [...tabTrack.children] as HTMLButtonElement[];
+    const tabEntries = [...tabTrack.children].filter(tab => tab instanceof HTMLButtonElement);
     const selected = Math.max(0, tabEntries.findIndex(entry => entry.dataset.officeTab === current));
     const lastEdge = tabEntries[selected] ? tabEntries[selected].offsetLeft + tabEntries[selected].offsetWidth : 0;
     let first = 0;

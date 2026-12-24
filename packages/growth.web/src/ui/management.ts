@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { tableKeys, itemAt } from '@mokrew/contracts/field-values';
 import { readProvider, readProviderCatalog } from '@mokrew/contracts/action-results';
 import { flag, isObject, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { defaultAppearance, defaultTypography, fontSizeLimits } from '@mokrew/contracts/appearance';
@@ -11,7 +11,7 @@ import type { CustomModelConfig, ProviderCatalog, ProviderPreset } from '@mokrew
 import { browserSearchEngines } from '@mokrew/contracts/browser-search';
 import { languages } from '@mokrew/workbench/workbench-ui';
 import type { Label } from '@mokrew/workbench/workbench-ui';
-import { button, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
+import { eventElement, button, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import { modelMediaEditor } from './model-media.js';
 import { createLicensePanel } from './license-panel.js';
 import { createGrowthManager } from './growth-manager.js';
@@ -104,11 +104,11 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     body.className = 'management-body management-' + next;
     update = undefined;
     const provider = app.state?.providers.find(item => item.id === providerId);
-    const name = next === 'provider' ? provider?.name ?? app.tr('modelProviders') : app.tr({
+    const name = next === 'provider' ? provider?.name ?? app.tr('modelProviders') : app.tr(({
       home: 'management', settings: 'settings', mcp: 'mcpServer', library: 'templateLibrary', tools: 'toolCatalog', environment: 'environment',
       'external-browsers': 'externalBrowsers', 'external-terminals': 'externalTerminals', computer: 'computerUse', runtime: 'runtimeConnection',
       layout: 'dockLayouts', growths: 'growthManager', about: 'aboutMokrew',
-    }[next] as Label);
+    } as const)[next]);
     title.textContent = name;
     back.hidden = next === 'home';
     const backLabel = app.tr(next === 'provider' ? 'backToProviders' : 'backToManagement');
@@ -193,7 +193,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
           label: view.label, run: () => { dismiss(); app.open({ type: 'growth', name: view.label, resource: growth.id + '/' + view.id }) },
         }))) ?? [];
         const errors = (app.state?.extensions.errors ?? []).map(message => ({ label: message, disabled: true, run: () => {} }));
-        app.popups.menu(event.currentTarget as HTMLElement, [...views, ...errors]);
+        app.popups.menu(eventElement(event), [...views, ...errors]);
       }, 'puzzle'));
     }
   }
@@ -222,7 +222,8 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       control.addEventListener('keydown', event => {
         const previous = narrowSettings.matches ? 'ArrowLeft' : 'ArrowUp';
         const next = narrowSettings.matches ? 'ArrowRight' : 'ArrowDown';
-        const position = ({ [previous]: index - 1, [next]: index + 1, Home: 0, End: sections.length - 1 } as Record<string, number>)[event.key];
+        const positions: Record<string, number> = { [previous]: index - 1, [next]: index + 1, Home: 0, End: sections.length - 1 };
+        const position = positions[event.key];
         if (position === undefined) return;
         event.preventDefault();
         const selected = itemAt(sections, (position + sections.length) % sections.length).id;
@@ -393,7 +394,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       select.value = fonts.editorFont;
       ligatures.checked = fonts.editorLigatures;
       preview.dataset.ligatures = String(fonts.editorLigatures);
-      reset.disabled = (Object.keys(defaultTypography) as (keyof TypographyPreferences)[])
+      reset.disabled = tableKeys(defaultTypography)
         .every(key => fonts[key] === defaultTypography[key]);
     };
   }
@@ -587,7 +588,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
     search.autocomplete = 'off';
     const controls = element('div', 'management-controls');
     controls.append(search,
-      textButton(app.tr('addCustomProvider'), event => withProviderCatalog(event.currentTarget as HTMLElement, editProvider), 'plus', 'flat-button'));
+      textButton(app.tr('addCustomProvider'), event => withProviderCatalog(eventElement(event), editProvider), 'plus', 'flat-button'));
     const connected = element('section', 'provider-list-group');
     const unconnected = element('section', 'provider-list-group');
     const configuredRows = element('div', 'management-list');
@@ -625,7 +626,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
         && !(preset.url && urls.has(preset.protocol + ' ' + new URL(preset.url).href))
         && [preset.name, preset.id, preset.url ?? ''].some(value => value.toLowerCase().includes(match)));
       presetRows.replaceChildren(...presets.map(preset => {
-        const row = button(preset.name + ' · ' + app.tr('connectProvider'), event => connectBuiltin(event.currentTarget as HTMLElement, preset),
+        const row = button(preset.name + ' · ' + app.tr('connectProvider'), event => connectBuiltin(eventElement(event), preset),
           undefined, 'management-list-link provider-preset');
         row.dataset.presetId = preset.id;
         row.replaceChildren(element('strong', '', preset.name), element('span', 'setting-detail', app.tr('connectProvider')));
@@ -651,27 +652,27 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       providerFeedback(feedback);
       try { await testProvider({ id: providerId }, feedback) } finally { test.disabled = false }
     }), undefined, 'flat-button');
-    const edit = button(app.tr('edit'), event => withProviderCatalog(event.currentTarget as HTMLElement, (anchor, catalog) => {
+    const edit = button(app.tr('edit'), event => withProviderCatalog(eventElement(event), (anchor, catalog) => {
       const initial = app.state?.providers.find(item => item.id === providerId);
       if (initial) editProvider(anchor, catalog, initial);
     }), 'pencil-line', 'flat-button');
     const replaceKey = button(app.tr('replaceKey'), event => {
       const id = providerId;
       const key = keyField();
-      providerForm(event.currentTarget as HTMLElement, app.tr('replaceKey'), [field(app.tr('apiKey'), key)], () => ({ id, key: key.value }));
+      providerForm(eventElement(event), app.tr('replaceKey'), [field(app.tr('apiKey'), key)], () => ({ id, key: key.value }));
     }, undefined, 'flat-button');
     const selection = element('div', 'provider-selection');
     header.append(credential, edit, replaceKey, test, selection);
     const models = element('div', 'management-list provider-models');
     const controls = element('div', 'management-controls');
-    const manual = textButton(app.tr('manualModel'), event => app.form(event.currentTarget as HTMLElement, [{ id: 'modelId', label: app.tr('modelId') }],
+    const manual = textButton(app.tr('manualModel'), event => app.form(eventElement(event), [{ id: 'modelId', label: app.tr('modelId') }],
       async values => { await app.api('model.add', { provider: providerId, modelId: values.modelId }); await app.refresh() }),
     'plus', 'flat-button');
     const editModels = textButton(app.tr('editProviderModels'), event => {
       const current = app.state?.providers.find(item => item.id === providerId);
       if (!current) return;
       const editor = providerModelEditor(providerModels(current));
-      providerForm(event.currentTarget as HTMLElement, app.tr('editProviderModels'), [editor.editor],
+      providerForm(eventElement(event), app.tr('editProviderModels'), [editor.editor],
         () => ({ id: current.id, customModels: editor.values() }));
     }, 'pencil-line', 'flat-button');
     controls.append(element('h3', 'management-section-title spacer', app.tr('providerModels')), manual, editModels);
@@ -715,7 +716,7 @@ export function createManagement(app: Workbench, dismiss: () => void) {
         if (dedicated.length) label.append(element('small', 'provider-model-id', dedicated.map(k =>
           app.tr(k === 'image' ? 'imageGenerate' : 'audioGenerate')).join(' · ')));
         const edit = button(app.language === 'en-US' ? 'Media' : '多模态', event => {
-          modelMediaEditor(app, body, event.currentTarget as HTMLElement, value.id, value.protocol, model);
+          modelMediaEditor(app, body, eventElement(event), value.id, value.protocol, model);
         }, undefined, 'flat-button');
         row.append(label, edit);
         if (action) row.append(action);

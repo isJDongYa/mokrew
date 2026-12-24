@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isObject, itemAt } from '@mokrew/contracts/field-values';
 import { canvas, extent } from './workbench.js';
 import type { Direction, Rect } from './workbench.js';
 import type { DockNumber, OccupiedDock, WindowDock } from './window-layout.js';
@@ -24,16 +24,16 @@ export function contains(node: Partition, id: DockNumber): boolean {
   return typeof node === 'number' ? node === id : contains(node.first, id) || contains(node.second, id);
 }
 
-export function validPartition(root: Partition, docks: WindowDock[]): boolean {
-  const seen = new Set<DockNumber>();
-  function visit(node: Partition, depth: number): boolean {
+export function validPartition(root: unknown, docks: WindowDock[]): root is Partition {
+  const seen = new Set<number>();
+  function visit(node: unknown, depth: number): boolean {
     if (depth >= docks.length) return false;
     if (typeof node === 'number') {
       if (docks[node - 1]?.id !== node || seen.has(node)) return false;
       seen.add(node);
       return true;
     }
-    return !!node && (node.axis === 'x' || node.axis === 'y') && Number.isFinite(node.share)
+    return isObject(node) && (node.axis === 'x' || node.axis === 'y') && typeof node.share === 'number' && Number.isFinite(node.share)
       && node.share > 0 && node.share < 1 && visit(node.first, depth + 1) && visit(node.second, depth + 1);
   }
   return visit(root, 0) && docks.every(dock => seen.has(dock.id) || dock.id > 4 && !dock.window);

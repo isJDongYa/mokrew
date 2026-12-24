@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { isObject, hasKey, tableKeys, itemAt, isList } from '@mokrew/contracts/field-values';
 import { canvas, extent, resize } from './workbench.js';
 import { contains, defaultPartition, minimumSpan, projectPartition, resizedPartition, splitPartition, validPartition } from './dock-partition.js';
 import type { Partition } from './dock-partition.js';
@@ -42,7 +42,7 @@ export type WindowAction =
 export function windowKind(type: string): WindowKind | undefined {
   if (type === 'document' || type === 'image' || type === 'editor-empty') return 'editor';
   if (type === 'webpage') return 'browser';
-  return Object.hasOwn(defaultAssignments, type) ? type as WindowKind : undefined;
+  return hasKey(defaultAssignments, type) ? type : undefined;
 }
 
 export function initialWindowLayout(sideWidth = 2500): WindowLayout {
@@ -64,20 +64,17 @@ export function displayedDocks(layout: WindowLayout, compact: boolean): Occupied
 }
 
 export function validWindowLayout(value: unknown): value is WindowLayout {
-  if (!value || typeof value !== 'object') return false;
-  const layout = value as WindowLayout;
-  if (!Array.isArray(layout.docks) || layout.docks.length !== dockNumbers.length
-    || !layout.assignments || typeof layout.assignments !== 'object') return false;
-  for (const window of Object.keys(defaultAssignments) as WindowKind[]) {
-    if (!dockNumbers.includes(layout.assignments[window])) return false;
+  if (!isObject(value)) return false;
+  const { docks, assignments, partition, focus, maximized } = value;
+  if (!isList(docks) || docks.length !== dockNumbers.length || !isObject(assignments)) return false;
+  for (const window of tableKeys(defaultAssignments)) {
+    if (!dockNumbers.some(id => id === assignments[window])) return false;
   }
-  if (layout.docks.some((dock, index) => !dock || dock.id !== dockNumbers[index]
-    || dock.window !== undefined && (typeof dock.window !== 'string'
-      || !Object.hasOwn(defaultAssignments, dock.window) || layout.assignments[dock.window] !== dock.id))) return false;
-  if (!validPartition(layout.partition, layout.docks)) return false;
-  const occupied = (id: DockNumber | undefined) => layout.docks.some(dock => dock.id === id && dock.window);
-  return (layout.docks.some(dock => dock.window) ? occupied(layout.focus) : layout.focus === undefined)
-    && (layout.maximized === undefined || layout.maximized === layout.focus);
+  if (!docks.every((dock, index): dock is WindowDock => isObject(dock) && dock.id === dockNumbers[index]
+    && (dock.window === undefined || hasKey(defaultAssignments, dock.window) && assignments[dock.window] === dock.id))) return false;
+  if (!validPartition(partition, docks)) return false;
+  return (docks.some(dock => dock.window) ? docks.some(dock => dock.id === focus && dock.window) : focus === undefined)
+    && (maximized === undefined || maximized === focus);
 }
 
 // Store only the normal split tree. Full-window and compact views are transient.
@@ -92,8 +89,8 @@ export function restoreWindowLayout(value: unknown, sideWidth: number): WindowLa
 export function readWindowLayoutPresets(value: unknown): WindowLayoutPreset[] {
   if (!isList(value)) return [];
   const presets = new Map<string, WindowLayoutPreset>();
-  for (const item of value as Partial<WindowLayoutPreset>[]) {
-    if (typeof item?.name !== 'string') continue;
+  for (const item of value) {
+    if (!isObject(item) || typeof item.name !== 'string') continue;
     const name = item.name.trim();
     if (!name || presets.has(name)) continue;
     if (validWindowLayout(item.layout)) presets.set(name, { name, layout: captureWindowLayout(item.layout) });

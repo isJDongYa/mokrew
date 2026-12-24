@@ -56,7 +56,7 @@ export function openSkillReferencePicker(app: Workbench, anchor: HTMLElement, se
   list.addEventListener('keydown', event => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     const buttons = [...list.querySelectorAll('button')];
-    const index = buttons.indexOf(event.target as HTMLButtonElement) + (event.key === 'ArrowDown' ? 1 : -1);
+    const index = buttons.findIndex(item => item === event.target) + (event.key === 'ArrowDown' ? 1 : -1);
     event.preventDefault();
     if (index < 0) search.focus();
     else buttons[Math.min(index, buttons.length - 1)]?.focus();

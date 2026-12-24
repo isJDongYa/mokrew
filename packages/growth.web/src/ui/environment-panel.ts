@@ -51,7 +51,7 @@ export function createEnvironmentPanel(app: Workbench, host: HTMLElement): Panel
   function render(value: EnvironmentReport): void {
     const { name, platform, arch } = value.host;
     machine.textContent = [name, platform, arch].filter(Boolean).join(' · ');
-    const previous = document.activeElement as HTMLElement | null;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const key = catalog.contains(previous) ? previous?.dataset.environmentControl : undefined;
     catalog.replaceChildren(...value.groups.map(group));
     if (key) catalog.querySelector<HTMLElement>('[data-environment-control="' + CSS.escape(key) + '"]')?.focus({ preventScroll: true });

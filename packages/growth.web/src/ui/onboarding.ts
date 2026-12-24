@@ -175,7 +175,7 @@ export async function showOnboarding(app: Workbench, state: Snapshot, preview: (
     for (const { code, name } of options) {
       const choice = button(name, () => {
         if (key === 'language') draft.language = code;
-        else draft.theme = code as Preferences['theme'];
+        else if (code === 'light' || code === 'dark' || code === 'system') draft.theme = code;
         preview(draft);
         if (key === 'language') labels();
         for (const node of group.children) node.setAttribute('aria-pressed', String(node === choice));

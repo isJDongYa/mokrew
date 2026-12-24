@@ -632,7 +632,7 @@ export async function checkConversation(web, project, navigation, markdown, fixt
   await evaluate(`document.querySelector('.composer-primary[data-action="saveQueue"]').click()`);
   await until(async () => (await queuedSession()).queue[0].text === 'Send this once the active turn stops.'
     && await evaluate(`document.querySelector('.composer textarea').value === 'Keep this draft\\nUnsent local changes'
-      && !document.querySelector('.queue-pause')?.disabled`), 'save restores the earlier draft and queue position');
+      && document.querySelector('.queue-pause')?.disabled === false`), 'save restores the earlier draft and queue position');
   await evaluate(`document.querySelector('.queue-pause').click()`);
   await until(async () => {
     const session = await runtime.dispatch('session.show', { id: queued.sessionId });

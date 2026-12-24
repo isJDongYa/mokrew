@@ -445,9 +445,10 @@ export class Popups {
         if (target instanceof HTMLButtonElement && panel.contains(target)) target.click();
         return;
       }
-      if (event.key === 'ArrowRight' && (document.activeElement as HTMLElement)?.getAttribute('aria-haspopup') === 'menu') {
+      const focused = document.activeElement;
+      if (event.key === 'ArrowRight' && focused instanceof HTMLElement && focused.getAttribute('aria-haspopup') === 'menu') {
         event.preventDefault();
-        (document.activeElement as HTMLElement).click();
+        focused.click();
         return;
       }
       if (event.key === 'ArrowLeft' && options.nested) { event.preventDefault(); this.close(true); return }
@@ -456,7 +457,7 @@ export class Popups {
       if (!letter && !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();
       const entries = [...panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
-      const index = entries.indexOf(document.activeElement as HTMLButtonElement);
+      const index = entries.findIndex(item => item === document.activeElement);
       // Search after the current item and wrap so repeated initials cycle.
       const next = letter ? [...entries.slice(index + 1), ...entries.slice(0, index + 1)]
         .find(entry => entry.ariaLabel?.trimStart().toLocaleLowerCase().startsWith(letter))

@@ -111,13 +111,19 @@ export function cursor(event: MouseEvent): Rect {
 }
 
 export function syncChildren(parent: HTMLElement, children: HTMLElement[]): void {
-  const visible = new Set(children);
-  for (const child of [...parent.children]) if (!visible.has(child as HTMLElement)) child.remove();
+  const visible = new Set<Element>(children);
+  for (const child of [...parent.children]) if (!visible.has(child)) child.remove();
   let next = parent.firstElementChild;
   for (const child of children) {
     if (child === next) next = next.nextElementSibling;
     else parent.insertBefore(child, next);
   }
+}
+
+export function eventElement(event: Event): HTMLElement {
+  const node = event.currentTarget;
+  if (!(node instanceof HTMLElement)) throw new TypeError('Expected an HTML control');
+  return node;
 }
 
 export function requiredElement(id: string): HTMLElement {

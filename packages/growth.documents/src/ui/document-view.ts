@@ -18,7 +18,7 @@ import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, xl
 import type { DocumentEntry } from '@mokrew/growth.documents/documents';
 import { toolOwnerArgs } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from '@mokrew/workbench/ui/elements';
+import { eventElement, button, cursor, element, icon, input, updateIconButton, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 
@@ -448,7 +448,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, 
     if(!document)return;
     const item=document;
     const actions=fileCommands();
-    const anchor = event.currentTarget as HTMLElement;
+    const anchor = eventElement(event);
     if (item.format === 'docx') {
       wordEditor.files.menu(anchor, actions);
       return;

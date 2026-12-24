@@ -153,7 +153,7 @@ export function openTemplatePicker(app: Workbench, options: TemplatePickerOption
   list.addEventListener('keydown', event => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     const rows = [...list.querySelectorAll('button')];
-    const index = rows.indexOf(document.activeElement as HTMLButtonElement);
+    const index = rows.findIndex(item => item === document.activeElement);
     const next = event.key === 'ArrowUp' ? rows[index - 1] ?? search : rows[index + 1];
     if (next) {
       event.preventDefault();

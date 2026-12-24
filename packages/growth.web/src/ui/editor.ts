@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { tableKeys, itemAt } from '@mokrew/contracts/field-values';
 import { list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { editor as Monaco, languages as MonacoLanguages } from 'monaco-editor';
 import { textEncodings } from '@mokrew/contracts/file-encodings';
@@ -11,7 +11,7 @@ import { editorThemeName } from '@mokrew/workbench/theme/theme';
 import { say } from '@mokrew/workbench/workbench-ui';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { requiredElement, button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
+import { eventElement, requiredElement, button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { languageForExtension } from './code-languages.js';
 import { csvDecorations } from './csv-alignment.js';
 import { renderMarkdown } from './markdown-renderer.js';
@@ -30,14 +30,17 @@ export interface EditorLocation { line: number; column: number; length?: number;
   version?: string; excerpt?: string }
 
 interface MonacoApi { editor: typeof Monaco; languages: typeof MonacoLanguages }
+declare global {
+  interface Window { monaco?: MonacoApi }
+}
 const readingExtensions = new Set(['txt', 'text', 'md', 'markdown', 'rst', 'log', 'latex', 'tex', 'asciidoc', 'adoc']);
 const codeNames = new Set(['dockerfile', 'makefile', 'jakefile']);
 const monacoBase = { dark: 'vs-dark', light: 'vs' } as const;
 let configuredMonaco: Promise<MonacoApi> | undefined;
 function monaco(): Promise<MonacoApi> {
   return configuredMonaco ??= vendorModules(['vs/editor/editor.main']).then(() => {
-    const monaco = (window as Window & { monaco?: MonacoApi }).monaco;
-    if (!monaco) throw new Error(say(document.documentElement.lang, 'loadEditor'));
+    const monaco = window.monaco;
+    if (typeof monaco?.editor?.create !== 'function' || !monaco.languages) throw new Error(say(document.documentElement.lang, 'loadEditor'));
     for (const theme of ['dark', 'light'] as const) monaco.editor.defineTheme(editorThemeName(theme), {
       base: monacoBase[theme], inherit: true,
       rules: buildMonacoSyntaxRules(CORE_THEME_PALETTES[theme]), colors: getMonacoThemeColors(theme),
@@ -123,7 +126,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   }, 'eye');
   show.hidden = !previewLabel;
   const store = button(app.tr('save'), save, 'save');
-  const variables = button(app.tr('templateVariables'), event => showTemplateVariables(event.currentTarget as HTMLElement),
+  const variables = button(app.tr('templateVariables'), event => showTemplateVariables(eventElement(event)),
     'braces', 'prompt-variables-button');
   variables.setAttribute('aria-haspopup', 'dialog');
   variables.hidden = !app.state?.templates.some(item => item.variants?.some(variant => variant.path === path));
@@ -497,8 +500,8 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     const current = buffer?.encodingOverride;
     app.popups.menu(encoding, [
       { label: app.tr('autoEncoding'), icon: current ? undefined : 'check', run: () => reopen() },
-      ...(Object.entries(textEncodings) as [TextEncoding, string][]).map(([id, label]) => ({
-        label, icon: id === current ? 'check' : undefined, run: () => reopen(id),
+      ...tableKeys(textEncodings).map(id => ({
+        label: textEncodings[id], icon: id === current ? 'check' : undefined, run: () => reopen(id),
       })),
     ], { caption: app.tr('reopenEncoding') });
   }

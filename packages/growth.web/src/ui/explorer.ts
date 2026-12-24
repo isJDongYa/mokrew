@@ -113,7 +113,7 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
     ].filter(item => !item.format || hasDocumentEditor(item.format));
   }
   list.addEventListener('contextmenu', event => {
-    if (!current?.path || (event.target as HTMLElement).closest('.file-row')) return;
+    if (!current?.path || event.target instanceof Element && event.target.closest('.file-row')) return;
     event.preventDefault();
     const anchor = cursor(event);
     app.popups.menu(anchor, treeActions(anchor, current));
@@ -158,7 +158,8 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
     const focused = document.activeElement instanceof HTMLElement && target.contains(document.activeElement) ? document.activeElement : undefined;
     const position = list.scrollTop;
     const known = new Map<string, HTMLElement>();
-    for (const child of target.children as HTMLCollectionOf<HTMLElement>) {
+    for (const child of target.children) {
+      if (!(child instanceof HTMLElement)) continue;
       const node = nodes.get(child);
       if (node) known.set(node.entry.path, child);
     }

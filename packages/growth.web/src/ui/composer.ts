@@ -536,7 +536,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   // Count actual line boxes so font changes, long filenames and narrow Docks
   // reserve room for the overflow button without hiding a partial row.
   function fitReferences(): void {
-    const children = Array.from(chips.children) as HTMLElement[];
+    const children = Array.from(chips.children).filter(node => node instanceof HTMLElement);
     overflow.hidden = true;
     if (!children.length || !tagRow.clientWidth) return;
     for (const child of children) child.hidden = false;

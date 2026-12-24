@@ -1,3 +1,4 @@
+import { tableKeys } from '@mokrew/contracts/field-values';
 import type { FontSizeSetting, TypographyPreferences } from '@mokrew/contracts/appearance';
 
 const sizeVariables: Record<FontSizeSetting, string> = {
@@ -10,8 +11,8 @@ export const readingSizeChanged = 'mokrew-reading-size';
 export function installTypography(fonts: TypographyPreferences): void {
   const root = document.documentElement;
   root.dataset.editorFont = fonts.editorFont;
-  for (const [key, variable] of Object.entries(sizeVariables)) {
-    root.style.setProperty(variable, fonts[key as FontSizeSetting] + 'px');
+  for (const key of tableKeys(sizeVariables)) {
+    root.style.setProperty(sizeVariables[key], fonts[key] + 'px');
   }
 }
 
