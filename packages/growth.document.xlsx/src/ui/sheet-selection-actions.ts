@@ -1,3 +1,4 @@
+import { readSheetLayout } from './sheet-grid-results.js';
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { longDigitString, numericTarget } from './sheet-value-entry.js';
 import { createSheetAudit } from './sheet-audit.js';
@@ -6,7 +7,7 @@ import type { Anchor } from '@mokrew/workbench/ui/elements';
 import { object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { sheetAddress, sheetCellWritable, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange,
-  type SheetLayout, type SheetProtectionRanges } from '@mokrew/document/sheet-layout';
+  type SheetProtectionRanges } from '@mokrew/document/sheet-layout';
 import type { SheetFormatPainter, SheetGestureFill, SheetInputChange, SheetInputResult,
   SheetRangeTransfer } from './sheet-view.js';
 import { openSheetSmartFill } from './sheet-smart-fill.js';
@@ -220,7 +221,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
     const preview = await get({view:'selection-transfer',sheet,source,destination:destinationRange,copy},context.signal);
     if (!current() || preview.document.revision !== revision) return;
     const count = number(preview.content.count);
-    const hidden = sheetHiddenDimensions(sheets().find(item=>item.id===sheet)?.layout as SheetLayout | undefined,destination,end);
+    const hidden = sheetHiddenDimensions(readSheetLayout(sheets().find(item=>item.id===sheet)?.layout),destination,end);
     if (!count && !hidden.rows && !hidden.columns) return place();
     const caption = [count ? local([destinationRange + ' 中将覆盖 ' + count + ' 个非空单元格',
       destinationRange + ' will replace ' + count + (count === 1 ? ' occupied cell' : ' occupied cells')]) : destinationRange];

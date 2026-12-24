@@ -1,3 +1,4 @@
+import { errorText } from '@mokrew/contracts/schema';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { isSheetRecord, isSheetList, isStringList, isNumberList } from './sheet-inputs.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
@@ -121,7 +122,7 @@ export async function folderRows(q:QuerySource,load:(file:string,sheet:string)=>
       if((result.length+values.length)*itemAt(result, 0).length>50000)throw new RangeError('合并结果超过 50,000 个单元格。');
       for(const row of values)result.push([file,...order.map(i=>row[i]??null)]);
     }catch(e){
-      if(!q.skipErrors||e instanceof RangeError)throw Error(file+' · '+(e as Error).message);
+      if(!q.skipErrors||e instanceof RangeError)throw Error(file+' · '+errorText(e));
     }
   }
   if(!result.length)throw Error('没有可合并的文件。');

@@ -21,7 +21,7 @@ export type SheetClipboardSource = { sheet: string; range: Range; cut: boolean }
 type ClipboardVersion = { revision: number; clipboardVersion?: string };
 type Copy = SheetClipboardSource & ClipboardVersion & { token?: string; source: string; widths: readonly number[];
   axis?: NonNullable<ReturnType<typeof sheetRangeAxis>>; portable?: unknown };
-type PortableCell = { content: { kind: string }; formula?: string; tableStyle?:Fields; style?:Fields };
+
 type PreparedSpecial = PasteSpecialSettings & { height: number; width: number; copied?: Copy; plain?: string };
 const own = new WeakMap<Workbench, Copy>();
 const marker = 'web application/x-mokrew-sheet-selection';
@@ -532,10 +532,10 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       }
       const order = Array.from({length:height*width},(_,index)=>index);
       if (sameSheet && (address.row>start.row || address.row===start.row && address.column>start.column)) order.reverse();
-      const sourceCells = skipBlanks ? (copied.portable as {cells: PortableCell[]}).cells : undefined;
+      const sourceCells = skipBlanks ? portable : undefined;
       for (const index of order) {
         const source = sourceCells?.[index];
-        if (source?.content.kind==='blank' && !source.formula) continue;
+        if (source && object(source.content).kind==='blank' && !source.formula) continue;
         const row = Math.floor(index/width);
         const column = index%width;
         const sourceCell=sheetColumn(start.column+column)+(start.row+row);

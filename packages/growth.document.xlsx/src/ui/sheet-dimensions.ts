@@ -19,7 +19,12 @@ export function sheetAxisFit(sheetId: string, axis: SheetAxis, min: number, max:
   return { kind: axis === 'column' ? 'sheet.autoFitColumns' : 'sheet.autoFitRows', sheetId, min, max };
 }
 
-export function sheetAxisVisibility(sheetId: string, axis: SheetAxis, min: number, max: number, hidden: boolean): Fields {
+type RowVisibility = { kind: 'sheet.setRowProperties'; sheetId: string; row: number; hidden: boolean };
+type AxisVisibility = RowVisibility
+  | { kind: 'sheet.setColumnProperties'; sheetId: string; min: number; max: number; hidden: boolean }
+  | { kind: 'document.batch'; commands: RowVisibility[] };
+
+export function sheetAxisVisibility(sheetId: string, axis: SheetAxis, min: number, max: number, hidden: boolean): AxisVisibility {
   if (axis === 'column') return { kind: 'sheet.setColumnProperties', sheetId, min, max, hidden };
   if (min === max) return { kind: 'sheet.setRowProperties', sheetId, row: min, hidden };
   if (max - min + 1 > 1_000) throw new RangeError('一次最多调整 1000 行 / Select up to 1000 rows at a time');

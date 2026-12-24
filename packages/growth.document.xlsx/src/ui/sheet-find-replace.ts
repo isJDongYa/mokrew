@@ -1,3 +1,4 @@
+import { isObject, list, reader } from '@mokrew/contracts/response-checks';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
@@ -6,6 +7,8 @@ import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
+
+const readReplacementBatch = reader(list(isObject), 'replacement commands');
 
 export type SheetFindHit = { sheet: string; name: string; ref: string; text: string; formula: boolean;
   replacement?: string; issue?: 'protected' | 'formula-syntax' | 'unsupported' | 'unchanged' | 'validation';
@@ -253,7 +256,8 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
       truncated = found.truncated||Boolean(seek&&replace);
       render();
       if(seek&&current[0]){
-        (results.children[0] as HTMLButtonElement).click();
+        const first = results.children[0];
+        if (first instanceof HTMLButtonElement) first.click();
         status.textContent=current[0].name+'!'+current[0].ref+(found.wrapped?' · '+label(['已循环','Wrapped']):'');
       }
     } finally { pending = false; sync() }
@@ -261,7 +265,7 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
   async function write(multiple: boolean): Promise<void> {
     if (pending || (multiple ? all.disabled : one.disabled)) return;
     const commands = (multiple ? current : selected ? [selected] : []).flatMap(hit=>
-      hit.command?.kind==='document.batch'?hit.command.commands as Fields[]:hit.command?[hit.command]:[]);
+      hit.command?.kind==='document.batch'?readReplacementBatch(hit.command.commands):hit.command?[hit.command]:[]);
     if (!commands.length) return;
     pending = true;
     sync();

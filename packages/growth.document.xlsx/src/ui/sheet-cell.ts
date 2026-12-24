@@ -1,3 +1,4 @@
+import type { XlsxDuration, XlsxSerialDateTime } from '@mokrew/xlsx-shared/date-serial';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { sheetConditionalIcon } from './sheet-conditional-icons.js';
 import { sheetCellAlignment, sheetCellPresentation, sheetCellTextStyle as textStyle, sheetTextFamily, sheetTextFont, sheetTextLayout, sheetTextPadding } from '@mokrew/xlsx-shared/text-layout';
@@ -16,10 +17,10 @@ type ConditionalVisual =
   | { kind: 'dataBar'; gradient?:boolean; percentage: number; color: string; showValue: boolean }
   | { kind: 'iconSet'; iconSet: string; iconIndex: number; iconCount: number; showValue: boolean }
   | { kind: 'colorScale'; color: string };
-export type Cell = { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; formula?: string; formulaBarValue?: string; style?: CellStyle;
+export type Cell = { ref: string; row: number; column: number; value?: string | number | boolean | null; rawValue?: string | number | boolean | null; formula?: string; formulaBarValue?: string; style?: CellStyle;
   textKind?: string; occupied?: boolean; richText?: SheetRichText;
   cellControl?: {kind:'checkbox';checked:boolean|null;defaultChecked:boolean|null};
-  temporal?: { kind:string; serial?:number; value?:{year:number;month:number;day:number;hour:number;minute:number;second:number;nanosecond?:number} };
+  temporal?: { kind:string; serial?:number; value?:XlsxSerialDateTime | XlsxDuration };
   dataType?: { type: string; icon?: { value: string; visible: boolean } };
   styleDiagnostic?: { code:'invalid-style-index'; value:string; styleCount:number; fallback:number };
   calculationIssue?: {state:'cached'|'pending'; name:string; code:string; source:string; dependency?:string};

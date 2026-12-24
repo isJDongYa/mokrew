@@ -1,3 +1,4 @@
+import { errorText } from '@mokrew/contracts/schema';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { element, button, field, input } from '@mokrew/workbench/ui/elements';
 import {fixedWidthPreview} from './sheet-split-preview.js';
@@ -43,7 +44,7 @@ export function openTextConnection(tools:OfficeTools,file:string,base64:string,p
         delimiter:options.delimiters[0]??'auto',header:start,steps:[],textOptions:options};
       resolved=parseQuerySource(JSON.stringify(spec));
       close();
-    }catch(error){status.textContent=(error as Error).message}
+    }catch(error){status.textContent=errorText(error)}
   },undefined,'primary-button');
   footer.append(button(t('取消','Cancel'),close),back,next,finish);
   function render(){
@@ -135,7 +136,7 @@ export function openTextConnection(tools:OfficeTools,file:string,base64:string,p
       }
       connectionMatrix(matrix,options);
     }catch(error){
-      status.textContent=(error as Error).message;
+      status.textContent=errorText(error);
       finish.disabled=true;
       // A non-default qualifier or fixed-width split can repair an initial parse.
       next.disabled=step!==1||!Number.isSafeInteger(start)||start<1||start>50000;

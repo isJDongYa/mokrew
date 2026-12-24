@@ -26,7 +26,8 @@ const quoted=(v:string)=>'"'+v.replaceAll('"','""')+'"';
 const literal=(v:string)=>/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu.test(v)&&Number.isFinite(Number(v))?v:quoted(v);
 const asCell=(c:Fields):Cell=>{
   const content=object(c.content);
-  const value=content.kind==='blank'?null:content.kind==='number'||content.kind==='boolean'?content.value as Value:
+  const value=content.kind==='blank'?null:
+    content.kind==='number' && typeof content.value==='number' || content.kind==='boolean' && typeof content.value==='boolean'?content.value:
     stringValue(object(content.value).text??content.value??c.display);
   return {ref:reference(Number(c.row),Number(c.column)),value,formula:stringValue(c.formula)};
 };

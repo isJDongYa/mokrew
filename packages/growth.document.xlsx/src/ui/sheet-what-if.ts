@@ -1,3 +1,4 @@
+import { finite, flag, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { SheetSelection } from './sheet-workbench.js';
 import {openWhatIfDialog,type WhatIfSession} from './sheet-what-if-dialog.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -5,6 +6,14 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 export type SheetWhatIfTool = 'whatIfScenario' | 'whatIfTable' | 'whatIfSeek';
+
+const readScenarios=reader(shape({
+  current:optional(finite),
+  items:list(shape({
+    name:text,comment:optional(text),hidden:optional(flag),
+    inputs:list(shape({reference:text,value:text,deleted:optional(flag),undone:optional(flag)})),
+  })),
+}), 'worksheet scenarios');
 
 export function openSheetWhatIf(app:Workbench,anchor:HTMLElement,tool:SheetWhatIfTool,selection:SheetSelection,
   read:(request:Fields,signal:AbortSignal)=>Promise<unknown>,
@@ -64,8 +73,8 @@ export function openSheetWhatIf(app:Workbench,anchor:HTMLElement,tool:SheetWhatI
   }),undefined,'primary-button');
   actions.prepend(save);
   async function refreshScenarios() {
-    const response=await raw('scenarios') as {items:{name:string;comment?:string;hidden?:boolean;
-      inputs:{reference:string;value:string;deleted?:boolean;undone?:boolean}[]}[];current?:number};
+    const response=readScenarios(await raw('scenarios'));
+
     if(controller.signal.aborted)return;
     content.replaceChildren(...response.items.flatMap((item,index)=>{
       if(item.hidden) return [];

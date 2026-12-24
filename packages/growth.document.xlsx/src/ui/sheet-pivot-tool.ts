@@ -1,3 +1,4 @@
+import { finite, flag, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { isStringList, isSheetList, recordsOf, textFields } from './sheet-inputs.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -10,6 +11,7 @@ type SourceOptions={
   consolidate?:(target:string)=>void;
 };
 type PivotField={index:number;label:string;numeric:boolean};
+const readFields=reader(list(shape<PivotField>({index:finite,label:text,numeric:flag})), 'pivot source fields');
 type PivotPlan={name:string;destination:string;blockers:string[];collisions:string[];
   rows:{cell:string;value:unknown}[][]};
 
@@ -136,7 +138,7 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
     status.textContent=local('正在预览…','Preparing preview…');
     try {
       if(reset || !previousFields.length) {
-        const fields=(await read({view:'pivotSource',...base},job.signal)).fields as PivotField[];
+        const fields=readFields((await read({view:'pivotSource',...base},job.signal)).fields);
         if(job.signal.aborted) return;
         setChoices(fields);
       }

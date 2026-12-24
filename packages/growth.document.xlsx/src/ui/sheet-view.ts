@@ -1,3 +1,4 @@
+import { noteAnchor, readGridWindow, type CellDifference } from './sheet-grid-results.js';
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isSheetList, isNumberList, isStringList, isSheetRecord, readSheetSettings, isAbortError } from './sheet-inputs.js';
 import { longDigitString, numericTarget } from './sheet-value-entry.js';
@@ -42,7 +43,7 @@ import { mountWorksheetPageBoundaries, moveWorksheetPageBreak, positionWorksheet
 import type { WorksheetPageBreaks } from './sheet-page-boundaries.js';
 import { worksheetFilterControl } from './sheet-filter-tools.js';
 import type { WorksheetAutoFilter, WorksheetFilterChoices, WorksheetSortState } from './sheet-filter-tools.js';
-import type { Cell, SheetRows } from './sheet-cell.js';
+import type { Cell } from './sheet-cell.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { sheetFontFlags } from './sheet-edit-controls.js';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
@@ -189,7 +190,7 @@ function remapSheetScroll(offset:number, from:number, to:number): number {
 type GridItem = { index: number; size: number };
 type GridWindow = { rows: GridItem[]; columns: GridItem[]; fixedRows?: boolean; fixedColumns?: boolean };
 type PageWindow = { boundaries: SheetPageBoundary[]; pages: SheetPrintPage[] };
-type CellDifference = { cell: string; kind: 'different' | 'only-here' | 'only-other' };
+
 type GridPane = {
   name: SheetPaneName; rowBand: number; columnBand: number; headingWidth: number; headingHeight: number;
   frame: HTMLElement; scaled: HTMLElement; zoomTools?: HTMLElement; scroller: HTMLElement; surface: HTMLElement; rowHeads: HTMLElement; columnHeads: HTMLElement;
@@ -1697,10 +1698,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if(cell?.cellImage && !cell.formula)return '';
     const raw=cell?.formulaBarValue??scalar(cell?.value);
     const date=cell?.temporal?.value;
-    if (!cell?.formula && cell?.textKind==='number' && cell.temporal && date &&
+    if (!cell?.formula && cell?.textKind==='number' && cell.temporal && date && 'hour' in date &&
         ['calendar','time','excel1900LeapDay'].includes(cell.temporal.kind)) {
       const pair=(n:number)=>String(n).padStart(2,'0');
-      const calendar=date.year+'/'+date.month+'/'+date.day;
+      const calendar='year' in date ? date.year+'/'+date.month+'/'+date.day : '';
       const time=[date.hour,date.minute,date.second].map(pair).join(':');
       const millis=Math.round((date.nanosecond??0)/1e6);
       const fraction=millis>0 && millis<1000 ? '.'+String(millis).padStart(3,'0').replace(/0+$/u,'') : '';
@@ -2970,8 +2971,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (!target?.writable || writing || entry || wizardSheet || print) return;
     app.act(async()=>{
       const response=await options.read({view:'auto-sum-plan',sheet:target.sheetId,range:target.cell},options.signal);
-      const formula = (response.plan as {formula?:string}[])?.[0]?.formula;
-      if (!formula || options.signal.aborted || current?.sheet.id!==target.sheetId || address(active)!==target.cell || entry || wizardSheet) return;
+      const formula = records(response.plan)[0]?.formula;
+      if (typeof formula!=='string' || !formula || options.signal.aborted || current?.sheet.id!==target.sheetId || address(active)!==target.cell || entry || wizardSheet) return;
       const draft=showFormula('='+formula.replace(/^SUM\(/u,fn+'('),active);
       startEntry(formulaBar,draft,undefined,commonFunctions()[0]);
       formulaBar.setSelectionRange(Math.max(draft.indexOf('('),draft.indexOf(','))+1,draft.lastIndexOf(')'));
@@ -3323,7 +3324,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           disabled: !mayFormat, run: () => app.act(() => {
             const edits = selected.flatMap(({min,max}) => {
               const action = sheetAxisVisibility(sheet.id,kind,min,max,true);
-              return action.kind === 'document.batch' ? action.commands as Fields[] : [action];
+              return action.kind === 'document.batch' ? action.commands : [action];
             });
             return changeAxis(combine(edits));
           }),
@@ -4186,29 +4187,29 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     windowRequest = controller;
     const windows = Promise.all(ranges.map(group => Promise.all(group.map(range =>
       options.read({ view: 'grid', sheet, ...range, ...(compareSheet ? { compareSheet } : {}),
-        includeTextNeighbors: true, includePageBreaks: showPageBreaks||pageLines||paperLayout }, controller.signal)))));
+        includeTextNeighbors: true, includePageBreaks: showPageBreaks||pageLines||paperLayout }, controller.signal).then(readGridWindow)))));
     const activeRead = keepActive && !retained ? options.read({ view: 'grid', sheet, rowStart:active.row, columnStart:active.column,
-      rowCount:1, columnCount:1 },controller.signal) : undefined;
+      rowCount:1, columnCount:1 },controller.signal).then(readGridWindow) : undefined;
     void Promise.all([windows,activeRead]).then(([groups, extra]) => {
         if (controller.signal.aborted || options.signal.aborted) return;
         cells.clear();
         if (retained) cells.set(reference,retained);
-        for (const row of (extra?.rows as SheetRows | undefined) ?? []) for (const cell of row.cells) cells.set(cell.ref,cell);
+        for (const row of extra?.rows ?? []) for (const cell of row.cells) cells.set(cell.ref,cell);
         differences.clear();
         const localCells = groups.map(projections => {
           const data = new Map<string, Cell>();
           for (const projection of projections) {
-            for (const item of (projection.differences as CellDifference[] | undefined) ?? []) differences.set(item.cell,item.kind);
-            for (const row of projection.rows as SheetRows) for (const cell of row.cells) data.set(cell.ref, cell);
-            for (const cell of (projection.mergeAnchors as Cell[] | undefined) ?? []) data.set(cell.ref, cell);
-            for (const cell of (projection.textNeighbors as Cell[] | undefined) ?? []) data.set(cell.ref, cell);
+            for (const item of projection.differences ?? []) differences.set(item.cell,item.kind);
+            for (const row of projection.rows) for (const cell of row.cells) data.set(cell.ref, cell);
+            for (const cell of projection.mergeAnchors ?? []) data.set(cell.ref, cell);
+            for (const cell of projection.textNeighbors ?? []) data.set(cell.ref, cell);
           }
           for (const [ref, cell] of data) cells.set(ref, cell);
           return data;
         });
         for (const [index, plan] of plans.entries()) paint(plan.pane, plan.windows, itemAt(localCells, index),
-          itemAt(groups, index).map(projection => ({boundaries:(projection.pageBreaks as SheetPageBoundary[] | undefined) ?? [],
-            pages:(projection.printPages as SheetPrintPage[] | undefined) ?? []})));
+          itemAt(groups, index).map(projection => ({boundaries:projection.pageBreaks ?? [],
+            pages:projection.printPages ?? []})));
         grid.dataset.documentRevision = String(options.revision);
         paintValidationCircles();
         updateFormula();
@@ -4835,14 +4836,14 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const note = object(value);
       return [stringValue(note.ref),{kind:'note',id:stringValue(note.id) || undefined,text:stringValue(note.text),
         readOnly:review.layoutReadOnly===true||note.readOnly===true,author:note.threadFallback ? label('批注留存文字（只读）','Saved comment text (read-only)') : stringValue(note.author),
-        visible:note.visible===true,anchor:note.anchor as SheetNoteAnchor|undefined}] as const;
+        visible:note.visible===true,anchor:noteAnchor(note.anchor)}] as const;
     }) : [];
     const threads = isList(review.conversations) ? review.conversations.map(value=>{
       const thread = object(value);
       const first = isSheetList(thread.messages) ? object(thread.messages[0]) : {};
       const layout=object(thread.noteLayout);
       return [stringValue(thread.reference),{kind:'thread',text:stringValue(first.text),author:stringValue(object(first.author).displayName),
-        visible:layout.visible===true,anchor:layout.anchor as SheetNoteAnchor|undefined}] as const;
+        visible:layout.visible===true,anchor:noteAnchor(layout.anchor)}] as const;
     }) : [];
     reviewMarks = new Map<string,SheetReviewHint>([...notes,...threads]);
     paintReviews();
@@ -5896,7 +5897,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
             while(min>1&&!sizes.size(min-1))min--;
           }
           const edit=sheetAxisVisibility(sheet,axis,min,max,!restore);
-          return edit.kind==='document.batch'?edit.commands as Fields[]:[edit];
+          return edit.kind==='document.batch'?edit.commands:[edit];
         });
         if(edits.length)await changeAxis(edits.length===1?itemAt(edits, 0):{kind:'document.batch',commands:edits});
       });

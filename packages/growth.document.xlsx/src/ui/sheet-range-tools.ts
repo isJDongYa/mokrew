@@ -17,7 +17,7 @@ type Scalar=string|number|boolean|null;
 function scalar(cell:Fields):Scalar {
   const c=object(cell.content);
   if(c.kind==='blank')return null;
-  if(c.kind==='number'||c.kind==='boolean')return c.value as Scalar;
+  if(c.kind==='number' && typeof c.value==='number' || c.kind==='boolean' && typeof c.value==='boolean')return c.value;
   return stringValue(object(c.value).text??cell.display??c.value);
 }
 function key(v:Scalar) {

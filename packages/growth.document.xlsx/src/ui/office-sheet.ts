@@ -1,7 +1,8 @@
+import { readSheetLayout, readGridTypeface } from './sheet-grid-results.js';
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { readPathListing } from '@mokrew/contracts/action-results';
 import { isStringList } from './sheet-inputs.js';
-import { worksheetScreen, worksheetSplitAt, type GridTypeface } from './sheet-screen.js';
+import { worksheetScreen, worksheetSplitAt } from './sheet-screen.js';
 import type { SheetWorkbench, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './sheet-workbench.js';
 import { sheetPictureTools } from './sheet-picture-tools.js';
 import { sheetAdvancedSplit } from './sheet-advanced-split.js';
@@ -60,7 +61,7 @@ import { tableEditControls } from './sheet-table-edit.js';
 import { editAllowedRanges } from './sheet-tool-controls.js';
 import type { createSheetClipboard } from './sheet-clipboard.js';
 import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetColumn, sheetRowPoints, sheetLimits, sheetRange, sheetPaperDimensions } from '@mokrew/document/sheet-layout';
-import type { SheetLayout } from '@mokrew/document/sheet-layout';
+
 import { splitTool, moneyFormat, numberActions, stepSize } from './sheet-style-actions.js';
 import { icon, input, element, button } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
@@ -395,7 +396,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const source = sheets.find(entry => entry.id === selection.sheet);
     const activeView = object(source?.view);
     const existing = object(activeView.pane);
-    const screen = worksheetScreen(source?.layout as SheetLayout | undefined, source?.gridTypeface as GridTypeface | undefined,
+    const screen = worksheetScreen(readSheetLayout(source?.layout), readGridTypeface(source?.gridTypeface),
       navigator.platform.startsWith('Mac'));
     const { row, column } = selection.row === 1 && selection.column === 1
       ? { row: 2, column: 2 } : selection;
@@ -1094,7 +1095,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         {label:label('表格样式','Format as table'),icon:'table-2',disabled:!one||sheetProtected,run:()=>chooseTableStyle(node)},
       ]};
   });
-  const layout=object(sheet.layout) as SheetLayout;
+  const layout=readSheetLayout(sheet.layout) ?? {};
   const axes=sheetAxes(layout);
   const currentSize=(axis:SheetAxis)=>axis==='column' ? sheetColumnFieldWidth(layout,first.column)
     : Number(sheetRowPoints(axes.rows.size(first.row)).toFixed(2));
