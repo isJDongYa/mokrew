@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { SheetPasteMode } from './sheet-clipboard.js';
 
@@ -48,7 +49,7 @@ export function showPasteSpecial(label: Localize, options: {
     wrapper.append(input,caption);
     return { wrapper,input };
   };
-  const defaultMode = options.modes[0]!;
+  const defaultMode = itemAt(options.modes, 0);
   for (const [mode,zh,en] of modes) {
     const {wrapper,input} = choice('mode',mode,label(zh,en));
     input.disabled = !options.modes.includes(mode);

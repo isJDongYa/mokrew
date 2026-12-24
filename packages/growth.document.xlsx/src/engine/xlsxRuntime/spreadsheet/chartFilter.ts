@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {isList} from './array.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { sheetRange } from '@mokrew/document/sheet-layout';
@@ -50,7 +51,7 @@ export function appendFilteredSeries(plot: OoxmlXmlElement,series: OoxmlXmlNode,
   const wrapper=ooxmlElement(ooxmlName(prefix,'filtered'+kind+'Series',chart2012),[],[
     ooxmlElement(ooxmlName(prefix,'ser',chart2012),(series as OoxmlXmlElement).attributes,(series as OoxmlXmlElement).children),
   ]);
-  const ext=extension(plot,true)[0]!;
+  const ext=itemAt(extension(plot,true), 0);
   ext.children.push(wrapper);
 }
 
@@ -58,7 +59,7 @@ export function setFullReference(reference: OoxmlXmlElement | undefined,original
   if(!reference||!original.includes('!'))return;
   const content=ooxmlElement(ooxmlName(prefix,'sqref',chart2012),[],[{kind:'text' as const,value:original}]);
   remove(reference,n=>extName(n)&&n.name.localName==='fullRef');
-  extension(reference,true)[0]!.children.push(ooxmlElement(ooxmlName(prefix,'fullRef',chart2012),[],[content]));
+  itemAt(extension(reference,true), 0).children.push(ooxmlElement(ooxmlName(prefix,'fullRef',chart2012),[],[content]));
 }
 
 // Projection only for one-dimensional, same-sheet chart formula references.
@@ -110,7 +111,7 @@ export function importNativeChartFilter(area: OoxmlXmlElement){
     }
     const all=[...visible,...hidden];
     if(hidden.length){
-      const at=plot.children.indexOf(visible[0]!);
+      const at=plot.children.indexOf(itemAt(visible, 0));
       const series=new Set(visible);
       plot.children=plot.children.filter(n=>!series.has(n as OoxmlXmlElement));
       plot.children.splice(at,0,...(all as OoxmlXmlElement[]).sort((a,b)=>val(a,'order')-val(b,'order')));
@@ -144,8 +145,8 @@ export function importNativeChartFilter(area: OoxmlXmlElement){
           remove(ref,references);
         }
       }
-      if(!unionHint&&ranges.length===2&&ranges[0]!.points.length===ranges[1]!.points.length&&
-        ranges[0]!.excluded.join()===ranges[1]!.excluded.join())unionHint=ranges;
+      if(!unionHint&&ranges.length===2&&itemAt(ranges, 0).points.length===itemAt(ranges, 1).points.length&&
+        itemAt(ranges, 0).excluded.join()===itemAt(ranges, 1).excluded.join())unionHint=ranges;
     }
   }
   return {hiddenSeries,hiddenCategories:hiddenCategories??[],...(unionHint?{unionHint}:{})};

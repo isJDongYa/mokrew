@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import {renderSheetCamera,type SheetCameraPage} from './sheet-camera.js';
@@ -16,7 +17,7 @@ export async function choosePicture(t:Message,signal?:AbortSignal):Promise<Pictu
     set.append(element('legend','',label));
     for (const [value,caption] of items){
       const container=element('label'),input=element('input');
-      input.type='radio';input.name=key;input.value=value;input.checked=value===items[0]![0];
+      input.type='radio';input.name=key;input.value=value;input.checked=value===itemAt(items, 0)[0];
       container.append(input,caption);set.append(container);
     }
     return set;

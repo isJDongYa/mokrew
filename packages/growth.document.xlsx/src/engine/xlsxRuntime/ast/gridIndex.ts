@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from '@mokrew/document/xlsx/cell-reference';
 
 // Grid rows and cells are ordered and unique (enforced by worksheetGridXml).
@@ -6,7 +7,7 @@ export function cellOffset(cells: readonly Position[], target: Position): number
   let left = 0, right = cells.length;
   while (left < right) {
     const middle = (left + right) >>> 1;
-    const cell = cells[middle]!;
+    const cell = itemAt(cells, middle);
     if (cell.row < target.row || cell.row === target.row && cell.column < target.column) left = middle + 1;
     else right = middle;
   }
@@ -22,7 +23,7 @@ export function rowOffset(rows: readonly {index:number}[], target:number) {
   let left = 0, right = rows.length;
   while (left < right) {
     const middle = (left + right) >>> 1;
-    if (rows[middle]!.index < target) left = middle + 1;
+    if (itemAt(rows, middle).index < target) left = middle + 1;
     else right = middle;
   }
   return left;

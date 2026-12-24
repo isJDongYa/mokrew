@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -85,7 +86,7 @@ function imageSize(bytes:Uint8Array, type:string) {
     if(type==='image/gif' && data.length>=10) return [data.readUInt16LE(6),data.readUInt16LE(8)];
     if(type==='image/jpeg') {
         for (let i=2; i+9<data.length && data[i]===0xff;) {
-            const marker=data[i+1]!;
+            const marker=itemAt(data, i+1);
             if(marker===0xff){i++;continue;}
             if(marker===0xda || marker===0xd9)break;
             const len=data.readUInt16BE(i+2);

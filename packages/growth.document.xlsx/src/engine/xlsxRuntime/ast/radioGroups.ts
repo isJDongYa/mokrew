@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { parseXlsxObjectAnchor } from '../spreadsheet/objectAnchor.js';
 
 type Anchor = ReturnType<typeof parseXlsxObjectAnchor>;
@@ -69,7 +70,7 @@ export function projectRadioGroups(controls:Control[]) {
       group.splice(group.indexOf(first[0]),1);
       group.unshift(first[0]);
     }
-    const link=links[0]??group[0]!;
+    const link=links[0]??itemAt(group, 0);
     for(const [index,radio] of group.entries()) {
       radio.radioIndex=index+1;
       radio.radioLinkId=link.id;

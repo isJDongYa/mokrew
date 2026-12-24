@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { connectionOnlyMap, nonIgnorableFilter } from '../compatibility/source.js';
@@ -294,5 +295,5 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
   }
   if (!validate.length) return;
   const {issues} = validateOoxmlSchema(path => schemaInput(entries, input.get(path)!, graph), validate, inspection.profile.conformance);
-  if (issues.length) throw new Error(issues[0]!.part+': '+issues[0]!.detail);
+  if (issues.length) throw new Error(itemAt(issues, 0).part+': '+itemAt(issues, 0).detail);
 }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { betaQuantile, betaTails, erf, erfc, gammaQuantile, gammaTails, gaussianDensity, gaussianQuantile, gaussianTails,
     logBeta, logBetaKernel, logGamma, logGammaKernel, positiveQuantile } from './distributionMath.js';
 
@@ -324,13 +325,14 @@ define('ERFC ERFC.PRECISE', 1, erfc);
 export function isProbabilityFunction(name: string): boolean { return functions.has(name); }
 
 export function evaluateProbabilityFunction(name: string, values: (number | undefined)[]): number | '#VALUE!' | '#NUM!' | '#DIV/0!' {
-    const spec = functions.get(name)!;
+    const spec = functions.get(name);
+    if (!spec) return '#VALUE!';
     if (values.length < spec.required || values.length > spec.required + spec.defaults.length) return '#VALUE!';
     const required = values.slice(0, spec.required);
-    if (required.includes(undefined)) return '#VALUE!';
-    if (name==='CONFIDENCE.T' && interiorProbability(required[0]!) && required[1]!>0 && Math.trunc(required[2]!)===1)
+    if (!required.every(value => value !== undefined)) return '#VALUE!';
+    if (name==='CONFIDENCE.T' && interiorProbability(itemAt(required, 0)) && itemAt(required, 1)>0 && Math.trunc(itemAt(required, 2))===1)
         return '#DIV/0!';
     const optional = spec.defaults.map((fallback, index) => values[spec.required + index] ?? fallback);
-    const value = spec.calculate(...required as number[], ...optional);
+    const value = spec.calculate(...required, ...optional);
     return Number.isFinite(value) ? value : '#NUM!';
 }

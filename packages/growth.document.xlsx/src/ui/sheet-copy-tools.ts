@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -93,7 +93,7 @@ export async function planSheetCopy(read:Read,sheet:string,request:Request,t:Lab
   const model=records(workbook.sheets).find(s=>s.id===sheet);
   if(!model)throw new Error(t('找不到工作表','Worksheet unavailable'));
   const layout=object(model.layout) as SheetLayout;
-  const transfers=request.mode==='visible'?visibleTransfers(areas[0]!,dest,layout):
+  const transfers=request.mode==='visible'?visibleTransfers(itemAt(areas, 0),dest,layout):
     areas.map(a=>move(a,{row:dest.row+a.start.row-corner.row,column:dest.column+a.start.column-corner.column}));
   if(!transfers.length)throw new Error(t('选区没有可见单元格','The selection has no visible cells'));
   if(transfers.some(({target})=>target.end.column>sheetLimits.columns||target.end.row>sheetLimits.rows))
@@ -148,7 +148,7 @@ export async function planSheetCopy(read:Read,sheet:string,request:Request,t:Lab
     if(layer==='value-number'||layer==='formula-number'||layer==='except-borders'){
       const origin=await cells(read,sheet,source,t);
       for(const [i,c] of destination.entries()){
-        const style=object(origin[i]!.style);
+        const style=object(itemAt(origin, i).style);
         const keep=layer==='except-borders';
         commands.push({kind:'sheet.setRangeStyle',sheetId:sheet,range:sheetColumn(Number(c.column))+c.row,
           style:keep?{...style,border:object(c.style).border??{}}:{numberFormat:stringValue(style.numberFormat)||'General'},

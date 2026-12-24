@@ -74,10 +74,10 @@ function bindingIndex({entries,inspection}:Context) {
 type Formula = ReturnType<typeof parseXlsxFormula>;
 const refCalls=new Set(['CHOOSE','IF','INDEX','INDIRECT','OFFSET']);
 function reference(node:Formula):boolean{
-  if(node.kind==='group')return reference(node.expression!);
-  if(node.kind==='call')return refCalls.has(node.name!);
+  if(node.kind==='group')return reference(node.expression);
+  if(node.kind==='call')return refCalls.has(node.name);
   if(node.kind==='error')return node.code==='#REF!';
-  if(node.kind==='union'||node.kind==='intersection')return reference(node.left!)&&reference(node.right!);
+  if(node.kind==='union'||node.kind==='intersection')return reference(node.left)&&reference(node.right);
   return ['axisRange','range','reference','name','structured'].includes(node.kind);
 }
 function checkFormula(formula:string){

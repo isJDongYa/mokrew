@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { hasChainPayload, refuseChainRewrite } from './chainPayload.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
@@ -44,7 +45,7 @@ export function rebuildXlsxCalculationChain(entries: Map<string, Uint8Array>): r
         .find(({ sourcePart }) => sourcePart === inspection.parts.workbook)?.relationships
         .find(({ type }) => type === `${inspection.profile.documentRelationships}/calcChain`);
     const relationshipId = previousRelationship?.id ?? allocateRelationshipId(packageModel, inspection.parts.workbook);
-    const body = formulas.map(({ sheetId, cell, array }, index) => `<c r="${cell}"${index === 0 || formulas[index - 1]!.sheetId !== sheetId ? ` i="${sheetId}"` : ''}${array ? ' a="1"' : ''}/>`).join('');
+    const body = formulas.map(({ sheetId, cell, array }, index) => `<c r="${cell}"${index === 0 || itemAt(formulas, index - 1).sheetId !== sheetId ? ` i="${sheetId}"` : ''}${array ? ' a="1"' : ''}/>`).join('');
     writeXlsxTemplatePart(entries, partPath, `<calcChain xmlns="${inspection.profile.spreadsheetml}">${body}</calcChain>`);
     updateOoxmlContentTypes(entries, { overrides: { [partPath]: CALC_CHAIN_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     updateOoxmlRelationships(entries, inspection.parts.workbook, {

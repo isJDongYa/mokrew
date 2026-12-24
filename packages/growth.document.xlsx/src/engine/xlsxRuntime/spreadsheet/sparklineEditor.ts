@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxSparklineType, XlsxDeleteSparklineGroupEdit, XlsxSetSparklineGroupEdit, XlsxSparklineColor,
   XlsxSparklineColorRole,
@@ -109,7 +110,7 @@ export function applyXlsxDeleteSparklineGroupEdit(entries: Map<string, Uint8Arra
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
     const extensionList = firstOoxmlElement(worksheet.root!, context.spreadsheetNamespace, 'extLst')!;
     const extension = sparklineExtension(extensionList, context.spreadsheetNamespace);
-    const container = childOoxmlElements(extension!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups')[0]!;
+    const container = itemAt(childOoxmlElements(extension!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups'), 0);
     const groups = childOoxmlElements(container, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
     const target = groups[existing.index];
     if (!target)
@@ -141,7 +142,7 @@ function resolveContext(entries: Map<string, Uint8Array>, sheetId: string) {
 function openWorksheet(entries: Map<string, Uint8Array>, partPath: string, namespaceUri: string) {
     const document = readXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== 'worksheet') {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
     return { document, root: roots[0] };
@@ -240,7 +241,7 @@ export function retainXlsxSparklineGroupIdentities(root: OoxmlXmlElement | undef
     const container = firstOoxmlElement(extension!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups');
     const elements = existingElements ?? childOoxmlElements(container!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
     for (const { index, uid } of groups) {
-        const node = elements[index]!;
+        const node = itemAt(elements, index);
         if (getOoxmlAttribute(node, XLSX_SPARKLINE_REVISION_NAMESPACE, 'uid') === undefined) {
             const prefix = ensureNamespace(root!, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE);
             ensureIgnorablePrefix(root!, prefix);

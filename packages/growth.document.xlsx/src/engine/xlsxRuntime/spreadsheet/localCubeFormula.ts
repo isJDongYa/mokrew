@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { cubeKey, type CubeMember, type LocalCube } from './localCubeModel.js';
 
 export const localCubeFunctions = new Set(['CUBEKPIMEMBER', 'CUBEMEMBER', 'CUBEMEMBERPROPERTY',
@@ -136,7 +137,7 @@ export function createXlsxLocalCubeEvaluator(resolve: (connection: string) => Lo
       const kpi = stringArg(expression);
       const member = kpi !== undefined && component !== undefined && cube.kpis.get(cubeKey(kpi))?.get(component);
       if (!member) return error('#N/A');
-      const caption = component === 1 ? kpi! : `${kpi} ${member.caption}`;
+      const caption = component === 1 ? kpi : `${kpi} ${member.caption}`;
       return tokenValue(optionalCaption(args[3], caption), cube, [[member]], 'member');
     }
     if (name === 'CUBEMEMBER' || name === 'CUBEMEMBERPROPERTY') {
@@ -146,7 +147,7 @@ export function createXlsxLocalCubeEvaluator(resolve: (connection: string) => Lo
       if (name === 'CUBEMEMBER') return tokenValue(optionalCaption(args[2], tupleCaption(tuple)), cube, [tuple], 'member');
       const propertyName = stringArg(args[2]);
       if (tuple.length !== 1 || propertyName === undefined) return error('#VALUE!');
-      const member = tuple[0]!;
+      const member = itemAt(tuple, 0);
       const key = cubeKey(propertyName);
       const value = key === 'member_caption' ? member.caption : key === 'member_unique_name' ? member.name : member.properties.get(key);
       return value === undefined ? error('#N/A') : typeof value === 'number' ? number(value)
@@ -223,7 +224,7 @@ function isAncestor(member: CubeMember | undefined, ancestor: CubeMember): boole
 }
 function compareNatural(left: Tuple, right: Tuple) {
   for (let index = 0; index < left.length; index++) {
-    const order = left[index]!.order - right[index]!.order;
+    const order = itemAt(left, index).order - itemAt(right, index).order;
     if (order) return order;
   }
   return 0;

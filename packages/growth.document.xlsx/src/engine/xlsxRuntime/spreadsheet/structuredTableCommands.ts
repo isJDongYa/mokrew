@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxWorksheetCellModel, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
@@ -191,11 +192,11 @@ export function applyXlsxStructuredTableCommand(entries: Map<string, Uint8Array>
             update({columns});
             const result = totalsFunctions.get(name);
             writes.push({cell:address(original.end.row,original.start.column+index),content:blank,...(result
-                ? {formula:formula('SUBTOTAL('+result+','+table.name+'['+escapeColumn(columns[index]!.name)+'])')} : {})});
+                ? {formula:formula('SUBTOTAL('+result+','+table.name+'['+escapeColumn(itemAt(columns, index).name)+'])')} : {})});
         } else if (edit.action === 'rename-column') {
             const index = Number(edit.column);
             assertColumn(table,index);
-            const oldName=table.columns[index]!.name;
+            const oldName=itemAt(table.columns, index).name;
             const nextName=String(edit.name ?? '').trim();
             if (oldName===nextName) return;
             const columns = table.columns.map((item,current: number) => current===index ? {...item,name:nextName} : item);
@@ -208,7 +209,7 @@ export function applyXlsxStructuredTableCommand(entries: Map<string, Uint8Array>
                 const item=sheets.find(value=>value.sheet.id===sourceSheet.id);
                 const bounds=resolveXlsxReference(node,item!,cell,context);
                 if (!isList(bounds) || bounds.length!==1) throw new Error('无法展开结构化引用 '+node.raw);
-                const {left,right,top,bottom}=bounds[0]!;
+                const {left,right,top,bottom}=itemAt(bounds, 0);
                 const absolute=(row: number,column: number)=>address(row,column).replace(/^(\D+)(\d+)$/u,'$$$1$$$2');
                 const a=absolute(top,left);
                 const b=absolute(bottom,right);

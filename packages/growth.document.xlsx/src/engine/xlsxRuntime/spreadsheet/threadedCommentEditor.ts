@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
@@ -82,7 +83,7 @@ export function applyXlsxCopyThreadEdit(entries: Map<string, Uint8Array>, { sour
     sourceNote?:XlsxWorksheetModel['comments'][number];
     destinationSheetId:string; destinationCell:string;
 }) {
-    const original = source.messages[0]!;
+    const original = itemAt(source.messages, 0);
     const sourcePart = original.partPath;
     const sourceXml = readXlsxPartTree(entries, sourcePart);
     const sourceRoot = sourceXml.children.find(node => node.kind === 'element')!;
@@ -105,7 +106,7 @@ export function applyXlsxCopyThreadEdit(entries: Map<string, Uint8Array>, { sour
         const parent = getOoxmlAttribute(copied, undefined, 'parentId');
         setOoxmlAttribute(copied, attributeName('id'), id);
         setOoxmlAttribute(copied, attributeName('ref'), reference);
-        if (parent) setOoxmlAttribute(copied, attributeName('parentId'), ids.get(parent.toUpperCase())!);
+        if (parent) setOoxmlAttribute(copied, attributeName('parentId'), ids.get(parent.toUpperCase()));
         const list = childOoxmlElements(copied, XLSX_THREADED_COMMENTS_NAMESPACE, 'mentions')[0];
         if (list) for (const mention of childOoxmlElements(list, XLSX_THREADED_COMMENTS_NAMESPACE, 'mention')) {
             setOoxmlAttribute(mention, attributeName('mentionId'), newXlsxObjectIdentity(entries));

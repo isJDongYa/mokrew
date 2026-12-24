@@ -2,7 +2,7 @@ import type { SheetSelection } from './sheet-workbench.js';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, stringValue, isObject } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, stringValue, isObject } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -141,7 +141,7 @@ export function borderControl(tools:OfficeTools,command:StyleCommand,storage:str
     localStorage.setItem(key,id);
     tools.app.act(()=>tools.dispatch(patch));
   };
-  const selected=choices.find(([id])=>id===localStorage.getItem(key))??choices[1]!;
+  const selected=choices.find(([id])=>id===localStorage.getItem(key))??itemAt(choices, 1);
   const main=tools.action(['边框','Borders'],'grid-2x2',()=>apply(selected[0]),{disabled:!command({}),compact:true});
   main.dataset.hint=tools.label(selected[1]);
   main.dataset.borderPreset=selected[0];

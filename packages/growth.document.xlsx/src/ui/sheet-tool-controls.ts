@@ -2,7 +2,7 @@ import { isStringList } from './sheet-inputs.js';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import {sheetRange} from '@mokrew/document/sheet-layout';
-import { stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type {RangePicker} from './sheet-page-setup.js';
 import {openProtectionDialog,rangePasswordVerifier} from './sheet-protection.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -12,7 +12,7 @@ export function gridPickButton(app:Workbench, panel:HTMLElement, control:HTMLInp
   return button(local('从工作表选择','Select on sheet'),()=>{
     const floating=element('div','sheet-setup-picker');
     const target=input(control.placeholder,control.value);
-    const finishPick=pick(value=>{target.value=single?value.split(':')[0]!:value});
+    const finishPick=pick(value=>{target.value=single?itemAt(value.split(':'), 0):value});
     if(!finishPick)return;
     const layer=panel.closest<HTMLElement>('.overlay-layer');
     const abort=new AbortController();
@@ -56,7 +56,7 @@ export function sheetSymbols(app:Workbench,anchor:HTMLElement,font:string,insert
   groups.forEach(([label],i)=>group.add(new Option(label,String(i))));
   function paint(){
     set.style.fontFamily=typeface.value;
-    set.replaceChildren(...Array.from(groups[group.selectedIndex]![1]!,symbol=>{
+    set.replaceChildren(...Array.from(itemAt(itemAt(groups, group.selectedIndex), 1),symbol=>{
       const node=button(symbol,()=>{app.popups.closeAll();insert(symbol)});
       node.title='U+'+symbol.codePointAt(0)!.toString(16).toUpperCase().padStart(4,'0');
       return node;

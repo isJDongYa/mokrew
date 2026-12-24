@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 // A cache refresh updates *all* its consumers, but applies each control only
 // to the reports identified by its sheet ID and name.
 type Ref={sheetId:number;name:string};
@@ -39,13 +40,13 @@ export function refreshSelections(updates:Update[],oldItems:Item[][],members:Ite
   const axes=new Map<string,Map<number,Set<number>>>();
   for(const update of updates){
     const {field,control}=update;
-    const items=members[field]!;
+    const items=itemAt(members, field);
     const selection=new Set<number>();
     if(control.bounds){
       const dates=items.filter(item=>item.kind==='date').map(item=>String(item.value)).sort();
       if(!dates.length||dates.length!==items.length)throw new Error('时间线来源含空白或无效日期，已取消刷新。');
       const range=control.selection;
-      update.bounds={start:dates[0]!,end:dates[dates.length-1]!};
+      update.bounds={start:itemAt(dates, 0),end:itemAt(dates, dates.length-1)};
       if(range&&(range.start.slice(0,10)<update.bounds.start.slice(0,10)||range.end.slice(0,10)>update.bounds.end.slice(0,10)))
         throw new Error('时间线选择超出了新的数据范围，请先清除筛选。');
       for(const [index,item] of items.entries()){
@@ -54,11 +55,11 @@ export function refreshSelections(updates:Update[],oldItems:Item[][],members:Ite
         if(!range||day>=range.start.slice(0,10)&&day<=range.end.slice(0,10))selection.add(index);
       }
     }else{
-      const old=oldItems[field]!;
+      const old=itemAt(oldItems, field);
       const choices=control.items!;
       if(choices.length!==old.length||new Set(choices.map(i=>i.index)).size!==old.length||
           choices.some(i=>!old[i.index]))throw new Error('切片器成员与缓存不一致，已取消刷新。');
-      const selected=new Set(choices.filter(i=>i.selected).map(i=>key(old[i.index]!)));
+      const selected=new Set(choices.filter(i=>i.selected).map(i=>key(itemAt(old, i.index))));
       const all=selected.size===old.length;
       const ordinals=new Map(old.map((item,index)=>[key(item),index]));
       update.ordinals=items.map(item=>ordinals.get(key(item))??-1);

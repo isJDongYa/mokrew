@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import type { XmlElement } from './xmlMappedFields.js';
@@ -24,8 +25,8 @@ export function readCalculationFeatures(workbook: XmlElement): readonly string[]
       if (!matching && !nodes.length) continue;
       if (!matching || features || nodes.length !== 1 || childOoxmlElements(ext, undefined, undefined).length !== 1)
         throw new Error('Invalid or duplicate XLSX workbook calcFeatures extension');
-      validate(nodes[0]!, []);
-      const items: XmlElement[] = childOoxmlElements(nodes[0]!, undefined, undefined) as XmlElement[];
+      validate(itemAt(nodes, 0), []);
+      const items: XmlElement[] = childOoxmlElements(itemAt(nodes, 0), undefined, undefined) as XmlElement[];
       if (!items.length) throw new Error('XLSX calcFeatures requires at least one feature');
       features = Object.freeze(items.map(item => {
         validate(item, ['name']);

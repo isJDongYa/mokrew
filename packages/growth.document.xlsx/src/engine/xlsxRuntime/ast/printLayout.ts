@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { sheetAddress, sheetAxes, sheetLimits, sheetPaperDimensions } from '@mokrew/document/sheet-layout';
 import type { SheetLayout, SheetPageBoundary, SheetPrintPage } from '@mokrew/document/sheet-layout';
 
@@ -107,7 +108,7 @@ function bands(range: Band, axis: Axis, budget: number, breaks: ManualBreaks | u
   const result: Band[] = [];
   let breakIndex = 0;
   for (let first = range.first; first <= range.last;) {
-    while (manual[breakIndex] !== undefined && manual[breakIndex]! <= first) breakIndex++;
+    while (manual[breakIndex] !== undefined && itemAt(manual, breakIndex) <= first) breakIndex++;
     if(footer&&result.length&&first>=footer.first&&first<=footer.last){
       first=footer.last+1;
       continue;
@@ -231,8 +232,8 @@ export function createSheetPrintLayout(source: PrintSource) {
   // Fit-to-page overrides the stored scale only when a target is active.
   let scale = scaleTargets.some(Boolean) ? 1 : Math.max(.1, Math.min(4, (setup.scale ?? 100) / 100));
   if (source.fitToPage) for (const area of areas) {
-    scale = fitScale(scale, area.columns, axes.columns, availableWidth, scaleTargets[0]!, repeat.columns);
-    scale = fitScale(scale, area.rows, axes.rows, availableHeight, scaleTargets[1]!, repeat.rows,bottomBand);
+    scale = fitScale(scale, area.columns, axes.columns, availableWidth, itemAt(scaleTargets, 0), repeat.columns);
+    scale = fitScale(scale, area.rows, axes.rows, availableHeight, itemAt(scaleTargets, 1), repeat.rows,bottomBand);
   }
   const groups = areas.map(area => {
     const rows = bands(area.rows, axes.rows, availableHeight / scale, source.fitToPage ? undefined : settings.rowBreaks, repeat.rows,bottomBand);
@@ -271,12 +272,12 @@ export function createSheetPrintLayout(source: PrintSource) {
       let low = 0, high = partitions.length;
       while (low<high) {
         const center = (low+high)>>>1;
-        if (partitions[center]!.last<first) low=center+1;
+        if (itemAt(partitions, center).last<first) low=center+1;
         else high=center;
       }
       const matches: {band:Band;index:number}[] = [];
-      for (let index=low;index<partitions.length && partitions[index]!.first<=last;index++) {
-        matches.push({index,band:partitions[index]!});
+      for (let index=low;index<partitions.length && itemAt(partitions, index).first<=last;index++) {
+        matches.push({index,band:itemAt(partitions, index)});
       }
       return matches;
     };
@@ -304,19 +305,19 @@ export function createSheetPrintLayout(source: PrintSource) {
       let high = partitions.length;
       while (low < high) {
         const center = (low + high) >>> 1;
-        if (partitions[center]!.first < from) low = center + 1;
+        if (itemAt(partitions, center).first < from) low = center + 1;
         else high = center;
       }
-      for (let index = low; index < partitions.length && partitions[index]!.first <= to; index++) {
-        const position = partitions[index]!.first - 1;
+      for (let index = low; index < partitions.length && itemAt(partitions, index).first <= to; index++) {
+        const position = itemAt(partitions, index).first - 1;
         const manual = !source.fitToPage && explicit.has(position);
         if (manual || source.autoPageBreaks !== false) result.push({ axis, position, start, stop, manual });
       }
     };
     for (const group of groups) {
-      const left = Math.max(window.left, group.columns[0]!.first);
+      const left = Math.max(window.left, itemAt(group.columns, 0).first);
       const right = Math.min(window.right, group.columns.at(-1)!.last);
-      const top = Math.max(window.top, group.rows[0]!.first);
+      const top = Math.max(window.top, itemAt(group.rows, 0).first);
       const bottom = Math.min(window.bottom, group.rows.at(-1)!.last);
       add('row', group.rows, top, bottom, left, right, explicitRows);
       add('column', group.columns, left, right, top, bottom, explicitColumns);
@@ -327,14 +328,14 @@ export function createSheetPrintLayout(source: PrintSource) {
     const index = Math.max(1, Math.min(count, Math.floor(requested) || 1));
     const endNotes = endPages[index - gridCount - 1];
     let within = Math.min(index, gridCount) - 1;
-    let group = groups[0]!;
+    let group = itemAt(groups, 0);
     for (const candidate of groups) {
       group = candidate;
       if (within < group.count) break;
       within -= group.count;
     }
-    const rowBand = group.rows[across ? Math.floor(within / group.columns.length) : within % group.rows.length]!;
-    const columnBand = group.columns[across ? within % group.columns.length : Math.floor(within / group.rows.length)]!;
+    const rowBand = itemAt(group.rows, across ? Math.floor(within / group.columns.length) : within % group.rows.length);
+    const columnBand = itemAt(group.columns, across ? within % group.columns.length : Math.floor(within / group.rows.length));
     const rows = endNotes === undefined ? sizes(axes.rows, rowBand, scale, repeat.rows,bottomBand) : [];
     const columns = endNotes === undefined ? sizes(axes.columns, columnBand, scale, repeat.columns) : [];
     const displayNotes = setup.cellComments === 'asDisplayed' ? notes.flatMap(note => {
@@ -380,7 +381,7 @@ export function createSheetPrintLayout(source: PrintSource) {
 }
 
 export function createSheetSelectionImage(source: PrintSource, range: string, gridLines: boolean) {
-  const region = regions({ ...source, area: range })[0]!;
+  const region = itemAt(regions({ ...source, area: range }), 0);
   const axes = sheetAxes(source.layout);
   const rows = sizes(axes.rows, region.rows, 1);
   const columns = sizes(axes.columns, region.columns, 1);

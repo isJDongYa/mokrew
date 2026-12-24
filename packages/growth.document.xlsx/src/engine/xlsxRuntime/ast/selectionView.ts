@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import { NumericSum } from './accumulator.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
@@ -418,9 +419,9 @@ export function locateXlsxSelection(rows: readonly Row[], axes: SheetAxes, reque
         previousRow=index+1;
       } else {
         for (let offset=0;offset<columns.length;) {
-          const first = columns[offset++]!;
+          const first = itemAt(columns, offset++);
           let last = first;
-          while (columns[offset]===last+1) last=columns[offset++]!;
+          while (columns[offset]===last+1) last=itemAt(columns, offset++);
           add(index,index,first,last);
         }
       }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -81,8 +82,8 @@ export function catalogue(root:Element,links?:readonly Link[]){
   function keyed(bag:Bag,key:string,type:string,optional=false) {
     const matches=bag.properties.filter(item=>item.key===key);
     if(!matches.length&&optional)return;
-    if(matches.length!==1||matches[0]!.type!==type)return invalid('invalid '+bag.type+' #'+bag.index+' key '+key);
-    return matches[0]!;
+    if(matches.length!==1||itemAt(matches, 0).type!==type)return invalid('invalid '+bag.type+' #'+bag.index+' key '+key);
+    return itemAt(matches, 0);
   }
   const boxes=new Map<number,boolean|null>(),groups=new Map<number,number>(),complements=new Map<number,number>();
   const mapped=new Map<string,{array:Element;records:Element[];controls:Map<number,CellControl>;ids:number[]}>();
@@ -130,10 +131,10 @@ export function complementReference(row:Element){
   const elements=children(children(row,ns,'extLst')[0],ns,'ext');
   const matches=elements.filter(item=>attr(item,'uri')?.toUpperCase()===expected||kids(item,key).length);
   if(!matches.length)return;
-  const ext=matches[0]!,refs=kids(ext,key);
+  const ext=itemAt(matches, 0),refs=kids(ext,key);
   if(matches.length!==1||attr(ext,'uri')?.toUpperCase()!==expected||refs.length!==1)
     return invalid('wrong or repeated '+key+' extension');
-  return {key:dxf?'DXFComplements':'XFComplements',mapping:index(attr(refs[0]!,'i'),key+'@i')};
+  return {key:dxf?'DXFComplements':'XFComplements',mapping:index(attr(itemAt(refs, 0),'i'),key+'@i')};
 }
 
 
@@ -169,7 +170,7 @@ export function inspectFeaturePropertyBags(entries:ReadonlyMap<string,Uint8Array
         const map=mappings.mapped.get(ref.key);
         const control=map?.controls.get(mapping);
         if(!control||!map)return invalid(collection+' #'+styleIndex+' has no '+ref.key+' entry '+mapping);
-        result.formats.push({collection,styleIndex,mapping,bagId:map.ids[mapping]!,defaultChecked:control.defaultChecked});
+        result.formats.push({collection,styleIndex,mapping,bagId:itemAt(map.ids, mapping),defaultChecked:control.defaultChecked});
       }
     }
     if(declarations.length!==result.formats.length)invalid('misplaced style reference');

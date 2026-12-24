@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { parseDateText } from './formulaCalendar.js';
 import type { DateSystem } from './formulaCalendar.js';
 import { roundXlsxDecimal } from './formulaMath.js';
@@ -87,7 +88,7 @@ export function roman(value: number, mode: number): string {
   let remaining = Math.trunc(value);
   let result = '';
   for (let index = 0; index < romanNumbers.length; index++) {
-    const major = romanNumbers[index]!;
+    const major = itemAt(romanNumbers, index);
     while (remaining >= major) {
       result += romanSymbols[index];
       remaining -= major;
@@ -95,10 +96,10 @@ export function roman(value: number, mode: number): string {
     const regular = index + (index % 2 ? 1 : 2);
     if (regular >= romanNumbers.length) continue;
     let minor = Math.min(regular + mode, romanNumbers.length - 1);
-    while (minor > regular && remaining < major - romanNumbers[minor]!) minor--;
-    const difference = major - romanNumbers[minor]!;
+    while (minor > regular && remaining < major - itemAt(romanNumbers, minor)) minor--;
+    const difference = major - itemAt(romanNumbers, minor);
     if (remaining >= difference) {
-      result += romanSymbols[minor]! + romanSymbols[index]!;
+      result += itemAt(romanSymbols, minor) + itemAt(romanSymbols, index);
       remaining -= difference;
     }
   }
@@ -116,7 +117,7 @@ function thaiAmount(digits: string): string {
     if (place === 0 && digit === 1 && index > 0) result += 'เอ็ด';
     else if (place === 1 && digit === 1) result += 'สิบ';
     else if (place === 1 && digit === 2) result += 'ยี่สิบ';
-    else if (digit) result += thaiDigits[digit]! + thaiPlaces[place]!;
+    else if (digit) result += itemAt(thaiDigits, digit) + itemAt(thaiPlaces, place);
   }
   return result;
 }
@@ -164,5 +165,5 @@ export function evaluateAdditionalXlsxText(name: string, operands: Operand[], da
   if (numeric === undefined) return invalid();
   if (name === 'BAHTTEXT') return makeText(baht(numeric));
   const index = Math.trunc(numeric);
-  return index < 1 || index > 255 ? invalid() : makeText(characterSet[index]!);
+  return index < 1 || index > 255 ? invalid() : makeText(itemAt(characterSet, index));
 }

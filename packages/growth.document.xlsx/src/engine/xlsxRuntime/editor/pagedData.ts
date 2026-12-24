@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import {parseXlsxCellRangeReference} from '../spreadsheet/cellReference.js';
 import type {XlsxRowPages} from '../ast/rowPages.js';
@@ -22,7 +23,7 @@ export function sortPagedRecords(pages:XlsxRowPages,edit:Sort,signal?:AbortSigna
     const cells=pages.read(row);
     if(cells.length!==width) throw new Error('Paged sort requires dense rows');
     const values=edit.keys.map(key=>{
-      const cell=cells[key.column-1]!;
+      const cell=itemAt(cells, key.column-1);
       if(cell.formula || cell.content?.kind!=='number') throw new Error('Paged sort requires numeric input keys');
       return cell.content.value as number;
     });
@@ -30,8 +31,8 @@ export function sortPagedRecords(pages:XlsxRowPages,edit:Sort,signal?:AbortSigna
   }
   records.sort((a,b)=>{
     for(let i=0;i<edit.keys.length;i++){
-      const delta=a.values[i]!-b.values[i]!;
-      if(delta) return edit.keys[i]!.order==='descending' ? -delta : delta;
+      const delta=itemAt(a.values, i)-itemAt(b.values, i);
+      if(delta) return itemAt(edit.keys, i).order==='descending' ? -delta : delta;
     }
     return a.row-b.row;
   });

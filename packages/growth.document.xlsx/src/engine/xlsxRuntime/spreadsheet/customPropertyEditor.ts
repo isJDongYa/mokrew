@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { NormalizedCustomPropertyEdit, PlannedCustomProperty, XlsxSetWorksheetCustomPropertiesEdit } from './spreadsheetTypes.js';
 import type { OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -187,10 +188,10 @@ function relativeRelationshipTarget(sourcePart: string, targetPart: string): str
 }
 function requiredWorksheetRoot(document: ReturnType<typeof parseOoxmlXml>, namespaceUri: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== 'worksheet') {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
-    return roots[0]!;
+    return itemAt(roots, 0);
 }
 function insertWorksheetChild(root: OoxmlXmlElement, element: OoxmlXmlElement): void {
     const desired = xlsxWorksheetChildOrder('customProperties');

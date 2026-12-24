@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -56,7 +57,7 @@ export function parseVolatileDependencies(root:Element,partPath:string,relations
           return Object.freeze({sheetId:sheet.id,reference});
         });
         if (!dependencies.length) throw invalid('tp/tr');
-        topics.push(Object.freeze({type,first,arguments:Object.freeze(args),valueType,value:text(values[0]!),
+        topics.push(Object.freeze({type,first,arguments:Object.freeze(args),valueType,value:text(itemAt(values, 0)),
           dependencies:Object.freeze(dependencies)}));
       }
     }

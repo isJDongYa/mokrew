@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { NumericSum } from './accumulator.js';
 import { validateSpreadsheetText } from '../spreadsheet/spreadsheetText.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
@@ -138,7 +139,7 @@ export class XlsxRowPages {
         values=this.read(this.number(lastRow));
         to=from+values.length;
       }
-      return values[at-from]!;
+      return itemAt(values, at-from);
     });
     Object.freeze(this);
   }
@@ -153,16 +154,16 @@ export class XlsxRowPages {
   }
   number(at:number) {
     if(!this.#extra.length) return this.logical(at);
-    const idx=lowerBound(this.#extra.length,i=>i+lowerBound(this.source.rowCount,j=>this.logical(j)<this.#extra[i]!)<at);
-    if(idx<this.#extra.length && idx+lowerBound(this.source.rowCount,j=>this.logical(j)<this.#extra[idx]!)===at) return this.#extra[idx]!;
+    const idx=lowerBound(this.#extra.length,i=>i+lowerBound(this.source.rowCount,j=>this.logical(j)<itemAt(this.#extra, i))<at);
+    if(idx<this.#extra.length && idx+lowerBound(this.source.rowCount,j=>this.logical(j)<itemAt(this.#extra, idx))===at) return itemAt(this.#extra, idx);
     return this.logical(at-idx);
   }
   private offset(at:number) {
     if(!this.#delta.length) return this.source.offset(at);
     const row=this.number(at);
-    const extra=lowerBound(this.#extra.length,i=>this.#extra[i]!<row);
-    const i=lowerBound(this.#delta.length,i=>this.#delta[i]!.row<row);
-    return this.source.offset(at-extra)+(i?this.#delta[i-1]!.delta:0);
+    const extra=lowerBound(this.#extra.length,i=>itemAt(this.#extra, i)<row);
+    const i=lowerBound(this.#delta.length,i=>itemAt(this.#delta, i).row<row);
+    return this.source.offset(at-extra)+(i?itemAt(this.#delta, i-1).delta:0);
   }
   rowStatus(row:number) {
     if(this.#edits.has(row)) return this.#edits.get(row)!.length?'loaded':'empty';
@@ -268,7 +269,7 @@ export class XlsxRowPages {
     const edits=new Map(this.#edits);
     let moved=false;
     for(let i=0;i<order.length;i++){
-      const row=first+i, previous=order[i]!;
+      const row=first+i, previous=itemAt(order, i);
       const at=this.physical(row), prior=this.physical(previous);
       if(at<0 || prior<0 || previous<first || previous>=first+order.length ||
           this.source.offset(at+1)-this.source.offset(at) !== this.source.offset(prior+1)-this.source.offset(prior))

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { controlIdentifiers } from './revisionIdentifiers.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
@@ -97,7 +98,7 @@ function validateHidden(path:string,node:Element,olap:Element|undefined) {
     const matching=levels.filter(level=>attr(level,'uniqueName')===key);
     if(key.length>32767 || matching.length!==1 || seen.has(key))invalid(path,'invalid hidden level '+key);
     seen.add(key);
-    const level=matching[0]!,hidden=uint(path,entry,'count');
+    const level=itemAt(matching, 0),hidden=uint(path,entry,'count');
     const observed=nodes(nodes(level,'ranges')[0],'range').flatMap(item=>nodes(item,'i'));
     const missing=observed.filter(item=>flag(path,item,'nd')).length;
     // OLAP ranges can be sparse. Uncached members can contribute to the
@@ -214,7 +215,7 @@ export function validateXlsxSlicerBindings(entries:ReadonlyMap<string,Uint8Array
     const id=uint(path,(tabular[0]??olap[0])!,'pivotCacheId');
     const sources=catalog.pivotCacheDefinitions.filter(c=>!c.timelineData&&c.extensionCacheId===id);
     if(!id||sources.length!==1)invalid(path,'invalid pivotCacheId '+id);
-    const cache=sources[0]!, definition=root(cache.partPath);
+    const cache=itemAt(sources, 0), definition=root(cache.partPath);
     if(consumers)workbookConsumers(path,consumers,olap.length?features.olapCaches.get(id):undefined,features);
     if(olap.length){
       if(cache.source.kind==='external'&&!cache.slicerData)invalid(cache.partPath,'OLAP slicer cache requires slicerData');
@@ -222,8 +223,8 @@ export function validateXlsxSlicerBindings(entries:ReadonlyMap<string,Uint8Array
     }
     if (tabular[0]) {
       const fields=nodes(nodes(definition,'cacheFields')[0],'cacheField').filter(e=>attr(e,'name')===field);
-      if(fields.length!==1||flag(path,fields[0]!,'serverField'))invalid(path,'invalid sourceName '+field);
-      const source=fields[0]!;
+      if(fields.length!==1||flag(path,itemAt(fields, 0),'serverField'))invalid(path,'invalid sourceName '+field);
+      const source=itemAt(fields, 0);
       const shared=nodes(source,'sharedItems')[0];
       const group=nodes(nodes(source,'fieldGroup')[0],'groupItems')[0];
       const count=(group??shared)?.children.filter(n=>n.kind==='element'&&n.name.namespaceUri===definition.name.namespaceUri
@@ -240,10 +241,10 @@ export function validateXlsxSlicerBindings(entries:ReadonlyMap<string,Uint8Array
     } else {
       const hierarchies=nodes(nodes(definition,'cacheHierarchies')[0],'cacheHierarchy');
       const matches=hierarchies.filter(e=>attr(e,'uniqueName')===field);
-      if (matches.length!==1 || ['measure','set','measures'].some(k=>flag(path,matches[0]!,k)))
+      if (matches.length!==1 || ['measure','set','measures'].some(k=>flag(path,itemAt(matches, 0),k)))
         invalid(path,'invalid OLAP source hierarchy');
       if(attr(matches[0],'allUniqueName'))allLevels.add(name);
-      caches.set(name,validateOlap(path,olap[0]!));
+      caches.set(name,validateOlap(path,itemAt(olap, 0)));
     }
     const owners=new Set<string>();
     const group=unique(path,part,'pivotTables',true);

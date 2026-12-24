@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {isList} from './array.js';
 import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -183,7 +184,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
             }
           }
           if (key!==undefined && styles[key]===undefined) {
-            const resolved=resolveXlsxStyle(sourceStyle!,theme,Number(key));
+            const resolved=resolveXlsxStyle(sourceStyle,theme,Number(key));
             if(resolved.cellControl)throw new Error('工作表 '+sheet.name+' 含单元格复选框，无法完整复制其控件属性。');
             styles[key]=xlsxPortableCellStyle(resolved);
           }
@@ -221,7 +222,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
       const external=relation.targetMode==='External';
       if (external && kind!=='hyperlink') throw new Error('工作表包含需先迁移的外部关联资源。');
       const target=external ? relation.target : relation.resolvedTarget;
-      if (!external) visit(target.split('#',1)[0]!);
+      if (!external) visit(itemAt(target.split('#',1), 0));
       part.relationships.push({id:relation.id,type:relation.type,target,targetMode:external?'External':'Internal'});
     }
   }

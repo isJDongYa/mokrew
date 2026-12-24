@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { KnownWorksheetExtension, XlsxWorksheetExtensionModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { worksheetWebBindings,webBindingUri,x15Namespace } from './worksheetWebExtensions.js';
@@ -47,7 +48,7 @@ export function parseXlsxWorksheetExtensions(worksheetRoot: OoxmlXmlElement, spr
         if (payloads.length !== 1) {
             throw new Error(`XLSX worksheet extension ${uri ?? index} requires exactly one payload child`);
         }
-        const payload = payloads[0]!;
+        const payload = itemAt(payloads, 0);
         if (knownDefinition && (payload.name.namespaceUri !== knownDefinition.namespaceUri
             || payload.name.localName !== knownDefinition.localName)) {
             throw new Error(`XLSX worksheet extension ${knownDefinition.uri} payload must be ${knownDefinition.localName} in namespace ${knownDefinition.namespaceUri}`);

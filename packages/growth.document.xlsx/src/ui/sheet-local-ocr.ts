@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { SheetWorkbench } from './sheet-workbench.js';
 
@@ -20,7 +20,7 @@ export function sheetOcrResult(lines:readonly SheetOcrLine[]):SheetOcrResult {
   for(const line of ordered){
     const last=rows.at(-1);
     const baseline=last?.[0];
-    if(baseline&&Math.abs(middle(line)-middle(baseline))<=.5*Math.max(height(line),height(baseline)))last!.push(line);
+    if(baseline&&Math.abs(middle(line)-middle(baseline))<=.5*Math.max(height(line),height(baseline)))last.push(line);
     else rows.push([line]);
   }
   for(const row of rows)row.sort((a,b)=>a.rect[0]-b.rect[0]);
@@ -34,7 +34,7 @@ export function sheetOcrResult(lines:readonly SheetOcrLine[]):SheetOcrResult {
     const result=longest.map(()=>'');
     let column=0;
     for(const [index,cell] of row.entries()){
-      const distance=(slot:number)=>Math.abs(cell.rect[0]-longest[slot]!.rect[0]);
+      const distance=(slot:number)=>Math.abs(cell.rect[0]-itemAt(longest, slot).rect[0]);
       while(column<longest.length-(row.length-index)&&distance(column+1)<distance(column))column++;
       result[column++]=cell.text;
     }

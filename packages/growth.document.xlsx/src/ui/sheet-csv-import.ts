@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
@@ -54,7 +54,7 @@ export function readDelimited(source: string, delimiter: string, quote: string):
     row = [];
   };
   for (let index=0; index<source.length; index++) {
-    const char = source[index]!;
+    const char = source.charAt(index);
     if (inside) {
       if (char !== quote) value += char;
       else if (source[index+1] === quote) { value += quote; index++ }
@@ -90,7 +90,7 @@ export function coerceDelimited(source: string, type: ColumnType, dateSystem: Da
   const normalized = source.trim();
   const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$/u.test(normalized) && Number.isFinite(Number(normalized));
   if (type === 'number' && !numeric) throw new Error('The value is not a number');
-  const digits = normalized.split(/[Ee]/u)[0]!.replace(/\D/gu,'').replace(/^0+/u,'');
+  const digits = itemAt(normalized.split(/[Ee]/u), 0).replace(/\D/gu,'').replace(/^0+/u,'');
   if (type === 'number' || type === 'auto' && numeric && digits.length<=15 && !/^[+-]?0\d/u.test(normalized)) return Number(normalized);
   if (type === 'boolean') {
     if (/^(true|1)$/iu.test(normalized)) return true;
@@ -249,13 +249,13 @@ function showImport(view: SheetWorkbench, bytes: Uint8Array, filename: string, s
     const table = element('table');
     const head = element('thead');
     const headings = element('tr');
-    const labels = rawRows[0]!;
+    const labels = itemAt(rawRows, 0);
     types = labels.map((_label,index) => types[index] ?? 'auto');
     for (const [index,label] of labels.entries()) {
       const th = element('th');
       th.scope = 'col';
       const letter = sheetColumn(index+1);
-      const type = select([letter+' 列数据类型','Column '+letter+' type'],columnTypes,types[index]!);
+      const type = select([letter+' 列数据类型','Column '+letter+' type'],columnTypes,itemAt(types, index));
       type.addEventListener('change',() => { types[index] = type.value as ColumnType; renderRows() });
       th.append(element('div','',headerRow.checked && label ? label : letter),type);
       headings.append(th);
@@ -274,7 +274,7 @@ function showImport(view: SheetWorkbench, bytes: Uint8Array, filename: string, s
     try {
       matrix = rawRows.map((row,rowIndex) => row.map((value,columnIndex) => {
         location = sheetColumn(columnIndex+1)+(rowIndex+1);
-        return coerceDelimited(value, headerRow.checked && rowIndex===0 ? 'text' : types[columnIndex]!,dateSystem);
+        return coerceDelimited(value, headerRow.checked && rowIndex===0 ? 'text' : itemAt(types, columnIndex),dateSystem);
       }));
       const rows = matrix.slice(headerRow.checked?1:0,headerRow.checked?13:12);
       tableBody.replaceChildren(...rows.map(values => {

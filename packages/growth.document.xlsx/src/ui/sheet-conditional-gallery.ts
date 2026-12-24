@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {sheetConditionalIcon} from './sheet-conditional-icons.js';
 
@@ -83,7 +83,7 @@ export function conditionalGallery(tools:OfficeTools,anchor:HTMLElement,kind:Vis
     group(title,scales.map(makeScale));
   }else {
     const sections=[t('方向','Directional'),t('形状','Shapes'),t('标记','Indicators'),t('等级','Ratings')];
-    for(const [i,icons] of iconGroups.entries())group(sections[i]!,icons.map(makeIcons));
+    for(const [i,icons] of iconGroups.entries())group(itemAt(sections, i),icons.map(makeIcons));
   }
   panel.append(button(t('其他规则…','More rules…'),()=>{tools.app.popups.closeAll();custom()}));
   // Selection-style refreshes may replace the ribbon control while the chooser is open.

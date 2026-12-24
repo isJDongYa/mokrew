@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export const originals=new WeakMap<HTMLImageElement,string>();
 export function paintPictureColors(image:HTMLImageElement,settings:Fields){
@@ -19,12 +19,12 @@ export function paintPictureColors(image:HTMLImageElement,settings:Fields){
     const values=pixels.data;
     for(let i=0;i<values.length;i+=4){
       if(!values[i+3])continue;
-      if((values[i]!<<16|values[i+1]!<<8|values[i+2]!)===color){
+      if((itemAt(values, i)<<16|itemAt(values, i+1)<<8|itemAt(values, i+2))===color){
         values[i+3]=0;continue;
       }
-      const grey=.2126*values[i]!+.7152*values[i+1]!+.0722*values[i+2]!;
+      const grey=.2126*itemAt(values, i)+.7152*itemAt(values, i+1)+.0722*itemAt(values, i+2);
       for(let c=i;c<i+3;c++){
-        const source=values[c]!;
+        const source=itemAt(values, c);
         const value=settings.mode==='grayscale'?grey:settings.mode==='mono'?(grey>=threshold?255:0):
           settings.mode==='wash' ? .3*source+.7*255:source;
         const v=(value-127.5)*(contrast<0?1+contrast:1/Math.max(.001,1-contrast))+127.5;

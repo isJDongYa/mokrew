@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { ooxmlContentTypeForPart,type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { parseOoxmlXml,decodeOoxmlXmlSource } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { XmlElement } from './xmlMappedFields.js';
@@ -75,7 +76,7 @@ function metadata(source:Buffer,expected:number,compressed:boolean) {
         }
         length+=3;
         if(distance>t||t+length>size)throw new Error('model-distance');
-        for(let j=0;j<length;j++,t++)dest[start+t]=dest[start+t-distance]!;
+        for(let j=0;j<length;j++,t++)dest[start+t]=itemAt(dest, start+t-distance);
       }
       if(i!==packed)throw new Error('model-trailing-data');
     }

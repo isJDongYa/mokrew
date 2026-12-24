@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { webBindingUri, x15Namespace } from './worksheetWebExtensions.js';
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
@@ -69,7 +70,7 @@ export function rewriteFormulaHost(element:Element | undefined, rewrite:(formula
       const original=nodes.map(n=>n.value).join('');
       const next=rewrite(original);
       if (next!==original) {
-        const head=nodes[0]!;
+        const head=itemAt(nodes, 0);
         if (head.kind==='cdata' && next.includes(']]>')) head.kind='text';
         head.value=next;
         for (const rest of nodes.slice(1)) rest.value='';

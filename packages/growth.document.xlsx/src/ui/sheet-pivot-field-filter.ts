@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { recordsOf, textFields } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, textButton } from '@mokrew/workbench/ui/elements';
@@ -83,7 +84,7 @@ export function openSheetPivotFieldFilter(app:Workbench,anchor:HTMLElement,selec
     reset.disabled=busy||!entry||members?.size===entry.items.length;
     const dates=entry?.contiguousDates ? entry.items.map(item=>({day:item.label?.slice(0,10)??'',included:members?.has(item.index)})) : [];
     const days=dates.filter(item=>item.included).map(item=>item.day).sort();
-    const gap=days.length && dates.some(item=>!item.included && item.day>=days[0]! && item.day<=days.at(-1)!);
+    const gap=days.length && dates.some(item=>!item.included && item.day>=itemAt(days, 0) && item.day<=days.at(-1)!);
     save.disabled=busy||!model||Boolean(missing||gap)||!changes().length;
     status.textContent=missing ? local('至少保留一个成员 · ','Select at least one member · ')+missing.name
       : gap ? local('请选择连续的时间线日期范围','Select a continuous date range for this timeline') : model?.name??'';

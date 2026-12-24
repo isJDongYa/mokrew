@@ -2,7 +2,7 @@ import {paintPictureColors} from './sheet-picture-bitmap.js';
 import { shapePreview } from './sheet-shape-preview.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 
 type Fields = Record<string, unknown>;
 type GroupCanvas = { x: number; y: number; width: number; height: number };
@@ -266,7 +266,7 @@ export function installSheetPictureHitTest(node:HTMLElement,image:HTMLImageEleme
     let previous = new Map<string,typeof rectangles[number]>();
     for (let y=0;y<height;y++) {
       const runs = new Map<string,typeof rectangles[number]>();
-      const visible = (x:number) => pixels[(y*width+x)*4+3]!>8;
+      const visible = (x:number) => itemAt(pixels, (y*width+x)*4+3)>8;
       for (let x=0;x<width;) {
         if (!visible(x)) { x++; continue }
         const left = x++;

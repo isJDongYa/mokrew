@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { readPathListing } from '@mokrew/contracts/action-results';
 import { isStringList } from './sheet-inputs.js';
 import { worksheetScreen, worksheetSplitAt, type GridTypeface } from './sheet-screen.js';
@@ -196,7 +196,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const range = target?.range ?? 'A1';
   const cell = target?.cell ?? 'A1';
   const rangePair = range.split(':');
-  const first = sheetAddress(rangePair[0]!) ?? { row: 1, column: 1 };
+  const first = sheetAddress(itemAt(rangePair, 0)) ?? { row: 1, column: 1 };
   const last = sheetAddress(rangePair.at(-1)!) ?? first;
   const command = (kind: string, fields: Fields = {}) => ({ kind: 'sheet.' + kind, sheetId, ...fields });
   const rangeCommand = (kind: string, fields: Fields = {}) => command(kind, { range, ...fields });
@@ -533,7 +533,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       });
       select.focus({preventScroll:true});
       tools.app.popups.open(select.getBoundingClientRect(),panel,true,false,'bottom');
-      (buttons.find(b=>b.item.ariaSelected==='true')??buttons[0]!).item.focus({preventScroll:true});
+      (buttons.find(b=>b.item.ariaSelected==='true')??itemAt(buttons, 0)).item.focus({preventScroll:true});
       tools.app.act(async()=>{
         for(const {sample,code} of buttons){
           if(!panel.isConnected)break;
@@ -566,7 +566,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     ['top', ['顶部对齐', 'Align top']], ['center', ['垂直居中', 'Align middle']], ['bottom', ['底部对齐', 'Align bottom']],
   ] as const;
   const verticalAlignment=vertical.map(([id,caption],i)=>{
-    const b=sheetStyleButton(tools,caption,['align-start-vertical','align-center-vertical','align-end-vertical'][i]!,styleCommand,{alignment:{vertical:id}},
+    const b=sheetStyleButton(tools,caption,itemAt(['align-start-vertical','align-center-vertical','align-end-vertical'], i),styleCommand,{alignment:{vertical:id}},
       {compact:true,pressed:(style.verticalAlign??'bottom')===(id==='center'?'middle':id)});
     if(mixedStyle('verticalAlign'))b.setAttribute('aria-pressed','mixed');
     return b;
@@ -677,7 +677,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       const grid=element('span','worksheet-margin-values');
       const captions:Caption[]=[['上','Top'],['下','Bottom'],['左','Left'],['右','Right'],['页眉','Header'],['页脚','Footer']];
       if(values)['top','bottom','left','right','header','footer'].forEach((side,i)=>{
-        grid.append(element('span','',tools.label(captions[i]!)+' '+(Number(values[side])*2.54).toFixed(2)));
+        grid.append(element('span','',tools.label(itemAt(captions, i))+' '+(Number(values[side])*2.54).toFixed(2)));
       });
       return grid;
     },
@@ -722,7 +722,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   function customColors():void{
     tools.app.form(themes.getBoundingClientRect(),[
       {id:'scheme',label:tools.label(['颜色方案名称','Color scheme name']),value:stringValue(theme.name)||'Office'},
-      ...themePalettes[0]!.accent.map((rgb,index)=>{
+      ...itemAt(themePalettes, 0).accent.map((rgb,index)=>{
         const id='accent'+(index+1);
         return {id,label:tools.label(['强调色 '+(index+1),'Accent '+(index+1)]),type:'color',
           value:solidColor(object(theme.colors)[id])||'#'+rgb};
@@ -748,7 +748,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     ]},
     fontScheme,
     {label:tools.label(['主题效果','Theme effects']),run:()=>{},children:themeEffects.map((effect,i)=>
-      tools.item([['无阴影','柔和','深色阴影'][i]!,effect],{kind:'workbook.setThemeColors',effect}))},
+      tools.item([itemAt(['无阴影','柔和','深色阴影'], i),effect],{kind:'workbook.setThemeColors',effect}))},
   ], false, 'element', { shortcuts: [{ ...fontScheme, preferredFor: ['字体', 'Fonts'] }] });
   const selectionMerges = (selection: SheetSelection | undefined) => {
     if (!selection) return [];
@@ -1196,7 +1196,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
               command('addImage',{...image,name:data.name,anchor:{...anchor,from:{row:selection.row,column:selection.column,rowOffset:0,columnOffset:0}}}));
           });
         }},
-        {label:tools.label(['批量插图','Insert pictures']),run:()=>pictureImports[cell?1:0]!.run()},
+        {label:tools.label(['批量插图','Insert pictures']),run:()=>itemAt(pictureImports, cell?1:0).run()},
         ...pictureImports,
         ...([['cell','插入单元格图片','Pictures in cells'],['float','插入浮动图片','Floating pictures']] as const).map(([mode,zh,en])=>({
           label:tools.label([zh,en]),disabled:!target||sheetProtected,run:()=>{
@@ -1320,8 +1320,8 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       ...directions,
       {label:tools.label(['录入123序列…','Numbering…']),icon:'list-ordered',children:rangeTools.fillTools.slice(0,3),run:()=>{}},
       {label:tools.label(['计算并录入排名','Calculate ranks']),icon:'chart-no-axes-column',run:assisted.find(item=>item.operation==='rank')!.run},
-      {...rangeTools.fillTools[3]!,label:tools.label(['填充空白单元格…','Fill blank cells…']),icon:'table-cells-merge'},
-      {...rangeTools.textMenus[0]!,label:tools.label(['批量插入文本到单元格','Insert text into cells']),icon:'text-cursor-input'},
+      {...itemAt(rangeTools.fillTools, 3),label:tools.label(['填充空白单元格…','Fill blank cells…']),icon:'table-cells-merge'},
+      {...itemAt(rangeTools.textMenus, 0),label:tools.label(['批量插入文本到单元格','Insert text into cells']),icon:'text-cursor-input'},
       {label:tools.label(['录入当前日期','Enter current date']),icon:'calendar',children:dateItems,run:()=>{}},
       {label:tools.label(['至同组工作表…','Across worksheets…']),separated:true,
         disabled:!grouped.length||target?.writable===false||(target?.ranges?.length??1)>1,run:fills.across},
@@ -1591,7 +1591,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
               if(!form)return;
               const refresh=()=>{
                 const current=++serial;
-                const range=form.querySelectorAll('input')[1]!.value,type=form.querySelector('select')!.value;
+                const range=itemAt(form.querySelectorAll('input'), 1).value,type=form.querySelector('select')!.value;
                 sample.replaceChildren();
                 pending=undefined;
                 if(!box.checked)return;
@@ -1730,7 +1730,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
           ...commonFunctions().map(name=>({label:name,run:()=>formulaTools.insert('recent',name)})),
           {label:tools.label(['插入函数…','Insert function…']),run:()=>formulaTools.insert(),separated:true},
         ],false,'position'),
-        ...library.slice(0,6).map(([id,title],i)=>tools.menu([title,id],['coins','git-branch','type','clock','search','calculator'][i]!,
+        ...library.slice(0,6).map(([id,title],i)=>tools.menu([title,id],itemAt(['coins','git-branch','type','clock','search','calculator'], i),
           ()=>functionMenu(id),false,'position')),
         tools.menu(['其他函数','More functions'],'library',()=>library.slice(6,9).map(([id,title])=>({
           label:tools.label([title,id]),run:()=>{},children:functionMenu(id),disabled:!sheetId
@@ -1970,7 +1970,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     });
   }
   insert.groups.push(tools.group(['其他插入选项','More insertion options'],...advanced));
-  const home=tabs[0]!;
+  const home=itemAt(tabs, 0);
   // Reserve group buttons before expanding the clipboard and font controls.
   // On very narrow windows the general overflow menu takes over.
   home.expandedGroups = width => width >= 1240 ? 7 : width >= 990 ? 3 : width >= 720 ? 2 : undefined;
@@ -1980,7 +1980,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   ] as const;
   const headings: Record<string, string> = {alignment:'对齐方式', numbers:'数字格式', data:'数据处理'};
   for (const [index, [key, glyph]] of homeGroups.entries()) {
-    const group = home.groups[index]!;
+    const group = itemAt(home.groups, index);
     group.key = key;
     group.compactIcon = glyph;
     if (tools.app.language.startsWith('zh') && headings[key]) group.heading = headings[key];
@@ -1996,7 +1996,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
       }
     }
   }
-  const brush=home.groups[0]!.controls.find(node=>node.getAttribute('aria-label')===tools.label(['格式刷','Format painter']));
+  const brush=itemAt(home.groups, 0).controls.find(node=>node.getAttribute('aria-label')===tools.label(['格式刷','Format painter']));
   if(brush){
     brush.dataset.painter=painter.mode||'off';
     brush.dataset.hint=tools.label(painter.mode==='persistent'?['持续格式刷 · Esc 退出','Continuous painter · Esc to exit']:
@@ -2013,7 +2013,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     [1,'font',['字体详细设置','Font settings']],[2,'alignment',['对齐详细设置','Alignment settings']],
     [3,'number',['数字详细设置','Number settings']],
   ] as const) {
-    home.groups[index]!.launcher=tools.action(caption,'arrow-down-right',anchor=>{
+    itemAt(home.groups, index).launcher=tools.action(caption,'arrow-down-right',anchor=>{
       const selection=selected();
       if (selection) editCellFormat(anchor,selection,tab);
     },{disabled:!styleCommand({}),compact:true});
@@ -2218,7 +2218,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
     const canReshape=changeType && !chart.pivotSource && !sheetProtected && series.every(item=>item.valueFormula && item.categoryFormula);
     const submitChart=(changes:Fields[])=>{
       const entries=changes.map(({kind,...settings})=>command(String(kind),{drawingId:id,...settings}));
-      return tools.dispatch(entries.length===1?entries[0]!:{kind:'document.batch',commands:entries});
+      return tools.dispatch(entries.length===1?itemAt(entries, 0):{kind:'document.batch',commands:entries});
     };
     const openChart=(anchor:HTMLElement,mode:'data'|'layout'|'styles'|'format')=>
       sheetChartOptions(tools.app,anchor,mode,drawing,dataRef,byRows,canReshape,formulaTools.pickSheet,submitChart);
@@ -2309,7 +2309,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
         if(sheetId) tools.app.act(()=>view.sheetAttachment(sheetId,stringValue(id)));
       })] : []),
       ...(picture ? [
-        tools.action(['图片压缩','Compress pictures'],'image-down',()=>imageEdits[4]!.run?.(),{disabled:sheetProtected}),
+        tools.action(['图片压缩','Compress pictures'],'image-down',()=>itemAt(imageEdits, 4).run?.(),{disabled:sheetProtected}),
         pictureEditMenu(),
         tools.menu(['图片识别','Picture recognition'],'scan-text',pictureOcr),
       ] : []),

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { sheetColumn, sheetColumnPixels, sheetColumnWidth, sheetRowPixels, sheetRowPoints, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -36,7 +37,7 @@ export function sheetAxisSizes(sheetId: string, axis: SheetAxis, spans: readonly
     ? [{ kind: 'sheet.setColumnProperties', sheetId, min, max, ...(hide ? {hidden:true} : {width:size,bestFit:false}) }]
     : Array.from({ length:max-min+1 }, (_, offset) => ({ kind:'sheet.setRowProperties', sheetId, row:min+offset,
       ...(hide ? {hidden:true} : {height:size}) })));
-  return commands.length === 1 ? commands[0]! : { kind:'document.batch', commands };
+  return commands.length === 1 ? itemAt(commands, 0) : { kind:'document.batch', commands };
 }
 
 export function sheetDimensionDrag(grid: HTMLElement, signal: AbortSignal, language: string, commit: (command: () => Fields) => void) {

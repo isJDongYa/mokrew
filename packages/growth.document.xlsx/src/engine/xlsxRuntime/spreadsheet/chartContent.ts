@@ -698,7 +698,7 @@ function booleanAttribute(element: OoxmlXmlElement | undefined, name: string): b
     if (!element)
         return undefined;
     const value = valueOf(element, name);
-    return (value === undefined ? undefined : booleanLexical(value))!;
+    return (value === undefined ? undefined : booleanLexical(value));
 }
 function booleanLexical(value: string): boolean {
     return value !== '0' && value !== 'false' && value !== 'off';
@@ -738,7 +738,7 @@ function finiteNumber(value: string | number | undefined): number | undefined {
     if (value === undefined || typeof value==='string' && value.trim() === '')
         return undefined;
     const number = Number(value);
-    return (Number.isFinite(number) ? number : undefined)!;
+    return (Number.isFinite(number) ? number : undefined);
 }
 function isString(value: unknown) {
     return typeof value === 'string';

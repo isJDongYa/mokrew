@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -250,7 +251,7 @@ export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRan
   for (const sheet of sheets) {
     for (const location of locations(sheet.root)) {
       const { element, parent, ranges, type } = location;
-      const anchor = ranges[0]!.start;
+      const anchor = itemAt(ranges, 0).start;
       const transfer = sheet === origin ? ranges.map(area => intersect(area,move.source)).filter((area): area is Rectangle => !!area) : [];
       let remaining = transfer.length ? ranges.flatMap(area => subtractXlsxRectangle(area,move.source)) : ranges;
       if (sheet === target && isValidation(type)) remaining = remaining.flatMap(area => subtractXlsxRectangle(area,move.destination));
@@ -270,7 +271,7 @@ export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRan
           if (uid) writeValidationUid(target.root, copy, uid);
         }
         setRanges(copy,shifted);
-        rewriteFormulas(copy,move,sheet.name,target.name,anchor,transfer[0]!.start);
+        rewriteFormulas(copy,move,sheet.name,target.name,anchor,itemAt(transfer, 0).start);
         for (const rule of children(copy,'cfRule')) moved.add(rule);
         incoming.push({ location,element:copy });
         changed.add(sheet.name);
@@ -285,7 +286,7 @@ export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRan
           setRanges(element,remaining);
           changed.add(sheet.name);
         }
-        if (rewriteFormulas(element,move,sheet.name,sheet.name,anchor,remaining[0]!.start)) changed.add(sheet.name);
+        if (rewriteFormulas(element,move,sheet.name,sheet.name,anchor,itemAt(remaining, 0).start)) changed.add(sheet.name);
       }
     }
   }
@@ -302,7 +303,7 @@ export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRan
 export function retargetXlsxRuleDependencies(root: Element, name: string, move: XlsxRangeMovement): boolean {
   let changed = false;
   for (const { element,ranges } of locations(root)) {
-    const anchor = ranges[0]!.start;
+    const anchor = itemAt(ranges, 0).start;
     if (rewriteFormulas(element,move,name,name,anchor,anchor)) changed = true;
   }
   return changed;
@@ -335,7 +336,7 @@ export function rebaseDeletedRuleOrigins(root: Element, edit: Omit<BandedShift,'
   const band=edit.orthogonal ?? {first:1,last:cross==='row'?MAX_XLSX_ROW:MAX_XLSX_COLUMN};
   const inBand=(point:Address)=>point[cross]>=band.first && point[cross]<=band.last;
   for (const {element,ranges} of locations(root)) {
-    const prior=ranges[0]!.start;
+    const prior=itemAt(ranges, 0).start;
     if (!inBand(prior) || prior[axis]<start || prior[axis]>=start+count) continue;
     const next=ranges.flatMap(range=>shiftXlsxScopeRectangles(range,{...edit,orthogonal:band}))[0]?.start;
     if (!next) continue;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isSheetRecord, isSheetList, isStringList, isNumberList } from './sheet-inputs.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import {parseSheetDateEntry,sheetDateOrders,type SheetDateOrder} from './sheet-date-entry.js';
@@ -74,9 +75,9 @@ export function parseQuerySource(text:string):QuerySource{
 export function textMatrix(base64:string,file:string,encoding:string,delimiter:string,plain=false):QueryMatrix{
   const text=decodeQueryText(base64,encoding);
   if(delimiter==='auto'){
-    const first=text.split(/[\r\n]/u,1)[0]!.replace(/"(?:[^"]|"")*"/gu,'');
+    const first=itemAt(text.split(/[\r\n]/u,1), 0).replace(/"(?:[^"]|"")*"/gu,'');
     const separators=/\.csv$/iu.test(file)?[',','\t',';','|']:['\t',',',';','|'];
-    delimiter=separators.sort((a,b)=>first.split(b).length-first.split(a).length)[0]!;
+    delimiter=itemAt(separators.sort((a,b)=>first.split(b).length-first.split(a).length), 0);
   }
   return readDelimited(text,delimiter,'"').map(row=>row.map(v=>coerceDelimited(v,plain?'text':'auto','1900')));
 }
@@ -101,7 +102,7 @@ export function sourceRows(raw:QueryMatrix,q:QuerySource){
 export async function folderRows(q:QuerySource,load:(file:string,sheet:string)=>Promise<QueryMatrix>){
   const result:QueryMatrix=[];
   if(q.sample){
-    const sample=q.files![0]!;
+    const sample=itemAt(q.files!, 0);
     return sourceRows(await load(sample.file,sample.sheet),q);
   }
   if(q.listFiles)return [['名称','扩展名'],...q.files!.map(f=>[f.file,f.file.split('.').at(-1)!])];
@@ -114,9 +115,9 @@ export async function folderRows(q:QuerySource,load:(file:string,sheet:string)=>
         while(names.includes(key))key+='_';
         result.push([key,...names]);
       }
-      const order=result[0]!.slice(1).map(name=>names.indexOf(String(name)));
+      const order=itemAt(result, 0).slice(1).map(name=>names.indexOf(String(name)));
       if(names.length!==order.length||order.some(i=>i<0))throw Error('各文件字段不一致。');
-      if((result.length+values.length)*result[0]!.length>50000)throw new RangeError('合并结果超过 50,000 个单元格。');
+      if((result.length+values.length)*itemAt(result, 0).length>50000)throw new RangeError('合并结果超过 50,000 个单元格。');
       for(const row of values)result.push([file,...order.map(i=>row[i]??null)]);
     }catch(e){
       if(!q.skipErrors||e instanceof RangeError)throw Error(file+' · '+(e as Error).message);
@@ -155,13 +156,13 @@ export function connectionRows(source:string,settings:TextOptions,start:number){
       return [0,...settings.breaks].map((n,i)=>chars.slice(n,settings.breaks[i]).join('').trim());
     });
   }
-  if(settings.delimiters.length===1&&!settings.collapse)return readDelimited(text,settings.delimiters[0]!,settings.quote);
+  if(settings.delimiters.length===1&&!settings.collapse)return readDelimited(text,itemAt(settings.delimiters, 0),settings.quote);
   // Normalize only separators outside quoted values. Keep escaped quotes
   // and newlines so the CSV reader can validate the original fields.
   const [delimiter]=settings.delimiters;
   let value='',quoted=false,last=false;
   for(let i=0;i<text.length;i++){
-    const c=text[i]!;
+    const c=text.charAt(i);
     if(c===settings.quote){
       if(quoted&&text[i+1]===c){value+=c+c;i++;continue}
       quoted=!quoted;

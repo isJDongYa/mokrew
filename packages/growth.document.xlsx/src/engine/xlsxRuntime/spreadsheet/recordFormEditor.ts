@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { RecordAppendEdit, RecordTableResize } from './gridEdits.js';
 import type { XlsxSortStateModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -80,7 +81,7 @@ export function resizeRecordTable(entries: Map<string, Uint8Array>,edit: RecordT
     if(!keys||keys.length!==state.conditions.length)
       throw new Error('无法安全缩短含备用内容的表格排序。');
     setOoxmlAttribute(sort,attr('ref'),state.reference);
-    keys.forEach((key,i)=>setOoxmlAttribute(key,attr('ref'),state.conditions[i]!.reference));
+    keys.forEach((key,i)=>setOoxmlAttribute(key,attr('ref'),itemAt(state.conditions, i).reference));
   }
   resizeSort(table,edit.tableSort);
   resizeSort(filter,edit.filterSort);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { posix } from 'node:path';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -126,7 +127,7 @@ function checkboxStyle(entries:Entries,base:number,index:number|undefined) {
   let list:XmlElement=firstOoxmlElement(xf,ns,'extLst') as XmlElement;
   if(index===undefined) {
     if(old.length!==1) throw Error('所选单元格没有可删除的复选框。');
-    list.children.splice(list.children.indexOf(old[0]!),1);
+    list.children.splice(list.children.indexOf(itemAt(old, 0)),1);
     if(!childOoxmlElements(list,undefined,undefined).length) xf.children.splice(xf.children.indexOf(list),1);
   } else {
     if(old.length) throw Error('单元格已有其他样式扩展，已保留原设置。');

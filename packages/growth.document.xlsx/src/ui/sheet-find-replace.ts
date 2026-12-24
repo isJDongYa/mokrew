@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { sheetFindConditions } from './sheet-find-conditions.js';
@@ -62,8 +63,8 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
     ['workbook',['整个工作簿','Workbook']], ['sheet',['当前工作表','Current worksheet']], ['selection',['当前选区','Selection']],
   ]);
   if (!source.selection) {
-    scope.options[1]!.disabled = true;
-    scope.options[2]!.disabled = true;
+    itemAt(scope.options, 1).disabled = true;
+    itemAt(scope.options, 2).disabled = true;
   } else scope.value = 'sheet';
   const flags = element('div','sheet-find-flags');
   const flag = (caption: Caption) => {
@@ -206,7 +207,7 @@ export function openSheetFindReplace(app: Workbench, host: HTMLElement, replace:
         const after = element('span','sheet-find-after',hit.replacement);
         after.title = hit.replacement;
         if (hit.command && replacementFormat.value) {
-          after.title+=' · '+replacementFormat.selectedOptions[0]!.textContent;
+          after.title+=' · '+itemAt(replacementFormat.selectedOptions, 0).textContent;
           after.dataset.replacementFormat=replacementFormat.value;
           if (replacementFormat.value==='bold') after.style.fontWeight='700';
           if (replacementFormat.value==='italic') after.style.fontStyle='italic';

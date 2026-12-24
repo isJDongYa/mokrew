@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { controlIdentifiers } from './revisionIdentifiers.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
@@ -135,7 +136,7 @@ export function validateXlsxTimelineBindings(entries:ReadonlyMap<string,Uint8Arr
       invalid(path,'missing date items');
     for(const candidate of fields){
       const group=standard(candidate,'fieldGroup')[0],range=standard(group,'rangePr')[0];
-      if(!group||!range||Number(attr(group,'base'))!==fields.indexOf(matches[0]!))continue;
+      if(!group||!range||Number(attr(group,'base'))!==fields.indexOf(itemAt(matches, 0)))continue;
       if(!levels.has(attr(range,'groupBy')??''))invalid(path,'invalid grouping level');
       for(const key of ['startDate','endDate'])if(attr(range,key)!==undefined&&!timelineDate(attr(range,key)))
         invalid(path,'invalid group '+key);

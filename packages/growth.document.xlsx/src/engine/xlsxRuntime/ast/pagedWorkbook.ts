@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SpreadsheetSnapshot } from '../spreadsheet/spreadsheetTypes.js';
 import type { CalculationOptions } from '../spreadsheet/calculationTypes.js';
 import type { XlsxRowPages } from './rowPages.js';
@@ -57,7 +58,7 @@ export function recalculatePages(ast: SpreadsheetSnapshot,selection: Recalculati
       options.signal?.throwIfAborted();
       const cells: Array<ReturnType<XlsxRowPages['read']>[number]>=[];
       for(let j=i;j<Math.min(i+512,size);j++) {
-        const row=rows ? rows[j]! : pages.number(j);
+        const row=rows ? itemAt(rows, j) : pages.number(j);
         if(row!==pages.terminal?.row)cells.push(...pages.read(row));
       }
       if (!cells.some(cell=>cell.formula)) continue;

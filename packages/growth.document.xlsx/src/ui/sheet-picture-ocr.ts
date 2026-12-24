@@ -3,7 +3,7 @@ import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { recognizeSheetImage, type SheetOcrResult } from './sheet-local-ocr.js';
 
 type Page={text:string;table:string[][];merges:string[];review:Set<string>};
@@ -28,7 +28,7 @@ async function checkSingleGlyphs(view:SheetWorkbench,canvas:HTMLCanvasElement,re
   let position=0;
   const matched=table.map(row=>row.map(text=>text?lines[position++]:undefined));
   const template=matched.find(row=>row.every(Boolean));
-  if(!template||position!==lines.length||matched.some((row,r)=>row.some((cell,c)=>(cell?.text??'')!==table[r]![c])))return;
+  if(!template||position!==lines.length||matched.some((row,r)=>row.some((cell,c)=>(cell?.text??'')!==itemAt(table, r)[c])))return;
   const {width,height}=canvas;
   const source=canvas.getContext('2d')!;
   const candidates:{row:number;column:number;x:number;y:number;w:number;h:number}[]=[];
@@ -38,8 +38,9 @@ async function checkSingleGlyphs(view:SheetWorkbench,canvas:HTMLCanvasElement,re
     const lineHeight=Math.round((neighbor.rect[3]-neighbor.rect[1])*height);
     if(lineHeight<6)continue;
     for(const [column,entry] of entries.entries()){
-      if(entry||candidates.length>=64)continue;
-      const x=Math.max(0,Math.round(template[column]!.rect[0]*width-lineHeight*.42));
+      const expected=template[column];
+      if(entry||!expected||candidates.length>=64)continue;
+      const x=Math.max(0,Math.round(expected.rect[0]*width-lineHeight*.42));
       const y=Math.max(0,Math.round((1-neighbor.rect[3])*height-lineHeight*.35));
       const w=Math.min(width-x,Math.round(lineHeight*2.2)),h=Math.min(height-y,Math.round(lineHeight*1.7));
       if(w<=0||h<=0)continue;
@@ -47,7 +48,7 @@ async function checkSingleGlyphs(view:SheetWorkbench,canvas:HTMLCanvasElement,re
       let left=w,right=0,top=h,bottom=0;
       for(let j=0;j<h;j++)for(let i=0;i<w;i++){
         const offset=(j*w+i)*4;
-        if(Math.abs(data[offset]!-data[0]!)<100&&Math.abs(data[offset+1]!-data[1]!)<100&&Math.abs(data[offset+2]!-data[2]!)<100)continue;
+        if(Math.abs(itemAt(data, offset)-itemAt(data, 0))<100&&Math.abs(itemAt(data, offset+1)-itemAt(data, 1))<100&&Math.abs(itemAt(data, offset+2)-itemAt(data, 2))<100)continue;
         left=Math.min(left,i);right=Math.max(right,i);top=Math.min(top,j);bottom=Math.max(bottom,j);
       }
       const glyphHeight=bottom-top+1,glyphWidth=right-left+1;
@@ -70,7 +71,7 @@ async function checkSingleGlyphs(view:SheetWorkbench,canvas:HTMLCanvasElement,re
       const target=candidates[Math.floor((1-(rect[1]+rect[3])/2)*candidates.length)];
       const repeated=/^([\p{L}\p{N}])\1{3}$/u.exec(text.replaceAll(' ',''));
       if(target&&repeated&&confidence>0){
-        table[target.row]![target.column]=repeated[1]!;
+        itemAt(table, target.row)[target.column]=repeated[1]!;
         review.add(sheetColumn(target.column+1)+(target.row+1));
       }
     }
@@ -150,7 +151,7 @@ export function sheetPictureOcr(view:SheetWorkbench,selected:()=>SheetSelection|
       ()=>task(commit),undefined,'primary-button');
     const actions=element('div','sheet-settings-actions');
     const copy=button(t('复制文字','Copy text'),()=>task(async()=>{
-      await navigator.clipboard.writeText(pages[0]!.text);status.textContent=t('已复制','Copied');
+      await navigator.clipboard.writeText(itemAt(pages, 0).text);status.textContent=t('已复制','Copied');
     }));
     if(mode==='text')actions.append(copy);
     actions.append(cancel,confirm);
@@ -204,7 +205,7 @@ export function sheetPictureOcr(view:SheetWorkbench,selected:()=>SheetSelection|
     }
     function render(){
       result.replaceChildren();
-      const page=pages[index]!;
+      const page=itemAt(pages, index);
       if(pages.length>1){
         const navigation=element('div','sheet-settings-actions');
         const back=button(t('上一页','Previous page'),()=>{index--;render()});
@@ -223,7 +224,7 @@ export function sheetPictureOcr(view:SheetWorkbench,selected:()=>SheetSelection|
         const holder=element('div');
         holder.style.cssText='overflow:auto;max-height:35vh';
         const grid=element('table','sheet-range-preview');
-        grid.style.minWidth=page.table[0]!.length*120+'px';
+        grid.style.minWidth=itemAt(page.table, 0).length*120+'px';
         const merges=page.merges.map(ref=>sheetRange(ref)!);
         for(const [r,row] of page.table.entries()){
           const line=grid.insertRow();
@@ -250,12 +251,12 @@ export function sheetPictureOcr(view:SheetWorkbench,selected:()=>SheetSelection|
           mergeRange.placeholder='A1:B1';
           const merge=button(t('合并','Merge'),()=>{
             const ref=mergeRange.value.trim().toUpperCase(),bounds=sheetRange(ref);
-            if(!bounds||bounds.sheet||bounds.start.row===bounds.end.row&&bounds.start.column===bounds.end.column||bounds.end.column>page.table[0]!.length||bounds.end.row>page.table.length||
+            if(!bounds||bounds.sheet||bounds.start.row===bounds.end.row&&bounds.start.column===bounds.end.column||bounds.end.column>itemAt(page.table, 0).length||bounds.end.row>page.table.length||
               merges.some(m=>m.start.row<=bounds.end.row&&m.end.row>=bounds.start.row&&m.start.column<=bounds.end.column&&m.end.column>=bounds.start.column)){
               status.textContent=t('请使用表格内未合并的区域。','Choose an unmerged range in the table.');return;
             }
             for(let row=bounds.start.row;row<=bounds.end.row;row++)for(let col=bounds.start.column;col<=bounds.end.column;col++)
-              if((row!==bounds.start.row||col!==bounds.start.column)&&page.table[row-1]![col-1]){
+              if((row!==bounds.start.row||col!==bounds.start.column)&&itemAt(page.table, row-1)[col-1]){
                 status.textContent=t('请先校正要合并的其他非空单元格。','Clear the other cells before merging.');return;
               }
             page.merges.push(ref);status.textContent='';render();
@@ -273,7 +274,7 @@ export function sheetPictureOcr(view:SheetWorkbench,selected:()=>SheetSelection|
       verify();
       if(!pages.length)return;
       const values=table?pages.flatMap(page=>page.table.map(row=>row.map(value=>value===''?null:numeric.checked?sheetValue(value):value))):
-        [[pages[0]!.text]];
+        [[itemAt(pages, 0).text]];
       if(table){
         const width=values.reduce((max,row)=>Math.max(max,row.length),0);
         if(!width||width>sheetLimits.columns||values.length>sheetLimits.rows)

@@ -109,7 +109,7 @@ export function workbookReportValues(root:Element,path?:string) {
   const rows=sourceRows.map((row,index)=>{
     const r=attr(row,'r')===undefined?index:uint(row,'r',path)!;
     const cells=sequence(row,'c',path);
-    if(path && (r>=rowCount! || seenRows.has(r) || cells.length!==columnCount!))fail(path,'invalid pivot row index or width');
+    if(path && (r>=rowCount! || seenRows.has(r) || cells.length!==columnCount))fail(path,'invalid pivot row index or width');
     seenRows.add(r);
     const seenCols=new Set<number>();
     return {index:r,cells:cells.map((cell,ordinal)=>{

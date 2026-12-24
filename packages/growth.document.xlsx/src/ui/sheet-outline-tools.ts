@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import {sheetRange, sheetRangeAxis} from '@mokrew/document/sheet-layout';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
@@ -26,7 +27,7 @@ export function sheetOutlineActions(app:Workbench, selection:SheetSelection|unde
   const command=(axis:Axis,action:string,fields:Command={})=>
     ({kind:'sheet.setOutline',sheetId:selection?.sheet,axis,action,...fields});
   const submit=(changes:Command[])=>{
-    if (changes.length) app.act(()=>dispatch(changes.length===1 ? changes[0]! : {kind:'document.batch',commands:changes}));
+    if (changes.length) app.act(()=>dispatch(changes.length===1 ? itemAt(changes, 0) : {kind:'document.batch',commands:changes}));
   };
   const layer=(title:string,alert=false)=>{
     const panel=element('div','menu sheet-outline-dialog');

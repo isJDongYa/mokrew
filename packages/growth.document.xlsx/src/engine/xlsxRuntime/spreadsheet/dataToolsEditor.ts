@@ -303,8 +303,8 @@ export function applyXlsxTextToColumnsEdit(entries: Map<string,Uint8Array>, edit
     const changed=new Set([sheet.partPath]);
     if(strings)changed.add(strings);
     for(const [ranges,numberFormat] of [[dateRanges,'yyyy-mm-dd'],[textRanges,'@']] as const){
-        if(!ranges!.length)continue;
-        const [range,...additionalRanges]=ranges!;
+        if(!ranges.length)continue;
+        const [range,...additionalRanges]=ranges;
         for(const part of applyXlsxRangeStyleEdit(entries,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat}}))
             changed.add(part);
     }

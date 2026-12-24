@@ -1,4 +1,4 @@
-import { strings, isObject } from '@mokrew/contracts/field-values';
+import { itemAt, strings, isObject } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { WorkbookDisplayWindow } from './workbookTarget.js';
 import { resolveChartExclusions } from '../spreadsheet/chartFilter.js';
@@ -135,7 +135,7 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: NonNullable<Wor
         const items=all.map((item,index)=>({...item,index,value:item.label||null,noData:!visible.has(item.key.toLocaleLowerCase('und'))}));
         items.sort((a,b)=>a.label.localeCompare(b.label,undefined,{numeric:true})*(view.descending?-1:1));
         if (link.missingMode==='showItemsWithDataAtTop') items.sort((a,b)=>Number(a.noData)-Number(b.noData));
-        return {...drawing,slicer:{...view,items,cachePart:link.partPath,tableId:table.id,columnId,field:table.columns[columnId]!.name,
+        return {...drawing,slicer:{...view,items,cachePart:link.partPath,tableId:table.id,columnId,field:itemAt(table.columns, columnId).name,
           reference:table.filter.reference,selectable:true,missingMode:link.missingMode}};
       }
       return {...drawing,slicer:readXlsxSlicerDrawing(catalog,sheet.partPath,drawing.slicerName)};
@@ -316,7 +316,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
   const autoFilter = model?.autoFilter && { ...model.autoFilter, columns:model.autoFilter.columns.map(column => {
     const { criteria } = column;
     const color = criteria?.kind === 'color' && criteria.differentialFormatId !== undefined
-      ? xlsxFilterRgb(ast.conditionalStyles[criteria.differentialFormatId]!,criteria.cellColor !== false)
+      ? xlsxFilterRgb(ast.conditionalStyles[criteria.differentialFormatId],criteria.cellColor !== false)
       : undefined;
     return color ? { ...column, criteria:{ ...criteria,displayColor:'#'+color } } : column;
   }) };
@@ -366,7 +366,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
   for (const pivot of ast.workbook.advancedData?.pivotTables??[]) {
     const axis=pivot.rowAxis;
     if (pivot.sourcePart!==sheet.partPath || !pivot.location || !axis || axis.fields.length!==1 ||
-        !pivot.fields?.[axis.fields[0]!]?.insertPageBreak) continue;
+        axis.fields[0]===undefined || !pivot.fields?.[axis.fields[0]]?.insertPageBreak) continue;
     const start=sheetRange(pivot.location.reference)?.start;
     if (!start) continue;
     let first=true;
@@ -485,7 +485,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   if (request.view === 'selection-spelling') return readXlsxSpelling(ast,request);
   if (request.view === 'formula-group') return readXlsxFormulaGroup(ast,request);
   if (request.view === 'solver') return readXlsxSolver(ast, request, formulaEnvironment);
-  if (request.view === 'what-if') return readXlsxWhatIf(ast, request, formulaEnvironment!);
+  if (request.view === 'what-if') return readXlsxWhatIf(ast, request, formulaEnvironment);
   if (request.view === 'formula-steps') {
     if (typeof request.sheet !== 'string' || typeof request.cell !== 'string') throw new Error('请选择公式单元格');
     const address = sheetAddress(request.cell);
@@ -533,7 +533,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const anchor = typeof request.anchor === 'string' ? sheetAddress(request.anchor) : undefined;
     if (!anchor || !ast.worksheets.has(sheet)) return { cells: [] };
     const ref = sheetColumn(anchor.column) + anchor.row;
-    const result = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings!,
+    const result = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings,
       { references: [[sheet, ref]], skipDataTables: true, preserveUnavailable: true, formulaEnvironment });
     const key=sheet+'!'+ref;
     const spill=result.spillSources.get(key);
@@ -584,10 +584,10 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       dateSystem: ast.workbook.properties.dateSystem,
       identity: ast.workbook.identity, revisionHistory: xlsxRevisionSummary(ast.workbook.revisionHistory), views: ast.workbook.views, documentProperties: ast.workbook.documentProperties,
       protection: ast.workbook.security?.protection,
-      customWorkbookViews: ast.workbook.customWorkbookViews, namedStyles: availableXlsxCellStyles(ast.textResources?.styles!,theme!)
+      customWorkbookViews: ast.workbook.customWorkbookViews, namedStyles: availableXlsxCellStyles(ast.textResources?.styles,theme)
         .map(({preview,...style})=>({...style,preview:previewCellStyle(preview,undefined)})),
       theme: { name: theme?.colorSchemeName,fonts:theme?.fonts,fontScheme:theme?.fontSchemeName,effect:theme?.formatScheme.name, colors: theme && Object.fromEntries(Object.entries(theme.colors)
-        .map(([role, color]) => [role, '#' + color.rgb.slice(-6)])), palette:xlsxThemePalette(theme!) } } };
+        .map(([role, color]) => [role, '#' + color.rgb.slice(-6)])), palette:xlsxThemePalette(theme) } } };
   }
   if (request.view === 'camera') {
     const destination = ast.workbook.sheets.find(sheet => sheet.id===request.sheet);
@@ -630,8 +630,8 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     if (!bounds) throw new RangeError('Invalid conditional format range');
     const {start,end}=bounds;
     let low=Infinity,high=-Infinity;
-    for (let i=firstRowAt(view.rows,start.row);i<view.rows.length && view.rows[i]!.index<=end.row;i++) {
-      for(const cell of view.rows[i]!.cells) {
+    for (let i=firstRowAt(view.rows,start.row);i<view.rows.length && itemAt(view.rows, i).index<=end.row;i++) {
+      for(const cell of itemAt(view.rows, i).cells) {
         if (cell.column<start.column || cell.column>end.column || cell.textKind!=='number'&&cell.textKind!=='date') continue;
         const value=Number(cell.rawValue);
         if (!Number.isFinite(value)) continue;
@@ -652,7 +652,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     if (!viewport?.frozen || !point) throw new RangeError('Missing drawing viewport');
     const drawings=view.outline.drawings;
     for(let i=drawings.length-1;i>=0;i--) {
-      const drawing=drawings[i]!;
+      const drawing=itemAt(drawings, i);
       if (!drawing.anchor || drawing.hidden || drawing.emptyGeometry) continue;
       const tree=drawing.tree as {transform?:{rotation?:number}}|undefined;
       const hit=sheetDrawingHit(view.axes,drawing.anchor as Parameters<typeof sheetDrawingHit>[1],
@@ -695,7 +695,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       let index=firstRowAt(view.rows,from),scanned=0,nextRow:number|undefined;
       const window:Row[]=[];
       while(index<view.rows.length) {
-        const row=view.rows[index++]!;
+        const row=itemAt(view.rows, index++);
         if(row.index>last) break;
         if(window.length>=Number(request.windowRows??2048) || scanned+row.cells.length>16384) { nextRow=row.index; break; }
         scanned+=row.cells.length;
@@ -707,14 +707,14 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       const plain=model && 'pages' in model && model.pages instanceof XlsxRowPages;
       const small=model && model.rows.length<=16384 && model.cells.length<=16384;
       const styles=!formats?{}:plain?{mixedStyles:[]}:small?
-        {mixedStyles:summarizeXlsxSelectionStyles(model,request,resources.styles,resources.theme!,sheetNumberFormatRanges(ast,view.outline.id))}
+        {mixedStyles:summarizeXlsxSelectionStyles(model,request,resources.styles,resources.theme,sheetNumberFormatRanges(ast,view.outline.id))}
         :{styleStatus:'deferred'};
       return {...totals,...styles,scanned,nextRow};
     }
     const summary = summarizeXlsxSelection(view.rows,request,manual,request.visibleOnly===true?view.axes:undefined);
     const resources = ast.textResources;
     return request.formats===true && model && resources
-      ? {...summary,mixedStyles:summarizeXlsxSelectionStyles(model,request,resources.styles,resources.theme!,
+      ? {...summary,mixedStyles:summarizeXlsxSelectionStyles(model,request,resources.styles,resources.theme,
         sheetNumberFormatRanges(ast,view.outline.id))} : summary;
   }
   if (request.view === 'selection-locate') return locateXlsxSelection(view.rows,view.axes,request);
@@ -746,11 +746,11 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       const spans:string[]=[];
       if(vertical)source.sort((a,b)=>a.column-b.column||a.row-b.row);
       for(let i=0;i<source.length;i++){
-        const first=source[i]!;
+        const first=itemAt(source, i);
         if(!first.value)continue;
         let last=first;
         while(i+1<source.length){
-          const next=source[i+1]!;
+          const next=itemAt(source, i+1);
           if(next.key!==first.key || (vertical?next.column!==last.column||next.row!==last.row+1:
             next.row!==last.row||next.column!==last.column+1))break;
           last=next;i++;
@@ -805,7 +805,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const selected=ribbonSort ? selectionRanges(request.ranges) : [];
     let tableRange:string|undefined;
     if(selected.length===1) {
-      const {start,end}=selected[0]!;
+      const {start,end}=itemAt(selected, 0);
       for(const entry of view.outline.tables) {
         const reference=(entry as {range?:string}).range;
         const bounds=reference&&sheetRange(reference);
@@ -833,7 +833,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
         if (!isObject(key)) throw new Error('Invalid XLSX sort condition');
         const fill=key.sortBy==='cellColor';
         const rgb=(fill||key.sortBy==='fontColor')&&typeof key.differentialFormatId==='number'
-          && xlsxFilterRgb(ast.conditionalStyles[key.differentialFormatId]!,fill);
+          && xlsxFilterRgb(ast.conditionalStyles[key.differentialFormatId],fill);
         return rgb ? {...key,color:'#'+rgb} : key;
       }),
     }:undefined;
@@ -893,8 +893,8 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   const rows: Row[] = [];
   const textNeighbors: Cell[] = [];
   let returned = 0, scanned = 0;
-  for (let index = firstRowAt(view.rows,rowStart); index < view.rows.length && view.rows[index]!.index <= rowEnd; index++) {
-    const row = view.rows[index]!;
+  for (let index = firstRowAt(view.rows,rowStart); index < view.rows.length && itemAt(view.rows, index).index <= rowEnd; index++) {
+    const row = itemAt(view.rows, index);
     scanned+=row.cells.length;
     if(scanned>1048576) throw Object.assign(new RangeError('工作表窗口扫描量超过上限，请缩小窗口'),{code:'XLSX_GRID_SCAN_LIMIT'});
     const cells = row.cells.filter(cell => cell.column >= columnStart && cell.column <= columnEnd);
@@ -936,7 +936,7 @@ function firstRowAt(rows: readonly Row[], start: number): number {
   let last = rows.length;
   while (first < last) {
     const middle = (first + last) >>> 1;
-    if (rows[middle]!.index < start) first = middle + 1;
+    if (itemAt(rows, middle).index < start) first = middle + 1;
     else last = middle;
   }
   return first;
@@ -952,8 +952,8 @@ function compareGridRows(rows: readonly Row[], peer: readonly Row[],
     if (differences.length >= 100_000) throw new RangeError('工作表比较窗口超过单次读取上限');
     differences.push({cell,kind});
   };
-  for (let index = firstRowAt(peer,top); index < peer.length && peer[index]!.index <= bottom; index++) {
-    for (const cell of peer[index]!.cells) {
+  for (let index = firstRowAt(peer,top); index < peer.length && itemAt(peer, index).index <= bottom; index++) {
+    for (const cell of itemAt(peer, index).cells) {
       if (cell.column < left || cell.column > right || !present(cell)) continue;
       const source = own.get(cell.ref);
       if (!source) record(cell.ref,'only-other');

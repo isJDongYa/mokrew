@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { attr, children, flag, guid, validGuid, text, xmlRoot, type Archive, type Graph, type Issue, type Element } from './linkedExtension.js';
 import { cacheProperties } from './cacheTableExtensions.js';
@@ -35,7 +36,7 @@ function declaration(root: Element, main: string) {
         if (!content.some(isInfo)) continue;
         if (found || owner !== root || ext.name.namespaceUri !== main ||
             ext.name.localName !== 'ext' || content.length !== 1 || text(ext).trim()) fail();
-        found = {node: content[0]!, index};
+        found = {node: itemAt(content, 0), index};
       }
     }
   }

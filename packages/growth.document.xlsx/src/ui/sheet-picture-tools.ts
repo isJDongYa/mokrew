@@ -3,7 +3,7 @@ import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetAddress,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { pictureBitmap } from '@mokrew/workbench/ui/picture';
 import { pictureBytes,processPicture,type Encoded,type ImageEffect,type PictureMode,
   type Result,type Settings,type Source } from './sheet-picture-processing.js';
@@ -127,10 +127,10 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
     if(!selectedRows().length){
       if(compression&&drawingId){
         status.textContent=t('当前图片不可压缩，请选择其他图片','This picture cannot be compressed. Choose another picture.');
-      }else if(single)rows[0]!.box.checked=true;
+      }else if(single)itemAt(rows, 0).box.checked=true;
       else for(const r of rows)r.box.checked=true;
     }
-    active=selectedRows()[0]??rows[0]!;
+    active=selectedRows()[0]??itemAt(rows, 0);
     const {width:w,height:h}=active.source.bitmap;
     const crop=initial==='crop';
     const turn=initial==='rotate'||initial==='all';
@@ -142,7 +142,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
       const c=input(name,String(value),'number');c.min=String(min);c.max=String(max);c.step=String(step);append(id,name,c);return c;
     };
     const choose=(id:string,name:string,items:string[][],value:string)=>{
-      const c=element('select');for(const [key,label] of items)c.append(new Option(label!,key!));
+      const c=element('select');for(const [key,label] of items)c.append(new Option(label,key));
       c.value=value;append(id,name,c);return c;
     };
     const check=(id:string,name:string,value:boolean)=>{

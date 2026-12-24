@@ -3,7 +3,7 @@ import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 
@@ -34,12 +34,12 @@ function tableModel(sheet:Fields,t:Label):Table {
     if(!Number.isInteger(row)||!Number.isInteger(column)||row<0||row>=height||column<0||column>=width)
       throw new Error(t('表区单元格越界','Cell outside table'));
     const v=c.value;
-    values[row]![column]=typeof v==='string'||typeof v==='number'||typeof v==='boolean'?v:null;
+    itemAt(values, row)[column]=typeof v==='string'||typeof v==='number'||typeof v==='boolean'?v:null;
   }
   let skip=0;
   const bold=new Set(headings.map(h=>h.row+'-'+h.column));
-  while(skip+1<height&&values[skip]!.every((v,i)=>v==null||bold.has((skip+1)+'-'+(i+1))))skip++;
-  if(!skip&&height>1&&values[0]!.every(v=>v==null||typeof v==='string'))skip=1;
+  while(skip+1<height&&itemAt(values, skip).every((v,i)=>v==null||bold.has((skip+1)+'-'+(i+1))))skip++;
+  if(!skip&&height>1&&itemAt(values, 0).every(v=>v==null||typeof v==='string'))skip=1;
   const types=Array.from({length:width},(_,i)=>{
     const dataRows=values.slice(skip).map(row=>row[i]).filter(v=>v!=null&&v!=='');
     const kinds=new Set(dataRows.map(v=>typeof v));

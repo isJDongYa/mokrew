@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { sumNumbers } from '../ast/accumulator.js';
 
 type NumericResult = number | '#DIV/0!' | '#NUM!' | '#N/A';
@@ -15,7 +16,7 @@ function scaleOf(values: readonly number[]): number {
 // consecutive, large input values distinct even if their mean rounds to one
 // of them, and avoids squaring an unscaled value for a standard deviation.
 export function centeredSample(values: readonly number[]) {
-  const first = values[0]!;
+  const first = itemAt(values, 0);
   const origin = values.every(x => Number.isFinite(x - first)) ? first : 0;
   const scale = values.reduce((m,x) => Math.max(m,Math.abs(x-origin)),0) || 1;
   const mean = values.reduce((s,x) => s+(x-origin)/scale,0)/values.length;
@@ -59,7 +60,7 @@ export function distributionStatistic(name: string, values: readonly number[]): 
   if (count < minimum) return '#DIV/0!';
   // Subtract a nearby origin *before* scaling. Dividing a tightly clustered
   // series by a large common offset first destroys its low-order differences.
-  const origin=values.every(value=>Number.isFinite(value-values[0]!)) ? values[0]! : 0;
+  const origin=values.every(value=>Number.isFinite(value-itemAt(values, 0))) ? itemAt(values, 0) : 0;
   const scale=values.reduce((m,value)=>Math.max(m,Math.abs(value-origin)),0)||1;
   const mean=values.reduce((sum,value)=>sum+(value-origin)/scale,0)/count;
   const delta=(value:number)=>(value-origin)/scale-mean;

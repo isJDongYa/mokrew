@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { element, button, field, input } from '@mokrew/workbench/ui/elements';
 import {fixedWidthPreview} from './sheet-split-preview.js';
 import {decodeQueryText,connectionRows,connectionMatrix,parseQuerySource,type QuerySource,type TextOptions,type TextColumn} from './sheet-query-source.js';
@@ -37,7 +38,7 @@ export function openTextConnection(tools:OfficeTools,file:string,base64:string,p
   const next=button(t('下一步(N)','Next'),()=>{step++;render()},undefined,'primary-button');
   const finish=button(t('完成(F)','Finish'),()=>{
     try{
-      const columns=matrix[0]!.map((_,i)=>i).filter(i=>options.types[i]!=='skip');
+      const columns=itemAt(matrix, 0).map((_,i)=>i).filter(i=>options.types[i]!=='skip');
       const spec:QuerySource={version:1,name:file,sheet:file.replace(/\.[^.]+$/u,''),kind:'text',columns,encoding,
         delimiter:options.delimiters[0]??'auto',header:start,steps:[],textOptions:options};
       resolved=parseQuerySource(JSON.stringify(spec));
@@ -106,7 +107,7 @@ export function openTextConnection(tools:OfficeTools,file:string,base64:string,p
         fixedWidthPreview(preview,lines,options.breaks,breaks=>{options.breaks=breaks;render()},t);
       }
       matrix=connectionRows(source,options,start);
-      const count=matrix[0]!.length;
+      const count=itemAt(matrix, 0).length;
       options.types=Array.from({length:count},(_,i)=>options.types[i]??'auto');
       if(active>=count)active=0;
       if(step===3||step===2&&!options.fixed){

@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { itemAt, isObject } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import { missingArrayIssue, missingArrayProblem } from '../spreadsheet/missingArray.js';
 import {formulaRestricted} from './protectionView.js';
@@ -363,7 +363,7 @@ function queryRange(reference:string): Range {
 
 function *cellsInRange(worksheet: Worksheet, range: Range) {
   for (let index = cellOffset(worksheet.cells,range.start); index < worksheet.cells.length; index++) {
-    const cell = worksheet.cells[index]!;
+    const cell = itemAt(worksheet.cells, index);
     if (cell.row > range.end.row) break;
     if (insideRange(cell, range)) yield cell;
   }
@@ -386,7 +386,7 @@ function windowPage(sheets:readonly Sheet[],ast:XlsxReadAst,offset:number,limit:
       if(scanned>=budget || items.length>=limit)
         return {offset,items,scanned,scanLimit:budget,nextOffset:base+i-first,truncated:true,continuation:'cell-index'};
       scanned++;
-      const cell=model.cells[i]!;
+      const cell=itemAt(model.cells, i);
       if(range){
         if(insideRange(cell,range))items.push(cellView(cell,ast,model,environment));
       }else{
@@ -735,7 +735,7 @@ function textFragment(value:string,offset:number,limit:number) {
   if(offset>value.length || offset && /[\uDC00-\uDFFF]/u.test(value[offset]??''))
     throw new RangeError('Invalid XLSX text cursor');
   let end=Math.min(value.length,offset+limit*64);
-  if(end<value.length && /[\uD800-\uDBFF]/u.test(value[end-1]!))end--;
+  if(end<value.length && /[\uD800-\uDBFF]/u.test(value.charAt(end-1)))end--;
   return {text:value.slice(offset,end),total:value.length,offset,truncated:end<value.length,
     ...(end<value.length&&{nextOffset:end})};
 }
@@ -773,7 +773,7 @@ function pivotDetails(ast:XlsxReadAst,sheet:Worksheet,id:string,offset:number,li
       scanned++;
       if(cell?.formula && calculationStatus(ast,grid,cell,environment).calculationIssue)return 'unavailable';
       let current:unknown=cell?scalarValue(cell,ast.sharedStrings):null;
-      const field=sourceFields[x]!;
+      const field=itemAt(sourceFields, x);
       const expected=y===0?field.name:rows[y-1]?.[field.index];
       if(y && cell?.content?.kind==='date' && typeof current==='string'){
         try{current=xlsxIsoDateSerial(current,xlsxCalendarSystem(workbook))}
@@ -972,7 +972,7 @@ function cellDetails(ast:XlsxReadAst,sheet:Worksheet,point:CellAddress,cell:Cell
   const richStyles = binding && catalog ? {
     partPath:catalog.partPath, bagIndex:binding.bagIndex, stylesPart:catalog.stylesPart,
     ...pageArray(binding.links, offset, limit, ({key,styleIndex}) => {
-      const style = catalog.styles[styleIndex]!;
+      const style = itemAt(catalog.styles, styleIndex);
       return descriptor({key,styleIndex,properties:style.properties,
         ...(style.dxfId !== undefined && {dxfId:style.dxfId,differentialFormat:style.differentialFormat})});
     }),

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 // An expansion stores the rounding residue separately. This permits another
 // window (or a cached block) to cancel its high component without losing it.
 export class NumericSum {
@@ -5,7 +6,7 @@ export class NumericSum {
   add(value:number) {
     let out=0;
     for (let i=0; i<this.partials.length; i++) {
-      let small=this.partials[i]!;
+      let small=itemAt(this.partials, i);
       if (Math.abs(small)>Math.abs(value)) [value,small]=[small,value];
       const high=value+small;
       const low=small-(high-value);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement, OoxmlXmlText } from '@mokrew/document/opc/ooxml/index';
 import { rebaseReviewScopes } from './worksheetReviewExtensions.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';
@@ -108,7 +109,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   }
   for (const thread of model.reviewConversations) {
     if (!thread.reference || addressAfter(shift,parseXlsxCellReference(thread.reference))) continue;
-    applyXlsxDeleteThreadedCommentEdit(entries,{sheetId:sheet.id,commentId:thread.messages[0]!.id,deleteReplies:true});
+    applyXlsxDeleteThreadedCommentEdit(entries,{sheetId:sheet.id,commentId:itemAt(thread.messages, 0).id,deleteReplies:true});
     modelChanged = true;
   }
   const remaining = modelChanged ? parseXlsxWorksheetModel(entries,sheet.id,undefined) : model;
@@ -150,7 +151,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     const raw=getOoxmlAttribute(link,undefined,'ref');
     const shifted=shiftXlsxScopeRectangles(parseXlsxCellRangeReference(raw!),shift);
     if (shifted.length!==1) throw new Error('移位将单个超链接拆成多个区域。');
-    setOoxmlAttribute(link,key('ref'),address(shifted[0]!));
+    setOoxmlAttribute(link,key('ref'),address(itemAt(shifted, 0)));
   }
   writeXlsxPartTree(entries, rootPart, xml);
   remapXlsxNotes(entries,remaining,shift.axis,point=>addressAfter(shift,point),ns);
@@ -198,7 +199,7 @@ export function remapXlsxNotes(entries: Map<string,Uint8Array>, model: ReturnTyp
     if (anchor && values?.length===8 && values.every(Number.isSafeInteger)) {
       const delta=next[axis]-position[axis];
       for (const index of axis==='row' ? [2,6] : [0,4]) {
-        values[index]=Math.max(0,Math.min(limit(axis)-1,values[index]!+delta));
+        values[index]=Math.max(0,Math.min(limit(axis)-1,itemAt(values, index)+delta));
       }
       anchor.children=[{kind:'text',value:values.join(', ')}];
     }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { sheetRange } from '@mokrew/document/sheet-layout';
 
 type Range = NonNullable<ReturnType<typeof sheetRange>>;
@@ -32,7 +33,7 @@ export function combineSheetSelections(ranges: readonly Range[]): Range[] {
     const parts = regions.reduce((uncovered, existing) => uncovered.flatMap(part => subtractSheetSelection(part,existing)), [range]);
     for (let part of parts) {
       for (let index = 0; index < regions.length;) {
-        const prior = regions[index]!;
+        const prior = itemAt(regions, index);
         const across = prior.start.row === part.start.row && prior.end.row === part.end.row
           && (prior.end.column + 1 === part.start.column || part.end.column + 1 === prior.start.column);
         const down = prior.start.column === part.start.column && prior.end.column === part.end.column

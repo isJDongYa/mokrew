@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import { attr,children,flag,structure,text,type Element } from './linkedExtension.js';
 import { child,string,uint,x14,x15 } from './sourceExtensionHost.js';
@@ -46,7 +47,7 @@ function parseFields(root:Element,roles:Role[],parse:(row:Feature,owner:Element,
         if(guids[role].some(id=>attr(ext,'uri')?.trim().toUpperCase()==='{'+id+'}'))fail('incorrect '+role+' QName');
         continue;
       }
-      const node=all[0]!,ns=node.name.namespaceUri;
+      const node=itemAt(all, 0),ns=node.name.namespaceUri;
       const guid=guids[role][ns===x14?0:1];
       if(all.length!==1 || node.name.localName!==role || seen.has(ns) || !guid ||
          attr(ext,'uri')?.trim().toUpperCase()!=='{'+guid+'}' || text(ext).trim())fail('invalid '+role+' host, URI or duplicate');
@@ -270,7 +271,7 @@ export function validateFieldLinks(caches:readonly Cache[],tables:readonly Table
         const source=fields[field];
         if(!source||attr(source,'hierarchy')===undefined||uses.has(i))return;
         const id=uint(source,'hierarchy');
-        if(h[id]&&flag(h[id]!,'measure')){
+        if(h[id]&&flag(h[id],'measure')){
           if(existing.has(id))fail('duplicate OLAP measure without sourceField');
           existing.add(id);
         }

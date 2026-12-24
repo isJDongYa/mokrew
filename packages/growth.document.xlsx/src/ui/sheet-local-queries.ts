@@ -7,7 +7,7 @@ import type {WorkbookDataSourceRecord as RecordRow} from '@mokrew/contracts/spre
 import { element, button, field, input } from '@mokrew/workbench/ui/elements';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import type {DataContext} from './sheet-local-data.js';
-import { records, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import {openQueryEditor,type QueryItem,type QueryResult} from './sheet-query-editor.js';
@@ -143,7 +143,7 @@ export function localQueries(host:Host){
     if(spec.textOptions){
       const raw=decodeQueryText((await context.file(path,texts)).base64,spec.encoding);
       const data=connectionMatrix(connectionRows(raw,spec.textOptions,spec.header),spec.textOptions);
-      return sourceRows(data,{...spec,header:1,columns:data[0]!.map((_,i)=>i)});
+      return sourceRows(data,{...spec,header:1,columns:itemAt(data, 0).map((_,i)=>i)});
     }
     const list=await items([path]);
     const selected=list.find(x=>spec.kind==='text'?x.text:!x.text&&x.sheet===spec.sheet);
@@ -206,7 +206,7 @@ export function localQueries(host:Host){
       const commands:Fields[]=[],paths=new Map<string,string[]>();
       let destination:{sheet:string;ref:string}|undefined;
       for(const result of results){
-        const input=replace?.input??inputs[result.index]!;
+        const input=replace?.input??itemAt(inputs, result.index);
         const spec={...input.spec,steps:result.steps};
         const serialized=JSON.stringify(spec);
         parseQuerySource(serialized);
@@ -231,7 +231,7 @@ export function localQueries(host:Host){
           if(!replace)commands.push({kind:'workbook.importDelimitedSheet',name,values:matrix,localQuery:{...localQuery,onlyConnection:true}});
           if(!target)commands.push({kind:'workbook.addSheet',name,position:0});
           const {row,column,value,op}=result.pivot;
-          const names=matrix[0]!;
+          const names=itemAt(matrix, 0);
           const cell=target?.startCell??'A1';
           commands.push({kind:'sheet.createPivotTable',name:'',range:'A1:'+sheetColumn(names.length)+matrix.length,
             querySource:{spec:serialized,values:matrix,...reuse,...(replace?{blank:true}:{})},sheetId:target?.sheetId??'@new:'+name,
@@ -242,9 +242,9 @@ export function localQueries(host:Host){
           const {sheetId,startCell}=result.destination,point=sheetAddress(startCell);
           const target=sheets.find(s=>s.id===sheetId);
           if(!point||!target||object(target.protection).sheet)throw Error('目标区域不可用。');
-          const review=(await host.read(scope.id,{view:'delimitedTarget',sheetId,startCell,rowCount:matrix.length,columnCount:matrix[0]!.length})).content;
+          const review=(await host.read(scope.id,{view:'delimitedTarget',sheetId,startCell,rowCount:matrix.length,columnCount:itemAt(matrix, 0).length})).content;
           if(review.collisionCount||!review.targetDigest)throw Error('目标区域含有数据或不可写，请选取空白区域。');
-          const end=sheetColumn(point.column+matrix[0]!.length-1)+(point.row+matrix.length-1);
+          const end=sheetColumn(point.column+itemAt(matrix, 0).length-1)+(point.row+matrix.length-1);
           commands.push({kind:'sheet.setRange',sheet:sheetId,startCell,values:matrix,delimitedTarget:{targetDigest:review.targetDigest,allowOverwrite:false}},
             {kind:'sheet.addTable',sheetId,range:startCell+':'+end,columns:matrix[0],localQuery});
           destination={sheet:title(target),ref:startCell};
@@ -255,7 +255,7 @@ export function localQueries(host:Host){
       }
       if(!commands.length)throw Error('请先选择要输出的查询。');
       guard(initial);
-      await tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+      await tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});
       const rows=await host.records();
       if(replace?.input.path){
         const saved=rows.find(r=>r.kind==='connection'&&r.connection===replace.row.connection);
@@ -306,17 +306,17 @@ export function localQueries(host:Host){
     const pickFiles=()=>choose(t('选择来源文件','Choose source files'),[...books,...texts],true);
     const paths=supplied??(folder?await choose(t('选择数据文件夹','Choose data folder')):await pickFiles());
     if(!paths.length)return false;
-    const inputs=folder?await folderItems(paths[0]!,true):await items(paths);
+    const inputs=folder?await folderItems(itemAt(paths, 0),true):await items(paths);
     if(!inputs.length)throw Error('没有可读取的工作表或本地文件。');
     guard(state);
     const selection=(s:ImportSelection,listing=false):Input=>{
-      const selected=s.indexes.map(i=>inputs[i]!);
-      const item=selected[0]!;
-      const name=folder?leaf(paths[0]!):item.file;
+      const selected=s.indexes.map(i=>itemAt(inputs, i));
+      const item=itemAt(selected, 0);
+      const name=folder?leaf(itemAt(paths, 0)):item.file;
       const spec:QuerySource={version:1,kind:folder?'folder':item.text?'text':'workbook',name,
         header:s.header,columns:s.columns,encoding:s.encoding,delimiter:s.delimiter,steps:[],
         ...(folder?{files:selected.map(i=>({file:i.file,sheet:i.sheet})),skipErrors:s.skipErrors,listFiles:listing}:{sheet:item.sheet})};
-      return {spec,name:folder?(listing?'目录-':'合并结果-')+name:item.name,path:folder?paths[0]!:item.path};
+      return {spec,name:folder?(listing?'目录-':'合并结果-')+name:item.name,path:folder?itemAt(paths, 0):item.path};
     };
     openQueryImport(tools,{folder,items:inputs.slice(),
       add:folder?undefined:async()=>{

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OpenWorksheet, WorksheetContext, XlsxDataValidationCollectionEdit, XlsxDataValidationCollectionModel,
   XlsxDataValidationModel, XlsxDataValidationSource, XlsxDeleteDataValidationEdit,
@@ -194,10 +195,10 @@ function resolveContext(entries: Map<string, Uint8Array>, sheetId: string): Work
 function openWorksheet(entries: Map<string, Uint8Array>, partPath: string, namespaceUri: string): OpenWorksheet {
     const document = readXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== 'worksheet') {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
-    return { document, root: roots[0]! };
+    return { document, root: itemAt(roots, 0) };
 }
 function createValidationElement(root: OoxmlXmlElement, container: OoxmlXmlElement, spreadsheetNamespace: string, edit: XlsxSetDataValidationEdit, uid: string | undefined): OoxmlXmlElement {
     const namespaceUri = edit.source === 'base' ? spreadsheetNamespace : XLSX_DATA_VALIDATION_X14_NAMESPACE;

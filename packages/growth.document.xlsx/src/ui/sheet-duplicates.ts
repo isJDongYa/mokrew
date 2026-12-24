@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isSheetList } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import {sheetColumn, sheetRange} from '@mokrew/document/sheet-layout';
@@ -44,7 +44,7 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
   async function dispatch(selection:SheetSelection,book:Fields,commands:Fields[]) {
     await read({view:'sheet-organization',expected:book.expected});
     if(!matches(selection))throw new Error(t('选区已变化，请重新打开。','Selection changed. Please reopen.'));
-    if(commands.length)await tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+    if(commands.length)await tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});
   }
   function dialog(title:string,box:HTMLElement,height:number,cleanup?:()=>void) {
     box.setAttribute('role','dialog');

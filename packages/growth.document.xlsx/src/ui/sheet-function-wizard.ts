@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { categories, functions, functionHint, functionName, parameterName, findFunctions, signatures } from './sheet-function-catalog.js';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
@@ -177,7 +178,7 @@ export function openSheetFunctionWizard(options:Options) {
       expression.textContent=formula;
       result.textContent=label('正在试算…','Calculating…');
       result.dataset.state='busy';
-      inputs.forEach((input,i)=>{ input.removeAttribute('aria-invalid'); outputs[i]!.textContent='' });
+      inputs.forEach((input,i)=>{ input.removeAttribute('aria-invalid'); itemAt(outputs, i).textContent='' });
       const current=new AbortController();
       request=current;
       timer=window.setTimeout(async()=>{
@@ -193,7 +194,7 @@ export function openSheetFunctionWizard(options:Options) {
             const warning=missing ? label('请填写参数','Required') : item?.invalid ? label('表达式不完整或有误','Invalid expression')
               : item?.pending ? item.volatile ? label('确认时计算','On commit') : label('未计算 · ','Unavailable · ')+item.pending : '';
             if (invalid) {bad=true;input.setAttribute('aria-invalid','true')}
-            const out=outputs[i]!;
+            const out=itemAt(outputs, i);
             out.title=out.textContent=warning || item?.value || '';
           });
           const value=data.result;
@@ -305,11 +306,11 @@ export function openSheetFunctionWizard(options:Options) {
       result.replaceChildren();delete result.dataset.state;search();
     });
     header.after(back,choices);
-    edit(options.initialName??templates[0]!,options.range?[options.range]:[]);
+    edit(options.initialName??itemAt(templates, 0),options.range?[options.range]:[]);
   }
   const existing=outerCall(options.formula);
   if(options.category==='conditional'||options.category==='templates')templates(options.category==='conditional');
   else if (options.initialName) edit(options.initialName,[]);
-  else if (existing) edit(existing.name!,existing.args);
+  else if (existing) edit(existing.name,existing.args);
   else search();
 }

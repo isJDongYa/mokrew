@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxDynamicArrayMetadataModel, XlsxPackageInspection } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
@@ -43,8 +44,8 @@ export function parseXlsxDynamicArrayMetadata(entries: OoxmlArchiveEntries, part
         .filter((element) => getOoxmlAttribute(element, undefined, 'name') === XLSX_DYNAMIC_ARRAY_METADATA_NAME);
     if (futureSections.length !== 1)
         throw new Error('XLSX XLDAPR futureMetadata must occur exactly once');
-    const futureBlocks = childOoxmlElements(futureSections[0]!, spreadsheetNamespace, 'bk');
-    assertDeclaredCount(futureSections[0]!, futureBlocks.length, 'XLDAPR futureMetadata');
+    const futureBlocks = childOoxmlElements(itemAt(futureSections, 0), spreadsheetNamespace, 'bk');
+    assertDeclaredCount(itemAt(futureSections, 0), futureBlocks.length, 'XLDAPR futureMetadata');
     const futureRecords = futureBlocks.map((block, index) => parseDynamicArrayRecord(block, index, spreadsheetNamespace));
     if (!cellMetadata) return new Map();
     const blocks = childOoxmlElements(cellMetadata, spreadsheetNamespace, 'bk');
@@ -180,7 +181,7 @@ export function cleanupUnusedXlsxDynamicArrayMetadata(entries: Map<string, Uint8
     const outgoing = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath);
     if (outgoing && outgoing.relationships.length > 0)
         return false;
-    updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationships[0]!.id] }, xlsxPartDrafts(entries));
+    updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [itemAt(relationships, 0).id] }, xlsxPartDrafts(entries));
     entries.delete(partPath);
     updateOoxmlContentTypes(entries, {
         overrides: { [partPath]: null },
@@ -209,12 +210,12 @@ function parseDynamicArrayRecord(block: OoxmlXmlElement, index: number, spreadsh
         });
     if (matching.length !== 1)
         throw new Error(`XLSX XLDAPR metadata block ${index} must contain one dynamic-array extension`);
-    const properties = childOoxmlElements(matching[0]!, XLSX_DYNAMIC_ARRAY_NAMESPACE, 'dynamicArrayProperties');
+    const properties = childOoxmlElements(itemAt(matching, 0), XLSX_DYNAMIC_ARRAY_NAMESPACE, 'dynamicArrayProperties');
     if (properties.length !== 1)
         throw new Error(`XLSX XLDAPR metadata block ${index} must contain dynamicArrayProperties`);
     const [element] = properties;
     const extensions = childOoxmlElements(element!);
-    if (childOoxmlElements(matching[0]!).length !== 1 ||
+    if (childOoxmlElements(itemAt(matching, 0)).length !== 1 ||
         unexpectedDynamicContent(element, ['fDynamic', 'fCollapsed']) ||
         extensions.length > 1 || extensions.some(list => list.name.namespaceUri !== XLSX_DYNAMIC_ARRAY_NAMESPACE ||
             list.name.localName !== 'extLst' || unexpectedDynamicContent(list, []) ||
@@ -236,7 +237,7 @@ export function needsXlsxDynamicUriEdit(metadata: XlsxDynamicArrayMetadataModel)
 // particular, leave extension payloads in foreign namespaces alone.
 export function writeXlsxDynamicArrayUris(entries: OoxmlArchiveEntries, namespace: string, records: XlsxDynamicArrayMetadataModel[]) {
     if (!records.length) return;
-    const path = records[0]!.partPath;
+    const path = itemAt(records, 0).partPath;
     if (!entries.has(path)) return; // a later edit removed the last array
     const document = readXlsxPartTree(entries, path);
     const root = document.children.find(node => node.kind === 'element');
@@ -269,10 +270,10 @@ function isDynamicOnlyMetadata(root: OoxmlXmlElement, namespaceUri: string): boo
     if (!metadataTypes || !future || !cellMetadata)
         return false;
     const types = childOoxmlElements(metadataTypes);
-    if (types.length !== 1 || types[0]!.name.namespaceUri !== namespaceUri
-        || types[0]!.name.localName !== 'metadataType'
+    if (types.length !== 1 || itemAt(types, 0).name.namespaceUri !== namespaceUri
+        || itemAt(types, 0).name.localName !== 'metadataType'
         || getOoxmlAttribute(types[0], undefined, 'name') !== XLSX_DYNAMIC_ARRAY_METADATA_NAME
-        || childOoxmlElements(types[0]!).length > 0)
+        || childOoxmlElements(itemAt(types, 0)).length > 0)
         return false;
     if (getOoxmlAttribute(future, undefined, 'name') !== XLSX_DYNAMIC_ARRAY_METADATA_NAME)
         return false;
@@ -281,16 +282,16 @@ function isDynamicOnlyMetadata(root: OoxmlXmlElement, namespaceUri: string): boo
         if (block.name.namespaceUri !== namespaceUri || block.name.localName !== 'bk')
             return true;
         const lists = childOoxmlElements(block);
-        if (lists.length !== 1 || lists[0]!.name.namespaceUri !== namespaceUri || lists[0]!.name.localName !== 'extLst')
+        if (lists.length !== 1 || itemAt(lists, 0).name.namespaceUri !== namespaceUri || itemAt(lists, 0).name.localName !== 'extLst')
             return true;
-        const extensions = childOoxmlElements(lists[0]!);
-        if (extensions.length !== 1 || extensions[0]!.name.namespaceUri !== namespaceUri || extensions[0]!.name.localName !== 'ext')
+        const extensions = childOoxmlElements(itemAt(lists, 0));
+        if (extensions.length !== 1 || itemAt(extensions, 0).name.namespaceUri !== namespaceUri || itemAt(extensions, 0).name.localName !== 'ext')
             return true;
-        const properties = childOoxmlElements(extensions[0]!);
+        const properties = childOoxmlElements(itemAt(extensions, 0));
         return properties.length !== 1
-            || childOoxmlElements(properties[0]!).length !== 0
-            || properties[0]!.name.namespaceUri !== XLSX_DYNAMIC_ARRAY_NAMESPACE
-            || properties[0]!.name.localName !== 'dynamicArrayProperties';
+            || childOoxmlElements(itemAt(properties, 0)).length !== 0
+            || itemAt(properties, 0).name.namespaceUri !== XLSX_DYNAMIC_ARRAY_NAMESPACE
+            || itemAt(properties, 0).name.localName !== 'dynamicArrayProperties';
     }))
         return false;
     const metadataBlocks = childOoxmlElements(cellMetadata);

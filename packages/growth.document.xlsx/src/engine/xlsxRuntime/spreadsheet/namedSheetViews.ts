@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {ooxmlContentTypeForPart} from '@mokrew/document/opc/ooxml/packageModel';
 import {parseXlsxCellRangeReference} from './cellReference.js';
@@ -156,7 +157,7 @@ export function inspectNamedSheetViews(entries:Archive,graph:Graph,profile:Profi
       claimed.add(partPath);
       for(const link of graph.relationshipSets.find(set=>set.sourcePart===partPath)?.relationships??[]){
         if(link.targetMode!=='Internal')continue;
-        const type=ooxmlContentTypeForPart(graph.contentTypes,link.resolvedTarget.split(/[?#]/u,1)[0]!);
+        const type=ooxmlContentTypeForPart(graph.contentTypes,itemAt(link.resolvedTarget.split(/[?#]/u,1), 0));
         if(type&&isMsXlsxPartType(type.toLowerCase()))throw new Error('forbidden outgoing MS-XLSX relationship');
       }
       const root=xmlRoot(entries,partPath,uri,'namedSheetViews',uri);

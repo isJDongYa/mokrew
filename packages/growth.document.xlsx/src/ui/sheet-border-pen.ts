@@ -1,7 +1,7 @@
 import {borderStyles,borderLineSample} from './sheet-border-styles.js';
 import {sheetAddress,sheetColumn,sheetLimits} from '@mokrew/document/sheet-layout';
 import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { records, solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {standardColors} from './sheet-format-pickers.js';
 import {styleRanges,borderPreset} from './sheet-style-actions.js';
@@ -33,7 +33,7 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
       if(!addr)return;
       const box=cell.getBoundingClientRect();
       const dist={left:e.clientX-box.left,right:box.right-e.clientX,top:e.clientY-box.top,bottom:box.bottom-e.clientY};
-      const side=(Object.keys(dist) as Edge[]).sort((a,b)=>dist[a]-dist[b])[0]!;
+      const side=itemAt((Object.keys(dist) as Edge[]).sort((a,b)=>dist[a]-dist[b]), 0);
       return {...addr,side,box,distance:dist[side]};
     };
     const color=mode==='erase'?'var(--worksheet-paper, white)':pen.color;

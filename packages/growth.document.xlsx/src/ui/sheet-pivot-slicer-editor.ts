@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { recordsOf, textFields } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -96,7 +96,7 @@ function at(cell:string,index:number) {
   return sheetColumn(column)+row;
 }
 function transaction(commands:Fields[]){
-  return commands.length===1?commands[0]!:{kind:'document.batch',commands};
+  return commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands};
 }
 export function openPivotSlicerInsertion(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
     query:(fields:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>) {
@@ -110,7 +110,7 @@ export function openPivotSlicerInsertion(app:Workbench,anchor:HTMLElement,select
   const picker=slicerDialog(app,anchor,'sheet-pivot-slicer-editor',label(['插入切片器','Insert slicer']),async indexes=>{
     const current=pivot!;
     await apply(transaction(indexes.map((index,i)=>({kind:'sheet.insertPivotSlicer',sheetId:selection.sheet,
-      pivotId:current.pivotId,field:current.fields[index]!.index,cell:at(position.value.trim(),i),
+      pivotId:current.pivotId,field:itemAt(current.fields, index).index,cell:at(position.value.trim(),i),
       caption:indexes.length===1?caption.value.trim():''}))));
   });
   const details=element('details','sheet-slicer-position');
@@ -180,10 +180,10 @@ export function openFilterConnections(tools:OfficeTools,anchor:HTMLElement,sheet
   const picker=slicerDialog(tools.app,anchor,'pivot-connections',tools.label(['筛选器连接','Filter connections'])+' ('+table.name+')',
     async selected=>{
       const connections=options.flatMap((row,index)=>row.checked===selected.includes(index)?[]:
-        [{cachePart:links[index]!.cachePart,connected:selected.includes(index)}]);
+        [{cachePart:itemAt(links, index).cachePart,connected:selected.includes(index)}]);
       if(connections.length)await tools.dispatch({kind:'sheet.setPivotConnections',sheetId,pivotId:table.id,connections});
     },selected=>{
-      const last=options.findIndex((row,i)=>row.checked&&!selected.includes(i)&&(links[i]!.refs as string[]).length===1);
+      const last=options.findIndex((row,i)=>row.checked&&!selected.includes(i)&&(itemAt(links, i).refs as string[]).length===1);
       return {disabled:last>=0,message:last>=0?tools.label(['请先为该切片器连接另一张同源透视表。','Connect this slicer to another PivotTable first.']):
         tools.label(['勾选的切片器将同步筛选当前透视表。','Checked slicers also filter this PivotTable.'])};
     });

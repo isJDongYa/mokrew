@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -23,7 +24,7 @@ export function worksheetTabStrip(app: Workbench,tabs: HTMLElement,model: Model)
     run:()=>model.choose(index),
   }))),'list');
   all.setAttribute('aria-haspopup','menu');
-  const first = button(label('第一张工作表','First worksheet'),()=>model.choose(model.tabs[0]!.index),'chevrons-left');
+  const first = button(label('第一张工作表','First worksheet'),()=>model.choose(itemAt(model.tabs, 0).index),'chevrons-left');
   const last = button(label('最后一张工作表','Last worksheet'),()=>model.choose(model.tabs.at(-1)!.index),'chevrons-right');
   first.disabled = last.disabled = model.tabs.length < 2;
   nav.append(first,before,after,last);

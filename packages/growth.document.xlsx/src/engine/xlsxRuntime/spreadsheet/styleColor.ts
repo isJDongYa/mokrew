@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { XmlElement } from './xmlMappedFields.js';
 
@@ -38,7 +39,7 @@ export function parseXlsxStyleColor(element: Pick<XmlElement, 'attributes'> & { 
     if (raw !== undefined && (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(raw) || Math.abs(Number(raw)) > 1))
         throw new RangeError(`XLSX ${label} tint is outside -1:1: ${raw}`);
     const tint = raw === undefined ? {} : { tint: Number(raw) };
-    const kind = sources[0]!;
+    const kind = itemAt(sources, 0);
     if (kind === 'auto') return Object.freeze({ kind, ...tint });
     if (kind === 'rgb') return Object.freeze({ kind, rgb: parseXlsxArgb(attr('rgb'), label), ...tint });
     const value = attr(kind)!;

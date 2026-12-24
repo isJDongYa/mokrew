@@ -182,10 +182,11 @@ export const worksheetShapeGroups:{caption:readonly [string,string];items:ShapeT
 export const worksheetShapeTiles=worksheetShapeGroups.flatMap(group=>group.items);
 export const worksheetShapePresets=new Set(worksheetShapeTiles.map(item=>item.geometry));
 export type Vertex={x:number;y:number};
+const vertices = (points:[number,number][]):Vertex[] => points.map(([x,y])=>({x,y}));
 export const freePaths:Record<string,Vertex[]>={
-  freeform:[[2,62],[29,5],[57,33],[88,10],[99,81],[52,99]].map(([x,y])=>({x:x!,y:y!})),
-  curve:[[1,80],[26,2],[74,98],[99,20]].map(([x,y])=>({x:x!,y:y!})),
-  scribble:[[0,80],[22,10],[42,70],[30,61],[26,45],[33,34],[55,70],[63,92],[70,78],[99,5]].map(([x,y])=>({x:x!,y:y!})),
+  freeform:vertices([[2,62],[29,5],[57,33],[88,10],[99,81],[52,99]]),
+  curve:vertices([[1,80],[26,2],[74,98],[99,20]]),
+  scribble:vertices([[0,80],[22,10],[42,70],[30,61],[26,45],[33,34],[55,70],[63,92],[70,78],[99,5]]),
 };
 export const worksheetWordArt=['textArchUp','textArchDown','textWave1','textWave2','textDoubleWave1','textCircle',
   'textButton','textTriangle','textTriangleInverted','textChevron','textChevronInverted','textRingInside','textRingOutside',

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart, type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -59,7 +60,7 @@ export function readXlsxChartStyles(entries: import('@mokrew/document/opc/ooxml/
   function resolve(kind: keyof typeof typeByRelation, tag: string) {
     const matches=relationships.filter(rel=>relationPrefixes.some(prefix=>rel.type===prefix+kind));
     if(!matches.length)return;
-    const link=matches[0]!;
+    const link=itemAt(matches, 0);
     if(matches.length===1&&link.targetMode==='Internal'&&link.resolvedTarget){
       const part=link.resolvedTarget;
       const content=ooxmlContentTypeForPart(model.contentTypes,part)?.toLowerCase()===typeByRelation[kind]&&root(entries,part);

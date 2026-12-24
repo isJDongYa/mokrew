@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { editableXlsxFormula } from '@mokrew/xlsx-shared/formula-entry';
 import { xlsxLocalNameTokens, xlsxStoredFormulaText } from '../spreadsheet/formulaLanguage.js';
 import { futureFunctionNamespaces } from '../spreadsheet/futureFunctionCatalog.js';
@@ -12,7 +13,7 @@ for (const name of ['XMATCH','IMAGE','ENTITY','TRANSLATE','DETECTLANGUAGE','FORM
 export function qualifyLocalParameters(source:string):string {
   const tokens=xlsxLocalNameTokens(source);
   for(let i=tokens.length-1;i>=0;i--){
-    const token=tokens[i]!;
+    const token=itemAt(tokens, i);
     if(!/^_xlpm\./iu.test(token.value))
       source=source.slice(0,token.start)+'_xlpm.'+source.slice(token.start);
   }

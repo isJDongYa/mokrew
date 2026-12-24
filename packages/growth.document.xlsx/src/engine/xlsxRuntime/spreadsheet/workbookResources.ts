@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxConnectionModel, XlsxCustomWorkbookViewModel, XlsxExternalReferenceModel, XlsxPackageInspection,
   XlsxPivotCacheModel, XlsxWebPublishingModel, XlsxWorkbookResourceCatalog, XlsxWorkbookSheetModel,
@@ -24,9 +25,9 @@ export function parseXlsxWorkbookResourceCatalog(entries: OoxmlArchiveEntries, i
     const connections = parseConnections(entries, inspection, relationships);
     const volatileLinks = relationships.filter(link=>link.type===inspection.profile.documentRelationships+'/volatileDependencies');
     if (volatileLinks.length>1) throw new Error('XLSX workbook has multiple volatileDependencies parts');
-    const volatilePath = volatileLinks.length && requiredInternalTarget(entries,volatileLinks[0]!,'volatileDependencies');
+    const volatilePath = volatileLinks.length && requiredInternalTarget(entries,itemAt(volatileLinks, 0),'volatileDependencies');
     const volatileDependencies = volatilePath && parseVolatileDependencies(
-        semanticPartRoot(entries,volatilePath,inspection,'volTypes') as Parameters<typeof parseVolatileDependencies>[0],volatilePath,volatileLinks[0]!.id,sheets);
+        semanticPartRoot(entries,volatilePath,inspection,'volTypes') as Parameters<typeof parseVolatileDependencies>[0],volatilePath,itemAt(volatileLinks, 0).id,sheets);
     const pivotCachesElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'pivotCaches');
     const pivotCaches = childOoxmlElements(pivotCachesElement ?? workbookRoot, inspection.profile.spreadsheetml, 'pivotCache').map((element) => parsePivotCache(entries, inspection, relationships, element));
     const webPublishObjects = parseXlsxWebPublishItems(
@@ -61,7 +62,7 @@ function parseExternalReference(entries: OoxmlArchiveEntries, inspection: XlsxPa
     const ns = inspection.profile.spreadsheetml;
     const links = childOoxmlElements(root, ns).filter(item => ['externalBook','ddeLink','oleLink'].includes(item.name.localName));
     if (links.length > 1) throw new Error(`XLSX conflicting external sources: ${partPath}`);
-    const source = links[0]!;
+    const source = itemAt(links, 0);
     const kind = source?.name.localName ?? 'unknown';
     const externalBook = kind === 'externalBook' ? source : undefined;
     const sheetNamesElement = firstOoxmlElement(externalBook ?? root, ns, 'sheetNames');
@@ -155,7 +156,7 @@ function parseConnections(entries: OoxmlArchiveEntries, inspection: XlsxPackageI
         throw new Error('XLSX workbook has multiple connections parts');
     if (matches.length === 0)
         return [];
-    const partPath = requiredInternalTarget(entries, matches[0]!, 'connections');
+    const partPath = requiredInternalTarget(entries, itemAt(matches, 0), 'connections');
     const root = semanticPartRoot(entries, partPath, inspection, 'connections');
     const ids = new Set<number>();
     return childOoxmlElements(root, inspection.profile.spreadsheetml, 'connection').map((element) => {
@@ -329,7 +330,7 @@ function requiredRelationship(relationships: readonly OoxmlPackageRelationship[]
     const matches = relationships.filter((relationship) => relationship.id === id && relationship.type === type);
     if (matches.length !== 1)
         throw new Error(`XLSX ${label} relationship is missing, duplicated, or has the wrong type: ${id}`);
-    return matches[0]!;
+    return itemAt(matches, 0);
 }
 function requiredInternalTarget(entries: OoxmlArchiveEntries, relationship: OoxmlPackageRelationship, label: string): string {
     if (relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { childOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { attr, children, text, type Archive, type Element } from './linkedExtension.js';
@@ -47,7 +48,7 @@ export function pivotRefreshSettings(entries: Archive, path: string, cacheId?: n
         if (owner !== root || listCount !== 1 || ext.name.namespaceUri !== main || ext.name.localName !== 'ext' ||
             payload.length !== 1 || hasValue(ext) || reserved.has(attr(ext,'uri')?.toUpperCase()??'') ||
             flags[found.name] !== undefined) fail();
-        const value = boolean(payload[0]!);
+        const value = boolean(itemAt(payload, 0));
         // §2.4.116 is stricter than the default in §5.46.
         if (found.name === 'dataSourceClean' && !value) throw new Error('dataSourceClean must be true when present');
         flags[found.name] = value;

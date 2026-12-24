@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {MetadataPlan} from './metadataEditor.js';
 import type {
   MetadataRecord, OpenWorksheet, XlsxMergeCellsEdit, XlsxMetadataBlockModel, XlsxMetadataModel,
@@ -228,10 +229,10 @@ function openMetadata(entries: Map<string, Uint8Array>, metadata: XlsxMetadataMo
 }
 function requiredRoot(document: OoxmlXmlDocument, namespaceUri: string, localName: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0]!;
+    return itemAt(roots, 0);
 }
 function requiredSheetData(root: OoxmlXmlElement, namespaceUri: string, partPath: string): OoxmlXmlElement {
     const sheetData = selectedSheetData(root, namespaceUri);

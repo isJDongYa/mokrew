@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { functionProfile } from '../compatibility/profiles.js';
 import { documentTarget } from '@mokrew/contracts/document-review';
 import { sheetAddress, sheetSplitPanes, type SheetView, type sheetAxes } from '@mokrew/document/sheet-layout';
@@ -21,7 +22,7 @@ function displayArea(axes:Axes,view:SheetView|undefined,bounds:Bounds) {
     : split.panes;
   const panes=windows.map(p=>({name:p.name,row:p.row,column:p.column,
     x:axes.columns.offset(p.column),y:axes.rows.offset(p.row)}));
-  return {panes,active:panes.find(p=>p.name===pane?.activePane)?.name??panes[0]!.name,
+  return {panes,active:panes.find(p=>p.name===pane?.activePane)?.name??itemAt(panes, 0).name,
     bounds:{...bounds,x:axes.columns.offset(bounds.left),y:axes.rows.offset(bounds.top),
       rightEdge:axes.columns.offset(bounds.right+1),bottomEdge:axes.rows.offset(bounds.bottom+1)}};
 }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { encodeBase64 } from '@mokrew/workbench/ui/values';
 import { zlibSync } from 'fflate';
 import { pictureSurface } from '@mokrew/workbench/ui/picture';
@@ -33,7 +34,7 @@ function pngChunk(name:string,data:Uint8Array){
   const bytes=new Uint8Array(12+data.length),view=new DataView(bytes.buffer);
   view.setUint32(0,data.length);bytes.set(new TextEncoder().encode(name),4);bytes.set(data,8);
   let sum=0xffffffff;
-  for(let i=4;i<bytes.length-4;i++)sum=crc[(sum^bytes[i]!)&255]!^(sum>>>8);
+  for(let i=4;i<bytes.length-4;i++)sum=itemAt(crc, (sum^itemAt(bytes, i))&255)^(sum>>>8);
   view.setUint32(bytes.length-4,sum^0xffffffff);
   return bytes;
 }
@@ -47,7 +48,7 @@ function compactPng(ctx:CanvasRenderingContext2D){
   const pixels=new Uint8Array((width*channels+1)*height);
   for(let row=0,out=0,k=0;row<height;row++){
     pixels[out++]=0;
-    for(let col=0;col<width;col++,k+=4)for(let c=0;c<channels;c++)pixels[out++]=data[k+c]!;
+    for(let col=0;col<width;col++,k+=4)for(let c=0;c<channels;c++)pixels[out++]=itemAt(data, k+c);
   }
   const parts=[new Uint8Array([137,80,78,71,13,10,26,10]),pngChunk('IHDR',header),
     pngChunk('IDAT',zlibSync(pixels,{level:9})),pngChunk('IEND',new Uint8Array())];

@@ -1,5 +1,5 @@
 import { sheetAxes, sheetDrawingBox } from '@mokrew/document/sheet-layout';
-import { object, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, type Fields } from '@mokrew/contracts/field-values';
 
 type Axes=ReturnType<typeof sheetAxes>;
 export const arrangementActions=[
@@ -38,7 +38,7 @@ export function arrangeDrawings(axes:Axes,sheetId:string,list:Fields[],action:Ar
   if(list.length<minimumObjects(action))return [];
   const move=anchorCommand(axes,sheetId);
   const boxes=list.map(d=>({d,...sheetDrawingBox(axes,object(d.anchor))}));
-  const frame=boxes[0]!;
+  const frame=itemAt(boxes, 0);
   const left=Math.min(...boxes.map(b=>b.start.x)),right=Math.max(...boxes.map(b=>b.start.x+b.width));
   const top=Math.min(...boxes.map(b=>b.start.y)),bottom=Math.max(...boxes.map(b=>b.start.y+b.height));
   const horizontal=action==='distributeX';

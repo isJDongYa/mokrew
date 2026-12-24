@@ -3,7 +3,7 @@ import {borderStyles, borderLineGrid} from './sheet-border-styles.js';
 import { angleDial, borderDiagram, numberCategories } from './sheet-format-widgets.js';
 import { fontSizes, typefaces } from '@mokrew/document/ui/office-workbench';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -179,7 +179,7 @@ export function openSheetCellFormat(app: Workbench, selection: SheetSelection,
   line.append(exampleText);
   const previewFont=()=>{
     const b=box(bold).checked,i=box(italic).checked;
-    if (document.activeElement!==weight.control) weight.control.value=styles[Number(b)+2*Number(i)]!;
+    if (document.activeElement!==weight.control) weight.control.value=itemAt(styles, Number(b)+2*Number(i));
     const script=scripts.control.value;
     Object.assign(exampleText.style,{fontFamily:name.control.value,fontSize:Math.min(56,Number(size.control.value)*(script==='baseline'?1:.7))+'pt',
       fontWeight:b?'bold':'normal',fontStyle:i?'italic':'normal',color:fontColor.control.value,

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { formulaText } from '../spreadsheet/formulaCalculation.js';
 import { rewriteXlsxFormulaSheetReference } from '../spreadsheet/formulaReferences.js';
 
@@ -46,22 +47,22 @@ export function sheetDependencies(ast:Model,query:Query,signal?:AbortSignal){
     signal?.throwIfAborted();
     let i=index++;
     if(i<names.length){
-      const n=names[i]!;
+      const n=itemAt(names, i);
       if(n.scope.sheetId===undefined||n.scope.sheetId===sheetId)
         items.push({kind:'name',scope:n.scope.kind,name:n.name,...references(n.formula)});
       continue;
     }
     i-=names.length;
-    if(i<tables.length){items.push({kind:'table',name:tables[i]!.name});continue;}
+    if(i<tables.length){items.push({kind:'table',name:itemAt(tables, i).name});continue;}
     i-=tables.length;
-    if(i<drawings.length){const d=drawings[i]!;items.push({kind:'drawing',type:d.kind,id:d.id});continue;}
+    if(i<drawings.length){const d=itemAt(drawings, i);items.push({kind:'drawing',type:d.kind,id:d.id});continue;}
     i-=drawings.length;
     if(i<pivots.length){
-      const pivot=pivots[i]!;
+      const pivot=itemAt(pivots, i);
       if(pivot.sourcePart===owner.partPath)items.push({kind:'pivot',cache:pivot.cacheId,blocker:'shared-cache'});
       continue;
     }
-    const cell=sheet.cells[i-pivots.length]!;
+    const cell=itemAt(sheet.cells, i-pivots.length);
     const metadata=cell.metadata!==undefined||cell.valueMetadata!==undefined;
     if(!cell.formula&&!metadata)continue;
     items.push({kind:'cell',address:cell.reference,formulaKind:cell.formula?.kind,

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {formulaProfile} from './profiles.js';
 import {worksheetBranchRisk} from '../ast/worksheetBranches.js';
 import type {XlsxPackageSource} from '../ast/packageSource.js';
@@ -30,7 +31,7 @@ export function compatibilityPage(ast:Workbook,query:Query,signal?:AbortSignal){
       if((scanned&255)===0)signal?.throwIfAborted();
       if(scanned>=scanLimit||items.length>=limit)
         return {scope,profile:formulaProfile,offset,items,scanned,incomplete,nextOffset:start+i,truncated:true,continuation:'cell-index'};
-      const cell=sheet.cells[i]!;
+      const cell=itemAt(sheet.cells, i);
       scanned++;
       const f=cell.formula;
       const rich=cell.metadata?.richValue;
@@ -62,7 +63,7 @@ export function compatibilityPage(ast:Workbook,query:Query,signal?:AbortSignal){
       signal?.throwIfAborted();
       if(scanned>=scanLimit||items.length>=limit)
         return {scope,profile:formulaProfile,offset,items,scanned,incomplete,nextOffset:start+i,truncated:true,continuation:'cell-index'};
-      const thread=threads[i]!;
+      const thread=itemAt(threads, i);
       scanned++;
       items.push({sheetId:id,cell:thread.reference??'',kind:'threadedComment',messages:thread.messages.length,
         issues:[{risk:'thread-loss',reason:'threaded-comments'}]});

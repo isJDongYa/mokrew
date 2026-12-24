@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import { cellAt, cellOffset, rowOffset } from './gridIndex.js';
 import { manualCalculationPending, formulaIssue, formulaSnapshot } from '../spreadsheet/formulaSnapshot.js';
@@ -130,7 +131,7 @@ export function assertXlsxPasteValues(ast:PasteWorkbook,sheetId:string,area:Rect
   const sheet=ast.worksheets.get(sheetId);
   if (!sheet || !area) return;
   for (let i=cellOffset(sheet.cells,area.start);i<sheet.cells.length;i++) {
-    const cell=sheet.cells[i]!;
+    const cell=itemAt(sheet.cells, i);
     if (cell.row>area.end.row) break;
     if (cell.column<area.start.column || cell.column>area.end.column) continue;
     const error=pasteIssue(ast,sheetId,cell,environment);
@@ -147,7 +148,7 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
   if (height*width>maximumCells) return;
   const rowFormats = new Map<number,number>();
   for (let index=rowOffset(sheet.rows,start.row);index<sheet.rows.length;index++) {
-    const row=sheet.rows[index]!;
+    const row=itemAt(sheet.rows, index);
     if (row.index>end.row) break;
     if (row.customFormat && row.styleIndex!==undefined) rowFormats.set(row.index,row.styleIndex);
   }
@@ -212,8 +213,8 @@ function foreignValidationCommands(copied:Transfer,target:Address,sheet:string,d
   const commands:DocumentFields[]=[];
   function edit(rule:ValidationRule,areas:Rectangle[],validationId?:string) {
     const {id:_id,index:_index,uid:_uid,formula1,formula2,...properties}=rule;
-    const original = parseXlsxCellRangeReference(rule.ranges[0]!).start;
-    const first=areas[0]!.start;
+    const original = parseXlsxCellRangeReference(itemAt(rule.ranges, 0)).start;
+    const first=itemAt(areas, 0).start;
     const translate=(formula:string)=>validationId ? translateXlsxFormulaA1References(formula,first.row-original.row,first.column-original.column)
       : translateForeignFormula(formula,first.row-original.row,first.column-original.column);
     commands.push({...properties,kind:'sheet.setDataValidation',sheetId:sheet,validationId,ranges:areas.map(rectangleRef),
@@ -280,7 +281,7 @@ export function planForeignClipboardPaste(dateSystem: DateSystem,request: Docume
   const destinations = (axis: 'rows'|'columns', value: unknown, count: number): number[] | undefined => {
     if (value === undefined) return;
     if (mode !== 'values' || transpose || !isList(value) || value.length !== count || !value.every(index=>typeof index==='number') || value.some((index,offset) =>
-      !Number.isSafeInteger(index) || index < 1 || index > sheetLimits[axis] || offset>0 && index<=value[offset-1]!)) {
+      !Number.isSafeInteger(index) || index < 1 || index > sheetLimits[axis] || offset>0 && index<=itemAt(value, offset-1))) {
       throw new RangeError('Invalid visible clipboard destination');
     }
     return [...value];

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 // Pivot operands are field / item captions, never cell addresses. Compile once
 // per transaction and evaluate against the aggregates for each output cell.
 type Expr=(values:ReadonlyMap<string,number>)=>number;
@@ -7,7 +8,7 @@ const binary:Record<string,(a:number,b:number)=>number>={
 };
 const functions:Record<string,(args:number[])=>number>={
   SUM:a=>a.reduce((l,r)=>l+r,0),MIN:a=>Math.min(...a),MAX:a=>Math.max(...a),
-  AVERAGE:a=>functions.SUM!(a)/a.length,ABS:a=>a.length===1?Math.abs(a[0]!):NaN,
+  AVERAGE:a=>functions.SUM!(a)/a.length,ABS:a=>a.length===1?Math.abs(itemAt(a, 0)):NaN,
   ROUND:([n,d=0,...rest])=>n===undefined||rest.length||!Number.isInteger(d)||Math.abs(d)>15?NaN:
     Math.sign(n)*Math.round(Math.abs(n)*10**d)/10**d,
 };

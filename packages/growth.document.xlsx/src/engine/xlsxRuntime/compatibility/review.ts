@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {saveProblems} from '../compiler/saveChecks.js';
 import type {CompatibilityIssue,TargetDecision} from '@mokrew/contracts/document-engine';
 import type {ReviewContext,ReviewResult} from '@mokrew/document/native';
@@ -32,7 +33,7 @@ function* selectedCells(sheet:Worksheet,range?:Range):Generator<Cell>{
   if(!range){yield* sheet.cells;return}
   const {start,end}=range;
   for(let i=cellOffset(sheet.cells,start);i<sheet.cells.length;i++){
-    const cell=sheet.cells[i]!;
+    const cell=itemAt(sheet.cells, i);
     if(cell.row>end.row)return;
     if(cell.column>=start.column&&cell.column<=end.column)yield cell;
   }
@@ -103,7 +104,7 @@ export function reviewWorkbook(ast:Root,request:ReviewContext,context:Context):R
     if(grid){
       const simple=grid.singlePayload&&grid.selected===0&&grid.candidates.length===2&&grid.candidates[1]?.branch==='fallback'&&
         grid.candidates[1].count===0&&grid.requires.length===1&&
-        ['http://schemas.openxmlformats.org/spreadsheetml/2006/main','http://purl.oclc.org/ooxml/spreadsheetml/main'].includes(grid.requires[0]!);
+        ['http://schemas.openxmlformats.org/spreadsheetml/2006/main','http://purl.oclc.org/ooxml/spreadsheetml/main'].includes(grid.requires[0]??'');
       if(simple&&(legacy||storage))decision('sheetData:'+key,legacy?'may-read-empty':'choice:0','observed','worksheet-branches/strict,transitional');
       issue('source-branch:'+String(grid.selected),key,'preserve');
       if(grid.competing){

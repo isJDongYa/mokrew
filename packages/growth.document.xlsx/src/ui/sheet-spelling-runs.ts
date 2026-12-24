@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export type SpellingRun={text:string;preserveSpace?:boolean;properties?:Record<string,unknown>};
 type Replacement={start:number;word:string;replacement:string};
 
@@ -23,8 +24,8 @@ export function spellingRichValue(runs:readonly SpellingRun[],edits:readonly Rep
   let original=0,position=0,index=0,shift=0;
   const output=runs.map(run=>{
     original+=run.text.length;
-    while(index<changes.length&&changes[index]!.end<=original){
-      const change=changes[index++]!;
+    while(index<changes.length&&itemAt(changes, index).end<=original){
+      const change=itemAt(changes, index++);
       shift=change.target+change.replacement.length-change.end;
     }
     const current=changes[index];

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Rule } from '../spreadsheet/cellPresentation.js';
 import type { Scalar } from '../spreadsheet/dataSemantics.js';
 import type { CalculationSheet, CalendarWorkbook, StringTable } from '../spreadsheet/calculationTypes.js';
@@ -46,7 +47,7 @@ function buildContext(ast:ConditionReader,sheet:ConditionalSheet){
   const formula=(rule:Rule,cell:Point,expression:string)=>{
     if (typeof expression!=='string') return;
     const exact=duplicateExpression(expression);
-    if(exact&&exact.anchor===bounds.get(rule)![0]!.startCell){
+    if(exact&&exact.anchor===itemAt(bounds.get(rule)!, 0).startCell){
       let counts=duplicateCounts.get(rule);
       if(!counts){
         const {area}=exact;
@@ -63,7 +64,7 @@ function buildContext(ast:ConditionReader,sheet:ConditionalSheet){
     }
     if(!ast.workbook||!ast.worksheets||!sheet.id)return;
     calculation ??= calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings??[],{references:[],snapshot:true});
-    const anchor=bounds.get(rule)![0]!.start;
+    const anchor=itemAt(bounds.get(rule)!, 0).start;
     const translated=translateXlsxFormulaA1References(expression,cell.row-anchor.row,cell.column-anchor.column);
     const value=calculation.evaluateAt(sheet.id,cell.ref??cell.reference??formatXlsxCellReference(cell),translated);
     if(value.kind==='boolean'||value.kind==='number'||value.kind==='text') return value.value;

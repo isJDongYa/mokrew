@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { isDeepStrictEqual } from 'node:util';
 import {validatePivotContent} from './pivotContentModel.js';
@@ -100,7 +101,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
 
     const main=root(entries,parts.workbook);
     const groups=kids(main,'pivotCaches');
-    if (groups.length>1 || (groups.length && !kids(groups[0]!,'pivotCache').length))
+    if (groups.length>1 || (groups.length && !kids(itemAt(groups, 0),'pivotCache').length))
         invalid(parts.workbook,'expected one nonempty pivotCaches group');
     const extended=workbookPivotGroups(main,profile,parts.workbook);
     const declarations=[...groups.flatMap(group=>kids(group,'pivotCache')),...extended.olap,...extended.external];
@@ -127,7 +128,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
         if (claimed.has(path)) invalid(path,'multiple worksheet relationships');
         claimed.add(path);
         const cache=ids.get(table.cacheId), references=links.get(path)??[];
-        if (!cache || references.length!==1 || references[0]!.resolvedTarget!==cache.partPath)
+        if (!cache || references.length!==1 || itemAt(references, 0).resolvedTarget!==cache.partPath)
             invalid(path,'cacheId '+table.cacheId+' and pivotCacheDefinition relationship disagree');
         used.add(cache.partPath);
         validateTable(table,cache);
@@ -164,7 +165,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
         }
         const source=cache.source;
         if (source.kind==='worksheet') {
-            const input=kids(sources[0]!,'worksheetSource');
+            const input=kids(itemAt(sources, 0),'worksheetSource');
             const extended=cache.dynamicSource;
             const ownFormula=extended?.host==='cacheSource'&&extended.kind==='formula';
             if (input.length!==(ownFormula?0:1)) invalid(path,'expected one worksheetSource');
@@ -226,7 +227,7 @@ function validateTable(table:Table,cache:Cache) {
     }
     for (const page of table.pageFields) checkIndex(path,'page field',page.field,total);
     for (const [index,field] of table.fields.entries()) {
-        const source=cache.fields[index]!;
+        const source=itemAt(cache.fields, index);
         const size=source.group?.items.length || source.sharedItems.length;
         for (const item of field.items) if (item.cacheIndex!==undefined)
             checkIndex(path,'field '+index+' item',item.cacheIndex,size);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxDateSystem } from './spreadsheetTypes.js';
 import { xlsxSerialToDateTime, xlsxSerialToDuration } from './dateSerial.js';
@@ -74,7 +75,7 @@ export function formatXlsxNumber(value: number, formatCode = 'General', options:
 // A short m following hours or preceding seconds is a minute, even when
 // quoted labels or escaped separators intervene between the fields.
 function minuteField(fields: readonly TimeField[], index: number) {
-    return fields[index]!.width <= 2 && (fields[index - 1]?.symbol === 'h' || fields[index + 1]?.symbol === 's');
+    return itemAt(fields, index).width <= 2 && (fields[index - 1]?.symbol === 'h' || fields[index + 1]?.symbol === 's');
 }
 
 export function xlsxTemporalFormatKind(formatCode: string | ReturnType<typeof parseXlsxNumberFormat>, sectionIndex: number) {
@@ -163,7 +164,7 @@ function parseNumberFormatSection(source: string, index: number) {
     let color: string | undefined;
     let locale: Readonly<{ currency: string; localeId: string | undefined; }> | undefined;
     for (let offset = 0; offset < source.length;) {
-        const character = source[offset]!;
+        const character = source.charAt(offset);
         if (character === '"') {
             const end = source.indexOf('"', offset + 1);
             if (end < 0)
@@ -179,7 +180,7 @@ function parseNumberFormatSection(source: string, index: number) {
             }
             const raw = source.slice(offset, offset + 2);
             const kind = character === '\\' ? 'literal' : character === '_' ? 'spacing' : 'fill';
-            tokens.push(token(kind, raw, { value: source[offset + 1]!, ...(character === '\\' ? { escaped: true } : {}) }));
+            tokens.push(token(kind, raw, { value: source.charAt(offset + 1), ...(character === '\\' ? { escaped: true } : {}) }));
             offset += 2;
             continue;
         }
@@ -224,7 +225,7 @@ function parseNumberFormatSection(source: string, index: number) {
         }
         const dateTime = /^(?:yyyy|yyy|yy|mmmmm|mmmm|mmm|mm|m|dddd|ddd|dd|d|hh|h|ss|s)/iu.exec(remaining)?.[0];
         if (dateTime) {
-            tokens.push(token('dateTime', dateTime, { symbol: dateTime[0]!.toLowerCase(), width: dateTime.length }));
+            tokens.push(token('dateTime', dateTime, { symbol: dateTime.charAt(0).toLowerCase(), width: dateTime.length }));
             offset += dateTime.length;
             continue;
         }
@@ -245,7 +246,7 @@ function parseNumberFormatSection(source: string, index: number) {
             continue;
         }
         let end = offset + 1;
-        while (end < source.length && !'["\\_*@.%,/0#?]'.includes(source[end]!)
+        while (end < source.length && !'["\\_*@.%,/0#?]'.includes(source.charAt(end))
             && !/^(?:AM\/PM|A\/P|E[+-]?0+|yyyy|yyy|yy|mmmm|mmm|mm|m|dddd|ddd|dd|d|hh|h|ss|s)/iu.test(source.slice(end))) {
             end += 1;
         }
@@ -270,7 +271,7 @@ function bracketToken(raw: string, content: string) {
     if (/^(?:black|blue|cyan|green|magenta|red|white|yellow|color *\d+)$/iu.test(content))
         return token('color', raw, { name: content });
     if (/^[hms]+$/iu.test(content))
-        return token('elapsedTime', raw, { symbol: content[0]!.toLowerCase(), width: content.length });
+        return token('elapsedTime', raw, { symbol: content.charAt(0).toLowerCase(), width: content.length });
     if (content.startsWith('$')) {
         // [MS-XLSX] §2.5.4 uses a full culture tag in place of LCID.
         // The last component of "de-DE" also looks like a hex number.
@@ -408,7 +409,7 @@ function roundedDigits(value: number, places: number) {
     if (keep < 0) return '0';
     if (keep >= digits.length) return digits.padEnd(keep, '0');
     const head = digits.slice(0, keep) || '0';
-    return digits[keep]! < '5' ? head : String(BigInt(head) + 1n);
+    return digits.charAt(keep) < '5' ? head : String(BigInt(head) + 1n);
 }
 
 function formatDecimal(value: number, tokens: readonly FormatToken[], separators: Separators) {
@@ -434,7 +435,7 @@ function formatDecimal(value: number, tokens: readonly FormatToken[], separators
     for (let i = lastWhole; i >= 0; i--) {
         if (tokens[i]?.kind !== 'placeholder') continue;
         first = i;
-        parts[i] = [...tokens[i]!.raw].reverse().map(integerDigit).reverse().join('');
+        parts[i] = [...itemAt(tokens, i).raw].reverse().map(integerDigit).reverse().join('');
     }
     const overflow: string[] = [];
     while (cursor > 0) overflow.push(integerDigit());
@@ -444,9 +445,9 @@ function formatDecimal(value: number, tokens: readonly FormatToken[], separators
         let decimal = places === 0;
         for (let i = point + 1; i < tokens.length; i++) {
             if (tokens[i]?.kind !== 'placeholder') continue;
-            parts[i] = [...tokens[i]!.raw].map(symbol =>
+            parts[i] = [...itemAt(tokens, i).raw].map(symbol =>
                 fraction[offset++] ?? (symbol === '0' ? '0' : symbol === '?' ? ' ' : '')).join('');
-            decimal ||= parts[i]!.length > 0;
+            decimal ||= itemAt(parts, i).length > 0;
         }
         parts[point] = (first < 0 ? overflow.reverse().join('') : '') + (decimal ? separators.decimal : '');
     }
@@ -536,7 +537,7 @@ function formatDateTime(serial: number, section: Section, dateSystem: XlsxDateSy
     let output = elapsed && serial < 0 ? '-' : '';
     let field = 0;
     for (let i = 0; i < tokens.length; i++) {
-        const token = tokens[i]!;
+        const token = itemAt(tokens, i);
         if (token.kind === 'elapsedTime') {
             const hours = BigInt('days' in parts ? (parts.days ?? 0) : 0) * 24n + BigInt(parts.hour);
             const minutes = hours * 60n + BigInt(parts.minute);
@@ -605,7 +606,7 @@ function dateTokenValue(token: string, parts: ReturnType<typeof displayedTime>, 
     if (!minutes && lower.length >= 3) {
         if (locale) return localizedDateName(locale, 'month', lower.length === 3 ? 'short' : lower.length === 4 ? 'long' : 'narrow',
             new Date(Date.UTC(2000, number - 1, 1)));
-        return lower.length === 3 ? MONTHS_SHORT[number - 1] : lower.length === 4 ? MONTHS_LONG[number - 1] : MONTHS_LONG[number - 1]![0];
+        return lower.length === 3 ? MONTHS_SHORT[number - 1] : lower.length === 4 ? MONTHS_LONG[number - 1] : itemAt(MONTHS_LONG, number - 1)[0];
     }
     return lower.length === 2 ? String(number).padStart(2, '0') : String(number);
 }
@@ -635,7 +636,7 @@ export function xlsxNumberFormatLocale(localeId: string | undefined) {
     }
     // Preserve the optional calendar/numeral mask and private tags in the
     // format AST without passing them as unsupported Intl locale names.
-    const language = localeId.split(',')[0]!;
+    const language = itemAt(localeId.split(','), 0);
     if (/^x-/iu.test(language)) return;
     try { return Intl.getCanonicalLocales(language)[0]; } catch { return undefined; }
 }

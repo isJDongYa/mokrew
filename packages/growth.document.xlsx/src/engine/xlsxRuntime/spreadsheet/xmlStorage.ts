@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { ooxmlContentTypeForPart, type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -83,7 +84,7 @@ export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string
   const links=new Map(model.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
   const reachable=new Set([workbook]);
   for (const path of reachable) for(const r of links.get(path)??[]) {
-    if(r.targetMode==='Internal')reachable.add(r.resolvedTarget.split(/[?#]/u)[0]!);
+    if(r.targetMode==='Internal')reachable.add(itemAt(r.resolvedTarget.split(/[?#]/u), 0));
   }
   const items:Store[]=[],issues:Issue[]=[];
   const drawings=new Map<string,ReturnType<typeof drawingContentIds>>(),contents=new Set<string>();
@@ -228,6 +229,6 @@ export function validateXlsxXmlStores(entries:Entries,stores:XmlStores|undefined
     }
     return tree;
   }, parts, profile.conformance);
-  if(result.issues.length)throw new Error(result.issues[0]!.part+': '+result.issues[0]!.detail);
+  if(result.issues.length)throw new Error(itemAt(result.issues, 0).part+': '+itemAt(result.issues, 0).detail);
   if(result.checkedParts!==parts.length)throw new Error('Missing XSD for an XLSX shared XML part');
 }

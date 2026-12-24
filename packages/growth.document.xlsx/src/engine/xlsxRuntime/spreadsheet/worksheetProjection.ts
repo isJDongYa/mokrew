@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OfficeSpreadsheetCell, OfficeSpreadsheetComment, OfficeSpreadsheetConditionalFormattingRule, OfficeSpreadsheetDataValidation, OfficeSpreadsheetHyperlink, OfficeSpreadsheetSparklineGroup, XlsxSparklineColor, XlsxWorksheetCellModel, XlsxWorksheetModel, XlsxWorksheetDrawing, XlsxCellPresentation, XlsxSharedStringItemModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, Relationship, XmlNode } from '@mokrew/document/opc/ooxml/index';
 import { missingArrayIssue } from './missingArray.js';
@@ -93,7 +94,7 @@ export function parseWorksheet(pkg: PreviewPackage, worksheetPartPath: string, o
     const semanticHyperlinks = options.worksheetModel?.hyperlinks ?? [];
     const hyperlinks: OfficeSpreadsheetHyperlink[] = projectWorksheetHyperlinks(semanticHyperlinks);
     const threadIds = new Set((options.worksheetModel?.reviewConversations ?? [])
-        .map(conversation => conversation.messages[0]!.id.toUpperCase()));
+        .map(conversation => itemAt(conversation.messages, 0).id.toUpperCase()));
     const threadLayouts = new Map<string,Pick<OfficeSpreadsheetComment,'ref'|'visible'|'anchor'> & {id:string}>();
     for (const note of options.worksheetModel?.comments ?? []) {
         const rootId = xlsxThreadPlaceholderId(note.author.name);
@@ -376,8 +377,8 @@ export function parseWorksheet(pkg: PreviewPackage, worksheetPartPath: string, o
             classicComments: comments,
             conversations: (options.worksheetModel?.reviewConversations ?? []).map((conversation) => ({
                 id: conversation.id, reference: conversation.reference, done: conversation.done,
-                ...(threadLayouts.has(conversation.messages[0]!.id.toUpperCase())
-                    ? {noteLayout: threadLayouts.get(conversation.messages[0]!.id.toUpperCase())} : {}),
+                ...(threadLayouts.has(itemAt(conversation.messages, 0).id.toUpperCase())
+                    ? {noteLayout: threadLayouts.get(itemAt(conversation.messages, 0).id.toUpperCase())} : {}),
                 messages: conversation.messages.map((message) => ({
                     id: message.id, text: message.text, done: message.done,
                     ...(message.parentId ? { parentId: message.parentId } : {}),

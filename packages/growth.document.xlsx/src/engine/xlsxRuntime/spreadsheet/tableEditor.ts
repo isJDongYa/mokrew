@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WorksheetTable } from './table.js';
 import { isList } from './array.js';
 import type {
@@ -139,8 +140,8 @@ export function addLocalQuery(entries: Map<string, Uint8Array>, input: LocalQuer
         const fields=child(child(host,'queryTableRefresh',{preserveSortFilterLayout:0,nextId:columns.length+1}),'queryTableFields',{count:columns.length});
         const nodes=childOoxmlElements(firstOoxmlElement(table,ns,'tableColumns')!,ns,'tableColumn');
         columns.forEach(({name},i)=>{
-            setOoxmlAttribute(nodes[i]!,ooxmlName('','uniqueName',''),String(i+1));
-            setOoxmlAttribute(nodes[i]!,ooxmlName('','queryTableFieldId',''),String(i+1));
+            setOoxmlAttribute(itemAt(nodes, i),ooxmlName('','uniqueName',''),String(i+1));
+            setOoxmlAttribute(itemAt(nodes, i),ooxmlName('','queryTableFieldId',''),String(i+1));
             child(fields,'queryTableField',{id:i+1,tableColumnId:i+1,name});
         });
         recipe(host);
@@ -214,7 +215,7 @@ export function applyXlsxAddTableEdit(entries: Map<string, Uint8Array>, edit: Ta
     }
     const tableTree = tableDocument(context, { ...edit, name:tableName, columns, ...rowSettings }, range, numericId);
     editTableAlternative(tableTree.children[0],edit);
-    identifyXlsxTable(entries, tableTree.children[0]!);
+    identifyXlsxTable(entries, tableTree.children[0]);
     if (edit.localQuery!==undefined) addLocalQuery(entries,edit.localQuery,{tablePart,tableTree,columns,queryName});
     else writeXlsxPartTree(entries, tablePart, tableTree);
     updateOoxmlContentTypes(entries, { overrides: { [tablePart]: TABLE_CONTENT_TYPE } }, xlsxPartDrafts(entries));
@@ -255,14 +256,14 @@ function releaseLocalQuery(entries: Map<string, Uint8Array>,context: TableContex
         r.targetMode==='Internal'&&r.resolvedTarget.split(/[?#]/u)[0]===target));
     const outgoing=links(table.partPath);
     if(release.confirmed!==true||table.range!==release.range||table.connectionId!==connectionId
-        ||outgoing.length!==1||outgoing[0]!.type!==role+'/queryTable'||outgoing[0]!.resolvedTarget!==part
+        ||outgoing.length!==1||itemAt(outgoing, 0).type!==role+'/queryTable'||itemAt(outgoing, 0).resolvedTarget!==part
         ||links(part).length||incoming(part).length!==1||incoming(table.partPath).length!==1
         ||table.columns.some((column)=>column.xmlColumn||column.calculatedColumnFormula))
         throw Error('查询输出有关联部件或已更改，无法移除。');
     const query=firstOoxmlElement(readXlsxPartTree(entries,part),ns,'queryTable');
     const connections=links(inspection.parts.workbook).filter(r=>r.type===role+'/connections'&&r.targetMode==='Internal');
     if(connections.length!==1)throw Error('查询连接关系已变更。');
-    const path=connections[0]!.resolvedTarget;
+    const path=itemAt(connections, 0).resolvedTarget;
     const tree=readXlsxPartTree(entries,path);
     const records=childOoxmlElements(firstOoxmlElement(tree,ns,'connections')!,ns,'connection');
     const connection=records.find(c=>Number(getOoxmlAttribute(c,'','id'))===connectionId);
@@ -397,7 +398,7 @@ export function applyXlsxUpdateTableEdit(entries: Map<string, Uint8Array>, edit:
         throw new Error('Cannot remove a bound XML or query table column by resizing the table');
     if (edit.autoFilter!==false && table.filter?.columns.some((item)=>removed(item.columnId)))
         throw new Error('Cannot remove an active filter column by resizing the table');
-    if (shift && retained.some((old,i: number)=>old && old.name!==columns[i]!.name))
+    if (shift && retained.some((old,i: number)=>old && old.name!==itemAt(columns, i).name))
         throw new Error('调整表格范围时不能同时更改保留列的名称。');
     if (name !== table.name) updateTablePivotSources(entries,context,table,name);
     const renamed = !shift && rewriteTableNames(entries,context.workbook,context.sheet,table,name,columns);
@@ -512,7 +513,7 @@ function updateTableColumns(root: OoxmlXmlElement, namespaceUri: string, columns
             node.name=ooxmlName(root.name.prefix,'tableColumn',namespaceUri);
             return node;
         });
-        const insertion=container.children.indexOf(existing[0]!);
+        const insertion=container.children.indexOf(itemAt(existing, 0));
         const prior=new Set(existing);
         container.children=container.children.filter(child=>child.kind!=='element'||!prior.has(child));
         container.children.splice(insertion,0,...result);
@@ -520,13 +521,13 @@ function updateTableColumns(root: OoxmlXmlElement, namespaceUri: string, columns
         return;
     }
     for (let index = 0; index < Math.min(existing.length, columns.length); index += 1)
-        updateTableColumn(existing[index], namespaceUri, columns[index]!);
+        updateTableColumn(existing[index], namespaceUri, itemAt(columns, index));
     for (let index = existing.length - 1; index >= columns.length; index -= 1)
-        container.children.splice(container.children.indexOf(existing[index]!), 1);
+        container.children.splice(container.children.indexOf(itemAt(existing, index)), 1);
     let nextId = Math.max(0, ...usedIds) + 1;
     for (let index = existing.length; index < columns.length; index += 1) {
         while (usedIds.has(nextId)) nextId += 1;
-        const element = serializeTableColumn(namespaceUri, columns[index]!, nextId);
+        const element = serializeTableColumn(namespaceUri, itemAt(columns, index), nextId);
         element.name = ooxmlName(root.name.prefix, 'tableColumn', namespaceUri);
         const lastColumn = childOoxmlElements(container, namespaceUri, 'tableColumn').at(-1);
         const insertion = lastColumn ? container.children.indexOf(lastColumn) + 1 : 0;

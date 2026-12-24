@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxDateSystem, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
@@ -142,7 +143,7 @@ export function evaluateXlsxConditionalFormatting(rule: Condition, value: Scalar
         const numbers = values.filter(numeric).sort((left: number, right: number) => left - right);
         if (!numbers.length) return false;
         const count = Math.min(numbers.length, rule.percent ? Math.ceil(numbers.length * rank / 100) : rank);
-        return rule.bottom ? value <= numbers[count - 1]! : value >= numbers[numbers.length - count]!;
+        return rule.bottom ? value <= itemAt(numbers, count - 1) : value >= itemAt(numbers, numbers.length - count);
     }
     return false;
 }

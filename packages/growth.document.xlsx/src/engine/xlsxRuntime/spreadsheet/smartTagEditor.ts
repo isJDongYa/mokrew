@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
   XlsxCellSmartTagEdit, XlsxCellSmartTagsEdit, XlsxSetSmartTagRegistryEdit,
@@ -198,10 +199,10 @@ function validateText(value: string, label: string): void {
 }
 function requiredRoot(document: ReturnType<typeof parseOoxmlXml>, namespaceUri: string, localName: 'workbook' | 'worksheet', partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0]!;
+    return itemAt(roots, 0);
 }
 function insertWorkbookChild(root: OoxmlXmlElement, element: OoxmlXmlElement, desired: number): void {
     const order = new Map([

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { decodeSpreadsheetText } from './spreadsheetText.js';
 import type { OoxmlXmlElement as Element } from '@mokrew/document/opc/ooxml/index';
@@ -68,7 +69,7 @@ export function parseMetadataMdx(store:Element|undefined,catalog:Element|undefin
     const body=children(item);
     if (body.length!==1) throw new Error('XLSX mdx requires exactly one tuple, set, property or KPI');
     return Object.freeze({index:id,connection:lookup(item,'n'),
-      functionType:enumValue(item,'f',['m','v','s','c','r','p','k']),details:details(body[0]!)});
+      functionType:enumValue(item,'f',['m','v','s','c','r','p','k']),details:details(itemAt(body, 0))});
   }) : [];
   if (catalog) {
     if (!records.length) throw new Error('XLSX mdxMetadata requires at least one record');

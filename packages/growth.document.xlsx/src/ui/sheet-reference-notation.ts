@@ -92,7 +92,7 @@ export function r1c1FormulaReferences(source: string, origin: Address): R1Refere
     const sheet = qualifier.exec(rest);
     const prefix = sheet?.[0] ?? '';
     const position = index+prefix.length;
-    const match = index>0 && /[\p{L}\p{N}_.]/u.test(source[index-1]!) ? undefined : matchR1C1(source.slice(position),origin);
+    const match = index>0 && /[\p{L}\p{N}_.]/u.test(source.charAt(index-1)) ? undefined : matchR1C1(source.slice(position),origin);
     if (match) {
       const name = (sheet?.[1]?.replaceAll("''","'") ?? sheet?.[2]) ?? '';
       const external = /\[([^\]]+)\](.*)/u.exec(name);

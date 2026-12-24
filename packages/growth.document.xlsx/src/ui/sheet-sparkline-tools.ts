@@ -1,7 +1,7 @@
 import type { SheetSelection } from './sheet-workbench.js';
 import {sheetAddress,sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type {RangePicker} from './sheet-page-setup.js';
@@ -40,7 +40,7 @@ export function sparklineTab(tools:OfficeTools,sheet:Fields,selection:SheetSelec
   });
   const groups=new Set(selected.map(item=>object(item.group).id));
   const multi=groups.size>1;
-  const apply=(commands:Fields[])=>tools.app.act(()=>tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands}));
+  const apply=(commands:Fields[])=>tools.app.act(()=>tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands}));
   const update=(change:Fields)=>apply([setGroup(id,group,members,change)]);
   const remove=(groupId:unknown)=>({kind:'sheet.deleteSparklineGroup',sheetId:id,groupId});
   const subtract=(join:boolean)=>{
@@ -48,7 +48,7 @@ export function sparklineTab(tools:OfficeTools,sheet:Fields,selection:SheetSelec
     for(const key of groups){
       if(join&&key===group.id)continue;
       const others=all.filter(item=>object(item.group).id===key&&!selected.includes(item));
-      edits.push(others.length?setGroup(id,object(others[0]!.group),others):remove(key));
+      edits.push(others.length?setGroup(id,object(itemAt(others, 0).group),others):remove(key));
     }
     if(join)edits.push(setGroup(id,group,[...members,...selected.filter(item=>!members.includes(item))]));
     apply(edits);
@@ -61,7 +61,7 @@ export function sparklineTab(tools:OfficeTools,sheet:Fields,selection:SheetSelec
       const other=lines.filter(item=>!selected.includes(item));
       const separated=lines.filter(item=>selected.includes(item));
       if(!other.length)other.push(separated.shift()!);
-      const original=object(lines[0]!.group);
+      const original=object(itemAt(lines, 0).group);
       edits.push(setGroup(id,original,other),...separated.map(line=>setGroup(id,original,[line],{},true)));
     }
     if(edits.length)apply(edits);
@@ -81,7 +81,7 @@ export function sparklineTab(tools:OfficeTools,sheet:Fields,selection:SheetSelec
     if(members.length<2)return;
     const ranges=members.map(line=>sheetRange(stringValue(line.dataFormula)));
     const first=ranges[0];if(!first)return;
-    const prefix=stringValue(members[0]!.dataFormula);
+    const prefix=stringValue(itemAt(members, 0).dataFormula);
     const rows=first.start.row===first.end.row;
     const vary=rows?'row':'column',fixed=rows?'column':'row';
     if(first.end[fixed]-first.start[fixed]+1!==members.length||!ranges.every((range,index)=>
@@ -113,14 +113,14 @@ export function sparklineTab(tools:OfficeTools,sheet:Fields,selection:SheetSelec
       const parse=(value:string,dest:boolean)=>{
         const parts=value.trim().replace(/^=/u,'').split(/[;；]/u).map(part=>part.trim());
         if(parts.length===1){
-          const area=sheetRange(parts[0]!);
+          const area=sheetRange(itemAt(parts, 0));
           if(area){
             const {start,end}=area;
             const height=end.row-start.row+1,width=end.column-start.column+1;
             if(dest&&area.sheet&&area.sheet!==sheet.name)throw new Error(t('位置必须在当前工作表内','Choose a location on this worksheet'));
             if(dest&&height*width===lines.length)return lines.map((_,i)=>cell(start.row+Math.floor(i/width),start.column+i%width));
             if(!dest&&lines.length>1){
-              const prefix=parts[0]!.slice(0,parts[0]!.lastIndexOf('!')+1);
+              const prefix=itemAt(parts, 0).slice(0,itemAt(parts, 0).lastIndexOf('!')+1);
               if(height===lines.length)return lines.map((_,i)=>prefix+cell(start.row+i,start.column)+':'+cell(start.row+i,end.column));
               if(width===lines.length)return lines.map((_,i)=>prefix+cell(start.row,start.column+i)+':'+cell(end.row,start.column+i));
             }

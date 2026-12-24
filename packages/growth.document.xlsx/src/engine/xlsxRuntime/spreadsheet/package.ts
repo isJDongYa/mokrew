@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxPackageInspection, XlsxSheetKind } from './spreadsheetTypes.js';
 import type {
   OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlDocument, OoxmlXmlElement,
@@ -95,7 +96,7 @@ export function inspectXlsxPackage(entries: OoxmlArchiveEntries, packageModel?: 
         const matches = relationships.filter((candidate) => candidate.id === relationshipId);
         if (matches.length !== 1)
             throw new Error(`XLSX sheet relationship is missing or duplicated: ${name}`);
-        const relationship = matches[0]!;
+        const relationship = itemAt(matches, 0);
         const kind = sheetKindForRelationship(relationship.type, profile, name);
         const partPath = requiredInternalPart(entries, relationship, `${kind} ${name}`);
         const grid = kind === 'worksheet' && indexedWorksheet(entries, partPath);

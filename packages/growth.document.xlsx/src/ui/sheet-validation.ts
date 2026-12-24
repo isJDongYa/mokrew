@@ -1,4 +1,4 @@
-import { records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { formatXlsxQuotedItems, xlsxQuotedItems } from '@mokrew/xlsx-shared/validation-list';
 import { parseSheetDateEntry } from './sheet-date-entry.js';
 import type { RangePicker } from './sheet-page-setup.js';
@@ -81,7 +81,7 @@ function quickItems(t:Localize, initial:string[]){
     finish();
     const row=list.children[selected];
     if(!row)return;
-    const entry=active=input(t('编辑选项','Edit item'),choices[selected]!);
+    const entry=active=input(t('编辑选项','Edit item'),choices[selected]);
     entry.onblur=()=>{if(active===entry)finish()};
     entry.onkeydown=event=>{
       if(event.key!=='Enter'&&event.key!=='Escape')return;
@@ -96,7 +96,7 @@ function quickItems(t:Localize, initial:string[]){
     finish();
     const to=selected+direction;
     if(to<0||to>=choices.length)return;
-    choices.splice(to,0,choices.splice(selected,1)[0]!);
+    choices.splice(to,0,itemAt(choices.splice(selected,1), 0));
     selected=to;paint();
   }
   const add=button(t('添加候选项','Add option'),()=>{
@@ -411,7 +411,7 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
         }
       }
       if(!panel.isConnected)return;
-      await apply(pending.length>1?{kind:'document.batch',commands:pending}:pending[0]!);
+      await apply(pending.length>1?{kind:'document.batch',commands:pending}:itemAt(pending, 0));
       if(panel.isConnected)app.popups.close(true);
     }catch(reason){fail(reason instanceof Error?reason.message:String(reason))}
     finally{submit.disabled=false;form.inert=false}

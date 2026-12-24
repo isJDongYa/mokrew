@@ -65,12 +65,13 @@ export function sheetTextLayout(text: string, style: SheetTextStyle, rich: Sheet
     let last = segments.length;
     while (index < last) {
       const middle = (index + last) >>> 1;
-      if (segments[middle]!.end <= start) index = middle + 1;
+      if ((segments[middle]?.end ?? Infinity) <= start) index = middle + 1;
       else last = middle;
     }
     const parts: SheetTextRun[] = [];
-    for (; index < segments.length && segments[index]!.start < finish; index++) {
-      const segment = segments[index]!;
+    for (; index < segments.length; index++) {
+      const segment = segments[index];
+      if (!segment || segment.start >= finish) break;
       const value = text.slice(Math.max(start, segment.start), Math.min(finish, segment.end));
       if (value) parts.push({ text: value, style: segment.style });
     }
@@ -152,8 +153,14 @@ export function sheetTextLayout(text: string, style: SheetTextStyle, rich: Sheet
       // Justify wraps before the last line. Distributed alignment uses both
       // insets and centers single Latin words, including the final line.
       for (let i=firstLine;i<lines.length-(distributed?0:1);i++) {
-        const row=lines[i]!;
-        while (row.units.length>1 && row.units.at(-1)?.space) row.width-=row.units.pop()!.width;
+        const row=lines[i];
+        if (!row) continue;
+        while (row.units.length>1) {
+          const last=row.units.at(-1);
+          if (!last?.space) break;
+          row.units.pop();
+          row.width-=last.width;
+        }
         const remaining=limit-row.width;
         if (!row.units.length || remaining<=0) continue;
         const text=row.units.flatMap(unit=>unit.runs.map(run=>run.text)).join('');

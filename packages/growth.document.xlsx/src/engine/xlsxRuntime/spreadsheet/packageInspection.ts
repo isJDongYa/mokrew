@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxMedia } from './mediaResources.js';
 import type { VolatileDependencies } from './volatileDependencies.js';
 import type { LocalCubeDefinition } from './localCubeModel.js';
@@ -47,7 +48,7 @@ function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], as
     for (const row of set.relationships) {
       let issue: WorkbookPackageRelationship['issue'];
       if (row.targetMode === 'Internal') {
-        const target = row.resolvedTarget.split(/[?#]/u, 1)[0]!;
+        const target = itemAt(row.resolvedTarget.split(/[?#]/u, 1), 0);
         if (!entries.has(target)) issue = 'missing-target';
         else incoming.set(target, (incoming.get(target) ?? 0) + 1);
       } else if (row.diagnostic === 'invalid-external-uri') issue = 'invalid-uri';

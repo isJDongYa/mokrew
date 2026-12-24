@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -64,7 +64,7 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
         flag('h','主要横坐标轴','Primary horizontal',!horizontal?.hidden),flag('v','主要纵坐标轴','Primary vertical',!vertical?.hidden),
       ],v=>elementEdit({horizontal:v.h==='1',vertical:v.v==='1'})))],!axes.length),
     menu('轴标题','Axis titles',[...axesNames.map(([zh,en],i)=>({label:label(zh,en),
-      run:()=>form([titles[i]!],elementEdit)})),
+      run:()=>form([itemAt(titles, i)],elementEdit)})),
       ...titles.slice(2).map(item=>({label:item.label,run:()=>form([item],elementEdit)})),more(()=>form(titles,elementEdit))],!axes.length),
     menu('图表标题','Chart title',[
       tools.item(['无','None'],edit('setChartTitle',{title:''})),

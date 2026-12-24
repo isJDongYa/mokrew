@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isSheetRecord, recordsOf, textFields, numericFields, booleanFields, optionalText } from './sheet-inputs.js';
 import { intersectsSheetMerge, sheetColumn } from '@mokrew/document/sheet-layout';
 import type { SheetMerge } from '@mokrew/document/sheet-layout';
@@ -146,7 +147,7 @@ export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, st
           const room=(step:number,needed:number)=>{
             let span=0;
             for(let i=position+step;span<needed && i>=0 && i<page.columns.length;i+=step){
-              const next=page.columns[i]!;
+              const next=itemAt(page.columns, i);
               const neighbor=data.get(sheetColumn(next.index)+item.index);
               if(neighbor?.occupied || neighbor?.cellImage || merges.some(({merge})=>
                 intersectsSheetMerge(merge,item.index,next.index,item.index,next.index)))break;
@@ -256,7 +257,7 @@ function applyPrintGrayscale(surface: HTMLElement) {
       channels = [0,2,4].map(offset => Number.parseInt(hex.slice(offset, offset + 2), 16));
       if (hex.length === 8) alpha = Number.parseInt(hex.slice(6), 16) / 255;
     }
-    const gray = Math.round(channels[0]! * .2126 + channels[1]! * .7152 + channels[2]! * .0722);
+    const gray = Math.round(itemAt(channels, 0) * .2126 + itemAt(channels, 1) * .7152 + itemAt(channels, 2) * .0722);
     return alpha < 1 ? `rgba(${gray}, ${gray}, ${gray}, ${alpha})` : `rgb(${gray}, ${gray}, ${gray})`;
   });
   for (const node of surface.querySelectorAll<HTMLElement | SVGElement>('[style], [stroke], [fill]')) {

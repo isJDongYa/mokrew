@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { proofOptions, readProofing, validWord } from './sheet-proof-tools.js';
@@ -252,7 +253,7 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
     }
     const corrections:Correction[]=[];
     for(const group of groups.values()){
-      const first=group[0]!;
+      const first=itemAt(group, 0);
       const edits=group.map(({start,word})=>({start,word,replacement:value}));
       let result=first.text;
       for(const {start,word} of edits.slice().reverse())result=result.slice(0,start)+value+result.slice(start+word.length);

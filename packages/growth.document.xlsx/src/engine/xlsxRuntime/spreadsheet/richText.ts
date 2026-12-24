@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxPhoneticAlignment, XlsxPhoneticProperties, XlsxPhoneticRunModel, XlsxPhoneticType,
   XlsxRichTextRunEdit, XlsxRichStringEdit, XlsxRichStringModel, XlsxRichTextColor, XlsxRichTextRunModel,
@@ -222,15 +223,15 @@ function parseRichTextRun(element: OoxmlXmlElement, namespaceUri: string, id: st
     const texts = children.filter(({ name }) => name.localName === 't');
     if (children.some(({ name }) => name.localName !== 'rPr' && name.localName !== 't')
         || properties.length > 1 || texts.length !== 1
-        || (properties[0] && children.indexOf(properties[0]) > children.indexOf(texts[0]!))) {
+        || (properties[0] && children.indexOf(properties[0]) > children.indexOf(itemAt(texts, 0)))) {
         throw new Error('XLSX rich text run must contain optional rPr followed by exactly one t element');
     }
-    const text = textElementValue(texts[0]!);
+    const text = textElementValue(itemAt(texts, 0));
     return Object.freeze({
         id,
         index,
         text,
-        preserveSpace: textPreservesSpace(texts[0]!),
+        preserveSpace: textPreservesSpace(itemAt(texts, 0)),
         ...classifyXlsxText(text),
         ...(properties[0] ? { properties: parseRichTextProperties(properties[0], namespaceUri) } : {}),
     });
@@ -364,14 +365,14 @@ function parsePhoneticRun(element: OoxmlXmlElement, namespaceUri: string, id: st
     if (texts.length !== 1 || childOoxmlElements(element).some(({ name }) => name.namespaceUri === namespaceUri && name.localName !== 't')) {
         throw new Error('XLSX phonetic run must contain exactly one t element');
     }
-    const text = textElementValue(texts[0]!);
+    const text = textElementValue(itemAt(texts, 0));
     return Object.freeze({
         id,
         index,
         start: requiredUnsignedAttribute(element, 'sb', 'phonetic start'),
         end: requiredUnsignedAttribute(element, 'eb', 'phonetic end'),
         text,
-        preserveSpace: textPreservesSpace(texts[0]!),
+        preserveSpace: textPreservesSpace(itemAt(texts, 0)),
     });
 }
 export function parseXlsxPhoneticProperties(element: OoxmlXmlElement): XlsxPhoneticProperties {

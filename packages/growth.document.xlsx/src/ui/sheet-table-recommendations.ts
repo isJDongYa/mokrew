@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -66,7 +67,7 @@ export function openTableRecommendations(app:Workbench,host:HTMLElement,source:S
   function caption(card:Card){
     const axes=[headers[card.rowField],...(card.columnField===null?[]:[headers[card.columnField]])].join(label('、',', '));
     const op=card.subtotal==='sum'?label('求和','Sum'):card.subtotal==='average'?label('平均值','Average'):label('计数','Count');
-    const value=headers[card.valueField]!;
+    const value=itemAt(headers, card.valueField);
     return label('按 '+axes+' 统计 '+value+' 的'+op,op+' of '+value+' by '+axes);
   }
   function preview(card:Card){
@@ -109,7 +110,7 @@ export function openTableRecommendations(app:Workbench,host:HTMLElement,source:S
     layout.replaceChildren();
     submit.disabled=selected<0;
     for(let index=offset;index<Math.min(cards.length,offset+4);index++){
-      const card=cards[index]!;
+      const card=itemAt(cards, index);
       const tile=element('div','sheet-recommend-tile');
       const pick=button(caption(card),()=>{
         const last=layout.querySelector('[aria-pressed=true]');

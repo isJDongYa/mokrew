@@ -2,7 +2,7 @@ import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { diagnoseXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const partial = [['removeFirst','删除开头文本','Delete first characters'],['removeMid','删除中间文本','Delete middle characters'],
@@ -78,7 +78,7 @@ function transform(op:Kind, text:string, p:Settings):string|undefined {
     case 'flip': return [...text].map(c=>c===c.toUpperCase()?c.toLowerCase():c.toUpperCase()).join('');
     case 'zh': case 'en': {
       const [from,to] = op==='zh' ? [punctuation,wide] : [wide,punctuation];
-      return [...text].map(c=>to![from!.indexOf(c)]??c).join('');
+      return [...text].map(c=>to[from.indexOf(c)]??c).join('');
     }
     case 'trimStart': return text.trimStart();
     case 'trimEnd': return text.trimEnd();
@@ -145,7 +145,7 @@ export function planTextEdits(op:Kind, p:Settings, sheet:string, cells:Fields[],
     throw new Error(label('请至少选择一种字符','Select at least one character type'));
   if (!Number.isInteger(p.start) || p.start<1 || !Number.isInteger(p.count) || p.count<(op==='round'?0:1) || p.count>(op==='round'?15:32767))
     throw new Error(label('请输入有效的整数范围','Enter a valid whole number'));
-  const first=cells[0]!;
+  const first=itemAt(cells, 0);
   return cells.map(cell=>{
     const ref=sheetColumn(Number(cell.column))+cell.row;
     const target=destination?{row:destination.row+Number(cell.row)-Number(first.row),column:destination.column+Number(cell.column)-Number(first.column)}:undefined;
@@ -336,7 +336,7 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
           if(op==='script'&&row.commands.length){
             const td=tr.lastElementChild!;
             td.replaceChildren();
-            for (const run of records(object(row.commands[0]!.item).runs)) {
+            for (const run of records(object(itemAt(row.commands, 0).item).runs)) {
               const alignment=object(run.properties).verticalAlignment;
               td.append(element(alignment==='subscript'?'sub':alignment==='superscript'?'sup':'span','',stringValue(run.text)));
             }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WorkbookPackagePart, WorkbookPackageRelationship, WorkbookSignature, WorkbookUnreferencedPart } from '@mokrew/contracts/spreadsheet-package';
 
 type Report = { parts: readonly WorkbookPackagePart[]; relationships: readonly WorkbookPackageRelationship[]; signatures: readonly WorkbookSignature[];
@@ -12,7 +13,7 @@ export function previewUnreferencedWorkbookParts(report: Report, signal?: AbortS
   }
   for (const relation of report.relationships) {
     signal?.throwIfAborted();
-    if (relation.mode === 'Internal' && !relation.issue) internal.get(relation.source)!.push(relation.resolved.split(/[?#]/u, 1)[0]!);
+    if (relation.mode === 'Internal' && !relation.issue) internal.get(relation.source)!.push(itemAt(relation.resolved.split(/[?#]/u, 1), 0));
   }
   const protectedParts = report.signatures.flatMap(signature => (signature.coverage ?? []).flatMap(reference => reference.part ?? []));
   const pending = ['', '[Content_Types].xml', '_rels/.rels', ...protectedParts];

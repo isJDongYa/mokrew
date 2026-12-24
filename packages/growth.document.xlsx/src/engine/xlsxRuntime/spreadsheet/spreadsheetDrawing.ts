@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship,
   OoxmlXmlElement,
@@ -179,7 +180,7 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
             throw new Error(`Unsupported XLSX spreadsheet drawing anchor: ${anchor.name.qualifiedName}`);
         const top = extension?.frame ?? worksheetDrawingObject(anchor);
         const anchorSource = readWorksheetAnchorSource(anchor);
-        const carrier = childOoxmlElements(anchor)[2]!;
+        const carrier = itemAt(childOoxmlElements(anchor), 2);
         const alternate = carrier.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility && carrier.name.localName === 'AlternateContent';
         if (!top && !alternate) throw new Error(`Invalid XLSX drawing object: ${index}`);
         const properties = top ? drawingObjectProperties(top) : findOoxmlElements(carrier, expectedNamespace, 'cNvPr')[0];
@@ -208,7 +209,7 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
         const common = {
             id,
             numericId,
-            ...(paper && { paperSlots: references[0]!.attributes.filter(({name,value}) =>
+            ...(paper && { paperSlots: itemAt(references, 0).attributes.filter(({name,value}) =>
                 !name.namespaceUri && /^[lcr][hf][oef]$/u.test(name.localName) && Number(value) === numericId
             ).map(attr => attr.name.localName) }),
             name,
@@ -245,9 +246,13 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
                 if(!props||!blip)continue;
                 const embed=getOoxmlAttribute(blip,context.relationshipAttributeNamespace,'embed');
                 if(!embed)continue;
-                if(!resources.has(embed))resources.set(embed,imageResource(entries,packageModel,
-                    drawingRelationships.find(item=>item.id===embed),embed,context,'Internal'));
-                pictures.set(getOoxmlAttribute(props,'','id'),{...resources.get(embed)!,crop:readWorksheetCrop(pic)});
+                let resource=resources.get(embed);
+                if(!resource){
+                    resource=imageResource(entries,packageModel,
+                        drawingRelationships.find(item=>item.id===embed),embed,context,'Internal');
+                    resources.set(embed,resource);
+                }
+                pictures.set(getOoxmlAttribute(props,'','id'),{...resource,crop:readWorksheetCrop(pic)});
             }
             function attach(source: import('./worksheetDrawingSource.js').DrawingSourceTree){
                 if(source.storage==='pic'&&pictures.has(source.id))source.image=pictures.get(source.id);
@@ -363,7 +368,7 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
         const order=anchors.filter(item=>'control' in item)
             .sort((a,b)=>(a.control.anchor?.zOrder??0)-(b.control.anchor?.zOrder??0));
         let index=0;
-        for (const [slot,item] of anchors.entries()) if ('control' in item && item.control) anchors[slot]=order[index++]!;
+        for (const [slot,item] of anchors.entries()) if ('control' in item && item.control) anchors[slot]=itemAt(order, index++);
     }
     return Object.freeze(anchors);
 }
@@ -373,7 +378,7 @@ function parseAnchor(source: ReturnType<typeof readWorksheetAnchorSource>) {
         rowOffset: emuPixels(point.rowOffsetEmu), columnOffset: emuPixels(point.columnOffsetEmu) });
     if (source.to) return Object.freeze({ kind: 'twoCell', from: marker(source.from!), to: marker(source.to) });
     const size = { width: emuPixels(source.widthEmu), height: emuPixels(source.heightEmu) };
-    return source.from ? Object.freeze({ kind: 'oneCell', from: marker(source.from!), ...size })
+    return source.from ? Object.freeze({ kind: 'oneCell', from: marker(source.from), ...size })
         : Object.freeze({ kind: 'absolute', x: emuPixels(source.xEmu), y: emuPixels(source.yEmu), ...size });
 }
 function relationshipById(model: OoxmlPackageModel, sourcePart: string, id: string) {

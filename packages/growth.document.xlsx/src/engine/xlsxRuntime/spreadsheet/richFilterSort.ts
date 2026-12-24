@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxDateGroupItem, XlsxFilterOperator, XlsxSortConditionModel, XlsxRichValueScalar } from './spreadsheetTypes.js';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -53,7 +54,7 @@ function keyOf(item:Element) {
   } else for(let i=0;i<points.length;){
     if(points[i++]!=='#')throw new Error('XLSX rich filter key requires a counted segment');
     const start=i;
-    while(i<points.length && /^\d$/u.test(points[i]!))i++;
+    while(i<points.length && /^\d$/u.test(itemAt(points, i)))i++;
     if(i===start || points[i]!=='#')throw new Error('XLSX rich filter key segment length is invalid');
     const size=Number(points.slice(start,i).join(''));
     ++i;
@@ -82,7 +83,7 @@ export function readRichFilter(list:Element,parse:ParseCriteria) {
   const matches=payloads(list,'filterColumn');
   if(!matches.length)return;
   if(matches.length>1)throw new Error('XLSX duplicate rich filterColumn');
-  const root=matches[0]!.item;
+  const root=itemAt(matches, 0).item;
   checkAttributes(root,[]);
   const choices=children(root);
   const branch=choices[0];
@@ -170,7 +171,7 @@ function richValue(record:RichRecord|undefined,path:readonly string[]|undefined,
   if(!path)return unresolved;
   let rich=record;
   for(let i=0;i<path.length;i++){
-    const part=path[i]!.toLowerCase();
+    const part=itemAt(path, i).toLowerCase();
     const entry=rich?.entries.find(({key})=>key.toLowerCase()===part);
     if(!entry)return missing;
     const value=entry.value;

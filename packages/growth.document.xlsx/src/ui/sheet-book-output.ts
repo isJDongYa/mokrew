@@ -2,7 +2,7 @@ import { availableWorksheetName, reserveWorksheetName } from '@mokrew/xlsx-share
 import type {PathListing} from '@mokrew/contracts/paths';
 import {sheetColumn,sheetLimits} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, records, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {localPanel,selectField} from './sheet-local-panels.js';
 
@@ -33,7 +33,7 @@ export function outputPlan(mode:Mode,active:Selection[],start:number,prefix:stri
     groups.get(key)!.push(row);
   }
   return [...groups.values()].map(rows=>{
-    const file=prefix+(['split','regroup'].includes(mode)?sourceName(rows[0]!):'')+'.xlsx';
+    const file=prefix+(['split','regroup'].includes(mode)?sourceName(itemAt(rows, 0)):'')+'.xlsx';
     if(!stem(file).trim()||/[\\/:*?"<>|\x00-\x1f]/u.test(file)||files.has(file.toLowerCase()))
       throw Error(t('文件名无效或重复','Invalid or duplicate file name')+' · '+file);
     files.add(file.toLowerCase());
@@ -89,18 +89,18 @@ async function appendParts(part:Part,id:string,target:OutputTarget,read:Read,t:L
         const contents=edits.map(c=>object(c.content));
         if(mode==='values'&&contents.every(c=>['number','boolean','blank'].includes(String(c.kind)))){
           const values=Array.from({length:pageHeight},(_,i)=>contents.slice(i*columns,(i+1)*columns).map(c=>c.value??null));
-          commands.push({kind:'sheet.setRange',sheet:id,startCell:edits[0]!.cell,values});continue;
+          commands.push({kind:'sheet.setRange',sheet:id,startCell:itemAt(edits, 0).cell,values});continue;
         }
         if(mode==='formats'){
           let first=0;
           while(first<edits.length){
             let last=first;
-            const key=JSON.stringify(edits[first]!.style);
+            const key=JSON.stringify(itemAt(edits, first).style);
             const edge=first%columns===0?edits.length:first+columns-first%columns;
-            while(last+1<edge&&JSON.stringify(edits[last+1]!.style)===key)last++;
+            while(last+1<edge&&JSON.stringify(itemAt(edits, last+1).style)===key)last++;
             if(first%columns===0&&last-first+1>columns)last-=((last-first+1)%columns);
-            const start=String(edits[first]!.range);
-            commands.push({...edits[first],range:first===last?start:start+':'+edits[last]!.range});
+            const start=String(itemAt(edits, first).range);
+            commands.push({...edits[first],range:first===last?start:start+':'+itemAt(edits, last).range});
             first=last+1;
           }
           continue;
@@ -173,7 +173,7 @@ async function exportJobs(panel:ReturnType<typeof localPanel>,services:Services,
   if(!directory||!jobs.length)throw Error(t('请先预览并选择目录','Preview and select a folder'));
   const paths=outputPaths(jobs,directory,t);
   panel.body.inert=true;
-  let done=0,file=jobs[0]!.file;
+  let done=0,file=itemAt(jobs, 0).file;
   try{
     for(const book of new Set(jobs.flatMap(j=>j.parts.map(p=>p.book))))await services.check(book);
     // Preflight the complete selection so a dependency in a later sheet
@@ -189,13 +189,13 @@ async function exportJobs(panel:ReturnType<typeof localPanel>,services:Services,
       if(!panel.panel.isConnected)break;
       file=job.file;
       panel.status.textContent=file+' · '+(i+1)+' / '+jobs.length;
-      if(job.native&&!job.report)await services.native(copies(job),paths[i]!);
+      if(job.native&&!job.report)await services.native(copies(job),paths[i]);
       else{
-        const target=await services.create(paths[i]!);
+        const target=await services.create(itemAt(paths, i));
         try{await writeOutput(job,target,services.read,services.check,t)}
         finally{await target.close?.()}
       }
-      directory.entries.push({kind:'file',name:file,path:paths[i]!});
+      directory.entries.push({kind:'file',name:file,path:itemAt(paths, i)});
       done++;
     }
     panel.status.textContent=t('已导出 ','Exported ')+done+' / '+jobs.length+' · '+directory.path;
@@ -301,8 +301,8 @@ export function worksheetPlan(inputs:WorksheetRange[],split:number|undefined,pre
   const jobs:Job[]=[];
   for(let i=0;i<selected.length;i+=size){
     const group=selected.slice(i,i+size);
-    const filename=split?prefix+sourceName(group[0]!):prefix.replace(/\.xlsx$/iu,'');
-    const job=outputPlan('combine',group,1,filename,t)[0]!;
+    const filename=split?prefix+sourceName(itemAt(group, 0)):prefix.replace(/\.xlsx$/iu,'');
+    const job=itemAt(outputPlan('combine',group,1,filename,t), 0);
     jobs.push({file:job.file,native:true,parts:job.parts});
   }
   return jobs;

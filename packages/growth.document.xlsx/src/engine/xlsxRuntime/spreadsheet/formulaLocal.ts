@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { Script } from 'node:vm';
 import { valueRows } from './formulaDynamicArrays.js';
 import type { FormulaValue as Value } from './calculationTypes.js';
@@ -44,7 +45,7 @@ function digits(amount:number,mode:number) {
       if (!d) { pending=true; continue }
       if (pending) out+=chars[0];
       pending=false;
-      out+=chars[d]!+(units[part.length-i-2]??'');
+      out+=itemAt(chars, d)+(units[part.length-i-2]??'');
     }
     if (+part) {
       out+='万亿兆京'[(source.length-start)/4-1]??'';
@@ -165,7 +166,7 @@ function substitute(source:string,from:string[],to:string[],instance:number|unde
       to.length!==1 && to.length!==from.length || from.length>8192) return api.error('#VALUE!');
   for (const [i,needle] of from.entries()) {
     if (!needle) continue;
-    const extra=to[i]??to[0]!;
+    const extra=to[i]??itemAt(to, 0);
     const parts=source.split(needle);
     const count=instance===undefined?parts.length-1:Number(parts.length>instance);
     if (source.length+count*(extra.length-needle.length)>32767) return api.error('#VALUE!');
@@ -180,10 +181,10 @@ export function localCall(name:string,args:(Value|undefined)[],api:Runtime):Valu
   const [min,max]=bounds[name]!;
   const invalid=()=>error('#VALUE!');
   if (args.length<min||args.length>max) return invalid();
-  const arg=(i:number)=>args[i] ? scalar(args[i]!) : undefined;
+  const arg=(i:number)=>args[i] ? scalar(args[i]) : undefined;
   const num=(i:number,fallback=NaN)=>arg(i)?toNumber(arg(i)!)??NaN:fallback;
   const str=(i:number)=>arg(i)?toText(arg(i)!):'';
-  const grid=(i:number)=>args[i]?valueRows(args[i]!):[];
+  const grid=(i:number)=>args[i]?valueRows(args[i]):[];
   const rows=grid(0);
   const width=rows[0]?.length??0;
   if (name==='BOOKNAME') return api.documentPath ? text(api.documentPath.split(/[\\/]/u).at(-1)!) : error('#N/A');
@@ -222,7 +223,7 @@ export function localCall(name:string,args:(Value|undefined)[],api:Runtime):Valu
     const down=num(1),across=num(2,1);
     if (![down,across].every(n=>Number.isSafeInteger(n)&&n>0)||!width) return invalid();
     if (rows.length*width*down*across>api.maximumCells) return error('#NUM!');
-    return array(Array.from({length:rows.length*down},(_,i)=>Array.from({length:width*across},(_,j)=>rows[i%rows.length]![j%width]!)));
+    return array(Array.from({length:rows.length*down},(_,i)=>Array.from({length:width*across},(_,j)=>itemAt(itemAt(rows, i%rows.length), j%width))));
   }
   if (name==='TRIMRANGE') {
     const r=num(1,3),c=num(2,3);
@@ -274,14 +275,14 @@ export function localCall(name:string,args:(Value|undefined)[],api:Runtime):Valu
 function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
   const {array,text,scalar,toNumber,error,compare,aggregate}=api;
   const invalid=()=>error('#VALUE!');
-  const at=(i:number)=>args[i] ? valueRows(args[i]!) : [];
-  const option=(i:number,def:number)=>args[i]?toNumber(scalar(args[i]!))??NaN:def;
+  const at=(i:number)=>args[i] ? valueRows(args[i]) : [];
+  const option=(i:number,def:number)=>args[i]?toNumber(scalar(args[i]))??NaN:def;
   const rows=at(0),columns=pivot?at(1):[],values=at(pivot?2:1);
   const filters=at(pivot?9:6);
   const rw=rows[0]?.length??0,cw=columns[0]?.length??0,vw=values[0]?.length??0;
   if (!aggregate || !rw || !vw || pivot && (!cw || columns.length!==rows.length) ||
       values.length!==rows.length || filters.length && (filters.length!==rows.length || filters[0]?.length!==1)) return invalid();
-  const headers=option(pivot?4:3,values.length>1 && values[0]![0]!.kind==='text' && values[1]![0]!.kind==='number' ? 1 : 0);
+  const headers=option(pivot?4:3,values.length>1 && itemAt(itemAt(values, 0), 0).kind==='text' && itemAt(itemAt(values, 1), 0).kind==='number' ? 1 : 0);
   const relation=pivot?0:option(7,0), relative=pivot?option(10,0):2;
   const rTotal=option(pivot?5:4,relation?1:rw), cTotal=pivot?option(7,cw):0;
   const order=(index:number,width:number)=>{
@@ -306,7 +307,7 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
     active.push(i);
   }
   if (!active.length) return error('#CALC!');
-  const pick=(members:number[],column:number)=>members.map(i=>[values[i]![column]!]);
+  const pick=(members:number[],column:number)=>members.map(i=>[itemAt(itemAt(values, i), column)]);
   const totals=new WeakMap<number[],Map<number,Matrix>>();
   const base=(members:number[],column:number)=>{
     let columns=totals.get(members);
@@ -320,12 +321,12 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
     if (!width) return [root];
     const flat:Group[]=[];
     const requested=orders.map(v=>Math.abs(v)-1);
-    const overall=orders.length===1 && requested[0]!>=width;
+    const overall=orders.length===1 && itemAt(requested, 0)>=width;
     const descend=(parent:Group,level:number)=>{
       const groups=new Map<string,Group>();
       for (const i of parent.members) {
-        const fields=data[i]!;
-        const key=JSON.stringify((relation?fields:[fields[level]!]).map(item=>
+        const fields=itemAt(data, i);
+        const key=JSON.stringify((relation?fields:[itemAt(fields, level)]).map(item=>
           item.kind==='text' ? [item.kind,item.value.toLowerCase()] : item));
         let group=groups.get(key);
         if (!group) {
@@ -335,18 +336,18 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
         group.members.push(i);
       }
       const sorted=[...groups.values()].map(group=>{
-        const summary=overall?aggregate(pick(group.members,requested[0]!-width),api.relativeAggregate?base(parent.members,requested[0]!-width):undefined):undefined;
+        const summary=overall?aggregate(pick(group.members,itemAt(requested, 0)-width),api.relativeAggregate?base(parent.members,itemAt(requested, 0)-width):undefined):undefined;
         return {group,summary};
       });
       sorted.sort((a,b)=>{
-        if (a.summary && b.summary) return Math.sign(orders[0]!)*compare(a.summary,b.summary);
+        if (a.summary && b.summary) return Math.sign(itemAt(orders, 0))*compare(a.summary,b.summary);
         if (!relation) {
           const direction=orders.find(v=>Math.abs(v)===level+1)??1;
-          return Math.sign(direction)*compare(a.group.label[level]!,b.group.label[level]!);
+          return Math.sign(direction)*compare(itemAt(a.group.label, level),itemAt(b.group.label, level));
         }
         for (const v of orders) {
           const i=Math.abs(v)-1;
-          const result=Math.sign(v)*compare(a.group.label[i]!,b.group.label[i]!);
+          const result=Math.sign(v)*compare(itemAt(a.group.label, i),itemAt(b.group.label, i));
           if (result) return result;
         }
         return 0;
@@ -378,20 +379,20 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
     return left.members.filter(i=>index.has(i));
   };
   const output:Matrix=[];
-  const titles=(data:readonly (readonly Value[])[],caption:string)=>headers===3 ? data[0]! : data[0]!.map((_,i)=>text(caption+' '+(i+1)));
+  const titles=(data:readonly (readonly Value[])[],caption:string)=>headers===3 ? itemAt(data, 0) : itemAt(data, 0).map((_,i)=>text(caption+' '+(i+1)));
   const blanks=()=>Array.from({length:rw},()=>text(''));
   if (pivot) {
-    if (headers>1) output.push([...blanks(),...colGroups.flatMap((_,i)=>values[0]!.map((_,j)=>!i && !j ? titles(columns,'列字段')[0]! : text('')))]);
-    for(let i=0;i<cw;i++) output.push([...blanks(),...colGroups.flatMap(col=>values[0]!.map(()=>col.label[i]!))]);
+    if (headers>1) output.push([...blanks(),...colGroups.flatMap((_,i)=>itemAt(values, 0).map((_,j)=>!i && !j ? itemAt(titles(columns,'列字段'), 0) : text('')))]);
+    for(let i=0;i<cw;i++) output.push([...blanks(),...colGroups.flatMap(col=>itemAt(values, 0).map(()=>itemAt(col.label, i)))]);
   }
   if (headers>1) output.push([...titles(rows,'行字段'),...colGroups.flatMap(()=>titles(values,'值'))]);
   for(const row of rowGroups) {
     output.push([...row.label,...colGroups.flatMap(col=>{
       const members=intersection(row,col);
-      if (!members.length) return values[0]!.map(()=>text(''));
+      if (!members.length) return itemAt(values, 0).map(()=>text(''));
       const total=!api.relativeAggregate?undefined:relative===0?col.members:relative===1?row.members:
         relative===3?intersection(row,col.parent??col):relative===4?intersection(row.parent??row,col):active;
-      return values[0]!.map((_,i)=>aggregate(pick(members,i),total&&base(total,i)));
+      return itemAt(values, 0).map((_,i)=>aggregate(pick(members,i),total&&base(total,i)));
     })]);
   }
   return array(output);

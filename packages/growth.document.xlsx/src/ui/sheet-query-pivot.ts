@@ -1,4 +1,4 @@
-import { type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, type Fields } from '@mokrew/contracts/field-values';
 import { isNumberList, isStringList, nullableNumber, recordsOf, textFields } from './sheet-inputs.js';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -208,9 +208,9 @@ export function mountQueryPivot(app:Workbench,panel:HTMLElement,model:QueryRepor
     const picker=button(t('报表筛选项','Report filter items'),()=>openQueryPivotFilter(app,picker,async()=>model,
       (_,next)=>change(next)));
     picker.textContent=!layout.selected?t('(全部)','(All)'):layout.selected.length===1?
-      model.filterItems[layout.selected[0]!]!:t('(多项)','(Multiple items)');
+      itemAt(model.filterItems, itemAt(layout.selected, 0)):t('(多项)','(Multiple items)');
     picker.append(icon('chevron-down'));
-    page.append(element('span','',model.fields[layout.filter]!.name),picker);
+    page.append(element('span','',itemAt(model.fields, layout.filter).name),picker);
   }
   const summary=element('select');summary.ariaLabel=t('值汇总方式','Summarize values by');
   for(const [value,title] of operations)summary.add(new Option(title,value));

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -60,7 +61,7 @@ export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()
     custom.append(field(fill.ariaLabel!,fill),field(font.ariaLabel!,font));
     const sample=element('span','sheet-rule-example','AaBbCc 123');
     const format=()=>{
-      const preset=paints[Number(formats.value)]!;
+      const preset=itemAt(paints, Number(formats.value));
       const [,background,ink]=preset;
       return custom.hidden?{...(background&&{fill:background}),...(ink&&{color:ink})}:{fill:fill.value,color:font.value};
     };
@@ -176,7 +177,7 @@ export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()
     if(first&&first.type==='text'){first.focus();first.select()}
   };
   const actions=(keys:string[])=>[...keys.map(key=>({label:titles[key]!,run:()=>edit(key)})),
-    {label:t('其他规则…','More rules…'),separated:true,run:()=>edit(keys[0]!,true)}];
+    {label:t('其他规则…','More rules…'),separated:true,run:()=>edit(itemAt(keys, 0),true)}];
   return [
     {label:t('突出显示单元格规则','Highlight cells rules'),run:()=>{},children:actions(highlight)},
     {label:t('项目选取规则','Top/bottom rules'),run:()=>{},children:actions(ranking)},

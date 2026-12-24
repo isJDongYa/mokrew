@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel, OoxmlElementSource, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxObjectAnchor, xlsxObjectFlag } from './objectAnchor.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
@@ -59,7 +60,7 @@ function validateControlBindings(entries: Entries, context: Context, links: read
         if(unbound.size)throw new Error('Unbound XLSX ctrlProp relationship: '+[...unbound].join(', '));
         return;
     }
-    const controls: Element[] = childOoxmlElements(groups[0]!, ns, undefined);
+    const controls: Element[] = childOoxmlElements(itemAt(groups, 0), ns, undefined);
     if (groups.length !== 1 || !controls.length || controls.some(c => c.name.localName !== 'control'))
         throw new Error('Invalid XLSX controls collection');
     const shapes = new Set<number>();
@@ -119,7 +120,7 @@ export function selectedXlsxVmlShapes(root: OoxmlXmlElement) {
 export function xlsxLegacyDrawingRoot(entries: Entries, part: string) {
     const document = processMarkupCompatibility(inspectXlsxPartTree(entries, part), supported, {ignorePreservation: true});
     const roots = childOoxmlElements(document, undefined, undefined);
-    if (roots.length !== 1 || roots[0]!.name.localName !== 'xml' || roots[0]!.name.namespaceUri !== '')
+    if (roots.length !== 1 || itemAt(roots, 0).name.localName !== 'xml' || itemAt(roots, 0).name.namespaceUri !== '')
         throw new Error('XLSX VML drawing root is invalid: ' + part);
     return roots[0];
 }

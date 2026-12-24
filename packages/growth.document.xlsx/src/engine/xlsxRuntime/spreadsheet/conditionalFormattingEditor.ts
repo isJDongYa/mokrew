@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Threshold, Visual, VisualColor } from './linkedDataBars.js';
 import type {
   XlsxConditionalFormattingRuleModel, XlsxDeleteConditionalFormattingRuleEdit,
@@ -89,15 +90,15 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
         const issue = missingConditionalType(invalid, model);
         throw Object.assign(new Error(issue.message), issue);
     }
-    retainXlsxConditionalRuleIdentities(root!, ns, model.conditionalFormattingRules);
-    const target = existing ? resolveRuleElement(root!, ns, existing.formattingIndex, existing.index) : undefined;
+    retainXlsxConditionalRuleIdentities(root, ns, model.conditionalFormattingRules);
+    const target = existing ? resolveRuleElement(root, ns, existing.formattingIndex, existing.index) : undefined;
     const linked = existing?.linkedDataBarId && dataBarBinding(target!.rule, linkedDataBars(root));
     if (linked && (deletion || edit.type !== 'dataBar')) detachDataBar(linked, target!.rule);
     if (deletion) {
         if (!target) throw new Error('XLSX conditional formatting rule ID is required');
         target.container.children.splice(target.container.children.indexOf(target.rule), 1);
-        cleanupEmptyContainers(root!, ns);
-        reorderPriorities(root!, ns, slots);
+        cleanupEmptyContainers(root, ns);
+        reorderPriorities(root, ns, slots);
         return;
     }
     if (!('ranges' in edit)) throw new Error('XLSX conditional formatting ranges are required');
@@ -108,8 +109,8 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
     if (importedFormulas && edit.ranges?.length && source!.ranges[0] !== edit.ranges[0]) {
         // Clipping or transferring a rule changes the base of relative
         // references. Only the original or its exact translation may survive.
-        const from = parseXlsxCellRangeReference(source!.ranges[0]!).start;
-        const to = parseXlsxCellRangeReference(edit.ranges[0]!).start;
+        const from = parseXlsxCellRangeReference(itemAt(source!.ranges, 0)).start;
+        const to = parseXlsxCellRangeReference(itemAt(edit.ranges, 0)).start;
         const moved = importedFormulas.map((value: string) => translateXlsxFormulaA1References(value, to.row - from.row, to.column - from.column));
         if (!edit.formulas || edit.formulas.every((value, i: number) => value === moved[i])) retainedFormulas = moved;
     }
@@ -126,7 +127,7 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
         setOoxmlAttribute(container, ooxmlName('', 'pivot', ''), pivot ? '1' : undefined);
     } else {
         if (target) target.container.children.splice(target.container.children.indexOf(target.rule), 1);
-        container = findMatchingContainer(root!, ns, ranges, pivot) ?? createConditionalFormattingContainer(root!, ns, ranges, pivot);
+        container = findMatchingContainer(root, ns, ranges, pivot) ?? createConditionalFormattingContainer(root, ns, ranges, pivot);
     }
     const rule = createRuleElement(container.name.prefix, ns, edit);
     if (target && importedFormulas && edit.formulas?.length && edit.formulas.every((v, i: number) => v === importedFormulas[i])) {
@@ -136,7 +137,7 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
     }
     if (target) rule.children.push(...childOoxmlElements(target.rule, ns, 'extLst'));
     const uid = existing?.uid ?? allocateObjectIdentity();
-    writeXlsxConditionalRuleIdentity(rule, uid!);
+    writeXlsxConditionalRuleIdentity(rule, uid);
     if (copy) writeLinkedDataBar(copy.binding, root, rule, ranges, copy.previous, edit.visual!, copy.id);
     else if (linked && edit.type === 'dataBar') writeLinkedDataBar(linked, root, rule, ranges, existing.visual!, edit.visual!);
     else if (edit.type === 'dataBar' && edit.visual?.gradient === false)
@@ -147,8 +148,8 @@ function updateRuleTree(root: OoxmlXmlElement, ns: string, model: XlsxWorksheetM
         const insertion = extension ? container.children.indexOf(extension) : container.children.length;
         container.children.splice(insertion, 0, rule);
     }
-    cleanupEmptyContainers(root!, ns);
-    reorderPriorities(root!, ns, slots, rule, insertion);
+    cleanupEmptyContainers(root, ns);
+    reorderPriorities(root, ns, slots, rule, insertion);
     return uid;
 }
 export function retainXlsxConditionalRuleIdentities(root: OoxmlXmlElement, namespace: string, rules: readonly XlsxConditionalFormattingRuleModel[]) {
@@ -175,10 +176,10 @@ function resolveContext(entries: Map<string, Uint8Array>, sheetId: string) {
 function openWorksheet(entries: Map<string, Uint8Array>, partPath: string, namespaceUri: string) {
     const document = readXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== 'worksheet') {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
-    return { document, root: roots[0]! };
+    return { document, root: itemAt(roots, 0) };
 }
 function createRuleElement(prefix: string, namespaceUri: string, edit: XlsxSetConditionalFormattingRuleEdit | XlsxConditionalFormattingRuleModel): OoxmlXmlElement {
     const rule = ooxmlElement(ooxmlName(prefix, 'cfRule', namespaceUri));

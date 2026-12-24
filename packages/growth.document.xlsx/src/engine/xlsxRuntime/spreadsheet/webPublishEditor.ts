@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxSetWebPublishItemsEdit, XlsxWebPublishItemEdit } from './spreadsheetTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -126,7 +127,7 @@ function validateText(value: string, label: string): void {
 }
 function requiredSheetRoot(document: OoxmlXmlDocument, namespaceUri: string, partPath: string, kind: string) {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== kind) {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== kind) {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
     return roots[0];

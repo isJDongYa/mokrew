@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { documentElement,type ElementNode } from './xmlNodes.js';
 import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -22,16 +23,16 @@ export function localXmlValues(xml:string,path:string,report?:Record<string,stri
     const doc=parseOoxmlXml(xml,'local formula');
     let nodes:ElementNode[]=[documentElement(doc as Parameters<typeof documentElement>[0])];
     if(descendants){
-      const tag=steps[0]!;
+      const tag=itemAt(steps, 0);
       if(!/^[A-Za-z_][\w.-]*$/u.test(tag))return fail('unsupported-path');
-      const stack=[nodes[0]!];
+      const stack=[itemAt(nodes, 0)];
       nodes=[];
       while(stack.length){
         const node=stack.pop()!;
         if(!node.name.namespaceUri&&node.name.localName===tag)nodes.push(node);
         if(nodes.length>4096)return fail('result-limit');
         for(let i=node.children.length-1;i>=0;i--){
-          const child=node.children[i]!;
+          const child=itemAt(node.children, i);
           if(child.kind==='element')stack.push(child);
         }
       }

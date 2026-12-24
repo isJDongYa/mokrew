@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { longDigitString, numericTarget } from './sheet-value-entry.js';
 import { createSheetAudit } from './sheet-audit.js';
 import type { SelectionHost, SheetWrite, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './sheet-workbench.js';
@@ -137,7 +137,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
         kind:'sheet.setRangeStyle',sheetId:selection.sheet,range,
         source:{sheetId:source.sheetId,cell:source.cell,range:source.range},
       }));
-      return commands.length===1 ? commands[0]! : {kind:'document.batch',commands};
+      return commands.length===1 ? itemAt(commands, 0) : {kind:'document.batch',commands};
     };
     const before=context.document?.revision;
     await context.dispatch(apply([...(selection.ranges??[selection.range])]));
@@ -158,7 +158,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
       if(!sheetSelectionStyle(selection,sheetProtection(selection.sheet),{}))return;
       const address=sheetAddress(selection.cell)!;
       await write(apply(targets),{
-        sheet:selection.sheet,active:address,origin:address,extent:action==='below'?sheetRange(targets[0]!)!.end:address,
+        sheet:selection.sheet,active:address,origin:address,extent:action==='below'?sheetRange(itemAt(targets, 0))!.end:address,
         additional:action==='below'?[]:targets.map(ref=>sheetRange(ref)!),pane:context.grid?.selectionAnchor()?.pane,
       });
     }});
@@ -287,7 +287,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
     if (!commands.length || !range) return;
     const interaction = transaction?.id ?? crypto.randomUUID();
     await write({kind:'document.batch',commands,xlsxInteraction:{id:interaction,...(transaction ? {replace:true} : {})}},{
-      sheet:edit.sheet,active:sheetAddress(edit.source.split(':')[0]!) ?? range.start,origin:range.start,extent:range.end,additional:[],
+      sheet:edit.sheet,active:sheetAddress(itemAt(edit.source.split(':'), 0)) ?? range.start,origin:range.start,extent:range.end,additional:[],
       pane:context.grid?.selectionAnchor()?.pane,
     });
     if (context.document && context.document.revision !== revision && context.document.cursor>=cursor && edit.mode !== 'shrink') context.grid?.offerFillChoice({
@@ -374,7 +374,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
     for (const target of change.groupedSheets ?? []) commands.push(...await groupedEntry(target));
     if (source.id !== context.document?.id || signal?.aborted) return 'cancelled';
     const input: SheetWrite = { ...change };
-    const command = commands.length===1 ? commands[0]! : {kind:'document.batch',commands};
+    const command = commands.length===1 ? itemAt(commands, 0) : {kind:'document.batch',commands};
     await write(command, undefined, input);
     return input.result ?? 'cancelled';
   }

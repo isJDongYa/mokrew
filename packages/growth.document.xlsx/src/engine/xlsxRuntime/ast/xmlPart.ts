@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 export type XlsxXmlTree = ReturnType<typeof parseOoxmlXml>;
@@ -58,7 +59,7 @@ function copyLocations(before: XmlNode, after: XmlNode, source: WeakMap<object, 
   destination: WeakMap<object, XlsxSourceSpan>) {
   const location = source.get(before);
   if (location) destination.set(after, location);
-  before.children?.forEach((child, index) => copyLocations(child, after.children![index]!, source, destination));
+  before.children?.forEach((child, index) => copyLocations(child, itemAt(after.children!, index), source, destination));
 }
 
 export function readonlyXlsxXmlParts(parts: ReadonlyMap<string, XlsxXmlPart>): ReadonlyMap<string, XlsxXmlPart> {

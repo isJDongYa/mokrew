@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -30,7 +31,7 @@ export function openSheetFormulaSteps(app:Workbench,anchor:HTMLElement,selection
     if (!step) return;
     // The evaluator records the actual branch in postorder. Its subtree ends immediately before the parent.
     let first=position;
-    while (first>0 && steps[first-1]!.depth>step.depth) first--;
+    while (first>0 && itemAt(steps, first-1).depth>step.depth) first--;
     if (first===position) return;
     stack.push(position);
     position=first;
@@ -74,7 +75,7 @@ export function openSheetFormulaSteps(app:Workbench,anchor:HTMLElement,selection
     const source=original.textContent??'';
     let cursor=0;
     for(let i=0;i<position;i++){
-      const prior=steps[i]!;
+      const prior=itemAt(steps, i);
       if(prior.expression!==step.expression)continue;
       const seen=source.indexOf(step.expression,cursor);
       if(seen>=0)cursor=seen+step.expression.length;
@@ -85,7 +86,7 @@ export function openSheetFormulaSteps(app:Workbench,anchor:HTMLElement,selection
     result.textContent=step.result;
     content.dataset.depth=String(step.depth);
     while (stack.length && stack.at(-1)!<=position) stack.pop();
-    enter.disabled=!position || steps[position-1]!.depth<=step.depth;
+    enter.disabled=!position || itemAt(steps, position-1).depth<=step.depth;
     leave.disabled=!stack.length && !steps.some((item,index)=>index>position && item.depth<step.depth);
     previous.disabled=position===0;
     next.disabled=position+1>=steps.length;

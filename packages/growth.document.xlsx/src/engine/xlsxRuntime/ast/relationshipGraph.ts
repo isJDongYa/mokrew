@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxSourceRelationship as Edge } from './packageSource.js';
 
 type Graph = {
@@ -22,7 +23,7 @@ export function relationshipGraph(edges: readonly Edge[]): Graph {
   for (const edge of edges) {
     add(outgoing, edge.source, edge);
     if (edge.mode !== 'Internal') continue;
-    const target = edge.resolved.split(/[?#]/u, 1)[0]!;
+    const target = itemAt(edge.resolved.split(/[?#]/u, 1), 0);
     add(incoming, target, edge);
     if (edge.issue) continue;
     add(forward, edge.source, target);
@@ -34,7 +35,7 @@ export function relationshipGraph(edges: readonly Edge[]): Graph {
     visited.add(path);
     const stack = [{path,index:0}];
     while (stack.length) {
-      const frame = stack[stack.length - 1]!;
+      const frame = itemAt(stack, stack.length - 1);
       const next = forward.get(frame.path)?.[frame.index++];
       if (next === undefined) {
         order.push(frame.path);
@@ -54,7 +55,7 @@ export function relationshipGraph(edges: readonly Edge[]): Graph {
     visited.add(path);
     let id = path;
     for (let i = 0; i < component.length; i++) {
-      for (const next of reverse.get(component[i]!) ?? []) {
+      for (const next of reverse.get(itemAt(component, i)) ?? []) {
         if (visited.has(next)) continue;
         visited.add(next);
         component.push(next);

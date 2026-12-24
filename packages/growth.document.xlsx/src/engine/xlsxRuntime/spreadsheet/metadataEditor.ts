@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   FormulaValueCategory, XlsxCellContentModel, XlsxFormulaMetadataAssignmentEdit, XlsxMetadataBehaviors,
   XlsxMetadataBlockModel, XlsxMetadataCellOperation, XlsxMetadataModel, XlsxMetadataPasteOperation,
@@ -275,8 +276,8 @@ export function internXlsxMetadataBlock(root: OoxmlXmlElement, containerName: 'c
     const blocks = childOoxmlElements(container, root.name.namespaceUri, 'bk');
     const duplicate = blocks.findIndex((candidate) => {
         const candidates = childOoxmlElements(candidate, root.name.namespaceUri, 'rc');
-        return candidates.length === records.length && candidates.every((record, index) => getOoxmlAttribute(record, undefined, 't') === String(records[index]!.typeIndex)
-            && getOoxmlAttribute(record, undefined, 'v') === String(records[index]!.valueIndex));
+        return candidates.length === records.length && candidates.every((record, index) => getOoxmlAttribute(record, undefined, 't') === String(itemAt(records, index).typeIndex)
+            && getOoxmlAttribute(record, undefined, 'v') === String(itemAt(records, index).valueIndex));
     });
     if (duplicate >= 0)
         return duplicate + indexBase;
@@ -332,7 +333,7 @@ export function writeXlsxPlannedMetadata(entries: Map<string, Uint8Array>, sheet
 }
 
 function sameRecords(left: XlsxMetadataBlockModel['records'], right: XlsxMetadataBlockModel['records']): boolean {
-    return left.length === right.length && left.every((record, index) => record.typeIndex === right[index]!.typeIndex && record.valueIndex === right[index]!.valueIndex);
+    return left.length === right.length && left.every((record, index) => record.typeIndex === itemAt(right, index).typeIndex && record.valueIndex === itemAt(right, index).valueIndex);
 }
 export function compactXlsxCellMetadata(entries: Map<string, Uint8Array>): void {
     const metadata = parseXlsxMetadataModel(entries);
@@ -411,8 +412,8 @@ function rewriteWorksheetMetadataIndexes(entries: Map<string, Uint8Array>, attri
 }
 function requiredRoot(document: OoxmlXmlDocument, namespaceUri: string, localName: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0]!;
+    return itemAt(roots, 0);
 }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { readOpened, readRevision, readPreview } from './sheet-action-results.js';
 import { finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { analysisRows, numericFields, isStringList } from './sheet-inputs.js';
@@ -220,7 +221,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
         if(!next||context.revision()===undefined)return;
         books.set(next.name.toLowerCase(),next);
         show();
-        const sheet=next.sheets[0]!;
+        const sheet=itemAt(next.sheets, 0);
         showSource({book:next,sheet,range:'A1',display:quote('['+next.name+']'+sheet.name)+'!$A$1'});
         reference.setSelectionRange(reference.value.lastIndexOf('!')+1,reference.value.length);
       },

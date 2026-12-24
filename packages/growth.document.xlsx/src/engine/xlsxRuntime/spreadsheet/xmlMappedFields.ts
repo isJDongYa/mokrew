@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, inspectXlsxPartTree } from '../opc/partTrees.js';
 import { decodeOoxmlXmlSource, parseOoxmlXml, serializeOoxmlXml, getOoxmlAttribute, childOoxmlElements,
@@ -71,7 +72,7 @@ function parsePath(xpath: string, namespaces: Map<string,string>): PathPart[] {
   const match = where.exec(xpath);
   const bare = match ? xpath.slice(0,match.index) : xpath;
   const keys = bare.startsWith('/') ? bare.slice(1).split('/') : [];
-  if (!keys.length || keys.length > 32 || keys[0]!.startsWith('@')) throw new Error('The XML binding must use an absolute path');
+  if (!keys.length || keys.length > 32 || itemAt(keys, 0).startsWith('@')) throw new Error('The XML binding must use an absolute path');
   return keys.map((key,index) => {
     const last = index === keys.length-1;
     if (key.startsWith('@')) {
@@ -101,7 +102,7 @@ function checkMappedAttribute(map: XmlMap, model: XmlElement | undefined, name: 
 
 function repeatStep(map: XmlMap, path: PathPart[]) {
   const roots = children(map.schema,xsdNamespace,'element');
-  let definition = roots.find(node => attr(node,'name') === path[0]!.name.localName);
+  let definition = roots.find(node => attr(node,'name') === itemAt(path, 0).name.localName);
   const complex = (node: XmlElement | undefined) => {
     const type = attr(node,'type')?.split(':').at(-1);
     return first(node,xsdNamespace,'complexType') ??
@@ -109,7 +110,7 @@ function repeatStep(map: XmlMap, path: PathPart[]) {
   };
   let repeating: number | undefined;
   for (let index=1; index<path.length; index++) {
-    const key = path[index]!;
+    const key = itemAt(path, index);
     const model = complex(definition);
     if (key.attribute) {
       checkMappedAttribute(map,model,key.name);
@@ -171,7 +172,7 @@ function readMaps(contents: XmlElement | undefined, part: string) {
 
 function resolveMapField(map: XmlMap, xpath: string) {
   const path = parsePath(xpath,map.namespaces);
-  if (path[0]!.name.localName !== map.rootName.split(':').at(-1) || path[0]!.name.namespaceUri !== map.namespace)
+  if (itemAt(path, 0).name.localName !== map.rootName.split(':').at(-1) || itemAt(path, 0).name.namespaceUri !== map.namespace)
     throw new Error('Binding root does not match the XML map');
   return {path,repeat:repeatStep(map,path)};
 }
@@ -298,7 +299,7 @@ function atMostOne(items: XmlElement[], xpath: string) {
 
 function parentFor(root: XmlElement, path: PathPart[], until: number, xpath: string) {
   let node: XmlElement | undefined = root;
-  for (let index=1; node && index<until; index++) node = atMostOne(matchElements(node,path[index]!),xpath);
+  for (let index=1; node && index<until; index++) node = atMostOne(matchElements(node,itemAt(path, index)),xpath);
   return node;
 }
 
@@ -364,7 +365,7 @@ function prepareImport(map: XmlMap, encoded: unknown) {
     if (binding.repeat===undefined) values = [valueAt(root,path.slice(1),binding.xpath)];
     else {
       const parent = parentFor(root,path,binding.repeat,binding.xpath);
-      if (parent) values = matchElements(parent,path[binding.repeat]!).map(element=>valueAt(element,path.slice(binding.repeat!+1),binding.xpath));
+      if (parent) values = matchElements(parent,itemAt(path, binding.repeat)).map(element=>valueAt(element,path.slice(binding.repeat!+1),binding.xpath));
     }
     const cells = fieldTableCells(binding);
     if (values.length>cells.length) throw new Error('The XML data does not fit the authored table range: '+binding.first+':'+binding.last);
@@ -385,7 +386,7 @@ function lexicalValue(cell: LocalCell | undefined, workbook: Workbook, binding: 
     if (cell?.formula) throw new Error('The mapped formula does not have a cached result: '+cell.reference);
     return undefined;
   }
-  if (content.kind==='error') throw new Error('The mapped cell contains an error: '+cell!.reference);
+  if (content.kind==='error') throw new Error('The mapped cell contains an error: '+cell.reference);
   if (content.kind==='sharedString') return workbook.sharedStrings[content.index!]?.text;
   if (content.kind==='inlineString') return (content.value as {text:string}).text;
   if (content.kind==='date') return content.iso;
@@ -395,7 +396,7 @@ function lexicalValue(cell: LocalCell | undefined, workbook: Workbook, binding: 
 }
 
 function makeExport(map: XmlMap, workbook: Workbook) {
-  const origin = map.bindings[0]!.path![0]!.name;
+  const origin = itemAt(itemAt(map.bindings, 0).path!, 0).name;
   const root = ooxmlElement(origin) as XmlElement;
   const doc = { kind:'document', declaration:{version:'1.0',encoding:'UTF-8'}, children:[root] };
   const declare = (name: XmlName) => {

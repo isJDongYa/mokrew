@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { evaluateXlsxNumberFormat, parseXlsxNumberFormat, xlsxNumberFormatLocale } from './numberFormat.js';
 
 type FormatToken = { kind:string; value?:string; currency?:string };
@@ -39,7 +40,7 @@ function readAmount(input:string,currency:string,locale:string): number|undefine
   const groups=integer!.split(group);
   if(groups.length>1) {
     const widths=parts.filter(part=>part.type==='integer').map(part=>part.value.length);
-    const first=groups[0]!;
+    const first=itemAt(groups, 0);
     if(!/^\d+$/u.test(first)||first.length>(widths.at(-2)??3)||groups.slice(1).some((item,index)=>
       !/^\d+$/u.test(item)||item.length!==(index===groups.length-2?(widths.at(-1)??3):(widths.at(-2)??3)))) return;
   } else if(!/^\d*$/u.test(integer!)||!integer&&!fraction) return;

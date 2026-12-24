@@ -1,4 +1,4 @@
-import { records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { itemAt, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { locateDocumentMatch, selectMatch } from '@mokrew/document/ui/document-search';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openSheetFindReplace, type SheetFindSnapshot, type SheetFindHit } from './sheet-find-replace.js';
@@ -67,7 +67,7 @@ export function createSheetSearch(context:SearchHost, navigation:Navigation) {
       async write(revision, commands) {
         if (serial !== generation || context.document?.revision !== revision || context.document.mode !== 'edit') throw new Error(local(
           ['工作簿已更改，请重新预览替换。','The workbook changed. Preview the replacements again.']));
-        await context.write(commands.length === 1 ? commands[0]! : {kind:'document.batch',commands});
+        await context.write(commands.length === 1 ? itemAt(commands, 0) : {kind:'document.batch',commands});
         return context.document.revision!==revision;
       },
     },restored && restored.revision!==context.document.revision ? {...restored,revision:-1,matches:[],selected:undefined,truncated:false} : restored);
@@ -122,7 +122,7 @@ export function createSheetSearch(context:SearchHost, navigation:Navigation) {
     const index=previous?.query===query && previous.revision===revision
       ? (previous.index+(backwards?-1:1)+count)%count : backwards?count-1:0;
     previous={query,index,revision};
-    const hit=matches[index]!;
+    const hit=itemAt(matches, index);
     const ref=text(hit.ref);
     navigation.found(query);
     context.grid?.locate(text(hit.sheet),ref);

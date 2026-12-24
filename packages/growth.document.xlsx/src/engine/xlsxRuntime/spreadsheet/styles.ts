@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { xlsxCellControlLookup } from './cellControls.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
@@ -171,7 +172,7 @@ export function xlsxPresetCellStyles() {
             const key = preset.name.localName;
             const format = styles.namedStyles.find(style => (key === 'normal') === (style.name === 'Normal'));
             if (!format) return [];
-            const parent = styles.cellStyleFormats[format.xfId]!;
+            const parent = itemAt(styles.cellStyleFormats, format.xfId);
             const id = getOoxmlAttribute(preset, '', 'builtinId');
             const builtinId = key === 'heading1' ? 16 : key === 'accent3' ? 37 : Number(id);
             const name = ({ accent4: 'Accent4', accent1pct60: '60% - Accent1' })[key] ?? format.name;
@@ -226,7 +227,7 @@ export function resolveXlsxTableStyle(styles: StylesModel, theme: Theme, name: s
         return { name: definition.name, regions: Object.fromEntries(definition.elements.map((item) => [item.type, {
             size: Math.max(1, item.size ?? 1),
             format: item.dxfId === undefined ? Object.freeze({}) : native
-                ? source.differentialFormats[item.dxfId] : resolveXlsxDifferentialFormat(source, theme!, item.dxfId),
+                ? source.differentialFormats[item.dxfId] : resolveXlsxDifferentialFormat(source, theme, item.dxfId),
         }])) };
     }
 }
@@ -375,7 +376,7 @@ export function resolveXlsxDifferentialFormat(styles: StylesModel|undefined, the
         || differentialFormatIndex >= model.differentialFormats.length) {
         throw new RangeError(`XLSX differential style index is outside the dxfs table: ${differentialFormatIndex}`);
     }
-    const format = model.differentialFormats[differentialFormatIndex]!;
+    const format = itemAt(model.differentialFormats, differentialFormatIndex);
     return Object.freeze({
         ...(format.cellControl ? { cellControl: format.cellControl } : {}),
         ...(format.font ? { font: resolveDifferentialFont(format.font, theme, model.colors) } : {}),
@@ -452,9 +453,9 @@ function parseFill(element: OoxmlXmlParent, namespaceUri: string):Fill {
     const children = childOoxmlElements(element, namespaceUri);
     // Both arms of CT_Fill's choice are optional.
     if (!children.length) return DEFAULT_FILL;
-    if (children.length !== 1 || !['patternFill', 'gradientFill'].includes(children[0]!.name.localName))
+    if (children.length !== 1 || !['patternFill', 'gradientFill'].includes(itemAt(children, 0).name.localName))
         throw new Error('XLSX fill must contain exactly one patternFill or gradientFill');
-    const fill = children[0]!;
+    const fill = itemAt(children, 0);
     if (fill.name.localName === 'patternFill') {
         const pattern = enumeratedValue(getOoxmlAttribute(fill, undefined, 'patternType') ?? 'none', XLSX_FILL_PATTERN_VALUES, 'fill pattern');
         const [foreground, background] = orderedPair(fill, namespaceUri, 'fgColor', 'bgColor');
@@ -468,9 +469,9 @@ function parseFill(element: OoxmlXmlParent, namespaceUri: string):Fill {
         throw new Error('XLSX gradient fill requires stop elements');
     const stops = childOoxmlElements(fill, namespaceUri, 'stop').map((stop) => {
         const colors = childOoxmlElements(stop, namespaceUri);
-        if (colors.length !== 1 || colors[0]!.name.localName !== 'color')
+        if (colors.length !== 1 || itemAt(colors, 0).name.localName !== 'color')
             throw new Error('XLSX gradient stop must contain exactly one color');
-        return Object.freeze({ position: finiteAttribute(stop, 'position', 'gradient stop position', 0, 1), color: parseColor(colors[0]!, 'gradient stop') });
+        return Object.freeze({ position: finiteAttribute(stop, 'position', 'gradient stop position', 0, 1), color: parseColor(itemAt(colors, 0), 'gradient stop') });
     });
     return {
         kind: 'gradient', type: enumeratedValue(getOoxmlAttribute(fill, undefined, 'type') ?? 'linear', XLSX_GRADIENT_TYPE_VALUES, 'gradient fill type'),
@@ -627,7 +628,7 @@ function orderedPair(parent: OoxmlXmlElement | undefined, namespaceUri: string, 
     const take = (name: string) => children[index]?.name.localName === name ? children[index++] : undefined;
     const pair = [take(first), take(second)];
     if (index !== children.length)
-        throw new Error(`XLSX ${parent!.name.localName} contains a duplicate, unsupported or misplaced ${children[index]!.name.localName}`);
+        throw new Error(`XLSX ${parent!.name.localName} contains a duplicate, unsupported or misplaced ${itemAt(children, index).name.localName}`);
     return pair;
 }
 

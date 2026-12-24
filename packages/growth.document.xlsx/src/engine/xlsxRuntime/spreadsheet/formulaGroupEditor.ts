@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxWorksheetCellModel, XlsxWorksheetModel, XlsxSharedFormulaFollowerModel, XlsxSharedFormulaMasterModel,
 } from './spreadsheetTypes.js';
@@ -136,7 +137,7 @@ function splitLinearGroups(groups: readonly XlsxWorksheetCellModel[],targets: Se
       else runs.push([cell]);
     }
     for(const run of runs){
-      const first=run[0]!,last=run.at(-1)!;
+      const first=itemAt(run, 0),last=run.at(-1)!;
       const id=first===master?index:allocate();
       for(const cell of run){
         patches.set(cell.reference,(node)=>{

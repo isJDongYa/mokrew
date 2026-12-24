@@ -132,7 +132,7 @@ function parseWorkbookSecurity(root: OoxmlXmlElement, namespaceUri: string) {
 function parsePasswordVerifier(element: OoxmlXmlElement | undefined, prefix: '' | 'workbook' | 'revisions', legacyAttribute: 'reservationPassword' | 'workbookPassword' | 'revisionsPassword') {
     if (!element)
         return undefined;
-    const attributeName = (suffix: string) => prefix ? `${prefix}${suffix[0]!.toUpperCase()}${suffix.slice(1)}` : suffix;
+    const attributeName = (suffix: string) => prefix ? `${prefix}${suffix.charAt(0).toUpperCase()}${suffix.slice(1)}` : suffix;
     // P4 §15.8.2 inherits the hexBinary whitespace rules.
     const legacyHash = getOoxmlAttribute(element, undefined, legacyAttribute);
     const algorithm = getOoxmlAttribute(element, undefined, attributeName('algorithmName'));
@@ -292,7 +292,7 @@ function isCanonicalBase64(value: string) {
     return typeof value === 'string' && value.length > 0 && Buffer.from(value, 'base64').toString('base64') === value;
 }
 function setPasswordVerifier(element: OoxmlXmlElement, prefix: '' | 'workbook' | 'revisions', legacyAttribute: 'reservationPassword' | 'workbookPassword' | 'revisionsPassword', verifier: XlsxPasswordVerifier | null) {
-    const attributeName = (suffix: string) => prefix ? `${prefix}${suffix[0]!.toUpperCase()}${suffix.slice(1)}` : suffix;
+    const attributeName = (suffix: string) => prefix ? `${prefix}${suffix.charAt(0).toUpperCase()}${suffix.slice(1)}` : suffix;
     for (const name of [legacyAttribute, attributeName('algorithmName'), attributeName('hashValue'), attributeName('saltValue'), attributeName('spinCount')]) {
         setOoxmlAttribute(element, ooxmlName('', name, ''), undefined);
     }

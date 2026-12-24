@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { doubleDeclining, fixedDeclining, variableDeclining } from './depreciationMath.js';
 
 type FinanceError = '#VALUE!' | '#DIV/0!' | '#NUM!';
@@ -200,7 +201,8 @@ export function isFinanceFunction(name: string): boolean { return functions.has(
 
 export function evaluateFinanceFunction(name: string, values: (number | undefined)[],
     observe?: (details:Record<string,string|number>)=>void): FinanceResult {
-    const operation = functions.get(name)!;
+    const operation = functions.get(name);
+    if (!operation) return '#VALUE!';
     if (values.length < operation.required || values.length > operation.required + operation.defaults.length) return '#VALUE!';
     const required = values.slice(0, operation.required);
     // The annuity definitions permit a missing payment only when the
@@ -209,14 +211,14 @@ export function evaluateFinanceFunction(name: string, values: (number | undefine
         if (name === 'RATE' && required[1] === undefined) required[1] = 0;
         if ((name === 'FV' || name === 'PV') && required[2] === undefined) required[2] = 0;
     }
-    if (required.includes(undefined)) return '#VALUE!';
+    if (!required.every(value => value !== undefined)) return '#VALUE!';
     const optional = operation.defaults.map((fallback, index) => values[operation.required + index] ?? fallback);
     // P1 treats payment timing as a truncated integer. The same applies
     // to nper for FV and the two cumulative functions, but not e.g. PV.
-    if (name==='FV' || name==='CUMIPMT' || name==='CUMPRINC') required[1]=Math.trunc(required[1]!);
-    if (name==='CUMIPMT' || name==='CUMPRINC') required[5]=Math.trunc(required[5]!);
-    if (['FV','PV','PMT','NPER','IPMT','PPMT'].includes(name)) optional[1]=Math.trunc(optional[1]!);
-    if(name==='RATE'&&observe)return annuityRate(required[0]!,required[1]!,required[2]!,optional[0]!,optional[1]!,optional[2]!,observe);
-    const value = operation.calculate(...required as number[], ...optional);
+    if (name==='FV' || name==='CUMIPMT' || name==='CUMPRINC') required[1]=Math.trunc(itemAt(required, 1));
+    if (name==='CUMIPMT' || name==='CUMPRINC') required[5]=Math.trunc(itemAt(required, 5));
+    if (['FV','PV','PMT','NPER','IPMT','PPMT'].includes(name)) optional[1]=Math.trunc(itemAt(optional, 1));
+    if(name==='RATE'&&observe)return annuityRate(itemAt(required, 0),itemAt(required, 1),itemAt(required, 2),itemAt(optional, 0),itemAt(optional, 1),itemAt(optional, 2),observe);
+    const value = operation.calculate(...required, ...optional);
     return typeof value === 'number' && !Number.isFinite(value) ? '#NUM!' : value;
 }

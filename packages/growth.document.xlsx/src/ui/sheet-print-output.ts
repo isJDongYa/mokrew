@@ -3,7 +3,7 @@ import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { exportOfficePdf, officeArchive, printableClone } from '@mokrew/document/ui/office-print';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
-import { stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { resolveSheetPaper, sheetPaper } from './sheet-print-view.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import { renderSheetCamera } from './sheet-camera.js';
@@ -88,7 +88,7 @@ async function raster(page:OutputPage,options:Options,signal:AbortSignal):Promis
       if(options.color!=='color'){
         const pixels=ctx.getImageData(0,0,pixelWidth,pixelHeight),data=pixels.data;
         for(let i=0;i<data.length;i+=4){
-          const grey=.2126*data[i]!+.7152*data[i+1]!+.0722*data[i+2]!;
+          const grey=.2126*itemAt(data, i)+.7152*itemAt(data, i+1)+.0722*itemAt(data, i+2);
           data[i]=data[i+1]=data[i+2]=options.color==='mono'?(grey>=128?255:0):grey;
         }
         ctx.putImageData(pixels,0,0);
@@ -131,7 +131,7 @@ export async function saveSheetOutput(name:string,pages:OutputPage[],format:Opti
     entries[file]=decodeBase64(encoded);
   }
   const single=pages.length===1;
-  const bytes=single?Object.values(entries)[0]!:officeArchive(entries);
+  const bytes=single?itemAt(Object.values(entries), 0):officeArchive(entries);
   const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:single?'image/'+format:'application/zip'}));
   const link=element('a');link.href=url;link.download=base+(single?'.'+format:'-images.zip');
   link.click();window.setTimeout(()=>URL.revokeObjectURL(url),30000);
@@ -151,7 +151,7 @@ export function openSheetPrintOutput(context:Context, initialFormat:'pdf'|'png'=
   const controls=element('div','sheet-settings-actions');
   const select=(name:string,items:string[][],value?:string)=>{
     const control=element('select');control.setAttribute('aria-label',name);
-    items.forEach(([id,text])=>control.append(new Option(text!,id)));
+    items.forEach(([id,text])=>control.append(new Option(text,id)));
     if(value!==undefined)control.value=value;
     params.append(field(name,control));return control;
   };

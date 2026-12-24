@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxAutoFilterModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -44,7 +45,7 @@ export function readXlsxRowVisibilitySource(root: OoxmlXmlElement, rows: readonl
   if (!root) return undefined;
   const { extensions } = visibilitySlot(root);
   if (extensions.length !== 1) return undefined;
-  const payload = firstOoxmlElement(extensions[0]!, namespace, 'rowVisibility');
+  const payload = firstOoxmlElement(itemAt(extensions, 0), namespace, 'rowVisibility');
   if (!payload || getOoxmlAttribute(payload, undefined, 'filter') !== filterFingerprint(filter,tables)) return undefined;
   const hidden = new Set(rows.filter(row => row.hidden).map(row => row.index));
   const seen = new Set<Group>();

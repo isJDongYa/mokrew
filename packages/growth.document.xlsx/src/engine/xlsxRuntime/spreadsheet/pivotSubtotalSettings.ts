@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { attr,children,structure,text,type Element } from './linkedExtension.js';
 import { isPivotAggregation,pivot2023Calculation } from './pivotCalculationSettings.js';
 import { x14 } from './sourceExtensionHost.js';
@@ -108,7 +109,7 @@ export function pivotSubtotalSettings(root:Element) {
         }
       }
     }
-    for(let i=next.length-1;i>=0;i--)pending.push(next[i]!);
+    for(let i=next.length-1;i>=0;i--)pending.push(itemAt(next, i));
   }
   return result.length?{subtotalExtensions:Object.freeze(result)}:{};
 }

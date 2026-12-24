@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxAutoFilterEdit, XlsxFilterCriteriaEdit, XlsxSetAutoFilterEdit, XlsxSetSortStateEdit,
   XlsxSortStateEdit, XlsxWorksheetModel,
@@ -107,10 +108,10 @@ function editFilterColumn(root: OoxmlXmlElement,filter: OoxmlXmlElement | undefi
             filter.children.splice(filter.children.indexOf(previous), 1);
         }
     } else if (edit.criteria) {
-        const inserted = buildXlsxAutoFilterElement(filter.name.prefix, namespaceUri, {
+        const inserted = itemAt(buildXlsxAutoFilterElement(filter.name.prefix, namespaceUri, {
             reference: edit.reference, columns: [{ columnId: edit.columnId, criteria: edit.criteria }],
-        }).children[0]!;
-        const following = childOoxmlElements(filter!).find(child => child.name.localName !== 'filterColumn'
+        }).children, 0);
+        const following = childOoxmlElements(filter).find(child => child.name.localName !== 'filterColumn'
             || Number(getOoxmlAttribute(child, '', 'colId')) > edit.columnId);
         filter.children.splice(following ? filter.children.indexOf(following) : filter.children.length, 0, inserted);
     }

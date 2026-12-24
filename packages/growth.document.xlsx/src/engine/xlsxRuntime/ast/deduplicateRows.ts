@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type PreviewRow = {index:number;cells:import('../spreadsheet/spreadsheetTypes.js').PreviewCell[]};
 import type { XlsxWorksheetCellModel, FormulaCacheEdit, XlsxSortStateModel,SpreadsheetDataToolView, SpreadsheetSnapshot, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
 import type { RowCompactionEdit } from '../spreadsheet/gridEdits.js';
@@ -21,7 +22,7 @@ function compactFormats<F>(formats: readonly PendingFormat<F>[], {sheet,range,re
     let low=0,high=retained.length;
     while (low<high) {
       const mid=(low+high)>>>1;
-      if (retained[mid]!<row) low=mid+1; else high=mid;
+      if (itemAt(retained, mid)<row) low=mid+1; else high=mid;
     }
     return first+low;
   };
@@ -81,7 +82,7 @@ export function planRowCompaction(ast: SpreadsheetDataToolView, command: Duplica
     if(first<body){
       // The preview may count the heading as a candidate. It can never
       // serve as the record that wins over data with the same value.
-      if(duplicates.some(group=>group.rows[0]!<body))
+      if(duplicates.some(group=>itemAt(group.rows, 0)<body))
         throw Object.assign(new Error('表头与数据重复，请勾选标题行后重新删除重复项。'),{code:'XLSX_TABLE_DUPLICATES_HEADER'});
       first=body;
       retained=retained.filter(row=>row>=body);
@@ -116,7 +117,7 @@ export function planRowCompaction(ast: SpreadsheetDataToolView, command: Duplica
     // Hyperlinks and notes are independent objects. Leave them attached
     // to unchanged records, or fail the entire edit before writing anything.
     const moves=(row: number)=>row>=first&&row<=range.end.row&&targetOf.get(row)!==row;
-    const affected=duplicates.reduce((row,group)=>Math.min(row,group.rows[1]!),Infinity);
+    const affected=duplicates.reduce((row,group)=>Math.min(row,itemAt(group.rows, 1)),Infinity);
     for(const link of sheet.hyperlinks??[]){
       const {start,end}=parseXlsxCellRangeReference(link.reference);
       if(start.column<=range.end.column&&end.column>=range.start.column&&end.row>=affected&&start.row<=range.end.row)

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { splitTool } from './sheet-style-actions.js';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
 import { sheetAddress,sheetColumn } from '@mokrew/document/sheet-layout';
@@ -34,7 +35,7 @@ export function openShapeGallery(tools:OfficeTools,anchor:HTMLElement,onChoose:(
   pane.onkeydown=e=>{
     const index=choices.indexOf(document.activeElement as HTMLButtonElement);
     if (index<0) return;
-    const columns=getComputedStyle(choices[index]!.parentElement!).gridTemplateColumns.split(' ').length;
+    const columns=getComputedStyle(itemAt(choices, index).parentElement!).gridTemplateColumns.split(' ').length;
     const step=({ArrowRight:1,ArrowLeft:-1,ArrowUp:-columns,ArrowDown:columns} as Record<string,number>)[e.key];
     if (!step) return;
     e.preventDefault();e.stopPropagation();choices[index+step]?.focus();
@@ -163,10 +164,10 @@ export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,
       const gallery=element('div','menu sheet-art-gallery');
       const labels='上弧 下弧 波形 反向波形 双波形 圆形 按钮 三角形 倒三角形 上尖角 下尖角 内环 外环 上弯 下弯 膨胀 收缩 向右渐缩 向左渐缩 左斜 右斜 上阶梯 下阶梯'.split(' ');
       worksheetWordArt.forEach((name,i)=>{
-        const b=button(tools.label([labels[i]!,name]),()=>{tools.app.popups.close();place('art',undefined,name)},undefined,'flat-button');
+        const b=button(tools.label([itemAt(labels, i),name]),()=>{tools.app.popups.close();place('art',undefined,name)},undefined,'flat-button');
         const visual=renderWordArt({wordArtPreset:name,paragraphs:[{runs:[{text:'Art',fontSize:14,color:'#3679ad',bold:true}]}]},62,38)
           ??element('span','','A');
-        b.replaceChildren(visual,element('small','',tools.label([labels[i]!,name])));gallery.append(b);
+        b.replaceChildren(visual,element('small','',tools.label([itemAt(labels, i),name])));gallery.append(b);
       });
       tools.app.popups.open(anchor.getBoundingClientRect(),gallery);
     },{disabled,compact:true}))

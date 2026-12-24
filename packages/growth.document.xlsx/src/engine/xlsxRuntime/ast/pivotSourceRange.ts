@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { chartSourceRange } from '../spreadsheet/chartSourceRange.js';
 import type { PivotDynamicSource } from '../spreadsheet/pivotDynamicSource.js';
@@ -19,7 +20,7 @@ export function effectivePivotSource(ast:XlsxReadAst,cache:Cache) {
     const matches=[...ast.worksheets.values()].flatMap(sheet=>
       (sheet.tables??[]).filter(t=>typeof t.name==='string'&&t.name.toLowerCase()===name).map(table=>({sheet,table})));
     if(matches.length!==1)return source;
-    const {sheet,table}=matches[0]!;
+    const {sheet,table}=itemAt(matches, 0);
     if(sheet.opaqueSource||sheet.pages||table.headerRowCount!==1||source.sheetName&&source.sheetName!==sheet.name)return source;
     const range=typeof table.range==='string'&&sheetRange(table.range);
     const totals=Number(table.totalsRowCount??0);

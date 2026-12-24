@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxWorkbookSheetModel, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -18,10 +19,10 @@ function insertMissing(parent: OoxmlXmlElement, existing: readonly IndexedElemen
     let next = 0;
     for (const child of parent.children) {
         const index = child.kind === 'element' ? indices.get(child) ?? Infinity : -1;
-        while (next < missing.length && missing[next]!.index < index) children.push(missing[next++]!.element);
+        while (next < missing.length && itemAt(missing, next).index < index) children.push(itemAt(missing, next++).element);
         children.push(child);
     }
-    while (next < missing.length) children.push(missing[next++]!.element);
+    while (next < missing.length) children.push(itemAt(missing, next++).element);
     parent.children = children;
 }
 

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { FormulaExpression } from './spreadsheetTypes.js';
 import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
@@ -177,15 +178,15 @@ export function collectXlsxReferenceAreas<S extends ReferenceSheet>(ast: Formula
                 if (last < 0) return false;
                 if (node.name === 'LET') {
                     for (let index = 0; index + 1 < last; index += 2) {
-                        const name = node.arguments[index]!;
-                        const value = node.arguments[index+1]!;
+                        const name = itemAt(node.arguments, index);
+                        const value = itemAt(node.arguments, index+1);
                         collect(value,sheet,bindings);
                         if (name.kind === 'name') bindings.add(lexicalXlsxName(name.name));
                     }
                 } else {
                     for (const param of node.arguments.slice(0,last)) if (param.kind === 'name') bindings.add(lexicalXlsxName(param.name));
                 }
-                collect(node.arguments[last]!,sheet,bindings);
+                collect(itemAt(node.arguments, last),sheet,bindings);
                 return false;
             }
             if (node.kind === 'call' && (['OFFSET', 'INDIRECT', 'INFO', 'GETPIVOTDATA'].includes(node.name)
@@ -194,14 +195,14 @@ export function collectXlsxReferenceAreas<S extends ReferenceSheet>(ast: Formula
             // with the criteria rectangle, just as SUMIF does.
             const sumifs = node.kind === 'call' && node.name === 'SUMIFS' && node.arguments.length >= 3;
             if (sumifs || node.kind === 'call' && ['SUMIF', 'AVERAGEIF'].includes(node.name) && node.arguments.length === 3) {
-                const filters = resolveXlsxReference(node.arguments[sumifs ? 1 : 0]!, sheet, cell, context);
-                const results = resolveXlsxReference(node.arguments[sumifs ? 0 : 2]!, sheet, cell, context);
+                const filters = resolveXlsxReference(itemAt(node.arguments, sumifs ? 1 : 0), sheet, cell, context);
+                const results = resolveXlsxReference(itemAt(node.arguments, sumifs ? 0 : 2), sheet, cell, context);
                 if (isList(filters) && filters.length === 1 && isList(results) && results.length === 1) {
-                    const aligned = alignXlsxCriteriaArea(results[0]!, filters[0]!);
+                    const aligned = alignXlsxCriteriaArea(itemAt(results, 0), itemAt(filters, 0));
                     if (aligned) {
-                        areas.push(filters[0]!, aligned);
+                        areas.push(itemAt(filters, 0), aligned);
                         if (sumifs) for (const arg of node.arguments.slice(2)) collect(arg, sheet, locals);
-                        else collect(node.arguments[1]!, sheet, locals);
+                        else collect(itemAt(node.arguments, 1), sheet, locals);
                         return false;
                     }
                 }

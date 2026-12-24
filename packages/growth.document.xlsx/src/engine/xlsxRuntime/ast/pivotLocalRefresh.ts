@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PivotRevision } from '../spreadsheet/pivotPlans.js';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import type { XlsxReadAst, Worksheet } from './agentView.js';
@@ -39,7 +40,7 @@ function localRange(ast:XlsxReadAst,source:Source):Selection|undefined {
 function *values(ast:XlsxReadAst,{sheet,area}:Selection) {
   const {start,end}=area;
   for(let i=cellOffset(sheet.cells,start);i<sheet.cells.length;i++){
-    const cell=sheet.cells[i]!;
+    const cell=itemAt(sheet.cells, i);
     if(cell.row>end.row)break;
     if(cell.column<start.column||cell.column>end.column)continue;
     const value=scalarValue(cell,ast.sharedStrings);

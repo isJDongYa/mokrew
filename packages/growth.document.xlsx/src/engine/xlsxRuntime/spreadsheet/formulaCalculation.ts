@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { ErrorValue } from './calculationTypes.js';
 import type { ReferenceArea, ReferenceResult } from './formulaAreas.js';
@@ -310,8 +311,8 @@ function indexXlsxModel(workbook: CalendarWorkbook, models: ReadonlyMap<string, 
                 node.kind==='call' && node.name==='ANCHORARRAY' && node.arguments.length===1 ? node.arguments[0] : undefined;
             if (operand?.kind==='reference' && !operand.workbook) {
                 const areas=resolveXlsxReference(operand,item,cell,referenceContext);
-                if(isList(areas) && areas.length===1 && xlsxAreaSize(areas[0]!)===1){
-                    const {sheetId,top,left}=areas[0]!;
+                if(isList(areas) && areas.length===1 && xlsxAreaSize(itemAt(areas, 0))===1){
+                    const {sheetId,top,left}=itemAt(areas, 0);
                     requestedSpills.add(cellKey(sheetId,formatXlsxCellReference({row:top,column:left})));
                 }
             }
@@ -471,7 +472,7 @@ export function calculateXlsxModel(workbook: CalendarWorkbook, models: ReadonlyM
     for (const key of schedule) if (dynamicArrays.has(key)) evaluateCell(key, context);
     for (let i = 0; i < schedule.length; i++) {
         if ((i & 255) === 255) progress('calculate',i,active.length);
-        evaluateCell(schedule[i]!, context);
+        evaluateCell(itemAt(schedule, i), context);
     }
     if (context.resolvedAddresses) {
         indexResolvedAddresses(context.resolvedAddresses, dependencyAreas, sheetById, wideRanges, graph, reverseGraph);
@@ -710,7 +711,7 @@ function stageDynamicSpill(anchor: string, formula: FormulaBinding, value: Formu
         edge:formatXlsxCellReference({row:Math.min(end.row,MAX_XLSX_ROW),column:Math.min(end.column,MAX_XLSX_COLUMN)}),
         overflowRows:Math.max(0,end.row-MAX_XLSX_ROW),overflowColumns:Math.max(0,end.column-MAX_XLSX_COLUMN) }
         : !rows[0]?.length ? { kind: 'empty-array' } : undefined;
-    if (!blocker && (rows.length > 1 || rows[0]!.length > 1)) {
+    if (!blocker && (rows.length > 1 || itemAt(rows, 0).length > 1)) {
         const intersects = (range: XlsxCellRangeReference) => row <= range.end.row && end.row >= range.start.row
             && column <= range.end.column && end.column >= range.start.column;
         const obstacles = [...(item.model.mergedRanges ?? []).map(merge => ({ kind: 'merged-range', range: merge.reference, id: merge.id })),
@@ -763,7 +764,7 @@ function stageDynamicSpill(anchor: string, formula: FormulaBinding, value: Formu
 
 function readReferenceAreas(areas: ReferenceArea[], context: CalculationContext, cellOnly = false, sparseAggregate = false):FormulaValue {
     const read = (area: ReferenceArea, row: number, column: number) => evaluateCell(cellKey(area.sheetId, formatXlsxCellReference({ row, column })), context);
-    const area = areas[0]!;
+    const area = itemAt(areas, 0);
     if (cellOnly && areas.length === 1) return read(area, area.top, area.left);
     // Numeric aggregates ignore absent cells. Avoid allocating an array of
     // a million blanks, but retain the shape for array operations and any
@@ -797,7 +798,7 @@ function calculationReference(node: FormulaExpression, current: ReferenceSheet, 
             const nested = { ...context, cell:context.cell };
             if (call.kind === 'spill') return spillReference(call.operand, sheet, nested, scopedNames);
             if (call.name === 'ANCHORARRAY') return call.arguments.length === 1
-                ? spillReference(call.arguments[0]!, sheet, nested, scopedNames) : '#VALUE!';
+                ? spillReference(itemAt(call.arguments, 0), sheet, nested, scopedNames) : '#VALUE!';
             return lookupReference(call, sheet, nested, scopedNames);
         });
     return referenceResult(result);
@@ -806,8 +807,8 @@ function calculationReference(node: FormulaExpression, current: ReferenceSheet, 
 function spillReference(operand: FormulaExpression, current: ReferenceSheet, context: CalculationContext, names: Set<string>) {
     const areas = calculationReference(operand, current, context, names);
     if (areas?.kind === 'error') return areas;
-    if (areas?.length !== 1 || xlsxAreaSize(areas[0]!) !== 1) return '#REF!';
-    const area = areas[0]!;
+    if (areas?.length !== 1 || xlsxAreaSize(itemAt(areas, 0)) !== 1) return '#REF!';
+    const area = itemAt(areas, 0);
     const key = cellKey(area.sheetId, formatXlsxCellReference({ row: area.top, column: area.left }));
     const anchor = context.formulas.get(key)?.cell.formula;
     if (anchor?.kind !== 'dynamicArray' && !context.dynamicArrays.has(key)) return '#REF!';
@@ -830,7 +831,7 @@ function implicitIntersection(operand: FormulaExpression, current: ReferenceShee
     if (areas?.kind === 'error') return areas;
     if (!areas?.length) return scalar(evaluateAst(operand, current, context));
     if (areas.length !== 1) return error('#VALUE!');
-    const area = areas[0]!;
+    const area = itemAt(areas, 0);
     const row = area.top === area.bottom ? area.top : context.cell!.row;
     const column = area.left === area.right ? area.left : context.cell!.column;
     if (!xlsxAreaContains(area, row, column)) return error('#VALUE!');
@@ -917,10 +918,10 @@ function evaluateBinary(ast: Extract<FormulaExpression, { kind: 'binary' }>, cur
     if (context.arrayMode && (first.kind === 'array' || second.kind === 'array')) {
         const left = valueRows(first);
         const right = valueRows(second);
-        const width = Math.max(left[0]!.length,right[0]!.length);
+        const width = Math.max(itemAt(left, 0).length,itemAt(right, 0).length);
         const height = Math.max(left.length,right.length);
         if (width * height > MAX_DENSE_CELLS) return evaluatedError('#SPILL!');
-        const at = (matrix: readonly (readonly FormulaValue[])[],row: number,column: number) => matrix[matrix.length === 1 ? 0 : row]?.[matrix[0]!.length === 1 ? 0 : column] ?? error('#N/A');
+        const at = (matrix: readonly (readonly FormulaValue[])[],row: number,column: number) => matrix[matrix.length === 1 ? 0 : row]?.[itemAt(matrix, 0).length === 1 ? 0 : column] ?? error('#N/A');
         return array(Array.from({length:height},(_,row) => Array.from({length:width},(_,column) =>
             evaluateBinaryValues(ast.operator,at(left,row,column),at(right,row,column)))));
     }
@@ -972,7 +973,7 @@ function readFormulaProperty({name,arguments:args}: FormulaCall,current: Referen
     if(areas?.kind==='error')return areas;
     if(!areas?.length)return error(name==='SHEETS'?'#REF!':'#VALUE!');
     if(name==='SHEETS')return number(new Set(areas.map((a)=>a.sheetId)).size);
-    const {sheetId,top,left}=areas[0]!;
+    const {sheetId,top,left}=itemAt(areas, 0);
     if(name==='SHEET')return number(sheets.findIndex((s)=>s.id===sheetId)+1);
     const sheet=context.sheetById.get(sheetId)?.model;
     if(!sheet)return error('#REF!');
@@ -1034,7 +1035,7 @@ function createFormulaArray({name,arguments:args}: FormulaCall,current: Referenc
 const seriesNames=new Set(['FORECAST.ETS','FORECAST.ETS.CONFINT','FORECAST.ETS.STAT','FORECAST.ETS.SEASONALITY']);
 function recordSolver(current: ReferenceSheet,context: CalculationContext,details: SolverReport) {
     if(context.solverReports?.size<65536 && context.cell?.reference)
-        context.solverReports.set(cellKey(current.sheet.id,context.cell!.reference),Object.freeze(details));
+        context.solverReports.set(cellKey(current.sheet.id,context.cell.reference),Object.freeze(details));
 }
 function calculateSeries(ast: FormulaCall,current: ReferenceSheet,context: CalculationContext) {
     const stat=ast.name==='FORECAST.ETS.STAT', period=ast.name==='FORECAST.ETS.SEASONALITY';
@@ -1046,7 +1047,7 @@ function calculateSeries(ast: FormulaCall,current: ReferenceSheet,context: Calcu
     if(failure)return failure;
     const arg=(i: number,d=NaN)=>!args[i]||formulaArgument(ast.arguments, i).kind==='missing'?d:toNumber(scalar(args[i]))??NaN;
     const data=stat||period?0:1, options=period?2:interval?4:3;
-    const vector=(i: number)=>flatten([args[i]!]).map(v=>v.kind==='number'?v.value:NaN);
+    const vector=(i: number)=>flatten([itemAt(args, i)]).map(v=>v.kind==='number'?v.value:NaN);
     const times=vector(data+1), values=vector(data);
     if(times.some(Number.isNaN)||values.some(Number.isNaN))return error('#VALUE!');
     if(stat&&!(arg(2)>=1&&arg(2)<=8))return error('#NUM!');
@@ -1226,7 +1227,7 @@ function evaluateMember(ast: FormulaCall,current: ReferenceSheet,context: Calcul
     if(source.kind==='reference' && !target.fields && target.kind!=='error') {
         const areas=calculationReference(source,current,context);
         if (isList(areas) && areas.length===1) {
-            const area=areas[0]!, model: CalculationSheet | undefined=context.sheetById.get(area.sheetId)?.model;
+            const area=itemAt(areas, 0), model: CalculationSheet | undefined=context.sheetById.get(area.sheetId)?.model;
             const cell=model && cellAt(model.cells,{row:area.top,column:area.left});
             const rich=cell?.metadata?.richValue;
             if (rich && !cell.formula) {
@@ -1349,11 +1350,11 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
         const issue=args.find((a)=>a.kind==='error');
         if(issue)return issue;
         const report={};
-        const output=localXmlValues(toText(args[0]!),toText(args[1]!),report);
+        const output=localXmlValues(toText(itemAt(args, 0)),toText(itemAt(args, 1)),report);
         recordSolver(current,context,{name:ast.name,status:output?'computed':'#VALUE!',...report});
         if(!output)return error('#VALUE!');
         const elements=output.map(v=>/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?$/u.test(v)&&Number.isFinite(Number(v))?number(+v):text(v));
-        return elements.length===1?elements[0]!:array(elements.map(v=>[v]));
+        return elements.length===1?itemAt(elements, 0):array(elements.map(v=>[v]));
     }
     if ((ast.name === 'NOW' || ast.name === 'TODAY' || ast.name === 'RAND') && ast.arguments.length) return error('#VALUE!');
     if (context.previewing && ['NOW','TODAY','RAND','RANDBETWEEN','RANDARRAY','RTD'].includes(ast.name)) {
@@ -1451,7 +1452,7 @@ function evaluateCall(ast: FormulaCall, current: ReferenceSheet, context: Calcul
     if (['OFFSET', 'INDIRECT', 'INDEX'].includes(ast.name)) {
         const areas = lookupReference(ast, current, context);
         if (areas?.kind === 'error') return areas;
-        if (areas?.length) return lookupResult(readReferenceAreas(areas, context, xlsxAreaSize(areas[0]!) === 1));
+        if (areas?.length) return lookupResult(readReferenceAreas(areas, context, xlsxAreaSize(itemAt(areas, 0)) === 1));
         return evaluateIndexArray(ast, current, context);
     }
     if (['IF','IFS','SWITCH'].includes(ast.name)) return evaluateDecision(ast, current, context);
@@ -1679,7 +1680,7 @@ function evaluateMetadataFormula({ name, arguments: args }: FormulaCall, current
         const areas = calculationReference(args[1], current, context);
         if (areas?.kind === 'error') return areas;
         if (areas?.length !== 1) return error('#VALUE!');
-        const area = areas[0]!;
+        const area = itemAt(areas, 0);
         sheet = context.sheetById.get(area.sheetId);
         coordinate = { row: area.top, column: area.left };
     } else {
@@ -1756,7 +1757,7 @@ function evaluateReferenceFunction(ast: FormulaCall, current: ReferenceSheet, co
     if (areas?.length) {
         if (name === 'AREAS') return number(areas.length);
         if (areas.length !== 1) return error(name === 'ROWS' || name === 'COLUMNS' ? '#NULL!' : '#REF!');
-        const { top, bottom, left, right } = areas[0]!;
+        const { top, bottom, left, right } = itemAt(areas, 0);
         if (name === 'ROWS') return number(bottom - top + 1);
         if (name === 'COLUMNS') return number(right - left + 1);
         if (name === 'COLUMN') return array([Array.from({ length: right - left + 1 }, (_, index) => number(left + index))]);
@@ -1847,7 +1848,7 @@ function resolveLookupReference({ name, arguments: args }: FormulaCall, current:
     if (numbers.some((value, index: number) => value === undefined && options[index] !== undefined)) return '#VALUE!';
     if (offset) {
         if (areas.length !== 1) return '#VALUE!';
-        const area = areas[0]!;
+        const area = itemAt(areas, 0);
         const [rows = 0, columns = 0, height = area.bottom - area.top + 1, width = area.right - area.left + 1] = numbers;
         const top = area.top + rows;
         const left = area.left + columns;
@@ -1858,7 +1859,7 @@ function resolveLookupReference({ name, arguments: args }: FormulaCall, current:
             || ![left, right].every(value => xlsxLookupCoordinate(value, MAX_XLSX_COLUMN))) return '#REF!';
         return [{ sheetId: area.sheetId, top, bottom, left, right }];
     }
-    if (areas.some(area => area.sheetId !== areas[0]!.sheetId)) return '#VALUE!';
+    if (areas.some(area => area.sheetId !== itemAt(areas, 0).sheetId)) return '#VALUE!';
     const [row = 0, column, selection = 1] = numbers;
     const area = areas[selection - 1];
     if (!area) return '#REF!';
@@ -2049,7 +2050,7 @@ export function evaluateNumericAggregate(operation: string | undefined, numbers:
     if (operation === 'MEDIAN') {
         numbers.sort((left: number, right: number) => left - right);
         const middle = Math.floor(count / 2);
-        return number(count % 2 ? numbers[middle]! : numbers[middle - 1]! / 2 + numbers[middle]! / 2);
+        return number(count % 2 ? itemAt(numbers, middle) : itemAt(numbers, middle - 1) / 2 + itemAt(numbers, middle) / 2);
     }
     if (operation === 'AVERAGE') return finiteNumber(sum()/count);
     if (operation === 'DEVSQ') {
@@ -2069,7 +2070,7 @@ function evaluateCashFlow(name: string, operands: readonly FormulaExpression[], 
     // An explicitly empty NPV cash-flow slot still consumes a period.
     // Only its rate is required to have a value before the variadic list.
     const required=name==='NPV'?1:fixed[0];
-    if (operands.length < fixed[0]! || operands.length > fixed[1]! ||
+    if (operands.length < itemAt(fixed, 0) || operands.length > itemAt(fixed, 1) ||
         operands.slice(0,required).some((item)=>item.kind==='missing')) return error('#VALUE!');
     const read = (index: number) => scalar(evaluateAst(formulaArgument(operands,index), current, context));
     const numeric = (index: number) => {
@@ -2133,7 +2134,7 @@ function evaluateCashFlow(name: string, operands: readonly FormulaExpression[], 
     try {
         for (const day of dates) {
             const date=xlsxSerialToDateTime(day, xlsxCalendarSystem(context.workbook));
-            if (!('year' in date) || day < dates[0]!) return error('#NUM!');
+            if (!('year' in date) || day < itemAt(dates, 0)) return error('#NUM!');
         }
     } catch { return error('#NUM!'); }
     if (name === 'XIRR') return numericStatistic(internalRate(amounts, rate, dates, observe));
@@ -2281,7 +2282,7 @@ function evaluatePhonetic(arguments_: readonly FormulaExpression[], current: Ref
         const value = scalar(evaluateAst(source, current, context));
         return value.kind === 'error' || value.kind === 'text' ? value : error('#VALUE!');
     }
-    const { sheetId, top, left } = areas[0]!;
+    const { sheetId, top, left } = itemAt(areas, 0);
     const reference = formatXlsxCellReference({ row: top, column: left });
     const cell = context.sheetById.get(sheetId)!.model.cells.find((item) => item.reference === reference);
     const content = cell?.content;
@@ -2306,7 +2307,7 @@ function evaluateTextFunction(name: string, args: FormulaValue[], flattenedValue
         for (const value of join ? flatten(args.slice(2)) : flattenedValues) {
             const piece = toText(value);
             if (ignore.value && !piece) continue;
-            const separator = count && delimiters.length ? delimiters[(count-1)%delimiters.length]! : '';
+            const separator = count && delimiters.length ? itemAt(delimiters, (count-1)%delimiters.length) : '';
             // Avoid allocating very large intermediate strings for repeated ranges.
             if (result.length + piece.length + separator.length > 32767) return error('#VALUE!');
             result += separator + piece;
@@ -2400,7 +2401,7 @@ function wildcardSearchExpression(value: string) {
     for (let index = 0; index < value.length; index += 1) {
         const character = value[index];
         if (character === '~' && index + 1 < value.length)
-            source += escapeRegularExpression(value[++index]!);
+            source += escapeRegularExpression(value.charAt(++index));
         else if (character === '*') source += '.*?';
         else if (character === '?') source += '.';
         else source += escapeRegularExpression(character!);
@@ -2486,7 +2487,7 @@ export function wildcardExpression(value: string, prefix = false) {
     const characters = Array.from(value.toLocaleLowerCase('und'));
     for (let index = 0; index < characters.length; index++) {
         const character = characters[index];
-        if (character === '~' && ['~', '*', '?'].includes(characters[index + 1]!)) tokens.push({ literal: characters[++index] });
+        if (character === '~' && ['~', '*', '?'].includes(itemAt(characters, index + 1))) tokens.push({ literal: characters[++index] });
         else if (character === '*' || character === '?') tokens.push({ wildcard: character });
         else tokens.push({ literal: character });
     }
@@ -2514,7 +2515,7 @@ function formulaGrid(node: FormulaExpression, current: ReferenceSheet, context: 
     if (areas?.kind === 'error') return areas;
     if (areas?.length! > 1) return error('#VALUE!');
     if (areas?.length) {
-        const area = size?.area ? alignXlsxCriteriaArea(areas[0]!, size.area) : areas[0];
+        const area = size?.area ? alignXlsxCriteriaArea(itemAt(areas, 0), size.area) : areas[0];
         if (!area) return error('#REF!');
         const rows = area.bottom - area.top + 1;
         const columns = area.right - area.left + 1;
@@ -2654,12 +2655,12 @@ function evaluateCriteriaFunction({ name, arguments: args }: FormulaCall, curren
     for (let index = 0; index < pairs.length; index += 2) {
         const grid = formulaGrid(formulaArgument(pairs, index), current, context);
         if (grid.kind === 'error') return grid;
-        if (filters.length && !sameGrid(filters[0]!.grid, grid)) return error('#VALUE!');
+        if (filters.length && !sameGrid(itemAt(filters, 0).grid, grid)) return error('#VALUE!');
         const criterion = scalar(evaluateAst(formulaArgument(pairs, index + 1), current, context));
         if (criterion.kind === 'error') return criterion;
         filters.push({ grid, matches: criterionPredicate(criterion, name, context) });
     }
-    const { grid: size } = filters[0]!;
+    const { grid: size } = itemAt(filters, 0);
     const matches = (index: number) => filters.every(({ grid, matches }) => matches(gridCell(grid, index)));
     if (countOnly) {
         const keys = gridKeys(filters.map(filter => filter.grid));
@@ -2834,7 +2835,7 @@ function evaluateLookupFunction({ name, arguments: args }: FormulaCall, current:
     const bounds=limits[name];
     if (!bounds) return error('#NAME?');
     const [minimum,maximum]=bounds;
-    if (args.length < minimum! || args.length > maximum! || formulaArgument(args, 1).kind === 'missing') return error('#VALUE!');
+    if (args.length < minimum || args.length > maximum || formulaArgument(args, 1).kind === 'missing') return error('#VALUE!');
     const key = lookupArgument(args[0], current, context) ?? blank();
     if (key.kind === 'error') return key;
     const lookup = name === 'XLOOKUP' && formulaArgument(args, 0).kind === 'missing' ? key : lookupResult(key);
@@ -2878,7 +2879,7 @@ function evaluateLookupFunction({ name, arguments: args }: FormulaCall, current:
     const match = integerArgument(mode, name === 'MATCH' ? 1 : 0);
     if (name === 'MATCH') {
         if (match===undefined || ![0, 1, -1].includes(match)) return error('#NUM!');
-        const position = lookupPosition(lookup, vector, match === 0 ? 2 : -match!, match === 0 ? 1 : -1);
+        const position = lookupPosition(lookup, vector, match === 0 ? 2 : -match, match === 0 ? 1 : -1);
         return position < 0 ? error('#N/A') : number(position + 1);
     }
     const search = integerArgument(direction, 1);
@@ -2969,7 +2970,7 @@ function evaluateLambdaArray(ast: FormulaCall, sheet: ReferenceSheet, context: C
         const value = invokeLambda(closure,values,context);
         return value.kind === 'array' || value.kind === 'sparse' || value.kind === 'lambda' ? evaluatedError('#CALC!') : value;
     };
-    if (map) return array(first.map((row,rowId) => row.map((_value,columnId) => invoke(matrices.map((input) => requiredValue(input[rowId]!,columnId))))));
+    if (map) return array(first.map((row,rowId) => row.map((_value,columnId) => invoke(matrices.map((input) => requiredValue(itemAt(input, rowId),columnId))))));
     if (name === 'BYROW') return array(first.map((row) => [invoke([array([row])])]));
     return array([firstRow.map((_value,columnId) => invoke([array(first.map((row) => [requiredValue(row,columnId)]))]))]);
 }

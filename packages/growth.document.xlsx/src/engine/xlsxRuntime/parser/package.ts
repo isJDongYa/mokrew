@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WorkbookPackageRelationship, WorkbookZipEntry } from '@mokrew/contracts/spreadsheet-package';
 import { createHash } from 'node:crypto';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -113,7 +114,7 @@ function relationshipSpans(part: XlsxXmlPart) {
 }
 
 function relationshipPath(target: string): string {
-  return target.split(/[?#]/u, 1)[0]!;
+  return itemAt(target.split(/[?#]/u, 1), 0);
 }
 
 function representationOf(path: string, contentType: string | undefined, parsed: boolean): XlsxPartRepresentation {

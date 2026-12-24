@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxWorkbookSheetModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement, XlsxCellRangeReference, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -43,10 +44,10 @@ function rewriteStructured(source: string, table: WorksheetTable, implicit: bool
         if (token.type!=='structured') continue;
         const previous=tokens[index-1];
         const authored=previous?.type==='identifier' && previous.end===token.start ? previous : undefined;
-        const qualified=tokens[index-(authored ? 2 : 1)]!;
+        const qualified=itemAt(tokens, index-(authored ? 2 : 1));
         if (qualified?.type==='sheet' && qualified.scope?.workbook!==undefined) continue;
-        if (authored ? ![fold(table.name),fold(table.displayName)].includes(fold(authored.value!)) : !implicit) continue;
-        const node:Structured={kind:'structured',...(authored ? {table:authored.value} : {}),selector:token.selector!,raw:token.value!};
+        if (authored ? ![fold(table.name),fold(table.displayName)].includes(fold(authored.value)) : !implicit) continue;
+        const node:Structured={kind:'structured',...(authored ? {table:authored.value} : {}),selector:token.selector!,raw:token.value};
         const replacement=transform(node);
         if (replacement!==undefined) changes.push({start:authored?.start ?? token.start,end:token.end,replacement});
     }

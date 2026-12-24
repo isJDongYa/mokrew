@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { CalculationSheet, CalendarWorkbook, StringTable, CalculationOptions, FormulaValue } from '../spreadsheet/calculationTypes.js';
 import type { CalculationContext, XlsxDataValidationModel as Rule, XlsxWorksheetModel } from '../spreadsheet/spreadsheetTypes.js';
@@ -55,7 +56,7 @@ function remainingValidation(sheetId: string, rule:Rule,origin:XlsxCellReference
     return first === last ? first : first + ':' + last;
   });
   const command = {kind: 'sheet.setDataValidation' as const, sheetId, validationId: rule.id, ranges,
-    ...validationFormulasAt(rule, origin, keep[0]!.start)};
+    ...validationFormulasAt(rule, origin, itemAt(keep, 0).start)};
   const {source,type,allowBlank,showDropDown,showInputMessage,showErrorMessage,errorStyle,operator,
     promptTitle,prompt,errorTitle,error,imeMode,referenceState,listText}=rule;
   return {...command,source,type,allowBlank,showDropDown,showInputMessage,showErrorMessage,errorStyle,operator,
@@ -80,7 +81,7 @@ function resultList(result:FormulaValue, includeBlanks=false) {
 }
 
 function ruleContext(calculation:Calculation,rule:Rule, sheetId: string, cell: string, includeBlanks=false) {
-  const anchor = parseXlsxCellRangeReference(rule.ranges[0]!).start;
+  const anchor = parseXlsxCellRangeReference(itemAt(rule.ranges, 0)).start;
   const { row, column } = parseXlsxCellReference(cell);
   const evaluate = (expression: string) => calculation.evaluateAt(sheetId, cell,
     translateXlsxFormulaA1References(expression, row - anchor.row, column - anchor.column));
@@ -211,8 +212,8 @@ export function readXlsxValidationOptions(ast:Reader,request:Query, options: Cal
     const keep=areas.flatMap((area)=>subtractXlsxRectangle(area,remove));
     if (!keep.length) return {};
     return {
-      anchor: validationFormulasAt(rule, areas[0]!.start, remove.start),
-      remaining: remainingValidation(request.sheet!, rule, areas[0]!.start, keep),
+      anchor: validationFormulasAt(rule, itemAt(areas, 0).start, remove.start),
+      remaining: remainingValidation(request.sheet!, rule, itemAt(areas, 0).start, keep),
     };
   }
   const rule = applicable(sheet, request.cell).find((rule) => rule.type === 'list' && !rule.showDropDown);
@@ -235,7 +236,7 @@ function removalAreas(cuts:readonly Rectangle[]) {
   const ref=(point: XlsxCellReference)=>formatXlsxCellReference(point);
   const format=({start,end}:Rectangle)=>ref(start)===ref(end)?ref(start):ref(start)+':'+ref(end);
   const outside=(areas: XlsxCellRangeReference[])=>cuts.reduce<Rectangle[]>((next,cut)=>next.flatMap((area)=>subtractXlsxRectangle(area,cut)),areas);
-  const same=(before: XlsxCellRangeReference[],after:Rectangle[])=>before.length===after.length&&before.every((v,i)=>format(v)===format(after[i]!));
+  const same=(before: XlsxCellRangeReference[],after:Rectangle[])=>before.length===after.length&&before.every((v,i)=>format(v)===format(itemAt(after, i)));
   return {ref,format,outside,same};
 }
 
@@ -251,7 +252,7 @@ export function trimWorksheetRules(sheet: Pick<RemovalSheet,'id'|'dataValidation
       const keep=outside(areas);
       if(same(areas,keep))continue;
       if(!keep.length){commands.push({kind:'sheet.deleteDataValidation' as const,sheetId,validationId:rule.id});continue}
-      commands.push(remainingValidation(sheetId, rule, areas[0]!.start, keep));
+      commands.push(remainingValidation(sheetId, rule, itemAt(areas, 0).start, keep));
     }
   }
   if(all||scope==='styles'||scope==='conditions'||scope==='sheetConditions'||scope==='duplicates'){
@@ -264,7 +265,7 @@ export function trimWorksheetRules(sheet: Pick<RemovalSheet,'id'|'dataValidation
       if(!keep.length)commands.push({kind:'sheet.deleteConditionalFormattingRule' as const,sheetId,ruleId:rule.id});
       else{
         const formulas=(rule.formulas??[]).map((formula)=>translateXlsxFormulaA1References(formula,
-          keep[0]!.start.row-areas[0]!.start.row,keep[0]!.start.column-areas[0]!.start.column));
+          itemAt(keep, 0).start.row-itemAt(areas, 0).start.row,itemAt(keep, 0).start.column-itemAt(areas, 0).start.column));
         if (!rule.type) throw new Error('Cannot split a conditional formatting rule without a type');
         commands.push({kind:'sheet.setConditionalFormattingRule' as const,sheetId,...rule,type:rule.type,ruleId:rule.id,ranges:keep.map(format),formulas});
       }
@@ -334,7 +335,7 @@ export function selectionRemovalPlan(ast:Reader<RemovalSheet>,request:RemovalReq
   }
   if(all||scope==='notes'){
     for(const note of sheet.comments??[])if(!xlsxThreadPlaceholderId(note.author?.name??'')&&contains(note.reference??note.ref!))edit('deleteComment',{cell:note.reference??note.ref});
-    for(const thread of sheet.reviewConversations??[])if(thread.reference && contains(thread.reference))edit('deleteThreadedComment',{commentId:thread.messages[0]!.id,deleteReplies:true});
+    for(const thread of sheet.reviewConversations??[])if(thread.reference && contains(thread.reference))edit('deleteThreadedComment',{commentId:itemAt(thread.messages, 0).id,deleteReplies:true});
   }
   commands.push(...trimWorksheetRules(sheet,cuts,scope));
   if(all||scope==='hyperlinks'){

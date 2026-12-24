@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart, type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -34,7 +35,7 @@ const nonblank=(node:XmlElement)=>node.children.some(n=>(n.kind==='text'||n.kind
 const definedPart=/^application\/vnd\.ms-excel\.(?:controlproperties|slicercache|slicer|timelinecache|timeline|survey|rdrichvalue|rdrichvaluestructure|rdarray|richstyles|rdsupportingpropertybag|rdsupportingpropertybagstructure|rdrichvaluetypes|threadedcomments|person|namedsheetviews|rdrichvaluewebimage|richvaluerel|featurepropertybag|python)\+xml$/u;
 const modelType='application/vnd.openxmlformats-officedocument.model+data';
 export const isMsXlsxPartType=(mime:string)=>mime===modelType||mime===customDataPropsType||definedPart.test(mime);
-const target=(link:Link)=>link.resolvedTarget.split(/[?#]/u,1)[0]!;
+const target=(link:Link)=>itemAt(link.resolvedTarget.split(/[?#]/u,1), 0);
 function xmlRoot(entries:Entries,path:string) {
   const tree=processMarkupCompatibility(inspectXlsxPartTree(entries,path),SUPPORTED_XLSX_NAMESPACES);
   return childOoxmlElements(tree,undefined,undefined)[0] as XmlElement|undefined;

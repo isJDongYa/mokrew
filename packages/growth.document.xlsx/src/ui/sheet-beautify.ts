@@ -1,7 +1,7 @@
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 const palettes=[
   ['黑色','Black','303640','E9EBEF'],['海蓝','Ocean','125A7C','E4F2FA'],['橙色','Orange','C24A12','FDE7D6'],
@@ -71,7 +71,7 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
     const colors=element('div','sheet-beautify-colors');
     const styles=element('div','sheet-beautify-styles');
     const stripe=input(t('隔行底纹','Banded rows'),'','checkbox');
-    stripe.checked=templates[draft.style]![3];
+    stripe.checked=itemAt(templates, draft.style)[3];
     const preview=element('table','sheet-beautify-preview');
     preview.setAttribute('aria-label',t('样式预览','Style preview'));
     const status=element('output','sheet-beautify-status');
@@ -97,8 +97,8 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
       return view.localData.current()?.revision;
     }
     function previewStyle(){
-      const [,,accent,pale]=palettes[draft.palette]!;
-      const header=templates[draft.style]![2];
+      const [,,accent,pale]=itemAt(palettes, draft.palette);
+      const header=itemAt(templates, draft.style)[2];
       panel.style.setProperty('--beauty-accent','#'+accent);
       panel.style.setProperty('--beauty-pale','#'+pale);
       for(const item of colors.querySelectorAll('button'))item.setAttribute('aria-pressed',String(Number(item.dataset.color)===draft.palette));
@@ -156,8 +156,8 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
       }catch(error){if(serial===request)status.textContent=error instanceof Error?error.message:String(error)}
     }
     function presentation(b:Area){
-      const [,,accent,pale]=palettes[draft.palette]!;
-      const header=templates[draft.style]![2];
+      const [,,accent,pale]=itemAt(palettes, draft.palette);
+      const header=itemAt(templates, draft.style)[2];
       const rgb=(hex:string)=>({kind:'rgb',rgb:'FF'+hex});
       const style=(row:number,last:number,hex:string,font?:string)=>({kind:'sheet.setRangeStyle',sheetId,
         range:sheetColumn(b.start.column)+row+':'+sheetColumn(b.end.column)+last,style:{
@@ -199,7 +199,7 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
     }
     for(const [i,[zh,en]] of palettes.entries()){
       const chip=button(t(zh,en),()=>{draft.palette=i;previewStyle()});
-      chip.title=chip.ariaLabel!;chip.style.backgroundColor='#'+palettes[i]![2];chip.dataset.color=String(i);
+      chip.title=chip.ariaLabel!;chip.style.backgroundColor='#'+itemAt(palettes, i)[2];chip.dataset.color=String(i);
       colors.append(chip);
     }
     for(const [i,[zh,en]] of spacing.entries()){

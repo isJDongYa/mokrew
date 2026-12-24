@@ -1,6 +1,6 @@
 import { isStringList, booleanFields, textFields, optionalText } from './sheet-inputs.js';
 import { workbookFinalized } from './workbook-view.js';
-import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WorkbookContext } from './sheet-workbench.js';
 import type { SheetSelection, SheetWorkbench } from './sheet-workbench.js';
@@ -284,7 +284,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
                 ? {...at,origin:area.start,extent:area.end,additional:[],visibleRange:undefined}:undefined;
               return shared.write(command,at,undefined,before);
             },
-            insert:(category,name)=>shared.grid?.insertFunction(category,name),sum:fn=>shared.grid?.autoSum(fn),names:anchor=>shared.grid?.pickName(anchor),symbol:s=>shared.grid?.insertSymbol(s),locate:(id,ref)=>shared.grid?.locate(id,ref.split(':')[0]!,ref.split(':')[1]),pick:change=>shared.grid?.pickLocalRange(change),
+            insert:(category,name)=>shared.grid?.insertFunction(category,name),sum:fn=>shared.grid?.autoSum(fn),names:anchor=>shared.grid?.pickName(anchor),symbol:s=>shared.grid?.insertSymbol(s),locate:(id,ref)=>shared.grid?.locate(id,itemAt(ref.split(':'), 0),ref.split(':')[1]),pick:change=>shared.grid?.pickLocalRange(change),
             pickSheet:change=>shared.grid?.pickLocalRange(change,true),selectAreas:refs=>shared.grid?.selectAreas(refs),
             drawingGrid:()=>shared.grid?.drawingGrid(),
             goTo:()=>sheetSearch.special(),

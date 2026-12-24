@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { sheetLimits } from '@mokrew/document/sheet-layout';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readXlsxPartTree } from '../opc/partTrees.js';
@@ -78,8 +79,8 @@ function outlineCoverage(groups: Group[]) {
   const ranges = [...groups].sort((a,b)=>a.first-b.first);
   let groupIndex = 0, coveredThrough = 0;
   return (index: number) => {
-    while (ranges[groupIndex] && ranges[groupIndex]!.first<=index) {
-      coveredThrough = Math.max(coveredThrough,ranges[groupIndex++]!.last);
+    while (ranges[groupIndex] && itemAt(ranges, groupIndex).first<=index) {
+      coveredThrough = Math.max(coveredThrough,itemAt(ranges, groupIndex++).last);
     }
     return index<=coveredThrough;
   };
@@ -104,7 +105,7 @@ function outlineVisibilityChanges(segments: Segment[], groups: Group[], next: Gr
   const markers = [...new Set(groups.map(group=>group.summary))].sort((a,b)=>a-b);
   let segmentIndex = 0;
   for (const index of markers) {
-    while (segments[segmentIndex] && segments[segmentIndex]!.last<index) segmentIndex++;
+    while (segments[segmentIndex] && itemAt(segments, segmentIndex).last<index) segmentIndex++;
     const segment = segments[segmentIndex];
     const before = segment && contains(segment,index) && Boolean(segment.collapsed);
     const flag = nextMarkers.has(index);

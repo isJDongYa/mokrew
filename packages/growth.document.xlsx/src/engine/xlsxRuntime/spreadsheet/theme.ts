@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxPackageInspection } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -84,7 +85,7 @@ export function resolveXlsxThemeColor(theme: Palette|undefined, index: number, t
         throw new RangeError(`XLSX theme color index is outside 0:${THEME_INDEX_ROLES.length - 1}: ${index}`);
     if (!Number.isFinite(tint) || tint < -1 || tint > 1)
         throw new RangeError(`XLSX color tint is outside -1:1: ${tint}`);
-    const role = THEME_INDEX_ROLES[index]!;
+    const role = itemAt(THEME_INDEX_ROLES, index);
     const color = (theme?.colors ?? DEFAULT_THEME_COLORS)[role];
     if (!color)
         return Object.freeze({ role, rgb: applyTint('FF000000', tint), unresolved: true });
@@ -129,9 +130,9 @@ export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: 
     for (const [role, rgb] of updates) {
         if (current.colors[role]?.rgb === `FF${rgb}`) continue;
         const slot = requiredSingleChild(scheme, ns, role, 'theme color scheme')!;
-        const existing = childOoxmlElements(slot, ns)[0]!;
+        const existing = itemAt(childOoxmlElements(slot, ns), 0);
         const replacement = ooxmlElement(ooxmlName(slot.name.prefix, 'srgbClr', ns), [
-            { name: ooxmlName('', 'val', ''), value: rgb! },
+            { name: ooxmlName('', 'val', ''), value: rgb },
         ]);
         slot.children.splice(slot.children.indexOf(existing), 1, replacement);
         changed = true;
@@ -269,7 +270,7 @@ function parseThemeColor(element: OoxmlXmlElement | undefined, namespaceUri: str
     const children = childOoxmlElements(element!, namespaceUri);
     if (children.length !== 1)
         throw new Error(`XLSX theme color ${role} must contain exactly one color declaration`);
-    const color = children[0]!;
+    const color = itemAt(children, 0);
     const value = getOoxmlAttribute(color, undefined, 'val');
     const transforms = parseThemeColorTransforms(color, namespaceUri, role);
     if (color.name.localName === 'srgbClr') {
@@ -328,7 +329,7 @@ function parseThemeColorTransforms(color: OoxmlXmlElement | undefined, namespace
         if (!percent && !/^-?\d+$/u.test(raw ?? ''))
             throw new Error(`XLSX theme color transform ${kind} has an invalid value: ${raw ?? '<missing>'}`);
         const parsed = percent ? Number(raw!.slice(0,-1)) * 1000 : Number(raw);
-        if (!Number.isFinite(parsed) || parsed < range[0]! || parsed > range[1]!)
+        if (!Number.isFinite(parsed) || parsed < itemAt(range, 0) || parsed > itemAt(range, 1))
             throw new RangeError(`XLSX theme color transform ${kind} is outside ${range[0]}:${range[1]}: ${raw}`);
         transforms.push(Object.freeze({ kind, value: parsed }));
     }

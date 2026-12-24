@@ -67,7 +67,7 @@ export function pivotControlDrawings(root:Element,path?:string):Drawing[] {
          node.attributes.some(at=>!at.name.namespaceUri && at.name.localName!=='name') || !getOoxmlAttribute(node,'','name'))
         throw new Error('XLSX '+type+' '+path+': invalid control drawing content');
     }
-    matches.push({anchor:originals.get(anchor!)!,element:source,kind:type});
+    matches.push({anchor:originals.get(anchor)!,element:source,kind:type});
   }
   const projected=(document.children as Element[])[0];
   if(projected)visit(projected);

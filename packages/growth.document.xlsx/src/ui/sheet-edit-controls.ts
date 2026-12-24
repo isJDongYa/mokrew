@@ -3,7 +3,7 @@ import { sheetColumn, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-
 import { borderControl, splitTool, styleRanges, sheetFontSizes } from './sheet-style-actions.js';
 import { element, button } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
-import { numeric, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -65,7 +65,7 @@ export function sheetFontControls(tools: OfficeTools, style: Fields, styleComman
     if (property==='underline') control.dataset.underline=remembered??'single';
     if (uncertain) control.setAttribute('aria-pressed','mixed');
     if(property==='strike')return control;
-    const key = property[0]!.toUpperCase();
+    const key = itemAt(property, 0).toUpperCase();
     const mac = /Mac/u.test(navigator.platform);
     control.setAttribute('aria-keyshortcuts',(mac ? 'Meta+' : 'Control+')+key);
     control.dataset.hint = tools.label(caption)+' · '+(mac?'⌘':'Ctrl+')+key;
@@ -215,7 +215,7 @@ export function clearSheetSelection(tools: OfficeTools, selection: SheetSelectio
     return { kind: 'sheet.setRange', sheet: selection.sheet, startCell: sheetColumn(range.start.column) + range.start.row,
       values: Array.from({ length: rows }, () => Array<null>(columns).fill(null)) };
   });
-  return tools.dispatch(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands });
+  return tools.dispatch(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
 }
 
 export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:string,range:string,source?:Cell['hyperlink'],selection?:SheetSelection,sheets:Fields[]=[]) {
@@ -259,7 +259,7 @@ export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:strin
     const fields=element('div','sheet-link-fields');
     const kind=form.querySelector('select')!;
     const location=form.querySelectorAll('select')[1]?.closest<HTMLElement>('.field');
-    const target=form.querySelectorAll('input')[editable?1:0]!;
+    const target=itemAt(form.querySelectorAll('input'), editable?1:0);
     const refresh=()=>{
       const active=kind.value==='file'?'external':kind.value;
       for(const item of nav.querySelectorAll('button'))item.ariaPressed=String(item.dataset.location===active);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
@@ -73,7 +74,7 @@ function sourceRecords(base64:unknown, source:Binding): Response[] {
         if(seen.has(id)) throw new Error('The Forms export contains duplicate response IDs');
         if(responses.length>=500) throw new Error('Select a Forms export with at most 500 responses');
         const answers=columns.map(column=>valueOf(answersRow.find(cell=>cell.column===column)));
-        const missing=source.fields.flatMap((field,i)=>field.required&&!answers[i]!.trim()?[field.label]:[]);
+        const missing=source.fields.flatMap((field,i)=>field.required&&!itemAt(answers, i).trim()?[field.label]:[]);
         responses.push({id,answers,missing});
         seen.add(id);
       }

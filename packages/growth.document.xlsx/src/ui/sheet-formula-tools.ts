@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -187,15 +188,15 @@ export function sheetFormulaTools(tools:OfficeTools,active:()=>SheetSelection|un
       const options=(rows:typeof a):SelectItem[]=>rows!.map((item,i)=>[String(i),item.column+' · '+item.name]);
       const pairs=a!.map(h=>b!.findIndex(g=>h.name!==''&&h.name.trim().toLowerCase()===g.name.trim().toLowerCase()));
       const key=Math.max(0,pairs.findIndex(i=>i>=0));
-      const match=Math.max(0,pairs[key]!);
+      const match=Math.max(0,itemAt(pairs, key));
       let from=pairs.findIndex((index,i)=>i!==key&&index>=0&&index!==match);
       if(from<0)from=key?0:1;
-      const to=pairs[from]!>=0&&pairs[from]!==match?pairs[from]!:match?0:1;
+      const to=itemAt(pairs, from)>=0&&pairs[from]!==match?itemAt(pairs, from):match?0:1;
       columns=[
         select(mapping,t('查找表键列','Source key'),options(a)),select(mapping,t('查找字段','Source value'),options(a)),
         select(mapping,t('录入表键列','Destination key'),options(b)),select(mapping,t('录入字段','Destination value'),options(b)),
       ];
-      [key,from,match,to].forEach((index,i)=>columns[i]!.value=String(index));
+      [key,from,match,to].forEach((index,i)=>itemAt(columns, i).value=String(index));
       mode=select(mapping,t('录入方式','Write mode'),[['blanks',t('仅填空白','Fill empty cells')],['replace',t('完全覆盖','Overwrite matches')]]);
       mapped=true;params.hidden=true;
     }

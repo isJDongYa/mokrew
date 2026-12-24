@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { attr,children,flag,structure,text,type Element } from './linkedExtension.js';
 import { child,string,uint,x15,type SourceFeature } from './sourceExtensionHost.js';
@@ -30,7 +31,7 @@ function payload(owner:Element,expected?:Key) {
     const key=keys.find(k=>uri===extensions[k].uri||names(ext,k)||values.some(value=>names(value,k)));
     if(!key)continue;
     if(key!==expected||ext.name.namespaceUri!==namespace||ext.name.localName!=='ext'||
-      uri!==extensions[key].uri||values.length!==1||!names(values[0]!,key)||text(ext).trim())
+      uri!==extensions[key].uri||values.length!==1||!names(itemAt(values, 0),key)||text(ext).trim())
       throw new Error('invalid '+key+' extension host');
     if(found)throw new Error('duplicate '+key);
     found=values[0];

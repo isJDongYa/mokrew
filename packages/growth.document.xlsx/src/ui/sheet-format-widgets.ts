@@ -51,9 +51,9 @@ export function numberCategories(local:Local,code:HTMLInputElement) {
     if ([2,3].includes(i)) options.append(field(local(['货币符号','Currency symbol']),symbol));
     if ([1,2].includes(i)) options.append(field(local(['负数','Negative numbers']),negative));
     if (templates[i]) {
-      types.replaceChildren(...templates[i]!.map(mark=>new Option(mark,mark)));
-      if (templates[i]!.includes(code.value)) types.value=code.value;
-      types.size=templates[i]!.length;
+      types.replaceChildren(...templates[i].map(mark=>new Option(mark,mark)));
+      if (templates[i].includes(code.value)) types.value=code.value;
+      types.size=templates[i].length;
       options.append(field(local(['类型','Type']),types));
     }
     if (i===11) options.append(element('p','muted',local(['在下方直接编辑格式代码','Edit the format code below'])));
@@ -64,7 +64,7 @@ export function numberCategories(local:Local,code:HTMLInputElement) {
   const raw=code.value;
   categories.selectedIndex=raw==='General'?0:raw==='@'?9:raw.includes('%')?6:/E\+0/iu.test(raw)?8:
     /^[0#,]+(\.0+)?$/u.test(raw)?1:raw.startsWith('_(')?3:/[¥$€£₩]/u.test(raw)?2:
-    Number(Object.keys(templates).find(key=>templates[Number(key)]!.includes(raw))??11);
+    Number(Object.keys(templates).find(key=>templates[Number(key)]?.includes(raw))??11);
   set();
   panel.append(categories,options);
   return panel;
@@ -125,7 +125,7 @@ export function borderDiagram(local:Local,selection:SheetSelection,line:HTMLSele
       return diagonal[side==='diagonalUp'?'up':'down']?
         asRule({style:stringValue(diagonal.style),hex:stringValue(diagonal.color)}):'';
     }
-    const edge=stringValue(style['border'+side[0]!.toUpperCase()+side.slice(1)]);
+    const edge=stringValue(style['border'+side.charAt(0).toUpperCase()+side.slice(1)]);
     return edge.startsWith('0px')?'':edge;
   };
   for (const side of sides) initial.set(side,selection.mixedStyles?.includes('border')?'mixed':read(selection.style??{},side));

@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { readSheetSettings } from './sheet-inputs.js';
 import { sheetColumn, sheetRange, isSheetPaperSize, sheetPaperDimensions, sheetPaperSizes } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -46,7 +46,7 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
       tab.setAttribute('aria-selected',String(pane===active));
     }
   }
-  const page=pages[0]!.pane, margin=pages[1]!.pane, header=pages[2]!.pane, output=pages[3]!.pane;
+  const page=itemAt(pages, 0).pane, margin=itemAt(pages, 1).pane, header=itemAt(pages, 2).pane, output=itemAt(pages, 3).pane;
   const form=element('form');
   const error=element('div','sheet-setup-error');
   error.setAttribute('role','alert');
@@ -172,7 +172,7 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
       fields[band.value+suffix]!.value=templates.value;
       showHeadings();
     };
-    header.insertBefore(actions,fields['odd'+suffix]!.parentElement!);
+    header.insertBefore(actions,fields['odd'+suffix]!.parentElement);
     for(const variant of ['odd','even','first'])actions.after(fields[variant+suffix]!.parentElement!);
   }
   header.append(element('small','',t('&P 页码　&N 总页数　&A 表名　&G 保留原图','&P page   &N pages   &A sheet   &G existing picture')));

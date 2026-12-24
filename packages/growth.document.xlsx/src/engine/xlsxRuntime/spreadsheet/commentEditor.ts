@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   CommentEditContext, XlsxCommentAnchorEdit, XlsxCommentAnchorPointEdit, XlsxCommentAnchorPointModel,
   XlsxDeleteCommentEdit, XlsxSetCommentEdit, XlsxWorksheetCommentModel,
@@ -296,7 +297,7 @@ function createVmlNoteShape(root: OoxmlXmlElement, id: number, cell: string, anc
     const excelPrefix = ensureNamespace(root, 'x', EXCEL_VML_NAMESPACE);
     if (!findOoxmlElements(root, VML_NAMESPACE, 'shapetype').some(type => getOoxmlAttribute(type, '', 'id') === '_x0000_t202')) {
         const template = createVmlDocument('comment-template.vml');
-        const type = findOoxmlElements(template, VML_NAMESPACE, 'shapetype')[0]!;
+        const type = itemAt(findOoxmlElements(template, VML_NAMESPACE, 'shapetype'), 0);
         // Bind locally so a file using v/o for unrelated namespaces remains valid.
         setOoxmlAttribute(type, ooxmlName('xmlns', 'v', OOXML_NAMESPACE.xmlns), VML_NAMESPACE);
         setOoxmlAttribute(type, ooxmlName('xmlns', 'o', OOXML_NAMESPACE.xmlns), OFFICE_VML_NAMESPACE);
@@ -503,16 +504,16 @@ function ensureNamespace(root: OoxmlXmlElement, preferred: string, namespaceUri:
 }
 function requiredRoot(document: OoxmlXmlDocument, namespaceUri: string, localName: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0]!;
+    return itemAt(roots, 0);
 }
 function requiredVmlRoot(document: OoxmlXmlDocument, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.localName !== 'xml' || roots[0]!.name.namespaceUri !== '')
+    if (roots.length !== 1 || itemAt(roots, 0).name.localName !== 'xml' || itemAt(roots, 0).name.namespaceUri !== '')
         throw new Error(`XLSX VML drawing root is invalid: ${partPath}`);
-    return roots[0]!;
+    return itemAt(roots, 0);
 }
 function textElement(prefix: string, localName: string, namespaceUri: string, text: string): OoxmlXmlElement {
     return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), [], [textNode(text)]);

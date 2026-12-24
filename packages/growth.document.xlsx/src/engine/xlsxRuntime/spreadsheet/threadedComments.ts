@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -91,7 +92,7 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: {
             done: booleanAttribute(element, 'done', false),
             text, ...(list && {mentions: Object.freeze(mentions)}),
             partPath,
-            relationshipId: commentRelationships[0]!.id,
+            relationshipId: itemAt(commentRelationships, 0).id,
         });
     });
     if (!comments.length) throw new Error('XLSX threaded comments part is empty');
@@ -120,7 +121,7 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: {
             seen.add(item.id.toUpperCase());
             messages.push(item);
             const replies = children.get(item.id.toUpperCase()) ?? [];
-            for (let i = replies.length - 1; i >= 0; i--) stack.push(replies[i]!);
+            for (let i = replies.length - 1; i >= 0; i--) stack.push(itemAt(replies, i));
         }
         return Object.freeze({ id: context.stableSheetId + ':conversation:' + rootComment.id,
             reference: placements.get(rootComment.id.toUpperCase()) ?? rootComment.reference, done: rootComment.done,

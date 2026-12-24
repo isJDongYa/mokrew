@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { CalculationIssue, FormulaValue, Graph, FormulaBinding, NumericValue } from './calculationTypes.js';
 
 const maximumFormulaPasses=200_000;
@@ -53,7 +54,7 @@ export function calculateXlsxNumericIterations(
     if(group.some(key=>!formulas.get(key)?.ast || !['normal','shared'].includes(formulas.get(key)!.cell.formula.kind))) continue;
     const count=Math.min(maxIteration,Math.floor(budget/group.length));
     if (!Number.isSafeInteger(count)||count<1) {
-      diagnose?.({kind:'iteration-limit',cell:group[0]!,code:'XLSX_ITERATION_BUDGET',iterations:0});
+      diagnose?.({kind:'iteration-limit',cell:itemAt(group, 0),code:'XLSX_ITERATION_BUDGET',iterations:0});
       continue;
     }
     let previous=new Map<string, NumericValue>(group.map(key=>{
@@ -77,7 +78,7 @@ export function calculateXlsxNumericIterations(
       lastDelta=change;
       if(change<=tolerance) {converged=true;break;}
     }
-    if(valid && !converged) diagnose?.({kind:'iteration-limit',cell:group[0]!,
+    if(valid && !converged) diagnose?.({kind:'iteration-limit',cell:itemAt(group, 0),
       code:count<maxIteration?'XLSX_ITERATION_BUDGET':'XLSX_ITERATION_LIMIT',
       iterations:count,delta:lastDelta,tolerance,members:group.length});
     if(valid) for(const [key,value] of previous) commit(key,value);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { attr, children, structure, text, type Element } from './linkedExtension.js';
 import type { SourceFeature } from './sourceExtensionHost.js';
@@ -52,9 +53,9 @@ export function workbookSettings(workbook: Element): SourceFeature[] {
         if (!declaration || listCount !== 1 || seen.has(declaration.uri) || parent !== workbook || ext.name.namespaceUri !== main ||
             ext.name.localName !== 'ext' || payload.length !== 1 || text(ext).trim() ||
             ext.attributes.some(({name}) => name.namespaceUri !== ns.xmlns && (name.namespaceUri || name.localName !== 'uri')) ||
-            reserved(payload[0]!) !== declaration) return fail();
+            reserved(itemAt(payload, 0)) !== declaration) return fail();
         seen.add(declaration.uri);
-        const value = payload[0]!;
+        const value = itemAt(payload, 0);
         const common = {element: declaration.key, namespaceUri: declaration.namespace, uri: declaration.uri};
         if (declaration.namespace === compatibilityVersion) {
           structure(value, ['warnBelowVersion', 'setVersion'], []);

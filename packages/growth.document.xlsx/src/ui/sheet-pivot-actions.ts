@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isSheetList } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import {generatePivotReference,togglePivotReference} from './sheet-pivot-reference.js';
@@ -148,7 +148,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
     tools.item(['取消组合','Ungroup'],table.grouped?revise({},{grouping:null}):undefined),
   ];
   const grouping=tools.menu(['组合','Group'],'group',groupingItems);
-  const combine=tools.action(['组合选择','Group selection'],'group',()=>groupingItems[0]!.run(),{disabled:groupingItems[0]!.disabled});
+  const combine=tools.action(['组合选择','Group selection'],'group',()=>itemAt(groupingItems, 0).run(),{disabled:itemAt(groupingItems, 0).disabled});
   const separate=tools.command(['取消组合','Ungroup'],'ungroup',table.grouped?revise({},{grouping:null}):undefined);
   const fieldGroup=tools.group(['活动字段','Active field'],tools.rows([current],[fields,hide]),tools.rows([expand],[drill(true)]),
     tools.rows([combine],[separate]),grouping);
@@ -241,7 +241,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const tile=(name:string,n:number)=>{
     const control=button(name,()=>{tools.app.popups.close();tools.app.act(()=>tools.dispatch(styleChange({name})))},undefined,'pivot-style-tile');
     control.setAttribute('aria-pressed',String(name===style.name));
-    control.style.setProperty('--pivot-tone',colors[n%7]!);
+    control.style.setProperty('--pivot-tone',itemAt(colors, n%7));
     const preview=element('table');
     for(let r=0;r<5;r++){
       const tr=preview.insertRow();
@@ -325,7 +325,7 @@ function pivotCalculationMenu(tools:OfficeTools,table:Fields,base:Fields,onMembe
       }
       function move(by:number){
         const i=select.selectedIndex;
-        ordered.splice(i+by,0,ordered.splice(i,1)[0]!);
+        ordered.splice(i+by,0,itemAt(ordered.splice(i,1), 0));
         render(i+by);
       }
       select.onchange=update;

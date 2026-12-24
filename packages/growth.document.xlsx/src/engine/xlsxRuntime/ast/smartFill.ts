@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {isList} from '../spreadsheet/array.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { cellOffset, rowOffset } from './gridIndex.js';
@@ -38,18 +39,18 @@ function previewXlsxSmartFill(byIndex: ReadonlyMap<number, { cells: readonly Gri
   const fragments: Pattern[] = [];
   const wholeCells: Pattern[][] = [];
   for (let index = 0; index < columns; index++) {
-    const full = transformations.map(transform => (inputs: readonly string[]) => transform(inputs[index]!));
+    const full = transformations.map(transform => (inputs: readonly string[]) => transform(itemAt(inputs, index)));
     wholeCells.push(full);
     fragments.push(...full);
     for (const separator of separators) {
       for (const transform of transformations) {
-        const parts = (inputs: readonly string[]) => transform(inputs[index]!).split(separator).map(value => value.trim());
+        const parts = (inputs: readonly string[]) => transform(itemAt(inputs, index)).split(separator).map(value => value.trim());
         fragments.push(inputs => { const values = parts(inputs); return values.length > 1 ? values[0] : undefined });
         fragments.push(inputs => { const values = parts(inputs); return values.length > 1 ? values.at(-1) : undefined });
       }
     }
   }
-  const first = examples[0]!;
+  const first = itemAt(examples, 0);
   for (const [index,family] of wholeCells.entries()) {
     for (const left of family) for (const [second,alternate] of wholeCells.entries()) {
       if (index === second) continue;
@@ -85,7 +86,7 @@ function previewXlsxSmartFill(byIndex: ReadonlyMap<number, { cells: readonly Gri
   }
   if (!best) return empty('pattern');
   return { status: 'ready', examples: examples.length,
-    proposals: blanks.map(({row},index)=>({ cell:sheetColumn(column)+row, value:best![index] })) };
+    proposals: blanks.map(({row},index)=>({ cell:sheetColumn(column)+row, value:best[index] })) };
 }
 
 // Preview and acceptance share the same bounded AST read. A previously
@@ -135,7 +136,7 @@ export function planXlsxSmartFill(ast:Omit<import('./agentView.js').XlsxReadAst,
     }
     const first=cellOffset(sheet.cells,{row,column:Math.max(1,column-3)});
     for (let i=first;i<sheet.cells.length;i++) {
-      const cell=sheet.cells[i]!;
+      const cell=itemAt(sheet.cells, i);
       if (cell.row!==row || cell.column>column) break;
       const formula=!!(cell.formula || cell.formulaMembership);
       const occupied=!!(formula || 'metadata' in cell && cell.metadata || cell.cellMetadataIndex!==undefined || cell.valueMetadataIndex!==undefined ||

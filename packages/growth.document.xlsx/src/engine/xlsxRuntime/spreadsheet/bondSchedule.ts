@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { xlsxDateTimeToSerial, xlsxSerialToDateTime } from './dateSerial.js';
 import { days360, monthLength, type CivilDate, type DateSystem } from './formulaCalendar.js';
 
@@ -72,16 +73,19 @@ export function evaluateBondFunction(name: string, values: (number | undefined)[
     const couponOnly = couponFunctions.has(name);
     const minArguments = couponOnly ? 3 : 5;
     if (values.length < minArguments || values.length > minArguments + 1 || values.slice(0, minArguments).includes(undefined)) return '#VALUE!';
-    const settlement = Math.trunc(values[0]!);
-    const maturity = Math.trunc(values[1]!);
-    const frequency = Math.trunc(values[minArguments - 1]!);
+    const settlement = Math.trunc(itemAt(values, 0));
+    const maturity = Math.trunc(itemAt(values, 1));
+    const frequency = Math.trunc(itemAt(values, minArguments - 1));
     const basis = Math.trunc(values[minArguments] ?? 0);
     try {
         const coupons = couponSchedule(settlement, maturity, frequency, basis, system);
         if (!coupons) return '#NUM!';
-        if (couponOnly) return coupons[couponResults[name]!];
-        const coupon = values[2]!;
-        const annualYield = values[3]!;
+        if (couponOnly) {
+            const field = couponResults[name];
+            return field ? coupons[field] : '#VALUE!';
+        }
+        const coupon = itemAt(values, 2);
+        const annualYield = itemAt(values, 3);
         if (coupon < 0 || annualYield < 0) return '#NUM!';
         return duration(coupons, frequency, coupon, annualYield, name === 'MDURATION');
     } catch { return '#NUM!'; }

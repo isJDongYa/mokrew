@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isDeepStrictEqual } from 'node:util';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -38,7 +39,7 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
     const matches = children(area).filter(plot => supported.has(plot.name.localName)).flatMap(plot =>
       children(plot, 'ser').filter(series => Number(value(series, 'idx')) === edit.seriesIndex).map(series => ({ plot, series })));
     if (matches.length !== 1) throw new Error('XLSX chart edit needs one compatible data series');
-    return matches[0]!;
+    return itemAt(matches, 0);
   }
 
   const axes = children(area).filter(axis => valueAxes.includes(axis.name.localName));
@@ -88,10 +89,10 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
     let target = plot;
     // Rejoin a plot split by this edit only if it still has the same formatting.
     if (compatible.length === 1) {
-      target = compatible[0]!;
+      target = itemAt(compatible, 0);
       const group = children(target, 'ser');
       const next = group.find(item => Number(value(item, 'order')) > Number(value(series, 'order')));
-      const slot = next ? target.children.indexOf(next) : target.children.indexOf(group[group.length - 1]!) + 1;
+      const slot = next ? target.children.indexOf(next) : target.children.indexOf(itemAt(group, group.length - 1)) + 1;
       target.children.splice(slot, 0, series);
       plot.children.splice(plot.children.indexOf(series), 1);
       if (!children(plot, 'ser').length) area.children.splice(area.children.indexOf(plot), 1);

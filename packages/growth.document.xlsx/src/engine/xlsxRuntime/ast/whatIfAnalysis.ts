@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   CalculationContext, SpreadsheetDataToolView, XlsxScenarioCollectionModel, XlsxTypedCellContentEdit,
 } from '../spreadsheet/spreadsheetTypes.js';
@@ -98,7 +99,7 @@ export function applyXlsxWhatIf(entries: Map<string, Uint8Array>, command: Reque
     const active=scenarios.items.findIndex((item)=>item.name===command.name);
     if (active<0) throw new Error('请选择此工作表内已保存的方案');
     const index = cellIndex(sheet);
-    const writes=scenarios.items[active]!.inputs.filter((input)=>!input.deleted && !input.undone).map((input)=>{
+    const writes=itemAt(scenarios.items, active).inputs.filter((input)=>!input.deleted && !input.undone).map((input)=>{
       assertVariable(index.get(input.reference),input.reference);
       return {cell:input.reference,content:scenarioValue(input.value,index.get(input.reference)?.content)};
     });

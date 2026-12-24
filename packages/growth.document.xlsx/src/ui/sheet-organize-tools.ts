@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { SheetSelection } from './sheet-workbench.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -40,7 +40,7 @@ export function renamePlan(sheets:Sheet[],preview:string[],t:Label){
   // within the same transaction, keeping all formula rewrites on sheet IDs.
   const current=new Map(sheets.map(s=>[key(s.name),s.id]));
   const pending=new Map<string,Sheet&{target:string}>();
-  sheets.forEach((s,i)=>{if(s.name!==preview[i])pending.set(s.id,{...s,target:preview[i]!})});
+  sheets.forEach((s,i)=>{if(s.name!==preview[i])pending.set(s.id,{...s,target:itemAt(preview, i)})});
   const commands:Fields[]=[];
   let suffix=0;
   while(pending.size){
@@ -151,7 +151,7 @@ export function sheetOrganizeTools(tools:OfficeTools,active:()=>SheetSelection|u
     }
     const select=(label:string,items:string[][])=>{
       const control=element('select');control.setAttribute('aria-label',label);
-      for(const [id,caption] of items)control.append(new Option(caption!,id!));
+      for(const [id,caption] of items)control.append(new Option(caption,id));
       body.append(field(label,control));
       return control;
     };
@@ -215,7 +215,7 @@ export function sheetOrganizeTools(tools:OfficeTools,active:()=>SheetSelection|u
         for(const tab of tabs.children)tab.setAttribute('aria-selected',String((tab as HTMLElement).dataset.mode===mode));
         position.parentElement!.hidden=mode!=='add';from.parentElement!.hidden=mode==='add';to.parentElement!.hidden=mode==='remove';
         const names=renamePreview(sheets,{mode,suffix:position.value==='after',from:from.value,to:to.value});
-        table([[t('原名称','Current name'),t('新名称','New name')],...sheets.map((s,i)=>[s.name,names[i]!])]);
+        table([[t('原名称','Current name'),t('新名称','New name')],...sheets.map((s,i)=>[s.name,itemAt(names, i)])]);
         plan(()=>renamePlan(sheets,names,t));
       };
       for(const [value,caption] of [['add',t('添加','Add')],['remove',t('删除','Remove')],['replace',t('替换','Replace')]] as const){

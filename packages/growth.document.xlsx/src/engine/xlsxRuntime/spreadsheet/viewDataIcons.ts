@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import type { XmlElement } from './xmlMappedFields.js';
@@ -13,7 +14,7 @@ function locate(view: XmlElement) {
   const lists: XmlElement[] = childOoxmlElements(view, main, 'extLst') as XmlElement[];
   if (lists.length > 1) throw new Error('Duplicate XLSX sheet view extLst');
   let declaration: XmlElement | undefined;
-  if (lists.length) for (const ext of childOoxmlElements(lists[0]!, main, 'ext')) {
+  if (lists.length) for (const ext of childOoxmlElements(itemAt(lists, 0), main, 'ext')) {
     for (const node of childOoxmlElements(ext, ns, undefined) as XmlElement[]) {
       if (node.name.localName !== normal && node.name.localName !== custom) continue;
       if (node.name.localName !== localName(view) || declaration || childOoxmlElements(ext, undefined, undefined).length !== 1

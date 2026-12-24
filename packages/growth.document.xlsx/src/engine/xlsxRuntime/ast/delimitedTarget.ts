@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {createHash} from 'node:crypto';
 import {cellOffset} from './gridIndex.js';
 import {formatXlsxCellReference,MAX_XLSX_COLUMN,MAX_XLSX_ROW,parseXlsxCellRangeReference,parseXlsxCellReference} from '../spreadsheet/cellReference.js';
@@ -41,7 +42,7 @@ export function delimitedTarget(ast:Source,area:Area,split?:{inPlace:boolean;inp
   if(split)digest.update(JSON.stringify(split.input));
   const collisions:string[]=[];
   for(let i=cellOffset(sheet.cells,start);i<sheet.cells.length;i++){
-    const cell=sheet.cells[i]!;
+    const cell=itemAt(sheet.cells, i);
     if(cell.row>last.row)break;
     if(cell.column<start.column||cell.column>last.column)continue;
     if(cell.formulaMembership||cell.formula&&cell.formula.kind!=='normal')throw new Error('The output overlaps a grouped formula');

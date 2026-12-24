@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OfficeSpreadsheetConditionalFormattingRule, XlsxPhoneticProperties, XlsxRichValueModel,
   XlsxWorksheetCellModel,
@@ -105,7 +106,7 @@ export function orderedVisualValues(values: readonly Scalar[]) {
 export function conditionalVisualPresentation(visual:Visual, candidate:Scalar, sorted:number[]|undefined, evaluateFormula:Formula|undefined) {
     if (typeof candidate!=='number' || !Number.isFinite(candidate) || !sorted?.length)
         return undefined;
-    const minimum = sorted[0]!;
+    const minimum = itemAt(sorted, 0);
     const maximum = sorted.at(-1)!;
     if (visual.kind === 'colorScale') {
         const thresholds = visual.thresholds.map((threshold) => conditionalThreshold(threshold, sorted, minimum, maximum, evaluateFormula));
@@ -116,8 +117,8 @@ export function conditionalVisualPresentation(visual:Visual, candidate:Scalar, s
         return color ? { kind: 'colorScale' as const, color } : undefined;
     }
     if (visual.kind === 'dataBar') {
-        const low = conditionalThreshold(visual.thresholds[0]!, sorted, minimum, maximum, evaluateFormula);
-        const high = conditionalThreshold(visual.thresholds[1]!, sorted, minimum, maximum, evaluateFormula);
+        const low = conditionalThreshold(itemAt(visual.thresholds, 0), sorted, minimum, maximum, evaluateFormula);
+        const high = conditionalThreshold(itemAt(visual.thresholds, 1), sorted, minimum, maximum, evaluateFormula);
         if (low === undefined || high === undefined)
             return undefined;
         const ratio = high === low ? 1 : clamp((candidate - low) / (high - low), 0, 1);
@@ -133,8 +134,8 @@ export function conditionalVisualPresentation(visual:Visual, candidate:Scalar, s
         return undefined;
     let iconIndex = 0;
     for (let index = 0; index < thresholds.length; index += 1) {
-        const inclusive = visual.thresholds[index]!.greaterThanOrEqual !== false;
-        if (inclusive ? candidate >= thresholds[index]! : candidate > thresholds[index]!)
+        const inclusive = itemAt(visual.thresholds, index).greaterThanOrEqual !== false;
+        if (inclusive ? candidate >= itemAt(thresholds, index) : candidate > itemAt(thresholds, index))
             iconIndex = index;
     }
     if (visual.reverse)
@@ -160,7 +161,7 @@ function conditionalThreshold(threshold:Threshold, sorted: number[], minimum: nu
         const rank = clamp(value, 0, 100) / 100 * Math.max(0, sorted.length - 1);
         const lower = Math.floor(rank);
         const upper = Math.ceil(rank);
-        return sorted[lower]! + (sorted[upper]! - sorted[lower]!) * (rank - lower);
+        return itemAt(sorted, lower) + (itemAt(sorted, upper) - itemAt(sorted, lower)) * (rank - lower);
     }
     return undefined;
 }
@@ -171,15 +172,15 @@ function conditionalColor(color: VisualColor|undefined) {
     return undefined;
 }
 function interpolatedConditionalColor(value: number, thresholds:number[], colors:string[]) {
-    if (value <= thresholds[0]!)
+    if (value <= itemAt(thresholds, 0))
         return colors[0];
     if (value >= thresholds.at(-1)!)
         return colors.at(-1);
     for (let index = 1; index < thresholds.length; index += 1) {
-        if (value <= thresholds[index]!) {
-            const span = thresholds[index]! - thresholds[index - 1]!;
-            const ratio = span === 0 ? 1 : (value - thresholds[index - 1]!) / span;
-            return mixCssColors(colors[index - 1]!, colors[index]!, ratio);
+        if (value <= itemAt(thresholds, index)) {
+            const span = itemAt(thresholds, index) - itemAt(thresholds, index - 1);
+            const ratio = span === 0 ? 1 : (value - itemAt(thresholds, index - 1)) / span;
+            return mixCssColors(itemAt(colors, index - 1), itemAt(colors, index), ratio);
         }
     }
     return colors.at(-1);
@@ -189,8 +190,8 @@ function mixCssColors(left: string, right: string, ratio: number) {
     const second = cssColorComponents(right);
     if (!first || !second)
         return ratio < 0.5 ? left : right;
-    const alpha = first[3]! + (second[3]! - first[3]!) * ratio;
-    const channels = [0, 1, 2].map((index) => Math.round(first[index]! + (second[index]! - first[index]!) * ratio));
+    const alpha = itemAt(first, 3) + (itemAt(second, 3) - itemAt(first, 3)) * ratio;
+    const channels = [0, 1, 2].map((index) => Math.round(itemAt(first, index) + (itemAt(second, index) - itemAt(first, index)) * ratio));
     if (Math.abs(alpha - 1) < 0.0005)
         return `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
     return `rgba(${channels.join(', ')}, ${round(alpha, 3)})`;

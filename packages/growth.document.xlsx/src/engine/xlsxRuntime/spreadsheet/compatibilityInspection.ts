@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WorkbookSourceBranch, WorkbookSourceRow, WorkbookSourceSpan, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -30,15 +31,15 @@ function lineColumn(lines: number[], offset: number) {
   let low = 0, high = lines.length;
   while (low + 1 < high) {
     const next = low + Math.floor((high - low) / 2);
-    if (lines[next]! <= offset) low = next;
+    if (itemAt(lines, next) <= offset) low = next;
     else high = next;
   }
-  return { line: low + 1, column: offset - lines[low]! + 1 };
+  return { line: low + 1, column: offset - itemAt(lines, low) + 1 };
 }
 
 function readCompatibility(bytes: Uint8Array, part: string) {
   const text = decodeOoxmlXmlSource(bytes);
-  const lines = [0, ...Array.from(text.matchAll(/\r\n|[\r\n]/gu), match => match.index! + match[0].length)];
+  const lines = [0, ...Array.from(text.matchAll(/\r\n|[\r\n]/gu), match => match.index + match[0].length)];
   const locations = new WeakMap<Element, Range>();
   const attributeLocations = new WeakMap<Attribute, AttributeRange>();
   const ast = parseOoxmlXml(text, part, { locations, attributeLocations }) as { children: Node[] };
@@ -102,7 +103,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
         for (const directive of node.attributes) {
           if (directive.name.namespaceUri !== compatibility) continue;
           const prefixes = directive.value.split(/[ \t\r\n]+/u)
-            .map(value => value.split(':', 1)[0]!).filter(Boolean);
+            .map(value => itemAt(value.split(':', 1), 0)).filter(Boolean);
           const bindings = [...new Set(prefixes)].map(prefix => ({ prefix, namespace: scope.get(prefix) ?? '' }));
           traces.push({ ...row('scope', node, directive), directive: directive.value, bindings });
         }

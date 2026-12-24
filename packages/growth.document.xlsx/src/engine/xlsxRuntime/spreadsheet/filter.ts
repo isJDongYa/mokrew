@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxAutoFilterModel, XlsxDateGroupItem, XlsxFilterCriteria, XlsxIconSetType, XlsxSortConditionModel,
   XlsxSortStateModel,
@@ -94,7 +95,7 @@ export function parseXlsxAutoFilter(element: OoxmlXmlElement | undefined, namesp
             throw new Error(`XLSX filterColumn ${columnId} may contain only one criteria choice`);
         let criteria: XlsxFilterCriteria | undefined;
         if (criteriaElements.length === 1) {
-            const criteriaElement = criteriaElements[0]!;
+            const criteriaElement = itemAt(criteriaElements, 0);
             if (isExtended(criteriaElement) && ['customFilters','iconFilter'].includes(criteriaElement.name.localName)) {
                 criteria=parseCriteria(criteriaElement,x14);
             } else if (criteriaElement.name.namespaceUri !== namespaceUri)

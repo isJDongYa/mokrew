@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type Operands = ReadonlyArray<string | number | boolean | null | undefined>;
 type Result = { kind: 'text'; value: string } | { kind: 'number'; value: number } | { kind: 'error'; code: '#VALUE!' };
 type ByteCharacter = { character: string; offset: number; width: number };
@@ -84,7 +85,7 @@ function findByte(name: string, operands: Operands, searchPattern: (source: stri
   if (index < 0) return invalid();
   const suffix = characters.slice(index).map(item => item.character).join('');
   const at = name === 'FINDB' ? suffix.indexOf(needle) : searchPattern(needle).exec(suffix)?.index ?? -1;
-  return at < 0 ? invalid() : number(characters[index]!.offset + byteLength(suffix.slice(0, at)) + 1);
+  return at < 0 ? invalid() : number(itemAt(characters, index).offset + byteLength(suffix.slice(0, at)) + 1);
 }
 
 export function evaluateXlsxEastAsianText(name: string, operands: Operands, searchPattern: (source: string) => RegExp): Result {

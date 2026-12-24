@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlText } from '@mokrew/document/opc/ooxml/index';
 import { rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -133,7 +134,7 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
   }
   const [sourceSheet, destinationSheet] = sheets;
   if (!sourceSheet || !destinationSheet) throw new Error('找不到剪切或粘贴的工作表。');
-  const order = axis ? sparseXlsxRangeCells(models[0]!,models[1]!,transfer,true)
+  const order = axis ? sparseXlsxRangeCells(itemAt(models, 0),itemAt(models, 1),transfer,true)
     : Array.from({ length: height * width }, (_, index) => ({
       row:source.start.row + Math.floor(index/width),column:source.start.column + index%width,
     }));
@@ -183,7 +184,7 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
     let changed = sheetName ? (movedMerges.size>0&&part===sourceSheet.partPath) || changedRules.has(sheetName) || Boolean(ruleRoot && retargetXlsxRuleDependencies(ruleRoot as Parameters<typeof retargetXlsxRuleDependencies>[0],sheetName,movement)) : false;
     const previousAt = (address?: string) => {
       if (!sameSheet && sheetName === movement.destinationName && address) {
-        const spot = parseXlsxCellReference(address.split(':',1)[0]!);
+        const spot = parseXlsxCellReference(itemAt(address.split(':',1), 0));
         if (overlaps(destination,{start:spot,end:spot})) return movement.sourceName;
       }
       return sheetName;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   WorksheetXmlContext, XlsxCellPasteKind, XlsxCellTransfer, XlsxCommentAnchorEdit,
   XlsxConditionalFormattingRuleModel, XlsxCopyCellEdit, XlsxDataValidationModel, XlsxMoveCellEdit,
@@ -138,7 +139,7 @@ export function applyAssociatedCommentTransfer(entries: Map<string, Uint8Array>,
     const destinationThread = destinationModel.reviewConversations.find(({ reference }) => reference === edit.destinationCell);
     if (destinationThread) {
         applyXlsxDeleteThreadedCommentEdit(entries, { sheetId: edit.destinationSheetId,
-            commentId: destinationThread.messages[0]!.id, deleteReplies: true });
+            commentId: itemAt(destinationThread.messages, 0).id, deleteReplies: true });
     }
     if (sourceThread) {
         if (destination && !destinationThread) applyXlsxDeleteCommentEdit(entries, { sheetId: edit.destinationSheetId, cell: edit.destinationCell });
@@ -146,7 +147,7 @@ export function applyAssociatedCommentTransfer(entries: Map<string, Uint8Array>,
             source: sourceThread, sourceNote: source, destinationSheetId: edit.destinationSheetId, destinationCell: edit.destinationCell,
         });
         if (edit.kind === 'move') applyXlsxDeleteThreadedCommentEdit(entries, { sheetId: edit.sourceSheetId,
-            commentId: sourceThread.messages[0]!.id, deleteReplies: true });
+            commentId: itemAt(sourceThread.messages, 0).id, deleteReplies: true });
         return;
     }
     if (edit.kind === 'move' && source) {
@@ -320,8 +321,8 @@ function applyAssociatedDataValidationTransfer(entries: Map<string, Uint8Array>,
     }
 }
 export function dataValidationEdit(model: XlsxDataValidationModel, sheetId: string, ranges: readonly string[], validationId: string | null = model.id): XlsxSetDataValidationEdit {
-    const anchor = parseXlsxCellRangeReference(model.ranges[0]!).start;
-    const destination = parseXlsxCellRangeReference(ranges[0]!).start;
+    const anchor = parseXlsxCellRangeReference(itemAt(model.ranges, 0)).start;
+    const destination = parseXlsxCellRangeReference(itemAt(ranges, 0)).start;
     const rowDelta = destination.row - anchor.row;
     const columnDelta = destination.column - anchor.column;
     const translate = (formula: string | undefined) => formula === undefined
@@ -422,7 +423,7 @@ export function conditionalFormattingTransfer(model: XlsxConditionalFormattingRu
         throw new Error(`XLSX conditional formatting rule has no transferable type: ${model.id}`);
     // Relative formulas belong to the first sqref, not to the chosen source
     // cell. The anchor can change on both a clipped copy and a split move.
-    const anchor = parseXlsxCellRangeReference(model.ranges[0]!).start;
+    const anchor = parseXlsxCellRangeReference(itemAt(model.ranges, 0)).start;
     const first = ranges[0];
     if (!first) throw new Error('XLSX conditional formatting requires a destination range');
     const destination = parseXlsxCellRangeReference(first).start;
@@ -750,8 +751,8 @@ function pruneEmptyCellsAndRows(sheetData: OoxmlXmlElement, namespaceUri: string
 }
 function requiredRoot(document: OoxmlXmlDocument, namespaceUri: string, localName: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0]!;
+    return itemAt(roots, 0);
 }

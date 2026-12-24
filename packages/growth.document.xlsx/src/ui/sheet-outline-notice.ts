@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import {sheetColumn, type SheetLayout} from '@mokrew/document/sheet-layout';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type {SheetOutlineGroup} from './sheet-outline.js';
@@ -33,10 +33,10 @@ export function outlineChange(sheet:Sheet|undefined,command:Command):OutlineChan
   if(!sheet)return;
   const changes=(command.kind==='document.batch'?command.commands:[command]) as Command[];
   if(!isList(changes)||!changes.length||changes.length>2||
-    !changes.every(c=>c.kind==='sheet.setOutline' && c.sheetId===sheet.id && c.action===changes[0]!.action))return;
+    !changes.every(c=>c.kind==='sheet.setOutline' && c.sheetId===sheet.id && c.action===itemAt(changes, 0).action))return;
   const hiding:Record<Axis,Span[]>={row:[],column:[]};
   const areas:Record<Axis,Span[]>={row:[],column:[]};
-  const action=String(changes[0]!.action),level=Number(changes[0]!.level);
+  const action=String(itemAt(changes, 0).action),level=Number(itemAt(changes, 0).level);
   for(const cmd of changes){
     const axis=cmd.axis;
     if(axis!=='row'&&axis!=='column')return;
@@ -69,14 +69,14 @@ function hiddenDetails(source:Sheet,requested:Record<Axis,Span[]>):Detail[] {
       else details.push({axis,first,last,cause});
     };
     const include=(first:number,last:number,cause:Cause)=>{
-      while(area<areas.length&&areas[area]!.last<first)area++;
-      for(let i=area;i<areas.length && areas[i]!.first<=last;i++){
-        let start=Math.max(first,areas[i]!.first);
-        const end=Math.min(last,areas[i]!.last);
-        while(cover<covered.length&&covered[cover]!.last<start)cover++;
-        for(let k=cover;k<covered.length && covered[k]!.first<=end;k++){
-          if(start<covered[k]!.first)add(start,covered[k]!.first-1,cause);
-          start=covered[k]!.last+1;
+      while(area<areas.length&&itemAt(areas, area).last<first)area++;
+      for(let i=area;i<areas.length && itemAt(areas, i).first<=last;i++){
+        let start=Math.max(first,itemAt(areas, i).first);
+        const end=Math.min(last,itemAt(areas, i).last);
+        while(cover<covered.length&&itemAt(covered, cover).last<start)cover++;
+        for(let k=cover;k<covered.length && itemAt(covered, k).first<=end;k++){
+          if(start<itemAt(covered, k).first)add(start,itemAt(covered, k).first-1,cause);
+          start=itemAt(covered, k).last+1;
         }
         if(start<=end)add(start,end,cause);
       }

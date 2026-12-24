@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { verifiedCompactRows } from '../compatibility/compactRows.js';
 import { cacheItem, type PivotValue, type CacheField, type TableField, type Axis, type Area, type Sheet,
@@ -129,5 +130,5 @@ export function resolveXlsxPivotResult(catalog: Catalog | undefined, sheets: Ite
   const eligibleRows = candidates(rows, rowTests, fieldOnRows, range.end.row - firstRow);
   const eligibleColumns = candidates(columns, colTests, !fieldOnRows, range.end.column - firstColumn);
   if (eligibleRows.length !== 1 || eligibleColumns.length !== 1) return;
-  return { sheetId, row: firstRow + eligibleRows[0]!.position, column: firstColumn + eligibleColumns[0]!.position };
+  return { sheetId, row: firstRow + itemAt(eligibleRows, 0).position, column: firstColumn + itemAt(eligibleColumns, 0).position };
 }

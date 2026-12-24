@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetRange, sheetColumn } from '@mokrew/document/sheet-layout';
@@ -83,7 +83,7 @@ export function openSheetPreferences(tools: OfficeTools, options: Options): void
   refreshLists();
   choose.onchange = () => {
     remove.disabled = choose.value === '';
-    values.value = remove.disabled ? '' : lists[Number(choose.value)]!.join('\n');
+    values.value = remove.disabled ? '' : itemAt(lists, Number(choose.value)).join('\n');
   };
   series.append(field(chooseTitle, choose), field(caption, values), remove, field(fill.placeholder, fill),
     element('small', 'muted', t('序列保存在本机。选中单行或单列后，可循环填入并覆盖选区内容。',
@@ -137,7 +137,7 @@ export function openSheetPreferences(tools: OfficeTools, options: Options): void
     if (entries.length) next[choose.value === '' ? lists.length : Number(choose.value)] = entries;
     saving = dialog.inert = true;
     try {
-      if (commands.length) await tools.dispatch(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands });
+      if (commands.length) await tools.dispatch(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
       if (JSON.stringify(next) !== JSON.stringify(savedSeries(seriesKey))) localStorage.setItem(seriesKey, JSON.stringify(next));
       close();
     } catch (error) { message.textContent = error instanceof Error ? error.message : String(error) }

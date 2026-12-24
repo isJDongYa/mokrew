@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxCellMutation, XlsxCellValue, XlsxDateSystem, XlsxFormulaEdit,
   XlsxTypedCellContentEdit, XlsxWorksheetEdit,
@@ -64,7 +65,7 @@ export function applyXlsxWorksheetEdit(entries: Map<string, Uint8Array>, edit: X
     }
     if (model && sharedFormula) {
         if (active) throw new Error('不能在兼容分支内创建共享公式组。');
-        addXlsxSharedFollowers(sheetData,namespace,model,formatXlsxCellReference(mutations[0]!.reference),sharedFormula);
+        addXlsxSharedFollowers(sheetData,namespace,model,formatXlsxCellReference(itemAt(mutations, 0).reference),sharedFormula);
         changedCoordinates=true;
     }
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, namespace, nativeMetadata);
@@ -110,7 +111,7 @@ function worksheetMutations(edit: XlsxWorksheetEdit | ScalarWrites): readonly Xl
     const start = parseXlsxCellReference(edit.startCell);
     const mutations: XlsxCellMutation[] = [];
     for (let rowOffset = 0; rowOffset < edit.values.length; rowOffset += 1) {
-        const row = edit.values[rowOffset]!;
+        const row = itemAt(edit.values, rowOffset);
         for (let columnOffset = 0; columnOffset < row.length; columnOffset += 1) {
             const value = row[columnOffset];
             validateCellValue(value);
@@ -185,7 +186,7 @@ function ensureSheetData(root: OoxmlXmlElement, namespaceUri: string): OoxmlXmlE
         return existing;
     const nested = findOoxmlElements(root, namespaceUri, 'sheetData');
     if (nested.length === 1)
-        return nested[0]!;
+        return itemAt(nested, 0);
     if (nested.length > 1)
         throw new Error('XLSX worksheet has multiple MCE candidate sheetData elements');
     const sheetData = ooxmlElement(ooxmlName(root.name.prefix, 'sheetData', namespaceUri));
@@ -213,7 +214,7 @@ function mergeGridElements<T>(parent: OoxmlXmlElement, namespace: string, tag: s
         output.push(result);
     }
     function insertUntil(end: number) {
-        while (index < pending.length && pending[index]! < end) emit(pending[index++]!);
+        while (index < pending.length && itemAt(pending, index) < end) emit(itemAt(pending, index++));
     }
     for (const child of parent.children) {
         const key = child.kind==='element' ? positions.get(child) : undefined;

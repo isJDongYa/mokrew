@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   CalculationContext, SpreadsheetDataToolView,
   SpreadsheetSnapshot, ToolCell,
@@ -125,7 +126,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
       const slot = address(target.row + row, target.column + column);
       const token=tokens[index] ?? '';
       try {
-        const type=types[index]!,dateSystem=ast.workbook.properties.dateSystem;
+        const type=itemAt(types, index),dateSystem=ast.workbook.properties.dateSystem;
         const existing=cells.get(slot) ;
         if(edit.reviewFormatted&&existing?.styleIndex&&slot!==ref)hasFormattedTarget=true;
         let value=type==='date'&&token&&edit.dateOrders?.[index]?orderedDate(token,edit.dateOrders[index]):token;
@@ -151,7 +152,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
     // A column explicitly set to Text must remain text on later edits.
     // Don't reformat implicit string columns in older agent commands.
     if (edit.columns?.[index]==='text') {
-      const first=rows[0]!.fields[column]!.cell,last=rows.at(-1)!.fields[column]!.cell;
+      const first=itemAt(itemAt(rows, 0).fields, column).cell,last=itemAt(rows.at(-1)!.fields, column).cell;
       textRanges.push(first===last?first:first+':'+last);
     }
     if (types[index]!=='date'&&!(edit.detectDates&&types[index]==='auto')) continue;
@@ -160,7 +161,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
       const field=rows[row]?.fields[column];
       if(field&&field.content.kind!=='blank'&&(field.date||types[index]==='date')){first??=field.cell;continue}
       if(first){
-        const last=rows[row-1]!.fields[column]!.cell;
+        const last=itemAt(itemAt(rows, row-1).fields, column).cell;
         dateRanges.push(first===last?first:first+':'+last);
         first=undefined;
       }
@@ -176,7 +177,7 @@ function tokenize(value: string, separators: ReadonlySet<string|undefined> | und
   let quoted = false;
   let closed = false;
   for (let cursor = 0; cursor < characters.length; cursor += 1) {
-    const character = characters[cursor]!;
+    const character = itemAt(characters, cursor);
     if (quoted) {
       if (character === qualifier) {
         if (characters[cursor + 1] === qualifier) { current += character; cursor += 1; }
@@ -218,7 +219,7 @@ export function splitContent(token: string, type: string, dateSystem: '1900' | '
   if (token === '') return { kind:'blank' };
   const numeric = token.trim();
   const isNumber = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu.test(numeric) && Number.isFinite(Number(numeric));
-  const preserveDigits = dateSystem && numeric.split(/[eE]/u)[0]!.replace(/\D/gu,'').replace(/^0+/u,'').length>15;
+  const preserveDigits = dateSystem && itemAt(numeric.split(/[eE]/u), 0).replace(/\D/gu,'').replace(/^0+/u,'').length>15;
   if (type === 'number' || type === 'auto' && isNumber && !preserveDigits && !/^[-+]?0\d/u.test(numeric)) {
     if (!isNumber) throw new Error('Value is not a number');
     return { kind:'number', value:Number(numeric) };
@@ -312,12 +313,12 @@ export function planDuplicateRows(ast: SpreadsheetDataToolView, edit: DuplicateR
         cell?.content?.kind === 'error' ? 'error' : cell?.content?.kind === 'date' ? 'date' : typeof raw;
       return [kind,text] as const;
     });
-    const key = JSON.stringify(edit.caseSensitive ? entries : entries.map(([kind,text]) => [kind,text!.toLocaleLowerCase('und')]));
+    const key = JSON.stringify(edit.caseSensitive ? entries : entries.map(([kind,text]) => [kind,text.toLocaleLowerCase('und')]));
     const group = groups.get(key);
     if (group) group.rows.push(row);
     else groups.set(key,{ values:entries.map(([,text])=>text), rows:[row] });
   }
-  const retained = [...groups.values()].map(group => group.rows[0]!);
+  const retained = [...groups.values()].map(group => itemAt(group.rows, 0));
   const duplicates = [...groups.values()].filter(group => group.rows.length > 1);
   if (duplicates.length) {
     if (sheet.mergedRanges?.some((merge) => {

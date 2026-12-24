@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
   XlsxWorksheetColumnPropertiesEdit, XlsxWorksheetFormatPropertiesEdit, XlsxWorksheetRowPropertiesEdit,
@@ -41,7 +42,7 @@ export function applyXlsxWorksheetColumnPropertiesEdits(entries: Map<string, Uin
         throw new TypeError('XLSX column property edits must be a non-empty array');
     for (const edit of edits)
         validateColumnEdit(edit);
-    const sheetId = edits[0]!.sheetId;
+    const sheetId = itemAt(edits, 0).sheetId;
     if (edits.some((edit) => edit.sheetId !== sheetId))
         throw new Error('XLSX batched column property edits must target one worksheet');
     const target = worksheetTarget(entries, sheetId);
@@ -60,7 +61,7 @@ export function applyXlsxWorksheetRowPropertiesEdits(entries: Map<string, Uint8A
         throw new TypeError('XLSX row property edits must be a non-empty array');
     for (const edit of edits)
         validateRowEdit(edit);
-    const sheetId = edits[0]!.sheetId;
+    const sheetId = itemAt(edits, 0).sheetId;
     if (edits.some((edit) => edit.sheetId !== sheetId))
         throw new Error('XLSX batched row property edits must target one worksheet');
     const target = worksheetTarget(entries, sheetId);
@@ -244,18 +245,18 @@ function updateRowChildren(sheetData: OoxmlXmlElement, original: ReturnType<type
     for (const child of sheetData.children) {
         const index = child.kind === 'element' ? indexByElement.get(child) : undefined;
         if (index !== undefined) {
-            while (inserted[insertedIndex]! < index) append(inserted[insertedIndex++]!);
+            while (insertedIndex < inserted.length && itemAt(inserted, insertedIndex) < index) append(itemAt(inserted, insertedIndex++));
             append(index);
             scanned = index;
         } else {
             if (child.kind === 'element' && child.name.namespaceUri === namespaceUri
                 && scanned === lastOriginal) {
-                while (insertedIndex < inserted.length) append(inserted[insertedIndex++]!);
+                while (insertedIndex < inserted.length) append(itemAt(inserted, insertedIndex++));
             }
             children.push(child);
         }
     }
-    while (insertedIndex < inserted.length) append(inserted[insertedIndex++]!);
+    while (insertedIndex < inserted.length) append(itemAt(inserted, insertedIndex++));
     sheetData.children = children;
 }
 function updateOutlineCaches(root: OoxmlXmlElement, namespaceUri: string, fallbackRowHeight: number): void {

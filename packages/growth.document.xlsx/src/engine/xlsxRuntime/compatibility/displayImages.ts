@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import {parseXlsxFormula} from '@mokrew/document/xlsx/formula-language';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
@@ -39,7 +40,7 @@ export function readDisplayImages(entries:Pick<ReadonlyMap<string,Uint8Array>,'h
   const owners=relationships.filter(r=>r.type===cellImageRelationship);
   if(!owners.length)return;
   const byName=new Map<string,Picture|Problem>();
-  const owner=owners[0]!;
+  const owner=itemAt(owners, 0);
   const path=owner.resolvedTarget;
   if(owners.length!==1||owner.targetMode!=='Internal'||!path||!entries.has(path)
     ||ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)!==cellImageMime)return {byName};

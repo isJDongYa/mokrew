@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxGridAxisMutationEdit, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { controlChoice } from '../compatibility/controlHosts.js';
@@ -66,11 +67,11 @@ export function applyXlsxGridAxisMutationEdit(entries: Map<string, Uint8Array>, 
     model = parseXlsxWorksheetModel(entries, edit.sheetId);
     const document = readXlsxPartTree(entries, sheet.partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== inspection.profile.spreadsheetml
-        || roots[0]!.name.localName !== 'worksheet') {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== inspection.profile.spreadsheetml
+        || itemAt(roots, 0).name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
-    const root = roots[0]!;
+    const root = itemAt(roots, 0);
     retainXlsxRuleIdentities(root as Parameters<typeof retainXlsxRuleIdentities>[0], model);
     rebaseDeletedRuleOrigins(root as Parameters<typeof rebaseDeletedRuleOrigins>[0],edit as Parameters<typeof rebaseDeletedRuleOrigins>[1]);
     const sheetData = selectedSheetData(root, inspection.profile.spreadsheetml);
@@ -390,7 +391,7 @@ function rewriteCustomSheetViewAnchors(root: OoxmlXmlElement, spreadsheetNamespa
                 ranges = ['A1'];
             setOoxmlAttribute(selection, ooxmlName('', 'sqref', ''), ranges.join(' '));
             const transformed = transformAnchorReference(original.activeCell, edit);
-            const fallback = parseXlsxCellRangeReference(ranges[Math.min(original.activeCellId, ranges.length - 1)]!).startCell;
+            const fallback = parseXlsxCellRangeReference(itemAt(ranges, Math.min(original.activeCellId, ranges.length - 1))).startCell;
             const next = worksheetSelection({ ranges, activeCell: transformed?.startCell ?? fallback });
             setOoxmlAttribute(selection, ooxmlName('', 'activeCellId', ''), String(next.activeCellId));
             setOoxmlAttribute(selection, ooxmlName('', 'activeCell', ''), next.activeCell);
@@ -640,7 +641,7 @@ function rewriteCommentParts(entries: Map<string, Uint8Array>, model: ReturnType
                 }
                 const coordinateIndexes = edit.axis === 'column' ? [0, 4] : [2, 6];
                 for (const index of coordinateIndexes)
-                    values[index] = transformZeroBasedAnchor(values[index]!, edit);
+                    values[index] = transformZeroBasedAnchor(itemAt(values, index), edit);
                 setElementText(anchor, values.join(', '));
             }
         }
@@ -760,7 +761,7 @@ export function rewriteTableAxisParts(entries: Map<string, Uint8Array>, model: X
             if (edit.mutation === 'insert' && edit.start > before.start.column && edit.start <= before.end.column) {
                 let cursor = Math.max(0, ...table.columns.map((column) => column.id));
                 const names = new Set(table.columns.map((column) => column.name.toLocaleLowerCase()));
-                const position = columns.children.indexOf(nodes[edit.start - before.start.column]!);
+                const position = columns.children.indexOf(itemAt(nodes, edit.start - before.start.column));
                 for (let offset = 0; offset < edit.count; offset++) {
                     let counter = edit.start + offset - after.start.column + 1;
                     while (names.has(('Column' + counter).toLocaleLowerCase())) counter++;

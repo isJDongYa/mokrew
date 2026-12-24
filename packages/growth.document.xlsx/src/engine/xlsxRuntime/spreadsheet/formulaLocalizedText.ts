@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { FormulaValue as Value } from './calculationTypes.js';
 type Values = {
   number:(n:number)=>Value; error:(code:string)=>Value; text:(text:string)=>Value;
@@ -18,7 +19,7 @@ function numericText(source:string, decimal:string, group:string):number|undefin
   if (raw.includes('.') && decimal!=='.' && group!=='.') return;
   const parts=raw.split(decimal);
   if (parts.length>2 || group && parts[1]?.includes(group)) return;
-  if (group) parts[0]=parts[0]!.split(group).join('');
+  if (group) parts[0]=itemAt(parts, 0).split(group).join('');
   const literal=parts.join('.');
   if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/u.test(literal)) return;
   const value=Number(literal)*Math.pow(.01,suffix);

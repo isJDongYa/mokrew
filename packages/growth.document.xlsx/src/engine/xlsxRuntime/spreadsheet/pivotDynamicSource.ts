@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -30,7 +31,7 @@ function source(node:Element,host:Host):PivotDynamicSource{
     return {host,kind:'anchor',ref:formatXlsxCellReference(range.start)};
   }
   if(!body.length)return {host,kind:'empty'};
-  const child=body[0]!;
+  const child=itemAt(body, 0);
   const formula=text(child);
   if(children(child).length||child.attributes.some(({name})=>name.namespaceUri!==ns.xmlns)||!formula.trim())
     fail('invalid xm:f');

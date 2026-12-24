@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {attr,children,text,type Element} from './linkedExtension.js';
 import {inspectXlsxPartTree} from '../opc/partTrees.js';
 import {xmlDateTime} from './xmlDateTime.js';
@@ -531,13 +532,13 @@ export function validatePivotContent(root:Element,path:string,fieldCount:number)
         if(rule.sequence)for(const step of rule.sequence){
             const start=index;
             while(index<parts.length&&index-start<step.max){
-                const part=parts[index]!;
+                const part=itemAt(parts, index);
                 if(part.name.namespaceUri!==ns||!step.names.includes(part.name.localName))break;
                 index++;
             }
             if(index-start<step.min)fail(path,tag,'expected '+step.names.join('|')+' in order');
         }
-        if(index<parts.length)fail(path,tag,'unexpected or misplaced '+parts[index]!.name.qualifiedName);
+        if(index<parts.length)fail(path,tag,'unexpected or misplaced '+itemAt(parts, index).name.qualifiedName);
 
         // @count on cacheHierarchy measures OLAP levels and on pivotSelection
         // counts selections. Neither is the number of XML children.

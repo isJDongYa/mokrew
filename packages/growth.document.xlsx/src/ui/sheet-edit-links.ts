@@ -1,6 +1,6 @@
 import type {WorkbookDataSourceRecord as Link} from '@mokrew/contracts/spreadsheet-package';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -76,7 +76,7 @@ export function openEditLinks(tools:OfficeTools,context:DataContext,initial:Link
   }
   function choose(caption:string,callback:(row:Link,path:string)=>Promise<void>){
     if(busy||!links[selected])return;
-    const row=links[selected]!;
+    const row=itemAt(links, selected);
     let file='';
     openPathPicker(app,{kind:'file',title:caption,workspace,accept:app.tr('confirm'),extensions,
       confirm:async ([value])=>{current();file=value},

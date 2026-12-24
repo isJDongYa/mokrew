@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxDeleteHyperlinkEdit, XlsxSetHyperlinkEdit, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlRelationshipUpdate, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -136,10 +137,10 @@ function nullableText(value: string | null | undefined, label: string): string |
 }
 function requiredWorksheetRoot(document: ReturnType<typeof parseOoxmlXml>, namespaceUri: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== 'worksheet') {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
-    return roots[0]!;
+    return itemAt(roots, 0);
 }
 function ensureWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, localName: 'hyperlinks'): OoxmlXmlElement {
     const existing = firstOoxmlElement(root, namespaceUri, localName);

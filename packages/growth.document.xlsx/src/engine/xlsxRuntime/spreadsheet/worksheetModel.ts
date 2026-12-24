@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxCellContentModel, XlsxDynamicArrayMetadataModel, XlsxMergedCellRangeModel, XlsxMetadataModel,
   XlsxWorksheetCellModel, XlsxWorksheetRowModel, XlsxWorksheetChildKind, XlsxWorksheetChildModel,
@@ -726,7 +727,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                 let node = parseXlsxFormula(source);
                 while (node.kind === 'group') node = node.expression;
                 if (node.kind !== 'call' || !['FORMATNUMBER','SETNUMBERFORMAT'].includes(node.name) || node.arguments.length !== 2) continue;
-                const format = node.arguments[1]!;
+                const format = itemAt(node.arguments, 1);
                 if (format.workbook) continue;
                 const sheet = format.sheet ? workbook.sheets.find((s) => s.name.toLowerCase() === format.sheet?.toLowerCase())?.id : id;
                 const validated = (code: string | number | boolean | undefined) => {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import { isDeepStrictEqual } from 'node:util';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -62,7 +63,7 @@ function writeMap(root:XmlElement,groups:Set<number>,copy:boolean) {
         return;
     }
     const fresh=layout(scopedPrefix(root,vml,'v'),scopedPrefix(root,office,'o'),data);
-    if(layouts.length)layouts[0]!.children.unshift(fresh.children[0]!);
+    if(layouts.length)itemAt(layouts, 0).children.unshift(itemAt(fresh.children, 0));
     else root.children.unshift(fresh);
 }
 

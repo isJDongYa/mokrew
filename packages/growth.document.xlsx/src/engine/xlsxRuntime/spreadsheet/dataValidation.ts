@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
   XlsxDataValidationCollectionModel, XlsxDataValidationErrorStyle, XlsxDataValidationImeMode,
@@ -228,7 +229,7 @@ function parseX14Sqref(element: OoxmlXmlElement): readonly string[] {
     const sqrefs = childOoxmlElements(element, XLSX_DATA_VALIDATION_XM_NAMESPACE, 'sqref');
     if (sqrefs.length !== 1)
         throw new Error('XLSX x14 data validation requires exactly one xm:sqref');
-    return parseSqref(elementText(sqrefs[0]!));
+    return parseSqref(elementText(itemAt(sqrefs, 0)));
 }
 function parseX14ReferenceState(element: OoxmlXmlElement): XlsxDataValidationReferenceState {
     const sqref = childOoxmlElements(element, XLSX_DATA_VALIDATION_XM_NAMESPACE, 'sqref')[0];
@@ -252,7 +253,7 @@ function optionalX14Formula(element: OoxmlXmlElement, localName: 'formula1' | 'f
     const formulas = childOoxmlElements(wrappers[0], XLSX_DATA_VALIDATION_XM_NAMESPACE, 'f');
     if (formulas.length !== 1)
         throw new Error(`XLSX x14 ${localName} requires exactly one xm:f`);
-    return elementText(formulas[0]!);
+    return elementText(itemAt(formulas, 0));
 }
 function optionalSingleChildText(element: OoxmlXmlElement, namespaceUri: string, localName: string): string | undefined {
     const children = childOoxmlElements(element, namespaceUri, localName);

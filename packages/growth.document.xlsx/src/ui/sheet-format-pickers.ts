@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { readSheetSettings, isSheetRecord } from './sheet-inputs.js';
 import { sheetInstalledFonts, sheetFontMatch, sheetThemeFonts, sheetPinnedFonts } from './sheet-font-catalog.js';
 import { splitTool } from './sheet-style-actions.js';
@@ -169,7 +169,7 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
       if (event.isComposing) return;
       if (event.key==='ArrowRight' && spec.familyStyle && cursor>=0) {
         event.preventDefault();
-        openFamily(list.querySelectorAll<HTMLElement>('[role=option]')[cursor]!, choices[cursor]!);
+        openFamily(itemAt(list.querySelectorAll<HTMLElement>('[role=option]'), cursor), itemAt(choices, cursor));
       } else if (event.key==='ArrowDown' || event.key==='ArrowUp') {
         event.preventDefault();
         if (!choices.length) return;

@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isSheetList, isNumberList } from './sheet-inputs.js';
 
 import { button, element, input, field } from '@mokrew/workbench/ui/elements';
@@ -18,7 +18,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
   const chart=object(drawing.chart);
   const plots=records(chart.plots);
   const series=plots.flatMap(plot=>records(plot.series));
-  const first=series[0]!;
+  const first=itemAt(series, 0);
   const scope=series.find(s=>s.index===drawing.seriesIndex)??first;
   const panel=element('div','menu form-popover sheet-chart-options');
   panel.setAttribute('role','dialog');
@@ -113,7 +113,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       return {row,option,up,down};
     });
     const showOrder=()=>order.forEach((source,i)=>{
-      const {row,up,down}=entries[source]!;
+      const {row,up,down}=itemAt(entries, source);
       up.disabled=group[i]!==group[i-1];
       down.disabled=group[i]!==group[i+1];
       x.append(row);
@@ -158,7 +158,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       ok.disabled=removed.length===series.length||indices.length>0&&indices.every(n=>mask.includes(n));
       changes=[];
       for(const [i,{name,x,y,hasRanges}] of inputs.entries()){
-        const original=series[i]!;
+        const original=itemAt(series, i);
         const delta:Fields={};
         if(name.value!==stringValue(original.name))delta.seriesName=name.value;
         if(hasRanges){
@@ -171,16 +171,16 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       const sorted=order.some((v,i)=>v!==i);
       if(sorted||series.some((s,i)=>!!s.hidden===seriesFields[i]?.checked)||mask.length!==hidden.length||mask.some(i=>!hidden.includes(i)))
         changes.push({kind:'setChartSelection',series:removed,categories:mask,
-          ...(sorted?{seriesOrder:order.map(i=>series[i]!.index)}:{})});
+          ...(sorted?{seriesOrder:order.map(i=>itemAt(series, i).index)}:{})});
       const preview=mapSeries(item=>{
         const at=indices.filter(i=>!mask.includes(i));
         const values=item.rawValues;
-        return {...item,name:inputs[series.indexOf(item)]!.name.value,hidden:removed.includes(item.index),sourceIndices:at,categories:at.map(i=>categories[i]),
+        return {...item,name:itemAt(inputs, series.indexOf(item)).name.value,hidden:removed.includes(item.index),sourceIndices:at,categories:at.map(i=>categories[i]),
           values:isSheetList(values)?at.map(i=>values[i]):item.values};
       });
       const flat=preview.plots.flatMap(p=>p.series);
       let at=0;
-      render({...preview,plots:preview.plots.map(p=>({...p,series:p.series.map(()=>flat[order[at++]!]!)}))});
+      render({...preview,plots:preview.plots.map(p=>({...p,series:p.series.map(()=>itemAt(flat, itemAt(order, at++)))}))});
     };
     controls.oninput=refresh;
     controls.onchange=refresh;
@@ -201,7 +201,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       ['#374d79','#739ad0','#eb8776','#f1c976'],['#583874','#ab7ab0','#eba970','#77b3a8']];
     sets.forEach((colors,i)=>{
       const swatch=button(i===0?label('重置系列颜色','Reset series colors'):label('配色 ','Palette ')+i,()=>{
-        const color=(item:Fields)=>colors[series.indexOf(item)%colors.length]!;
+        const color=(item:Fields)=>itemAt(colors, series.indexOf(item)%colors.length);
         changes=series.map(item=>({kind:'setChartAppearance',seriesIndex:item.index,...(i===0?{reset:true}:{color:color(item)})}));
         render(mapSeries(item=>({...item,fillColor:i===0?undefined:color(item)})));
       },undefined,'sheet-chart-swatch');
@@ -298,11 +298,11 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
     const tabs=element('div','actions'),pages=[paints,effects,...(supportsAxis?[options]:[])];
     tabs.setAttribute('role','tablist');
     const select=(i:number)=>pages.forEach((p,n)=>{
-      p.hidden=i!==n;tabs.children[n]!.setAttribute('aria-selected',String(i===n));
+      p.hidden=i!==n;itemAt(tabs.children, n).setAttribute('aria-selected',String(i===n));
     });
     pages.forEach((page,i)=>{
       page.setAttribute('role','tabpanel');
-      const item=button([label('填充与线条','Fill & line'),label('效果','Effects'),label('系列','Series')][i]!,()=>select(i));
+      const item=button(itemAt([label('填充与线条','Fill & line'),label('效果','Effects'),label('系列','Series')], i),()=>select(i));
       item.setAttribute('role','tab');tabs.append(item);
     });
     controls.append(tabs,...pages);select(supportsAxis?2:0);
@@ -496,7 +496,7 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
     ok.disabled=!!error;
     const specs=series.map(({name,valuesFormula})=>({name,valuesFormula}));
     draft=!point||error?undefined:{name:title.value||type.selectedOptions[0]?.text,title:title.value,chartType:type.value,...settings,
-      categoriesFormula,valuesFormula:specs[0]!.valuesFormula,seriesName:specs[0]!.name,extraSeries:specs.slice(1),
+      categoriesFormula,valuesFormula:itemAt(specs, 0).valuesFormula,seriesName:itemAt(specs, 0).name,extraSeries:specs.slice(1),
       legend:specs.length>1,anchor:{kind:'oneCell',from:{row:point.row,column:point.column,rowOffset:0,columnOffset:0},width:360,height:220}};
   }
   void read({sheet:selection.sheet,rowStart:start.row,columnStart:start.column,rowCount:lastRow-start.row+1,

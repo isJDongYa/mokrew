@@ -1,5 +1,5 @@
 import type { OfficePageImages, OfficePageSource } from '@mokrew/document/ui/office-workbench';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { prepareSheetOutput } from './sheet-print-output.js';
 
@@ -9,7 +9,7 @@ export async function renderOfficePageImages({ app, projection, name, read, reso
   const details: string[] = [];
   const visible=records(object(projection.workbook).sheets).filter(s=>s.state!=='hidden'&&s.state!=='veryHidden'&&(!s.kind||s.kind==='worksheet'));
   if(!visible.length)throw new Error(t('没有可打印的工作表。','No printable sheets.'));
-  const pages=await prepareSheetOutput({name,pages:[],scope:'workbook',current:visible[0]!,visible,
+  const pages=await prepareSheetOutput({name,pages:[],scope:'workbook',current:itemAt(visible, 0),visible,
     read:async fields=>{
       const page=await read(fields);
       if(Number(page.count)>64||details.length>=64)throw new Error(t('每份最多导入 64 页。','Import up to 64 pages per file.'));

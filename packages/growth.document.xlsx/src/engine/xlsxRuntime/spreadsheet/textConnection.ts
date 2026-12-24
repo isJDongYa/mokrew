@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { itemAt, isObject } from '@mokrew/contracts/field-values';
 // ECMA-376 P1 §§18.13.10–12 and P4 §15.7.1. The workbook's URI is
 // metadata only. Import is possible only from an explicit byte payload.
 import {createHash} from 'node:crypto';
@@ -89,7 +89,7 @@ function rowsOf(input:string,settings:Settings) {
   if (!settings.delimited) {
     const starts=settings.fields.map(item=>item.position);
     if (!starts.length) starts.push(0);
-    if (starts.some((start,i)=>i>0&&start<=starts[i-1]!)) throw new Error('Invalid fixed-width field positions');
+    if (starts.some((start,i)=>i>0&&start<=itemAt(starts, i-1))) throw new Error('Invalid fixed-width field positions');
     let cursor=0;
     while (cursor<text.length) {
       const end=text.indexOf('\n',cursor);
@@ -144,7 +144,7 @@ function general(raw:string,settings:Settings):Scalar {
   const [whole='',fraction,...extra]=match[2]!.split(decimal);
   if (extra.length || fraction!==undefined&&!/^\d+$/u.test(fraction)) return raw;
   const groups=thousands?whole.split(thousands):[whole];
-  if (groups.length>1 && (groups[0]!.length>3 || groups.slice(1).some(v=>!/^\d{3}$/u.test(v)))) return raw;
+  if (groups.length>1 && (itemAt(groups, 0).length>3 || groups.slice(1).some(v=>!/^\d{3}$/u.test(v)))) return raw;
   const digits=groups.join('');
   if (!/^(?:0|[1-9]\d*)$/u.test(digits) || digits.length+(fraction?.length??0)>15) return raw;
   const result=Number(match[1]+digits+(fraction?'.'+fraction:'')+(match[3]??''));

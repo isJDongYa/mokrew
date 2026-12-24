@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxSequenceOfReferences } from './cellReference.js';
 import type { XmlElement as Element } from './xmlMappedFields.js';
@@ -29,10 +30,10 @@ function marker(rule:Element,ns:string){
   const extensions=children(children(rule,ns,'extLst')[0],ns,'ext')
     .filter(e=>attr(e,'uri')?.toUpperCase()===refUri||children(e,x14,'id').length);
   if(!extensions.length)return;
-  const ext=extensions[0]!,ids=children(ext,x14,'id');
+  const ext=itemAt(extensions, 0),ids=children(ext,x14,'id');
   if(extensions.length!==1||attr(ext,'uri')?.toUpperCase()!==refUri||ids.length!==1||children(ids[0]).length)
     return invalid('expected one x14:id on a cfRule extension');
-  return guid(text(ids[0]!));
+  return guid(text(itemAt(ids, 0)));
 }
 function reference(node:Element){
   const kind=node.name.localName;
@@ -97,7 +98,7 @@ export function ruleExtensionDetails(root:Element,payload:Element,uri:string|und
       if(scopes.length>1)invalid('duplicate conditional formatting sqref');
       const scope=scopes[0]?parseXlsxSequenceOfReferences(text(scopes[0])):undefined;
       const entries=children(group,x14,'cfRule');
-      if(entries.length&&scopes.length&&group.children.indexOf(scopes[0]!)<group.children.indexOf(entries.at(-1)!))
+      if(entries.length&&scopes.length&&group.children.indexOf(itemAt(scopes, 0))<group.children.indexOf(entries.at(-1)!))
         invalid('conditional formatting sqref precedes cfRule');
       for(const rule of entries){
         const id=attr(rule,'id'),type=attr(rule,'type'),value=attr(rule,'priority');

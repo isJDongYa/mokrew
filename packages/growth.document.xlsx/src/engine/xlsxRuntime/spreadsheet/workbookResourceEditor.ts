@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxWorkbookResourceEdit } from './spreadsheetTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
@@ -89,8 +90,8 @@ function updateLocalTextConnection(root: OoxmlXmlElement,connection: OoxmlXmlEle
         setOoxmlAttribute(recipe,ooxmlName('','title',''),name);
     }
     if(edit.localSpec!==undefined){
-        const properties=localTextProperties(text[0]!.name.prefix,ns,spec);
-        connection.children[connection.children.indexOf(text[0]!)]=properties;
+        const properties=localTextProperties(itemAt(text, 0).name.prefix,ns,spec);
+        connection.children[connection.children.indexOf(itemAt(text, 0))]=properties;
         setOoxmlAttribute(recipe,ooxmlName('','spec',''),spec);
     }
 }
@@ -258,7 +259,7 @@ function editCustomView(entries: Map<string, Uint8Array>, edit: Extract<XlsxWork
             container.children.push(element);
         setOptional(element, 'name', edit.name);
         setOptional(element, 'guid', edit.guid.toUpperCase());
-        setOptional(element, 'activeSheetId', context.model.sheets[edit.activeSheet]!.sheetId);
+        setOptional(element, 'activeSheetId', itemAt(context.model.sheets, edit.activeSheet).sheetId);
         // Leave dimensions captured by the original window alone. Required
         // extents default to the current view, or zero for a headless book.
         if (getOoxmlAttribute(element, undefined, 'windowWidth') === undefined)

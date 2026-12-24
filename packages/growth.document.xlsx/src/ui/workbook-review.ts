@@ -1,4 +1,4 @@
-import { object as obj, records as list } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WorkbookContext } from './sheet-workbench.js';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
@@ -37,7 +37,7 @@ export function createWorkbookReview(shared: WorkbookContext) {
           :correction.noteId?{...base,kind:'sheet.setComment',noteId:correction.noteId,author:correction.author,text:{kind:'plain',text:correction.text}}
           :{...base,kind:'sheet.setTypedCell',content:{kind:'inlineString',value:correction.value??{kind:'plain',text:correction.text}}};
       });
-      await shared.write(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+      await shared.write(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});
       return shared.document.revision!==version.revision;
     },cell=>shared.grid?.spellingCell(selection.sheet,cell));
   }

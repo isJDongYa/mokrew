@@ -1,6 +1,6 @@
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
-import { stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type {RangePicker} from './sheet-page-setup.js';
 import {defaultFields,fieldTitle,lookupTables,planEntry,type LookupTable,type Mode,type Pair} from './sheet-lookup-plan.js';
@@ -14,7 +14,7 @@ function illustration(t:Label,fields:boolean) {
   const source=t('数据源表','Source'),target=t('待填写表','Destination');
   const headings=[t('班级','Class'),t('姓名','Name'),t('综合','Rating'),t('分数','Score'),t('等级','Grade')];
   const names=[t('张三','Maya'),t('李四','Ian'),t('王五','Jay'),t('赵六','Erin'),t('孙七','Lucy')];
-  const lines=[headings,...names.map((name,i)=>[String(i+1)+t('班',''),name,i?t('良','Good'):t('优','Great'),String([100,90,80,80,80][i]),'ABCCC'[i]!])];
+  const lines=[headings,...names.map((name,i)=>[String(i+1)+t('班',''),name,i?t('良','Good'):t('优','Great'),String([100,90,80,80,80][i]),itemAt('ABCCC', i)])];
   if(!fields)box.append(element('strong','',t('从【数据源表】查找数据填写到【待填写表】','Look up data in the source table and fill the destination table.')));
   else{
     const labels=element('div','sheet-lookup-legend');
@@ -31,7 +31,7 @@ function illustration(t:Label,fields:boolean) {
       const tr=table.insertRow();
       for(const i of cols){
         const cell=tr.insertCell();
-        if(!isOutput||!row||i<3)cell.textContent=lines[row]![i]!;
+        if(!isOutput||!row||i<3)cell.textContent=itemAt(itemAt(lines, row), i);
         if(fields&&i===1)cell.className='match';
         if(fields&&i>2)cell.className='fill';
       }
@@ -70,7 +70,7 @@ export function openLookupEntry(tools:OfficeTools,sheetId:string,sheets:Fields[]
   const exit=button(cancel,close,'x');
   head.append(exit,element('strong','',title));
   const allSteps=[t('01 选择数据区域','01 Select data ranges'),t('02 选择查找字段及录入字段','02 Choose key and output fields')].map(value=>element('strong','',value));
-  steps.append(allSteps[0]!,icon('chevrons-right'),allSteps[1]!);
+  steps.append(itemAt(allSteps, 0),icon('chevrons-right'),itemAt(allSteps, 1));
   const next=t('下一步','Next'),apply=t('开始录入','Fill matches');
   const back=button(t('上一步','Back'),()=>showRanges());
   const submit=button(next,()=>void run(),undefined,'primary-button');
@@ -109,7 +109,7 @@ export function openLookupEntry(tools:OfficeTools,sheetId:string,sheets:Fields[]
     const label=element('strong','',name);
     const selector=element('select');
     selector.ariaLabel=name+t('工作表',' worksheet');
-    selector.add(new Option(t('选择工作表','Worksheet'),''));selector.options[0]!.disabled=true;
+    selector.add(new Option(t('选择工作表','Worksheet'),''));itemAt(selector.options, 0).disabled=true;
     for(const s of sheets)selector.add(new Option(stringValue(s.name),stringValue(s.name)));
     selector.onchange=()=>{
       const area=sheetRange(field.value);
@@ -179,7 +179,7 @@ export function openLookupEntry(tools:OfficeTools,sheetId:string,sheets:Fields[]
     const footer=element('div','sheet-lookup-controls');
     const clear=button(t('清空','Clear'),()=>{rows.length=0;paint();update()});
     const add=button(t('添加','Add'),()=>{
-      const unused=(table:LookupTable,k:keyof Pair)=>table.rows[0]!.findIndex((_,i)=>![...fields.keys,...fields.outputs].some(pair=>pair[k]===i));
+      const unused=(table:LookupTable,k:keyof Pair)=>itemAt(table.rows, 0).findIndex((_,i)=>![...fields.keys,...fields.outputs].some(pair=>pair[k]===i));
       rows.push({from:unused(left,'from'),to:unused(right,'to')});
       paint();body.scrollTop=body.scrollHeight;update();
     });
@@ -192,7 +192,7 @@ export function openLookupEntry(tools:OfficeTools,sheetId:string,sheets:Fields[]
           const select=element('select');
           select.ariaLabel=name+' '+(i+1)+' · '+captions[k==='from'?0:1];
           select.add(new Option(t('请选择','Select'),'-1'));
-          table.rows[0]!.forEach((_,n)=>select.add(new Option(fieldTitle(table,n)+t('(列',' (')+sheetColumn(table.area.start.column+n)+')',String(n))));
+          itemAt(table.rows, 0).forEach((_,n)=>select.add(new Option(fieldTitle(table,n)+t('(列',' (')+sheetColumn(table.area.start.column+n)+')',String(n))));
           select.value=String(pair[k]);
           select.onchange=()=>{pair[k]=Number(select.value);update()};
           return select;
@@ -201,7 +201,7 @@ export function openLookupEntry(tools:OfficeTools,sheetId:string,sheets:Fields[]
         row.append(field(left,'from'),icon(output?'arrow-right':'arrow-left-right'),field(right,'to'),remove);
         body.append(row);
       });
-      add.disabled=rows.length>=Math.min(left.rows[0]!.length,right.rows[0]!.length)-1;
+      add.disabled=rows.length>=Math.min(itemAt(left.rows, 0).length,itemAt(right.rows, 0).length)-1;
       clear.disabled=!rows.length;
     }
     footer.append(clear,add);
@@ -226,7 +226,7 @@ export function openLookupEntry(tools:OfficeTools,sheetId:string,sheets:Fields[]
       tr.insertCell().textContent=record.label;
       const cell=tr.insertCell();
       const label=(index:number)=>t('第 ','Row ')+(left.area.start.row+index)+t(' 行','')+' · '+
-        fields.outputs.map(pair=>String(left.rows[index]![pair.from]!.value??'')).join(' / ');
+        fields.outputs.map(pair=>String(itemAt(itemAt(left.rows, index), pair.from).value??'')).join(' / ');
       if(record.candidates.length>1){
         const select=element('select');
         select.ariaLabel=t('选择来源行','Choose source row')+' · '+record.row;

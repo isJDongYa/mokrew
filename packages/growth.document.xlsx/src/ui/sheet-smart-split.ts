@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import {detectSeparator,type SplitSourceRow} from './sheet-split-preview.js';
 type Label=(zh:string,en:string)=>string;
@@ -82,7 +83,7 @@ export function smartSplitControls(t:Label,choice:Choice,update:()=>void,onBreak
     custom.hidden=!manual;
     buttons.forEach((b,i)=>{
       b.setAttribute('aria-pressed',String(mode===i));
-      sections[i]!.hidden=mode!==i;
+      itemAt(sections, i).hidden=mode!==i;
     });
     if(!initial)update();
   }

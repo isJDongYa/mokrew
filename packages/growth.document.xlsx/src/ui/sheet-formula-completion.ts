@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { functions, functionHint, functionName } from './sheet-function-catalog.js';
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
@@ -34,14 +35,14 @@ function formulaPrefix(input: HTMLTextAreaElement): Prefix | undefined {
     const words: readonly FormulaToken[] = tokenizeXlsxFormula(value.slice(0,caret));
     const token = words.at(-2);
     const before = words.at(-3);
-    if (!token || token.type !== 'identifier' && !(token.type==='reference' && /^LOG10$/iu.test(token.value!)) || token.end !== caret || before && !['operator','sheet'].includes(before.type)
+    if (!token || token.type !== 'identifier' && !(token.type==='reference' && /^LOG10$/iu.test(token.value)) || token.end !== caret || before && !['operator','sheet'].includes(before.type)
       || before?.scope?.workbook || before?.scope?.sheetEnd) return;
     // Moving the caret into D|4 or AB|$12 must keep the reference grips
     // usable. The part to the left alone looks like a function prefix.
     const address=/^[A-Z]{1,3}\$?[1-9]\d*(?![\p{L}\p{M}\p{N}_.\\?])/iu.exec(value.slice(token.start))?.[0];
     if (address && token.start+address.length>caret && !/^LOG10$/iu.test(address) && sheetAddress(address)) return;
     const suffix = /^[\p{L}\p{M}\p{N}_.\\?]*/u.exec(value.slice(caret))?.[0] ?? '';
-    return {name:fold(token.value!),start:token.start,end:caret+suffix.length,caret,sheet:before?.scope?.sheet};
+    return {name:fold(token.value),start:token.start,end:caret+suffix.length,caret,sheet:before?.scope?.sheet};
   } catch { return }
 }
 
@@ -142,7 +143,7 @@ export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal
     if (value[caret]!==')') return;
     const index=pairs.findLastIndex(pair=>value.startsWith(pair.head)&&value.slice(caret)===pair.tail);
     if (index<0) return;
-    const content=value.slice(pairs[index]!.head.length,caret-1);
+    const content=value.slice(itemAt(pairs, index).head.length,caret-1);
     let depth=0,quote='';
     for (const c of content) {
       if (quote) { if(c===quote)quote=''; continue }
@@ -184,7 +185,7 @@ export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal
     if (active) {
       input?.setAttribute('aria-activedescendant',active.id);
       active.scrollIntoView({block:'nearest'});
-      detail.textContent=matches[index]!.summary;
+      detail.textContent=itemAt(matches, index).summary;
     }
   }
 
@@ -232,7 +233,7 @@ export function createSheetFormulaCompletion(app: Workbench, signal: AbortSignal
     if (!dismiss || !panel.isConnected || input !== event.target || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') highlight(index+(event.key==='ArrowDown'?1:-1));
     else if (event.key === 'Enter' || event.key === 'Tab') {
-      const candidate = matches[index]!;
+      const candidate = itemAt(matches, index);
       if (event.key==='Enter' && candidate.kind==='name' && prefix?.name===fold(candidate.name)) return false;
       choose(candidate,event.key==='Tab');
     }

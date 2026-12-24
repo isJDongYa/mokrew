@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type PreviewRow = {index:number;cells:import('../spreadsheet/spreadsheetTypes.js').PreviewCell[]};
 import type { RecordAppendEdit } from '../spreadsheet/gridEdits.js';
 import type { RecordTable } from './gridIndex.js';
@@ -64,7 +65,7 @@ export function planXlsxRecordForm(ast: SpreadsheetDataToolView, command: RangeI
     const previous = cells.get(from);
     const presentation = bodyEnd > range.start.row ? sheet.cellPresentations.get(from) : undefined;
     const code = presentation?.resolvedStyle.numberFormat.code ?? 'General';
-    const tokens = parseXlsxNumberFormat(code).sections[0]!.tokens;
+    const tokens = itemAt(parseXlsxNumberFormat(code).sections, 0).tokens;
     const calendar = tokens.some(token => token.kind === 'dateTime' && ['y','d'].includes(token.symbol));
     const formula = columnModel?.calculatedColumnFormula?.text;
     const type = formula ? 'calculated' : previous?.content?.kind === 'boolean' ? 'logical'
@@ -112,9 +113,9 @@ export function xlsxRecordInputs(form: Form, values: readonly string[]) {
     if (field.formula) return {cell,content:{kind:'blank'},formula:{kind:'normal',text:translateXlsxFormulaA1References(
       field.formula.replace(/^=/u,''),form.row-form.range.start.row-form.table!.headerRowCount,0)}};
     try {
-      const content = splitContent(values[offset++]!,field.type);
+      const content = splitContent(itemAt(values, offset++),field.type);
       if (field.calendar && content.kind === 'date') {
-        const [year,month,day] = content.iso!.slice(0,10).split('-').map(Number);
+        const [year,month,day] = content.iso.slice(0,10).split('-').map(Number);
         return {cell,content:{kind:'number',value:xlsxDateTimeToSerial({year:year!,month:month!,day:day!},form.dateSystem)}};
       }
       return {cell,content};

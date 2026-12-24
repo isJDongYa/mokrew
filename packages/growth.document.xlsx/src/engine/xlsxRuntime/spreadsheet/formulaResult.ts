@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { lexicalXlsxName, xlsxParameterName } from './formulaAreas.js';
 import { xlsxReturnsArray } from './functionSignatures.js';
 import { distributionStatistics } from './formulaStatistics.js';
@@ -47,7 +48,7 @@ export function scalarFormulaContext(root:Expression) {
           // A result-level intersection and an argument intersection
           // are distinct. Explicit @ has already stopped the walk.
           if (node===root) intersectResult=true;
-          return visit(args[0]!,'value',true);
+          return visit(itemAt(args, 0),'value',true);
         }
         if (aggregateFunctions.has(name)) {
           for (const arg of args) visit(arg,use==='opaque'?'opaque':'area',true);
@@ -88,7 +89,7 @@ export function authoredArrayResult(root:Expression, dynamicContext:boolean):boo
       // A direct rich-value selection may itself hold a grid. Inside
       // another expression, a field on a single record is not a range.
       if (node===root || name==='GETFIELDS' || name==='GETFIELDNAMES' || name==='GETFIELDVALUES') return 'array';
-      if (shape(args[0]!,scope,depth)==='array') return 'array';
+      if (shape(itemAt(args, 0),scope,depth)==='array') return 'array';
       return args[1] && ['HASFIELD','SETICON','SETENTITYTEXT','SETNUMBERFORMAT'].includes(name!) &&
         shape(args[1],scope,depth)==='array' ? 'array' : 'scalar';
     }
@@ -97,7 +98,7 @@ export function authoredArrayResult(root:Expression, dynamicContext:boolean):boo
       if (typeof local!=='object' || args.length!==local.params.length || depth>=128 || remainingCalls<=0) return 'scalar';
       remainingCalls--;
       const inner=new Map(local.captured);
-      local.params.forEach((param,i)=>inner.set(param,shape(args[i]!,scope,depth)));
+      local.params.forEach((param,i)=>inner.set(param,shape(itemAt(args, i),scope,depth)));
       if (active.has(local.body)) return 'scalar';
       active.add(local.body);
       const result=shape(local.body,inner,depth+1);
@@ -108,9 +109,9 @@ export function authoredArrayResult(root:Expression, dynamicContext:boolean):boo
       if (args.length<3 || args.length%2===0) return 'scalar';
       const inner=new Map(scope);
       for (let i=0;i<args.length-1;i+=2) {
-        const binding=xlsxParameterName(args[i]!);
+        const binding=xlsxParameterName(itemAt(args, i));
         if (!binding) return 'scalar';
-        inner.set(binding,shape(args[i+1]!,inner,depth));
+        inner.set(binding,shape(itemAt(args, i+1),inner,depth));
       }
       return shape(args.at(-1)!,inner,depth);
     }

@@ -3,7 +3,7 @@ import type { SheetSelection } from './sheet-workbench.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 type Read=(request:Fields)=>Promise<Fields>;
 type Label=(zh:string,en:string)=>string;
@@ -79,7 +79,7 @@ async function readCells(read:Read,sheet:string,first:Point,last:Point,t:Label) 
     for(const cell of cells) {
       if(cell.unavailable)throw new Error(sheetColumn(Number(cell.column))+cell.row+t(' 的公式尚未计算',' has a pending formula'));
       const content=object(cell.content);
-      rows[Number(cell.row)-first.row]!.push({
+      itemAt(rows, Number(cell.row)-first.row).push({
         value:stringValue(object(content.value).text??cell.display??content.value),
         formula:stringValue(cell.formula),occupied:content.kind!=='blank'||!!cell.formula,
       });
@@ -101,7 +101,7 @@ export async function planAdvancedSplit(read:Read,sheet:string,request:SplitRequ
   const rows:SplitRow[]=[];
   let width=0,writes=0;
   for(const [index,row] of source.entries()){
-    const text=row[0]!.value;
+    const text=itemAt(row, 0).value;
     const parts=text?split(text):[];
     const first={row:target.row+index,column:target.column};
     const last={row:first.row,column:first.column+parts.length-1};
@@ -119,14 +119,14 @@ export async function planAdvancedSplit(read:Read,sheet:string,request:SplitRequ
   let occupied=0;
   // Ragged rows must not clear unrelated cells at the right edge of the bounding box.
   for(let i=0;i<rows.length;){
-    const n=rows[i]!.parts.length;
+    const n=itemAt(rows, i).parts.length;
     if(!n){i++;continue}
     const first={row:target.row+i,column:target.column},values:string[][]=[];
-    while(i<rows.length&&rows[i]!.parts.length===n){
-      const row=rows[i]!;
+    while(i<rows.length&&itemAt(rows, i).parts.length===n){
+      const row=itemAt(rows, i);
       values.push(row.parts.map(part=>part.value));
       for(let j=0;j<n;j++){
-        const cell=existing[i]![j]!,location=sheetColumn(target.column+j)+(target.row+i);
+        const cell=itemAt(itemAt(existing, i), j),location=sheetColumn(target.column+j)+(target.row+i);
         if(cell.occupied&&(location!==row.source||cell.formula)) {
           row.occupied.push(location);occupied++;previous.push(cell);
         }

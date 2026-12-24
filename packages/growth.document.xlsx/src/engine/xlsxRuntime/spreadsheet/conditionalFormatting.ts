@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { Threshold, Visual, VisualColor } from './linkedDataBars.js';
 import type {
@@ -184,7 +185,7 @@ function parseRule(element: OoxmlXmlElement, context: {
     // CT_CfRule permits zero to three formula children before the
     // visual payload. Preserve those children for round-trips and shifts.
     if (visualChildren.length && formulas.length &&
-        childOoxmlElements(element)[formulas.length] !== visualChildren[0]!.child)
+        childOoxmlElements(element)[formulas.length] !== itemAt(visualChildren, 0).child)
         throw new Error('XLSX conditional formatting formulas must precede the visual payload');
     const visualRuleKind = visualChildren[0]?.kind;
     const visual = visualChildren[0]

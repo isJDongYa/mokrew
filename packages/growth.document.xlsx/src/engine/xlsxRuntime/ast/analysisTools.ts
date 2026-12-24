@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {isErrorCode} from '../spreadsheet/cellContent.js';
 import type { CalculationContext, SpreadsheetDataToolView, XlsxWorkbookSheetModel, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
@@ -142,8 +143,8 @@ export function planCategorizedSubtotal(ast: SpreadsheetDataToolView, query: Sub
   for(let row=range.start.row+1;row<=range.end.row;row+=1) {
     const values=headers.map((_,index)=>value(ref(row,range.start.column+index)));
     if (values.every(item=>item.kind==='blank')) continue;
-    const valueIdentity=identity(values[groupColumn-1]!);
-    if (!groups.has(valueIdentity)) groups.set(valueIdentity,{label:display(values[groupColumn-1]!),entries:[]});
+    const valueIdentity=identity(itemAt(values, groupColumn-1));
+    if (!groups.has(valueIdentity)) groups.set(valueIdentity,{label:display(itemAt(values, groupColumn-1)),entries:[]});
     const owner=groups.get(valueIdentity)!;
     if (owner!==prior && owner.entries.length) contiguous=false;
     prior=owner;
@@ -178,7 +179,7 @@ export function planCategorizedSubtotal(ast: SpreadsheetDataToolView, query: Sub
     const values=entries.filter(({row,target})=>{
       const at=sourceRefs?row:target!;
       return !filtered.has(at) && !(excludeHidden && hidden.has(at)) && !nested.has(ref(row,src));
-    }).map(({values})=>values[index]!);
+    }).map(({values})=>itemAt(values, index));
     return field(aggregate(operation,values),'SUBTOTAL('+code+','+refs+')');
   });
   const matrix=[item('header',headers.map(value=>field(value)))];

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {isList} from './array.js';
 import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import {isDeepStrictEqual} from 'node:util';
@@ -94,7 +95,7 @@ export function localTextProperties(prefix:string,ns:string,spec:string) {
   const o=options;
   if(!o.fixed&&!o.delimiters.length||o.delimiters.length>5||o.breaks.length>=16384||o.types.length>16384
     ||o.delimiters.some(v=>typeof v!=='string'||v.length!==1||/[\r\n\u0000]/u.test(v)||v===o.quote)
-    ||o.breaks.some((v,i)=>!Number.isSafeInteger(v)||v<1||v>32767||i>0&&v<=o.breaks[i-1]!)
+    ||o.breaks.some((v,i)=>!Number.isSafeInteger(v)||v<1||v>32767||i>0&&v<=itemAt(o.breaks, i-1))
     ||o.types.some(v=>!textFieldTypes.has(v)))
     throw new TypeError('本地文本连接的分隔符或列格式无效。');
   const settings:Record<string,string|number>={sourceFile:'',prompt:0,tab:0};
@@ -132,7 +133,7 @@ export function localQueryNode(node:{name:{namespaceUri:string}}) {
   if(!list)return;
   const owned=childOoxmlElements(list,ns,'ext').filter(e=>getOoxmlAttribute(e,'','uri')===localQueryNamespace);
   if(owned.length!==1)return;
-  const recipes=childOoxmlElements(owned[0]!,localQueryNamespace,'source');
+  const recipes=childOoxmlElements(itemAt(owned, 0),localQueryNamespace,'source');
   return recipes.length===1 ? recipes[0] : undefined;
 }
 
@@ -209,7 +210,7 @@ function characterUnits(ch:string) {
   return ch==='\t'?52:13;
 }
 export function queryColumnWidths(values:readonly (readonly unknown[])[],headerPadding=26) {
-  const widths=Array<number>(values[0]!.length).fill(0);
+  const widths=Array<number>(itemAt(values, 0).length).fill(0);
   for (const [row,cells] of values.entries()) {
     for (const [index,value] of cells.entries()) {
       if(value==null||widths[index]===255)continue;
@@ -220,7 +221,7 @@ export function queryColumnWidths(values:readonly (readonly unknown[])[],headerP
         max=Math.max(max,width);
         if(max+pad>=255*13)break;
       }
-      widths[index]=Math.max(widths[index]!,Math.min(255,Number(((max+pad)/13).toPrecision(15))));
+      widths[index]=Math.max(itemAt(widths, index),Math.min(255,Number(((max+pad)/13).toPrecision(15))));
     }
   }
   return widths;

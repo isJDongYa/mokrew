@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { controlMarkerNamespace } from '../compatibility/controlMarkers.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -58,8 +59,8 @@ export function parseXlsxObjectAnchor(host: Element, formControl = false) {
         const values: Element[] = childOoxmlElements(marker, undefined, undefined);
         if (values.length !== 4 || values.some(item => item.name.namespaceUri !== xdr))
             throw new Error('Invalid XLSX anchor marker');
-        const column = position(values[0]!, 'col'), columnOffset = position(values[1]!, 'colOff');
-        const row = position(values[2]!, 'row'), rowOffset = position(values[3]!, 'rowOff');
+        const column = position(itemAt(values, 0), 'col'), columnOffset = position(itemAt(values, 1), 'colOff');
+        const row = position(itemAt(values, 2), 'row'), rowOffset = position(itemAt(values, 3), 'rowOff');
         if (column < 0 || column > 16383 || row < 0 || row > 1048575)
             throw new Error('Invalid XLSX anchor cell');
         return Object.freeze({column,columnOffset,row,rowOffset});
@@ -67,6 +68,6 @@ export function parseXlsxObjectAnchor(host: Element, formControl = false) {
     const order = getOoxmlAttribute(anchor, '', 'z-order')?.trim() ?? '0';
     if (!/^\+?\d+$/u.test(order) || Number(order) > 0xffffffff)
         throw new Error('Invalid XLSX anchor z-order: ' + order);
-    return Object.freeze({from:points[0]!, to:points[1]!, moveWithCells:xlsxObjectFlag(anchor,'moveWithCells'),
+    return Object.freeze({from:itemAt(points, 0), to:itemAt(points, 1), moveWithCells:xlsxObjectFlag(anchor,'moveWithCells'),
         sizeWithCells:xlsxObjectFlag(anchor,'sizeWithCells'), zOrder:Number(order)});
 }

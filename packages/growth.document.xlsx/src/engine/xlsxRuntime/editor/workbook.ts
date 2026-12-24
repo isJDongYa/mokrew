@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxRowPages } from '../ast/rowPages.js';
 import { isList } from '../spreadsheet/array.js';
 import type { BookPreview, BoundWorkbook, BoundWorksheet, GridCellWrite, PreviewCell, ToolCell,
@@ -161,7 +162,7 @@ export function applyXlsxWorkbookAstCommand(ast: SpreadsheetSnapshot, command: i
       inverse:{kind:'xlsx.internal.restore',commandKind:command.kind}};
   }
   const commandSheet='sheetId' in command ? command.sheetId : 'sheet' in command ? command.sheet : undefined;
-  if(ast.paged && typeof commandSheet==='string' && commandSheet && ast.worksheets.get(commandSheet)?.pages && !['sheet.setCell','sheet.setTypedCell','sheet.setRange','workbook.setCalculation'].includes(command.kind!))
+  if(ast.paged && typeof commandSheet==='string' && commandSheet && ast.worksheets.get(commandSheet)?.pages && !['sheet.setCell','sheet.setTypedCell','sheet.setRange','workbook.setCalculation'].includes(command.kind))
     throw Object.assign(new Error('This XLSX edit requires a fully loaded grid'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
   if (command.kind === 'sheet.setHyperlink' || command.kind === 'sheet.deleteHyperlink') {
     return editWorksheetHyperlink(ast,command);
@@ -611,7 +612,7 @@ function applyNumberFormatMutation(ast: SpreadsheetSnapshot, command: {kind?:str
   // cells and their style references requires the typed source transaction.
   let present=0;
   for(let i=cellOffset(worksheet.cells,range.start); i<worksheet.cells.length; i++){
-    const cell=worksheet.cells[i]!;
+    const cell=itemAt(worksheet.cells, i);
     if(cell.row>range.end.row)break;
     if(cell.column>=range.start.column && cell.column<=range.end.column)present++;
   }
@@ -727,7 +728,7 @@ function applyWorksheetViewMutation(ast: SpreadsheetSnapshot, command: XlsxWorks
   const viewIndex = worksheet.views.findIndex(({ workbookViewId }) => workbookViewId === command.workbookViewId);
   if (viewIndex < 0) return undefined;
   validateXlsxWorksheetViewEdit(command);
-  const previous = worksheet.views[viewIndex]!;
+  const previous = itemAt(worksheet.views, viewIndex);
   const nextView = { ...previous };
   const changedFields: (typeof WORKSHEET_VIEW_FIELDS[number])[] = [];
   for (const field of WORKSHEET_VIEW_FIELDS) {
@@ -946,7 +947,7 @@ function applySheetStateMutation(ast: SpreadsheetSnapshot, command: {sheetId:str
   if (!['visible', 'hidden', 'veryHidden'].includes(command.state)) {
     throw new TypeError(`XLSX sheet state is invalid: ${command.state}`);
   }
-  const previous = ast.workbook.sheets[sheetIndex]!;
+  const previous = itemAt(ast.workbook.sheets, sheetIndex);
   if (previous.state === command.state) return noChange(ast);
   const replacement = ast.workbook.sheets.find(({ id, state }) => id !== previous.id && state === 'visible');
   if (command.state !== 'visible' && !replacement) {
@@ -1017,7 +1018,7 @@ function applyWorkbookViewMutation(ast: SpreadsheetSnapshot, command: WorkbookVi
     throw new RangeError('XLSX workbook view first sheet is outside the sheet range');
   if (command.activeSheet !== undefined && ast.workbook.sheets[command.activeSheet]?.state !== 'visible')
     throw new RangeError('XLSX workbook view active sheet must be visible');
-  const previous = ast.workbook.views[viewIndex]!;
+  const previous = itemAt(ast.workbook.views, viewIndex);
   const nextView = { ...previous };
   const changedFields: (typeof WORKBOOK_VIEW_FIELDS[number])[] = [];
   for (const field of WORKBOOK_VIEW_FIELDS) {
@@ -1593,7 +1594,7 @@ function bindInheritedCellStyles(ast: SpreadsheetSnapshot, sheet: Sheet, plans: 
 
 function commitCellMutations(ast: SpreadsheetSnapshot, plans: readonly CellPlan[]): SpreadsheetSnapshot {
   if (!plans.length) return ast;
-  const { sheetId, metadata } = plans[0]!;
+  const { sheetId, metadata } = itemAt(plans, 0);
   const worksheet = ast.worksheets.get(sheetId);
   if(!worksheet || worksheet.opaqueSource) throw new Error('Missing edited worksheet '+sheetId);
   if(worksheet.pages) return updatePagedWorksheet(ast,worksheet,worksheet.pages.patch(plans.map(plan=>({
@@ -1602,7 +1603,7 @@ function commitCellMutations(ast: SpreadsheetSnapshot, plans: readonly CellPlan[
   const changed = new Set(plans.map(plan => plan.address));
   const cells = worksheet.cells.slice();
   if (plans.length === 1) {
-    const { previous,reference,nextSemantic } = plans[0]!;
+    const { previous,reference,nextSemantic } = itemAt(plans, 0);
     const index = cellOffset(cells,reference);
     if (previous && nextSemantic) cells[index] = nextSemantic;
     else if (previous) cells.splice(index,1);

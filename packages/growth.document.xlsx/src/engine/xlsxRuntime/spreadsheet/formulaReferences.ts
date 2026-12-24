@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   DecoratedA1Reference, XlsxDirectFormulaReference, XlsxFormulaGridMutation,
   XlsxFormulaGridRewriteOptions,
@@ -256,7 +257,7 @@ function gridReferenceToken(formula: string, start: number): { readonly value: s
     const cellRange = a1RangeToken(formula, start);
     if (cellRange)
         return cellRange;
-    if (start > 0 && /[\p{L}\p{N}_.]/u.test(formula[start - 1]!))
+    if (start > 0 && /[\p{L}\p{N}_.]/u.test(formula.charAt(start - 1)))
         return undefined;
     for (const pattern of [
         /^\$?[A-Z]{1,3}:\$?[A-Z]{1,3}/iu,
@@ -294,11 +295,11 @@ function rewriteBandedGridReference(value: string, mutation: XlsxFormulaGridMuta
     const end = last ?? first;
     const axis = mutation.axis;
     const opposite = axis === 'row' ? 'column' : 'row';
-    if (end![axis] < mutation.start || first![opposite] > orthogonal.last || end![opposite] < orthogonal.first) return qualifier + value;
-    const overlapStart = Math.max(first![opposite], orthogonal.first);
-    const overlapEnd = Math.min(end![opposite], orthogonal.last);
+    if (end[axis] < mutation.start || first[opposite] > orthogonal.last || end[opposite] < orthogonal.first) return qualifier + value;
+    const overlapStart = Math.max(first[opposite], orthogonal.first);
+    const overlapEnd = Math.min(end[opposite], orthogonal.last);
     const maximum = axis === 'row' ? MAX_XLSX_ROW : MAX_XLSX_COLUMN;
-    const adjusted = transformXlsxGridInterval(first![axis],end![axis],mutation);
+    const adjusted = transformXlsxGridInterval(first[axis],end[axis],mutation);
     const parts: string[] = [];
     const append = (min: number, max: number, from: number, to: number) => {
         if (min>max || from>to || from>maximum) return;
@@ -306,9 +307,9 @@ function rewriteBandedGridReference(value: string, mutation: XlsxFormulaGridMuta
         const finish = formatDecoratedA1Reference({ ...end,[opposite]:max },axis,Math.min(to,maximum));
         parts.push(qualifier+(last ? start+':'+finish : start));
     };
-    append(first![opposite],overlapStart-1,first![axis],end![axis]);
+    append(first[opposite],overlapStart-1,first[axis],end[axis]);
     if (adjusted) append(overlapStart,overlapEnd,adjusted.start,adjusted.end);
-    append(overlapEnd+1,end![opposite],first![axis],end![axis]);
+    append(overlapEnd+1,end[opposite],first[axis],end[axis]);
     if (!parts.length) return '#REF!';
     return parts.length === 1 ? parts[0] : '('+parts.join(',')+')';
 }
@@ -338,14 +339,14 @@ function rewriteWholeGridReference(value: string, mutation: XlsxFormulaGridMutat
         return `${formatWholeRow(start.absolute, transformed.start)}:${formatWholeRow(end.absolute, transformed.end)}`;
     }
     const parts = value.split(':');
-    const first = parseDecoratedA1Reference(parts[0]!);
+    const first = parseDecoratedA1Reference(itemAt(parts, 0));
     if (parts.length === 1) {
         const transformed = transformXlsxGridCoordinate(mutation.axis === 'row' ? first.row : first.column, mutation);
         if (transformed === undefined)
             return '#REF!';
         return formatDecoratedA1Reference(first, mutation.axis, transformed);
     }
-    const second = parseDecoratedA1Reference(parts[1]!);
+    const second = parseDecoratedA1Reference(itemAt(parts, 1));
     const interval = transformXlsxGridInterval(mutation.axis === 'row' ? first.row : first.column, mutation.axis === 'row' ? second.row : second.column, mutation);
     if (!interval)
         return '#REF!';
@@ -398,7 +399,7 @@ function sheetQualifierMatches(value: string, targetSheetName: string | undefine
     return names.some((name) => sameSheetName(name, targetSheetName));
 }
 function a1ReferenceToken(formula: string, start: number): { readonly value: string; readonly end: number } | undefined {
-    if (start > 0 && /[\p{L}\p{N}_.]/u.test(formula[start - 1]!))
+    if (start > 0 && /[\p{L}\p{N}_.]/u.test(formula.charAt(start - 1)))
         return undefined;
     const match = /^\$?[A-Z]{1,3}\$?[1-9]\d*/iu.exec(formula.slice(start));
     if (!match)
@@ -612,7 +613,7 @@ function unquotedExternalToken(formula: string, start: number): { value: string;
     if (close < 0 || !/^\d+$/u.test(formula.slice(start + 1, close)))
         return undefined;
     let index = close + 1;
-    while (index < formula.length && formula[index] !== '!' && !/[+\-*/^&=<>(),;{}\s]/u.test(formula[index]!))
+    while (index < formula.length && formula[index] !== '!' && !/[+\-*/^&=<>(),;{}\s]/u.test(formula.charAt(index)))
         index += 1;
     if (formula[index] !== '!')
         return undefined;
@@ -677,18 +678,18 @@ function rewriteSheetToken(value: string, oldName: string, newName: string | nul
     }
     if (orderChange) {
         const same = wasQuoted ? quoteSheetToken(value) : value;
-        if (endpoints.length === 2 && !sameSheetName(endpoints[0]!, endpoints[1]!)) {
-            const match = sameSheetName(endpoints[0]!, oldName) ? 0 : 1;
+        if (endpoints.length === 2 && !sameSheetName(itemAt(endpoints, 0), itemAt(endpoints, 1))) {
+            const match = sameSheetName(itemAt(endpoints, 0), oldName) ? 0 : 1;
             const { sheets, position, move } = orderChange;
             const first = sheets.findIndex((s) => sameSheetName(s.name, oldName));
-            const other = sheets.findIndex((s) => sameSheetName(s.name, endpoints[1 - match]!));
+            const other = sheets.findIndex((s) => sameSheetName(s.name, itemAt(endpoints, 1 - match)));
             if (first >= 0 && other >= 0) {
                 if (move && (first < other ? position < other : position > other)) return same;
                 // Delete an endpoint, or move it across its opposite endpoint.
                 // Retain the remaining interval in its original direction.
                 const neighbor = first + Math.sign(other - first);
-                endpoints[match] = sheets[neighbor]!.name;
-                return quoteSheetToken(neighbor === other ? sheets[other]!.name : endpoints.join(':'));
+                endpoints[match] = itemAt(sheets, neighbor).name;
+                return quoteSheetToken(neighbor === other ? itemAt(sheets, other).name : endpoints.join(':'));
             }
         }
         if (orderChange.move) return same;

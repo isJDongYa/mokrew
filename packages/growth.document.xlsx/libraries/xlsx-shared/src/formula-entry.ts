@@ -5,7 +5,7 @@ type Token = FormulaSpan & {
   type: string; value: string; scope?: { sheet?: string; sheetEnd?: string; workbook?: string };
   selector?: { sections: readonly string[]; firstColumn?: string; lastColumn?: string };
 };
-type Reference = FormulaSpan & { operands: readonly Token[]; scope?: Token['scope'] };
+type Reference = FormulaSpan & { operands: readonly [Token,...Token[]]; scope?: Token['scope'] };
 
 function tokensOf(formula: string): readonly Token[] | undefined {
   if (formula === '=') return [];
@@ -71,19 +71,20 @@ export function editableXlsxFormula(source:string):string {
 function referencesIn(tokens: readonly Token[]): Reference[] {
   const references: Reference[] = [];
   for (let index = 0; index < tokens.length; index++) {
-    const start = tokens[index]!;
+    const start = tokens[index];
+    if (!start) continue;
     const firstIndex = start.type === 'sheet' ? index + 1 : index;
     const first = tokens[firstIndex];
     if (!first || (first.type !== 'reference' && first.type !== 'axisRange')) continue;
     const next = tokens[firstIndex + 1];
     let endIndex = firstIndex;
-    const operands = [first];
+    const operands: [Token,...Token[]] = [first];
+    let end = first.end;
     if (first.type === 'reference' && next?.type === 'operator' && next.value === ':') {
       const secondIndex = tokens[firstIndex + 2]?.type === 'sheet' ? firstIndex + 3 : firstIndex + 2;
       const second = tokens[secondIndex];
-      if (second?.type === 'reference') { operands.push(second); endIndex = secondIndex }
+      if (second?.type === 'reference') { operands.push(second); endIndex = secondIndex; end = second.end }
     }
-    const end = tokens[endIndex]!.end;
     references.push({ start: start.start, end, operands, scope: start.scope });
     index = endIndex;
   }
@@ -121,7 +122,7 @@ export function cycleXlsxFormulaReference(formula: string, start: number, end: n
   const reference = referenceAt(tokens, { start, end });
   if (!reference) return undefined;
   const { operands, ...span } = reference;
-  const first = operands[0]!;
+  const first = operands[0];
   let replacement = formula.slice(span.start, span.end);
   if (first.type === 'axisRange') {
     const absolute = first.value.startsWith('$');

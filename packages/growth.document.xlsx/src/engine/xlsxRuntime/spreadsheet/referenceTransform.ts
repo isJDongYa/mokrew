@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxFormulaGridMutation, XlsxFormulaGridRewriteOptions } from './spreadsheetTypes.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { rewriteXlsxFormulaGridReferences } from './formulaReferences.js';
@@ -64,7 +65,7 @@ export function transformXlsxGridInterval(start: number, end: number, mutation: 
             .filter(edge => edge >= start && edge <= end + 1).sort((left, right) => left - right);
         const spans = edges.slice(0, -1).map((edge,index) => {
             const first = reorderedCoordinate(edge,mutation);
-            return { start:first, end:first + edges[index + 1]! - edge - 1 };
+            return { start:first, end:first + itemAt(edges, index + 1) - edge - 1 };
         });
         const first = Math.min(...spans.map(span => span.start));
         const last = Math.max(...spans.map(span => span.end));

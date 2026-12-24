@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 // Lossless index for the flat, unstyled subset of SpreadsheetML. Every
 // character is consumed by the grammar. Anything outside it, including an
 // extension, style, protected range or relationship, uses the normal reader.
@@ -184,12 +185,12 @@ export class PlainGridSource {
   hidden(row:number){return this.#hidden.has(row);}
   header() { return parseOoxmlXml(this.#header,'worksheet'); }
   get rowCount(){ return this.#numbers.length; }
-  get count(){return this.#offsets[this.rowCount]!;}
-  number(index:number){return this.#numbers[index]!;}
-  offset(index:number){return this.#offsets[index]!;}
+  get count(){return itemAt(this.#offsets, this.rowCount);}
+  number(index:number){return itemAt(this.#numbers, index);}
+  offset(index:number){return itemAt(this.#offsets, index);}
   runLength(from:number,to:number){
     if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||from>to||to>this.rowCount)throw new RangeError('Invalid row span');
-    return this.#positions[to]!-this.#positions[from]!;
+    return itemAt(this.#positions, to)-itemAt(this.#positions, from);
   }
   copyRun(from:number,to:number,target:Buffer,offset:number){
     const size=this.runLength(from,to);

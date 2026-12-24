@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 type Point={x:number;y:number};
@@ -38,7 +39,7 @@ export function trendCurve(data:Samples,settings:Fields,number:(index:number)=>n
     let sum=0;
     points.forEach(({x,y},i)=>{
       sum+=y;
-      if(i>=period)sum-=points[i-period]!.y;
+      if(i>=period)sum-=itemAt(points, i-period).y;
       if(i+1>=period)result.push({x,y:sum/period});
     });
     return {points:result};
@@ -92,9 +93,9 @@ export function trendSamples(data:Samples,settings:Fields,number:(index:number)=
 
 export function plotCurve(ctx:CanvasRenderingContext2D,points:Point[],smooth=false) {
   if(!points.length)return;
-  ctx.beginPath();ctx.moveTo(points[0]!.x,points[0]!.y);
+  ctx.beginPath();ctx.moveTo(itemAt(points, 0).x,itemAt(points, 0).y);
   for(let i=1;i<points.length;i++){
-    const b=points[i-1]!,c=points[i]!;
+    const b=itemAt(points, i-1),c=itemAt(points, i);
     if(!smooth){ctx.lineTo(c.x,c.y);continue}
     const a=points[i-2]??b,d=points[i+1]??c;
     ctx.bezierCurveTo(b.x+(c.x-a.x)/6,b.y+(c.y-a.y)/6,c.x-(d.x-b.x)/6,c.y-(d.y-b.y)/6,c.x,c.y);

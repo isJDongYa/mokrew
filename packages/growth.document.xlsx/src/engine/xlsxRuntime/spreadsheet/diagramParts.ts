@@ -132,7 +132,7 @@ export function readDiagram(s:Source,data:Element){
   const shapes: ({ modelId: string | undefined; geometry: string | undefined; })[]=[];
   if(extension.length){
     if(extension.length!==1)throw new Error('Ambiguous diagram layout hint');
-    const id=attr(extension[0]!,'relId');
+    const id=attr(extension[0],'relId');
     const visual=resolveDrawingPart(s,id,drawingRel,'application/vnd.ms-office.drawingml.diagramDrawing+xml',vendor,'drawing');
     const tree=child(visual.node,vendor,'spTree');
     if(!tree)throw new Error('Missing diagram drawing shape tree');

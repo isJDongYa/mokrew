@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import { sheetCellWritable } from '@mokrew/document/sheet-layout';
 import type { SheetProtectionRanges } from '@mokrew/document/sheet-layout';
@@ -141,7 +142,7 @@ export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMa
     if (width && width*height>1_000_000) throw new Error('排序区域过大。');
     let styles: ReturnType<typeof parseXlsxStylesModel> | undefined;
     for (let r=sorting&&command.hasHeader===true?1:0;r<height;r++) {
-      const count=width ?? values[r]!.length;
+      const count=width ?? itemAt(values, r).length;
       for (let c=0;c<count;c++) {
         const targetRow = row + r, targetColumn = column + c;
         const ref = formatXlsxCellReference({ row: targetRow, column: targetColumn });
@@ -150,7 +151,7 @@ export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMa
           const rowStyle = sheet.rows.find(item => item.index === targetRow && item.customFormat)?.styleIndex;
           const columnStyle = sheet.columnRanges?.findLast(item => item.min <= targetColumn && item.max >= targetColumn)?.styleIndex;
           styles ??= parseXlsxStylesModel(entries);
-          locked = resolveXlsxCellFormat(styles!, rowStyle ?? columnStyle ?? 0).protection?.locked !== false;
+          locked = resolveXlsxCellFormat(styles, rowStyle ?? columnStyle ?? 0).protection?.locked !== false;
         }
         if (!sheetCellWritable(true, sheet.protectedRanges ?? [], targetRow, targetColumn, locked)) {
           throw new Error(`工作表受保护，单元格 ${ref} 已锁定。`);

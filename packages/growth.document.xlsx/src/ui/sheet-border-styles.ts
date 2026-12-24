@@ -22,7 +22,7 @@ export function borderLineSample(style:string){
   path.setAttribute('stroke','currentColor');
   path.setAttribute('fill','none');
   path.setAttribute('stroke-width',style==='hair'?'.5':style.startsWith('medium')?'2':style==='thick'?'3':'1');
-  if(patterns[style])path.setAttribute('stroke-dasharray',patterns[style]!);
+  if(patterns[style])path.setAttribute('stroke-dasharray',patterns[style]);
   path.setAttribute('d',style==='double'?'M1 3.5H83M1 6.5H83':style==='slantDashDot'?
     Array.from({length:5},(_,i)=>'M'+(i*17+2)+' 3.5h9l-2 3H'+i*17+'z m11 0h2l-2 3h-2z').join(''):'M1 5.5H83');
   line.append(path);sample.append(line);return sample;

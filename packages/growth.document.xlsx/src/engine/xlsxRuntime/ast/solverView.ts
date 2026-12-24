@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetCellWritable, type SheetProtectionRanges } from '@mokrew/document/sheet-layout';
@@ -90,7 +91,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
 
   const zero = (offset = 0): Affine => ({offset,factors:variables.map(()=>0)});
   const scale = (value: Affine, amount: number): Affine => ({ offset:value.offset*amount,factors:value.factors.map(factor=>factor*amount) });
-  const sum = (left: Affine, right: Affine): Affine => ({ offset:left.offset+right.offset,factors:left.factors.map((factor,index)=>factor+right.factors[index]!) });
+  const sum = (left: Affine, right: Affine): Affine => ({ offset:left.offset+right.offset,factors:left.factors.map((factor,index)=>factor+itemAt(right.factors, index)) });
   const variable = (value: Affine) => value.factors.some(factor=>factor!==0);
   const product = (left: Affine, right: Affine): Affine => {
     if (!variable(left)) return scale(right,left.offset);
@@ -172,7 +173,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
   };
   const optimum=read(targetRef);
   const original=before.value(current.sheet.id,objective);
-  if (!Number.isFinite(optimum) || !closeEnough(optimum,score.offset+score.factors.reduce((total,factor,index)=>total+factor*result.values[index]!,0))
+  if (!Number.isFinite(optimum) || !closeEnough(optimum,score.offset+score.factors.reduce((total,factor,index)=>total+factor*itemAt(result.values, index),0))
       || mode==='value' && !closeEnough(optimum,target)
       || !groups.every(({op,rules})=>op==='different'
         ? new Set(rules.map(rule=>read(rule.left))).size===rules.length && rules.every(rule=>valid(rule,read))
@@ -251,11 +252,11 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
       throw new Error('The linear method requires local, finite worksheet ranges');
     }
     if (node.kind==='number') return [zero(node.value)];
-    if (node.kind==='group') return deriveHere(node.expression!);
-    if (node.kind==='percent') return [scale(scalar(deriveHere(node.operand!)),0.01)];
-    if (node.kind==='unary' && (node.operator==='+' || node.operator==='-')) return [scale(scalar(deriveHere(node.operand!)),node.operator==='-'?-1:1)];
+    if (node.kind==='group') return deriveHere(node.expression);
+    if (node.kind==='percent') return [scale(scalar(deriveHere(node.operand)),0.01)];
+    if (node.kind==='unary' && (node.operator==='+' || node.operator==='-')) return [scale(scalar(deriveHere(node.operand)),node.operator==='-'?-1:1)];
     if (node.kind==='binary') {
-      const left=scalar(deriveHere(node.left!)), right=scalar(deriveHere(node.right!));
+      const left=scalar(deriveHere(node.left)), right=scalar(deriveHere(node.right));
       if (node.operator==='+') return [sum(left,right)];
       if (node.operator==='-') return [sum(left,scale(right,-1))];
       if (node.operator==='*') return [product(left,right)];
@@ -269,14 +270,14 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     if (node.kind==='call') {
       const name=node.name?.toUpperCase();
       if (name==='SUM' || name==='AVERAGE' || name==='PRODUCT' || name==='SUMPRODUCT') {
-        const args=node.arguments!.map(deriveHere);
+        const args=node.arguments.map(deriveHere);
         const flat=args.flat().filter(value=>!value.blank);
         if (name==='SUM') return [flat.reduce(sum,zero())];
         if (name==='AVERAGE' && flat.length) return [scale(flat.reduce(sum,zero()),1/flat.length)];
         if (name==='PRODUCT') return [flat.reduce(product,zero(1))];
         const first=args[0];
         if (name==='SUMPRODUCT' && first && args.every(arg=>arg.length===first.length)) {
-          return [first.reduce((acc,_,index)=>sum(acc,args.reduce((productSoFar,row)=>product(productSoFar,row[index]!),zero(1))),zero())];
+          return [first.reduce((acc,_,index)=>sum(acc,args.reduce((productSoFar,row)=>product(productSoFar,itemAt(row, index)),zero(1))),zero())];
         }
       }
     }
@@ -300,7 +301,7 @@ function finiteText(value: unknown, label: string): number {
 }
 function scalar(values: Affine[]): Affine {
   if (values.length!==1) throw new Error('Use a single numeric result inside the objective or a constraint cell');
-  return values[0]!;
+  return itemAt(values, 0);
 }
 function valid(rule: Constraint, read: (ref: Ref)=>number): boolean {
   const left=read(rule.left);

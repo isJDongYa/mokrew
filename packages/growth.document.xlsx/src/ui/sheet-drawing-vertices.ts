@@ -50,7 +50,7 @@ export function editDrawingVertices(tools:OfficeTools,anchor:HTMLElement,tree:Fi
       const entry=form.querySelector('textarea')!;
       const pane=element('div','sheet-vertex-editor');
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-      const path=document.createElementNS(svg.namespaceURI!,'polygon');
+      const path=document.createElementNS(svg.namespaceURI,'polygon');
       svg.setAttribute('viewBox','0 0 100 100');svg.setAttribute('preserveAspectRatio','none');svg.append(path);
       path.setAttribute('vector-effect','non-scaling-stroke');
       pane.append(svg);form.prepend(pane);

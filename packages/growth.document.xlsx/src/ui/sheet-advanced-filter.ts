@@ -1,6 +1,6 @@
 import { sheetColumn,sheetLimits,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, input, icon } from '@mokrew/workbench/ui/elements';
-import { object, records, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { gridPickButton } from './sheet-tool-controls.js';
 import type { RangePicker } from './sheet-page-setup.js';
@@ -54,7 +54,7 @@ async function matrix(options:Options,area:Area,t:Label,current:()=>boolean,dest
         if(cell.formula||object(cell.content).kind!=='blank')throw new Error(t('目标区域已有数据。请另选位置，或允许覆盖。','Destination occupied. Move it or allow overwriting.'));
       }else{
         if(cell.unavailable)throw new Error(t('区域内有尚未计算的公式','The range contains unevaluated formulas'));
-        rows[Number(cell.row)-area.start.row]![Number(cell.column)-area.start.column]=scalar(cell);
+        itemAt(rows, Number(cell.row)-area.start.row)[Number(cell.column)-area.start.column]=scalar(cell);
       }
     }
   }
@@ -102,7 +102,7 @@ async function plan(options:Options,draft:Draft,t:Label,current:()=>boolean) {
   const [names,...criteria]=test?await matrix(options,test,t,current):[[]];
   const indexes=names!.map(h=>header!.findIndex(name=>folded(name)===folded(h)&&folded(h)!==''));
   if(indexes.includes(-1))throw new Error(t('条件标题与列表列名不匹配','A criteria header does not match the list'));
-  const alternatives=criteria.map(line=>line.flatMap((v,i)=>v===null||v===''?[]:[criterion(indexes[i]!,v)]));
+  const alternatives=criteria.map(line=>line.flatMap((v,i)=>v===null||v===''?[]:[criterion(itemAt(indexes, i),v)]));
   const seen=new Set<string>();
   const selected=rows.map(row=>{
     if(alternatives.length&&!alternatives.some(line=>line.every(rule=>rule.match(row[rule.columnId]??null))))return false;
@@ -129,8 +129,8 @@ async function plan(options:Options,draft:Draft,t:Label,current:()=>boolean) {
     // Keep cached values and physical cell formats, without relocating formulas or copying table rules.
     for(let i=0;i<offsets.length;){
       const first=i++;
-      while(i<offsets.length&&offsets[i]===offsets[i-1]!+1)i++;
-      const block={start:{...list.start,row:list.start.row+offsets[first]!},end:{...list.end,row:list.start.row+offsets[i-1]!}};
+      while(i<offsets.length&&offsets[i]===itemAt(offsets, i-1)+1)i++;
+      const block={start:{...list.start,row:list.start.row+itemAt(offsets, first)},end:{...list.end,row:list.start.row+itemAt(offsets, i-1)}};
       for(const paste of ['values','formats'])commands.push({kind:'sheet.copyRange',sourceSheetId:sheetId,destinationSheetId:sheetId,
         range:range(block),destinationCell:point({column:start.column,row:start.row+first}),paste});
     }
