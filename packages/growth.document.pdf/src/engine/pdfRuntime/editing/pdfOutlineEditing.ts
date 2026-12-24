@@ -42,7 +42,7 @@ function refKey(value: PdfValue | undefined): string | null {
 
 function modelDict(model: PdfDocumentModel, value: PdfValue | undefined, label: string) {
     if (!isPdfRef(value)) throw new Error(`PDF ${label} must be an indirect dictionary`);
-    const object = model.objects.get(refKey(value)!);
+    const object = model.objects.get(objectKey(value.objectNumber,value.generationNumber));
     if (!isPdfDict(object?.value)) throw new Error(`PDF ${label} is not an editable indirect dictionary`);
     return object.value;
 }
@@ -68,7 +68,7 @@ function assertOutlineMember(model: PdfDocumentModel, item: ReturnType<typeof ed
 
 function outlineChildRefs(model: PdfDocumentModel, containerRef: PdfRefValue) {
     const container = modelDict(model, containerRef, 'outline container');
-    const children = [];
+    const children: PdfRefValue[] = [];
     const visited = new Set();
     let currentRef = container.entries.First;
     while (isPdfRef(currentRef)) {
@@ -193,7 +193,7 @@ export function validatePdfOutlineCommand(model: PdfDocumentModel, command: Outl
 function pendingChildRefs(context: OutlineWriter, containerRef: PdfRefValue) {
     const container = context.pendingDict(containerRef);
     if (!container) throw new Error('PDF outline container is not an editable indirect dictionary');
-    const children = [];
+    const children: PdfRefValue[] = [];
     const visited = new Set();
     let currentRef = container.entries.First;
     while (isPdfRef(currentRef)) {

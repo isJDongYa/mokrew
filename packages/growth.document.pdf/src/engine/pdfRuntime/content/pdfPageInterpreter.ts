@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {
     PdfContentOwner, PdfFormHit, PdfFormInvocation, PdfResourceScope, PdfGlyphHits, PdfMatrix,
     PdfGraphicsState, PdfPathState, PdfTextTrace, PdfTextState, PdfObservedText, PdfXObjectContext,
@@ -106,7 +107,7 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
     };
     const closeStack=()=>{
         if (!graphicsStack.length) return;
-        const first=graphicsStack[0]!.opened;
+        const first=graphicsStack[0]?.opened;
         if (first) reportStack('unclosed-save','q',first.ref,first.operation,first.index,graphicsStack.length);
         for (let count=graphicsStack.length;count>0;count--) renderOps.push({type:'restore'});
         graphicsStack.length=0;
@@ -148,8 +149,8 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
     let activeVectorLayer = false;
     const groups=page.dict.entries.MokrewShapeGroups;
     const membership=new Map<string,number>();
-    if (Array.isArray(groups)) groups.forEach((group,index)=>{
-        if (!Array.isArray(group) || group.length<2 || group.length>1000) return;
+    if (isList(groups)) groups.forEach((group,index)=>{
+        if (!isList(group) || group.length<2 || group.length>1000) return;
         for (const item of group) if (isPdfRef(item)) membership.set(objectKey(item.objectNumber,item.generationNumber),index+1);
     });
     let activeStreamIndex = -1;
@@ -160,7 +161,7 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
         const stream=page.contents[index],ref=contentEntries[index];
         return stream && isPdfRef(ref) ? document.readContentStreamAst?.(stream,ref,0) : undefined;
     });
-    let unreadableContent;
+    let unreadableContent: string | undefined;
     const readContentAst = (content: PdfStreamValue | string, reference: PdfRefValue | undefined, compatibilityDepth = 0) => {
         if (isPdfStream(content)) {
             return document.readContentStreamAst?.(content, reference, compatibilityDepth)
@@ -179,13 +180,13 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
             resources: resourceScope,
             ...(source ? { contentReference: [source.objectNumber, source.generationNumber] } : {}),
         }, resources, document.objects);
-        if (Number.isSafeInteger(record.markedContent?.properties?.MCID) && defaultSpace) {
+        if (record.markedContent && Number.isSafeInteger(record.markedContent.properties?.MCID) && defaultSpace) {
             // Capture the state at BDC, before a nested q or colour change.
             const [a,b,c,d]=multiplyPdfMatrix(defaultSpace,graphicsState.ctm);
             const area=Math.abs(a*d-b*c);
             const width=graphicsState.lineWidth*area;
-            record.markedContent!.initialStyle={
-                ...(graphicsState.fillColorSpace!=='Pattern' && Array.isArray(graphicsState.fillColor)
+            record.markedContent.initialStyle={
+                ...(graphicsState.fillColorSpace!=='Pattern' && isList(graphicsState.fillColor)
                     ? {fillColor:[...graphicsState.fillColor]}:{}),
                 ...(area>0 ? {horizontal:width/Math.hypot(a,b),vertical:width/Math.hypot(c,d)}:{}),
             };
@@ -267,7 +268,8 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
         }
         if (operator==='q' && graphicsStack.length>=2048) throw new RangeError('PDF graphics state nesting limit exceeded on page '+page.pageNumber);
         if (applyPdfPageGraphicsStateStackOperator({ renderOps, graphicsState, textOperationState, graphicsStack, initialCtm }, operator)) {
-            if (operator==='q') graphicsStack.at(-1)!.opened={ref:activeContentSource ?? activeResourceScope.at(-1),operation,index:activeOperatorIndex};
+            const saved=graphicsStack.at(-1);
+            if (operator==='q' && saved) saved.opened={ref:activeContentSource ?? activeResourceScope.at(-1),operation,index:activeOperatorIndex};
             if (!activeResourceScope.length || inspectForm()) pathHit?.stack(operator);
             return;
         }
@@ -309,7 +311,7 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
                 const anchor=document.inspectObjectPaths ? {...astSelection,...nestedSource()} : document.inspectLayerGeometry ? astSelection : editSelection;
                 pathHit.observe(renderOps.slice(nextCommand),graphicsState,
                     hitSource(),activeOperatorIndex,operation.sourceSpan,activeVectorLayer,operations.length,(activeVectorLayer && activeContentSource ?
-                        {...anchor,groupId:membership.get(objectKey(activeContentSource.objectNumber,activeContentSource.generationNumber))} : anchor)!,operator);
+                        {...anchor,groupId:membership.get(objectKey(activeContentSource.objectNumber,activeContentSource.generationNumber))} : anchor),operator);
             }
             if (analysis?.pathPaint) {
                 const paint = renderOps.slice(nextCommand).find(command => ['fill', 'stroke', 'fillStroke'].includes(command.type));
@@ -458,7 +460,7 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
                 appendPdfHitPath(points,{type:'rectangle',x:Math.min(a,c),y:Math.min(b,d),width:Math.abs(c-a),height:Math.abs(d-b)}, IDENTITY_PDF_MATRIX);
                 const clips = pathHit.reserveHit(points.length);
                 if (!clips) return;
-                formHits.push({ ...(document.inspectLayerGeometry ? {layerSources:optionalContent.sources!()}:{}),points, matrix:[...matrix], fill:'nonzero', clips,
+                formHits.push({ ...(document.inspectLayerGeometry ? {layerSources:optionalContent.sources()}:{}),points, matrix:[...matrix], fill:'nonzero', clips,
                     source:{ formName:name, formObjectNumber:reference.objectNumber, formGenerationNumber:reference.generationNumber,
                         streamObjectNumber:owner.objectNumber, streamGenerationNumber:owner.generationNumber,
                         streamIndex:activeStreamIndex, operatorIndex:activeOperatorIndex, start:operation.sourceSpan.start,
@@ -596,7 +598,7 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
                         astSelection,
                         currentPaintOrder: pathHit ? () => operations.length : undefined,
                         currentImageClips: pathHit && !activeResourceScope.length ? () => pathHit.reserveHit(4) ?? null : undefined,
-                        currentImageEditContext: (imageName: string) => pdfImageEditContext(source!, operatorIndex, ast.nodes, imageName,
+                        currentImageEditContext: (imageName: string) => pdfImageEditContext(source, operatorIndex, ast.nodes, imageName,
                             document.canonicalEditTargets ? astSelection : undefined),
                     }, operation.inlineImage.dict, operation.inlineImage.data);
                 }
@@ -609,9 +611,12 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
             const from=textItems.length, pathStart=pathHit?.items.length ?? 0;
             handleOperator(operation,record);
             if (textItems.length>from || (pathHit?.items.length??0)>pathStart) {
-                const conditions=optionalContent.sources!();
+                const conditions=optionalContent.sources();
                 if (!conditions) continue;
-                for(let i=from;i<textItems.length;i++) textItems[i]!.layerSources??=conditions;
+                for(let i=from;i<textItems.length;i++) {
+                const item=textItems[i];
+                if (item) item.layerSources??=conditions;
+            }
                 if (pathHit) for (const hit of pathHit.items.slice(pathStart)) hit.layerSources??=conditions;
             }
         }
@@ -631,9 +636,9 @@ export function interpretPdfPage(...[filePath, document, page, glyphResources=cr
     };
     const rawContents = page.dict.entries.Contents;
     const resolvedContents = resolvePdfValue(document.objects, rawContents);
-    const contentEntries = rawContents === undefined ? [] : Array.isArray(resolvedContents) ? resolvedContents : [rawContents];
+    const contentEntries = rawContents === undefined ? [] : isList(resolvedContents) ? resolvedContents : [rawContents];
     const annotations=resolvePdfValue(document.objects,page.dict.entries.Annots);
-    const separatesAnnotations=!analysis && Array.isArray(annotations) && annotations.length>0;
+    const separatesAnnotations=!analysis && isList(annotations) && annotations.length>0;
     if (separatesAnnotations) renderOps.push({type:'save'});
     for (const [index, stream] of page.contents.entries()) {
         const raw = contentEntries[index];

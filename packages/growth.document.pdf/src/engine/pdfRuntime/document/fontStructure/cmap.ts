@@ -36,10 +36,10 @@ export function countHexSources(text: string): { count: number; maxCodeBytes: nu
     }
     return { count, maxCodeBytes };
 }
-export function parseStreamCMap(stream: PdfStreamValue,objects: unknown): PdfCMapSnapshot {
-    const text = decodeCMapStream(stream,objects as Map<string, PdfIndirectObject>);
+export function parseStreamCMap(stream: PdfStreamValue,objects: Map<string, PdfIndirectObject>): PdfCMapSnapshot {
+    const text = decodeCMapStream(stream,objects);
     const name = text.match(/\/CMapName\s+\/([^\s]+)\s+def/)?.[1];
-    const ordinary=typeof objects==='object' ? parsePdfCidCmap(objects as Map<string, PdfIndirectObject> | null,stream) : null;
+    const ordinary=parsePdfCidCmap(objects,stream);
     const writingMode=ordinary?.writingMode ?? (text.match(/\/WMode\s+([01])\s+def/)?.[1]==='1' ? 1 : writingModeFromCMapName(name));
     let bfCharCount = 0;
     let bfRangeCount = 0;

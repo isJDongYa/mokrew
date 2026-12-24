@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { pdfDictFromValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfGraphicsState, PdfContentAstNode, PdfEnvironment, PdfTextTrace, PdfRenderOpSnapshot, PdfMatrix } from '../pdfTypes.js';
@@ -86,13 +87,13 @@ function contentsOf(model: PdfDocumentModel, page: PdfPageModel) {
     const raw = page.dict.entries.Contents;
     if (raw === undefined) return [];
     const resolved = model.resolve(raw);
-    return Array.isArray(resolved) ? resolved : [raw];
+    return isList(resolved) ? resolved : [raw];
 }
 
 function assertExclusive(model: PdfDocumentModel, page: PdfPageModel, ref: PdfRefValue) {
     const contentsRef = page.dict.entries.Contents;
     const direct = refKey(page.pageRef);
-    const owner = Array.isArray(model.resolve(contentsRef)) && isPdfRef(contentsRef) ? refKey(contentsRef) : direct;
+    const owner = isList(model.resolve(contentsRef)) && isPdfRef(contentsRef) ? refKey(contentsRef) : direct;
     const matching = (key: string, parent: string, entry: string | undefined) => {
         const uses = model.objectReferences.incoming.get(key) ?? [];
         return uses.length===1 && uses[0]?.fromKey===parent && (entry===undefined || uses[0].path[0]===entry);
@@ -158,7 +159,7 @@ function glyphReplacements<T extends Area>(run:Run, groups:T[], selectedGroup?: 
 
 function rewriteText(node: ContentAst['nodes'][number], replacements: TextEdits): ContentOps {
     const input = node.operator === 'TJ' ? node.operands[0] : [node.operands.at(-1)];
-    if (!Array.isArray(input) || !['Tj','TJ',"'",'"'].includes(node.operator)) throw new Error(failure);
+    if (!isList(input) || !['Tj','TJ',"'",'"'].includes(node.operator)) throw new Error(failure);
     let index = 0;
     const entries = input.flatMap<PdfValue>(value => {
         if (value === undefined) throw new Error(failure);
@@ -208,12 +209,12 @@ function structureAliases(model: PdfDocumentModel, targets: Map<string,Mcids>) {
         if (depth > 128) throw new Error(failure);
         const value = model.resolve(raw);
         if (typeof value==="number" && Number.isSafeInteger(value)) return targets.get(page)?.get(value);
-        if (!isPdfDict(value) && !Array.isArray(value)) return;
+        if (!isPdfDict(value) && !isList(value)) return;
         if (active.has(value)) throw new Error(failure);
         active.add(value);
         const hit = new Set<Group>();
         const merge = (groups: Set<Group> | undefined) => { for (const group of groups ?? []) hit.add(group); };
-        if (Array.isArray(value)) {
+        if (isList(value)) {
             for (const child of value) merge(visit(child,page,depth+1));
         } else {
             const entries = value.entries;
@@ -236,7 +237,7 @@ function structureAliases(model: PdfDocumentModel, targets: Map<string,Mcids>) {
 }
 
 function scrubStructureAliases(value: PdfValue, aliases: ReadonlySet<PdfDictValue>): PdfValue {
-    if (Array.isArray(value)) {
+    if (isList(value)) {
         const entries = value.map(entry => scrubStructureAliases(entry, aliases));
         return entries.every((entry: unknown, index: number) => entry === value[index]) ? value : entries;
     }
@@ -269,7 +270,7 @@ function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page:
         const flags=read('F') ?? 0;
         if (read('RO') || typeof flags!=='number' || (flags & (64 | 128))) throw new Error('This PDF redaction mark has a custom appearance or is locked');
         const color = read('IC');
-        if (color !== undefined && (!Array.isArray(color) || color.length !== 3 || !color.every((channel):channel is number=>typeof channel==='number' && Number.isFinite(channel) && channel>=0 && channel<=1))) {
+        if (color !== undefined && (!isList(color) || color.length !== 3 || !color.every((channel):channel is number=>typeof channel==='number' && Number.isFinite(channel) && channel>=0 && channel<=1))) {
             throw new Error('Invalid PDF redaction fill color');
         }
         const text=decodePdfTextString(read('OverlayText'));
@@ -368,7 +369,7 @@ function analyzePage(model: PdfDocumentModel, document: ParsedPdfDocument, page:
             if ((op === 'Tj' || op === "'") && (operands.length !== 1 || typeof operands[0] !== 'string')) throw new Error(failure);
             if (op === '"' && (operands.length !== 3 || !Number.isFinite(operands[0]) || !Number.isFinite(operands[1])
                 || typeof operands[2] !== 'string')) throw new Error(failure);
-            if (op === 'TJ' && (operands.length !== 1 || !Array.isArray(operands[0])
+            if (op === 'TJ' && (operands.length !== 1 || !isList(operands[0])
                 || operands[0].some(value => typeof value !== 'string' && !Number.isFinite(value)))) throw new Error(failure);
             if (op === 'Do') {
                 const xObjects = model.resolve(resources?.entries.XObject);
@@ -471,7 +472,7 @@ export function planPdfContentRedaction(source: PdfDocumentModel | ReturnType<ty
     const {model} = ast;
     assertWritable(model);
     const known = new Map(listMarks(model).map(mark => [mark.id,mark]));
-    if (!request.markIds || !Array.isArray(request.markIds) || !request.markIds.length || request.markIds.length > 250
+    if (!request.markIds || !isList(request.markIds) || !request.markIds.length || request.markIds.length > 250
         || new Set(request.markIds).size !== request.markIds.length || request.markIds.some(id => !known.has(id))) {
         throw new RangeError('Choose one or more current PDF redaction marks');
     }
@@ -492,9 +493,9 @@ export function planPdfContentRedaction(source: PdfDocumentModel | ReturnType<ty
             .map((polygon,index)=>({id:mark.id+'#'+index,polygons:[polygon]})))])));
     const changes: PdfDocumentMutation['objects'][number][] = [...imagePlan?.changes ?? []];
     const staleThumbnails = new Set<string>();
-    const contentStreams = [];
+    const contentStreams: { ref: import('@mokrew/document/pdf/syntax/pdfValues').PdfRefValue; ast: import('../document/pdfDocumentContentAst.js').ContentAst }[] = [];
     const markedMcids = new Map<string,Mcids>();
-    const coverage = [];
+    const coverage: { page:number; group:Group }[] = [];
     let sequence = maxPdfObjectNumber(model);
     let glyphs = 0;
     let paths = 0;
@@ -558,7 +559,7 @@ export function planPdfContentRedaction(source: PdfDocumentModel | ReturnType<ty
             const active = new Set(contents.flatMap(value => {
                 const stream=model.resolve(value);
                 const names = isPdfStream(stream) && privateValue(stream.dict.entries, 'MokrewOCRFonts');
-                return Array.isArray(names) ? names.filter(isPdfName).map(name => name.value) : [];
+                return isList(names) ? names.filter(isPdfName).map(name => name.value) : [];
             }));
             for (const [name,ref] of Object.entries(fonts)) {
                 if (privateValue(pdfDictFromValue(model.resolve(ref))?.entries, 'MokrewOCRFont') === true && !active.has(name)) delete fonts[name];
@@ -617,7 +618,7 @@ export function planPdfContentRedaction(source: PdfDocumentModel | ReturnType<ty
 // Include masked and inactive image variants. A page-render digest alone
 // cannot detect a changed print fallback or a hidden transparency plane.
 export function inspectRedactedImageStreams(model: PdfDocumentModel,signal: AbortSignal | undefined) {
-    const images=[];
+    const images: string[]=[];
     for (const value of inspectReachablePdfValues(model)) {
         signal?.throwIfAborted();
         if (isPdfStream(value) && pdfNameValue(model.resolve(value.dict.entries.Subtype))==='Image')

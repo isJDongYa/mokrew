@@ -1,5 +1,5 @@
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -73,7 +73,7 @@ export function showPdfOutputProof(app: Workbench, intents: Fields[], page: numb
       const colorant=overprint.checked?inks.value||undefined:undefined;
       const result = await load(profiles.value,pageInput.valueAsNumber,overprint.checked,cancel,colorant);
       if (cancel.aborted || !dialog.open) return;
-      const names=Array.isArray(result.colorants)?result.colorants.filter((n):n is string=>typeof n==='string'):[];
+      const names=isList(result.colorants)?result.colorants.filter((n):n is string=>typeof n==='string'):[];
       inks.hidden=!names.length;
       inks.replaceChildren(new Option(local('合成预览','Composite'),''),...names.map(n=>new Option(n,n)));
       inks.value=colorant??'';

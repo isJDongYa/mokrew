@@ -1,3 +1,4 @@
+import { numbers, isList } from '@mokrew/contracts/field-values';
 import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 
 const exactTypes: Readonly<Record<string, string>> = Object.freeze({
@@ -22,8 +23,8 @@ function matchesOperand(type: string, value: unknown): boolean {
         case 'N': return isPdfName(value);
         case 's': return typeof value === 'string';
         case 'p': return isPdfName(value) || isPdfDict(value);
-        case 'a': return Array.isArray(value) && value.every(numeric);
-        case 't': return Array.isArray(value) && value.every(item => typeof item === 'string' || numeric(item));
+        case 'a': return isList(value) && value.every(numeric);
+        case 't': return isList(value) && value.every(item => typeof item === 'string' || numeric(item));
         default: return false;
     }
 }
@@ -34,13 +35,13 @@ export function validPdfDashPattern(lengths: readonly number[]) {
 }
 
 function inRange(operator: string, operands: readonly unknown[]) {
-    const first = operands[0] as number;
+    const first = typeof operands[0]==='number' ? operands[0] : NaN;
     switch (operator) {
         case 'w': return first>=0;
         case 'J':
         case 'j': return Number.isInteger(first) && first>=0 && first<=2;
         case 'M': return first>=1;
-        case 'd': return validPdfDashPattern(operands[0] as number[]);
+        case 'd': return numbers(operands[0]) && validPdfDashPattern(operands[0]);
         case 'i': return first>=0 && first<=100;
         case 'Tr': return Number.isInteger(first) && first>=0 && first<=7;
         default: return true;
@@ -48,10 +49,10 @@ function inRange(operator: string, operands: readonly unknown[]) {
 }
 
 export function pdfContentOperandError(operator: string, operands: readonly unknown[]): 'operand-count' | 'operand-type' | 'operand-range' | undefined {
-    if (Object.hasOwn(exactTypes, operator)) {
-        const types = exactTypes[operator]!;
+    const types = exactTypes[operator];
+    if (Object.hasOwn(exactTypes, operator) && types) {
         if (operands.length !== types.length) return 'operand-count';
-        if (operands.some((value, index) => !matchesOperand(types[index]!, value))) return 'operand-type';
+        if (operands.some((value, index) => !matchesOperand(types.charAt(index), value))) return 'operand-type';
         if (!inRange(operator, operands)) return 'operand-range';
     } else if (colorOperators.has(operator)) {
         if (operands.length === 0) return 'operand-count';

@@ -1,6 +1,6 @@
 import * as cryptography from 'node:crypto';
 import { pdfPasswordRequiredCode } from '@mokrew/contracts/document-engine';
-import { pdfCertificateRequiredCode } from '@mokrew/contracts/pdf-protection';
+import { pdfCertificateRequiredCode, pdfAccessPermissions } from '@mokrew/contracts/pdf-protection';
 import type { PdfAccessPermission, PdfReadAccess } from '@mokrew/contracts/document-engine';
 import { loadPdfRecipientMaterial } from '../editing/pdfSigningIdentity.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -42,7 +42,7 @@ export function authenticatePdfForReading(detected: PdfDocumentModel, password?:
     throw error;
   }
   if (model.security.decryption.status !== 'authenticated') {
-    if (model.security.decryption.status === 'unsupported' && model.security.decryption.reason!.includes('integrity MAC'))
+    if (model.security.decryption.status === 'unsupported' && model.security.decryption.reason.includes('integrity MAC'))
       throw new Error('此 PDF 带有无法验证的文档完整性保护。');
     throw new Error('此 PDF 的加密筛选器暂不支持。');
   }
@@ -76,16 +76,16 @@ export function summarizePdfAccess(model: PdfDocumentModel): PdfReadAccess | und
   const allowsUser = (number: number) => Boolean((security.permissions ?? 0) & (1 << (number - 1)));
   const allowed = (number: number) => owner || allowsUser(number);
   const permissionBits = { print: 3, printHigh: 12, copy: 5, content: 4, annotations: 6, form: 9, assembly: 11 } as const;
-  const permissions = (Object.keys(permissionBits) as PdfAccessPermission[]).filter(permission => {
+  const permissions: PdfAccessPermission[] = pdfAccessPermissions.filter(permission => {
     if (revision < 3 && permission === 'printHigh') return allowsUser(3);
     if (revision < 3 && permission === 'assembly') return allowsUser(4);
     if (permission === 'form') return allowsUser(6) || revision >= 3 && allowsUser(9);
     return allowsUser(permissionBits[permission]) && (permission !== 'printHigh' || allowsUser(3));
   });
   return {
-    authenticatedAs: security.decryption.authenticatedAs!,
-    method: security.decryption.method!,
-    keyLengthBits: security.decryption.keyLengthBits!,
+    authenticatedAs: security.decryption.authenticatedAs,
+    method: security.decryption.method,
+    keyLengthBits: security.decryption.keyLengthBits,
     encryptMetadata: security.encryptMetadata ?? true, permissions,
     print: allowed(3), printHigh: allowed(3) && (revision < 3 || allowed(12)),
     copy: allowed(5), assistive: allowed(5) || revision >= 3 && allowed(10), modify: allowed(4), annotate: allowed(6), form: revision < 3 ? allowed(6) : allowed(9) || allowed(6),
@@ -124,16 +124,25 @@ export function pdfProtectionDetails(model:PdfDocumentModel, access:PdfReadAcces
   policy:ReturnType<typeof pdfActionPolicy>, signed:boolean) {
   const security=model.security;
   const revision=security.publicKeyHandler ? security.version : security.revision;
-  const method=(filter:string|undefined)=>pdfCryptMethodForFilter(security.cryptFilters,filter,revision!);
+  const method=(filter:string|undefined)=>pdfCryptMethodForFilter(security.cryptFilters,filter,revision ?? 0);
   const reason=signed ? 'signed-document' : access.authenticatedAs==='user' ? 'owner-required'
     : policy.mode==='reorder-only' ? 'reorder-only' : 'read-only';
   const restricted:Record<string,string>={};
-  const required={
-    copy:'copy',assistive:'assistive',agentRead:'copy',extract:'copy',editContent:'modify',
-    annotate:'annotate',fill:'form',assemble:'assemble',reorder:'assemble',print:'print',printHigh:'printHigh',
-  } as const;
-  for (const action of Object.keys(required) as (keyof typeof required)[]) {
-    if (!policy.actions[action]) restricted[action]=access[required[action]] ? reason : 'file-permission';
+  const required=[
+    ['copy','copy'],
+    ['assistive','assistive'],
+    ['agentRead','copy'],
+    ['extract','copy'],
+    ['editContent','modify'],
+    ['annotate','annotate'],
+    ['fill','form'],
+    ['assemble','assemble'],
+    ['reorder','assemble'],
+    ['print','print'],
+    ['printHigh','printHigh'],
+  ] as const;
+  for (const [action,permission] of required) {
+    if (!policy.actions[action]) restricted[action]=access[permission] ? reason : 'file-permission';
   }
   if (policy.actions.sign==='denied') restricted.sign='protected-document';
   return {

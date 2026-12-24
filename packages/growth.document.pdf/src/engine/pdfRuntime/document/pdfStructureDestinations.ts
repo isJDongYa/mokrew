@@ -57,7 +57,7 @@ function elementPage(document: PdfDocumentModel,element: PdfDictValue,pageNumber
     }
 }
 
-export function snapshotPdfStructureDestination(document: PdfDocumentModel,value: unknown,pageNumbers: ReadonlyMap<string, number> | undefined,remote=false):{elementId?:string;fit:string;parameters:(number|null)[];elementRef?:string;role?:string;pageRef?:string;pageNumber?:number}|undefined {
+export function snapshotPdfStructureDestination(document: PdfDocumentModel,value: PdfValue | undefined,pageNumbers: ReadonlyMap<string, number> | undefined,remote=false):{elementId?:string;fit:string;parameters:(number|null)[];elementRef?:string;role?:string;pageRef?:string;pageNumber?:number}|undefined {
     const array=pdfStructureResolvedValue(document,value);
     if (!Array.isArray(array)) return undefined;
     const fit=pdfNameValue(pdfStructureResolvedValue(document,array[1]));

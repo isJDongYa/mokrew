@@ -1,19 +1,14 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import {pdfTableGrids} from './pdfTableGeometry.js';
 
-type Attributes={owner:string;values?:Record<string,unknown>};
-type Element={
-  id:string;type:string;treeParentId?:string;effectiveRole?:{role:string};classes?:string[];attributes?:Attributes[];effectiveAttributes?:Attributes[];
-  actualText?:string;structureId?:string;pageRef?:string;ref?:string;parentRef?:string;
-  kids?:{kind:string;ref?:string}[];
-};
-type Layout={elements?:Element[];classMap?:{className:string;attributes?:Attributes[]}[]};
+type Element=import('../pdfTypes.js').PdfStructureElementSnapshot;
+type Layout=Partial<import('../pdfTypes.js').PdfLogicalStructureSnapshot>;
 type Rect=readonly number[];
 type Item={text:string;x:number;y:number;width:number;height:number;structureElementId?:string};
-type Widget={id:string;pageNumber:number;rect:Rect;flags?:number};
-type Field={id:string;type:string;name:string;widgets?:Widget[];flags?:number;value?:unknown};
-type Block={id:string;text:string;parts:{rect:Rect}[]};
+type Field=import('../pdfTypes.js').PdfFormFieldSnapshot;
+type Block={id:string;text:string;parts:{rect:Rect;selection?:{nodeId?:unknown};nativeSources?:{selection?:{nodeId?:unknown}}[]}[]};
 type Link={table:string;headers:string[];role:string;rowIndex:number;columnIndex:number;rowSpan:number;columnSpan:number};
-const role=(e:Element)=>e.effectiveRole?.role??e.type;
+const role=(e:Element)=>e.effectiveRole?.role??e.type??'';
 const unique=(values:string[])=>[...new Set(values)];
 const rowId=(r:number,c:number)=>r*128+c;
 
@@ -33,16 +28,16 @@ function describe(text:string) {
   if(/^\d+$/u.test(raw) && (/^0\d/u.test(raw)||raw.length>15)) return {kind:'identifier',reason:'leading-zero-or-long-digits'};
   if(/^\d{1,4}[-/]\d{1,2}[-/]\d{1,4}$/u.test(raw)) return {kind:'date-candidate',reason:'unresolved-locale'};
   const amount=/^([($¥￥€£]?)(-?\d+(?:\.\d+)?)(\)|%|\s*\p{L}+)?$/u.exec(raw);
-  if(!amount || (amount[1]==='(')!==(amount[3]===')') || amount[2]!.replace(/\D/gu,'').length>15) return {kind:'text'};
+  if(!amount?.[2] || (amount[1]==='(')!==(amount[3]===')') || amount[2].replace(/\D/gu,'').length>15) return {kind:'text'};
   return {kind:'number-candidate',decimal:(amount[1]==='(' ? '-':'')+amount[2],
     unit:amount[1]==='(' ? undefined : (amount[1]||amount[3]?.trim()),reason:'display-format'};
 }
 
 function extent(boxes:Rect[]) {
   if(!boxes.length) return;
-  return boxes.reduce((result,box)=>[
-    Math.min(result[0]!,box[0]!),Math.min(result[1]!,box[1]!),
-    Math.max(result[2]!,box[2]!),Math.max(result[3]!,box[3]!),
+  return boxes.reduce<[number,number,number,number]>((result,box)=>[
+    Math.min(result[0],itemAt(box, 0)),Math.min(result[1],itemAt(box, 1)),
+    Math.max(result[2],itemAt(box, 2)),Math.max(result[3],itemAt(box, 3)),
   ],[Infinity,Infinity,-Infinity,-Infinity]);
 }
 
@@ -119,9 +114,9 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
           occupied.add(rowId(y,x));
         }
         const group=content.get(element.id);
-        const direct=Array.isArray(attrs.Headers)?attrs.Headers.filter((v):v is string=>typeof v==='string'):[];
+        const direct=isList(attrs.Headers)?attrs.Headers.filter((v):v is string=>typeof v==='string'):[];
         const referenced:string[]=[];
-        if(attrs.Headers!==undefined && (!Array.isArray(attrs.Headers)||direct.length!==attrs.Headers.length))
+        if(attrs.Headers!==undefined && (!isList(attrs.Headers)||direct.length!==attrs.Headers.length))
           issue('invalid-headers',element.id,{raw:attrs.Headers});
         for(const id of direct){
           const target=anchors.get(id),header=target?parents.get(target):undefined;
@@ -173,7 +168,7 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
         if(!first||!sources.every(e=>e===first))return;
         const cell=byId.get(first.id);
         if(!cell||cell.rowIndex!==r+1||cell.columnIndex!==c+1||cell.rowSpan!==1||cell.columnSpan!==1)return;
-        return {cell,rect:[grid.xs[c]!,grid.ys[r+1]!,grid.xs[c+1]!,grid.ys[r]!]};
+        return {cell,rect:[itemAt(grid.xs, c),itemAt(grid.ys, r+1),itemAt(grid.xs, c+1),itemAt(grid.ys, r)]};
       }));
       const table=matches[0]?.cell.table;
       if(!table || !matches.every(m=>m?.cell.table===table) || cells.filter(c=>c.table===table).length!==matches.length)continue;
@@ -186,15 +181,15 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
     const table=pageId+'/table/'+i;
     for(const item of grid.uncertain) issue('crosses-cell-boundary',table+'/'+item.x+'/'+item.y,
       {table,confidence:'review',reason:'no-safe-glyph-boundary',...flow([item])});
-    const title=runs.filter(run=>run.y>grid.ys[0]! && run.y<grid.ys[0]!+110).sort((a,b)=>a.y-b.y)[0]?.text;
+    const title=runs.filter(run=>run.y>itemAt(grid.ys, 0) && run.y<itemAt(grid.ys, 0)+110).sort((a,b)=>a.y-b.y)[0]?.text;
     for(const [r,row] of grid.cells.entries()) for(const [c,members] of row.entries()) {
       const id=table+'/'+(r+1)+'/'+(c+1);
-      const rect=[grid.xs[c]!,grid.ys[r+1]!,grid.xs[c+1]!,grid.ys[r]!];
+      const rect=[itemAt(grid.xs, c),itemAt(grid.ys, r+1),itemAt(grid.xs, c+1),itemAt(grid.ys, r)];
       const sorted=[...members].sort((a,b)=>Math.abs(a.y-b.y)<.5?a.x-b.x:b.y-a.y);
       const lines:T[][]=[];
       for(const run of sorted) {
         const last=lines.at(-1);
-        if(last && Math.abs(last[0]!.y-run.y)<run.height*.5) last.push(run);
+        if(last && Math.abs(itemAt(last,0).y-run.y)<run.height*.5) last.push(run);
         else lines.push([run]);
       }
       const fragments=lines.map(flow);
@@ -210,7 +205,7 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
     const locked=readOnly || !!((field.flags??0)&1) || !!((widget.flags??0)&(2|32|64))
       || field.type==='Tx' && !!((field.flags??0)&8192);
     const action=locked ? 'read-only' : signature ? field.value ? 'read-only':'sign' :
-      ['Tx','Ch','Btn'].includes(field.type)?'setFormFieldValue':'read-only';
+      ['Tx','Ch','Btn'].includes(field.type ?? '')?'setFormFieldValue':'read-only';
     return {id:widget.id,fieldId:field.id,name:field.name,type:field.type,rect:transform(widget.rect),
       role:signature?'signature':'form-field',action};
   }));
@@ -218,7 +213,7 @@ export function tableCells<T extends Item,B extends Block>(layout:Layout,fields:
     const box=cell.rect;
     if(!box) continue;
     cell.paperRole=!cell.text.trim()?'blank':/^[_＿]+$/u.test(cell.text.trim())?'placeholder':'printed-text';
-    cell.widgets=widgets.filter(({rect})=>rect[0]!<box[2]! && rect[2]!>box[0]! && rect[1]!<box[3]! && rect[3]!>box[1]!);
+    cell.widgets=widgets.filter(({rect})=>itemAt(rect, 0)<itemAt(box, 2) && itemAt(rect, 2)>itemAt(box, 0) && itemAt(rect, 1)<itemAt(box, 3) && itemAt(rect, 3)>itemAt(box, 1));
   }
   return {cells,diagnostics};
 }
@@ -244,7 +239,7 @@ export function tableSequence() {
       const title=caption.replace(/\s*(?:\(?continued\)?|[（(]?续表?[）)]?)$/iu,'').trim();
       const matches=title && caption!==title && head.length>1 ? prior.filter(candidate=>
         candidate.page===page-1 && candidate.title===title && candidate.headings.length===headings.length &&
-        headings.every((heading,i)=>heading===candidate.headings[i] && Math.abs(starts[i]!-candidate.starts[i]!)<=2)) : [];
+        headings.every((heading,i)=>heading===candidate.headings[i] && Math.abs(itemAt(starts, i)-itemAt(candidate.starts, i))<=2)) : [];
       const parent=matches.length===1 ? matches[0] : undefined;
       const first=parent?.first??table;
       let rows=0;

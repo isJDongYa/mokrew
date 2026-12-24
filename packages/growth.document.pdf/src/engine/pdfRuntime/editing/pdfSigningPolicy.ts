@@ -1,3 +1,5 @@
+import { isMatrix, isBox } from '@mokrew/contracts/pdf-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isDeepStrictEqual } from 'node:util';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
@@ -7,7 +9,7 @@ import { pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers
 import { inspectPdfSignatures } from '../document/pdfSignatureInspection.js';
 import { pdfSignatureRefKey } from '../document/pdfSignatureDeclarations.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfValue, isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { parseRefSnapshot } from './pdfEditingValidation.js';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import { parsePdfSigningSeed } from './pdfSigningSeed.js';
@@ -15,7 +17,7 @@ import type { PdfSigningSeed } from './pdfSigningSeed.js';
 import { pdfDict, pdfName } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Ref = { kind: 'ref'; objectNumber: number; generationNumber: number };
-type Dictionary = { kind: 'dict'; entries: Record<string, unknown> };
+type Dictionary = import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue;
 type FormField = {
   id: string;
   ref?: string;
@@ -44,12 +46,12 @@ type SigningPlan = {
 
 class SigningPolicyError extends Error {}
 
-const unavailable = (message: string): never => { throw new SigningPolicyError(message) };
+function unavailable(message: string): never { throw new SigningPolicyError(message) }
 const dictionary = (model: PdfDocumentModel, value: unknown): Dictionary | undefined => {
-  const resolved: unknown = model.resolve(value);
-  return isPdfDict(resolved) ? resolved as Dictionary : undefined;
+  const resolved = model.resolve(value);
+  return isPdfDict(resolved) ? resolved : undefined;
 };
-const reference = (value: unknown): Ref | undefined => isPdfRef(value) ? value as Ref : undefined;
+const reference = (value: unknown): Ref | undefined => isPdfRef(value) ? value : undefined;
 
 // A first CAdES signature may introduce its version and extension declaration
 // in the same incremental catalog update as DocMDP. A later signature must
@@ -57,7 +59,7 @@ const reference = (value: unknown): Ref | undefined => isPdfRef(value) ? value a
 function signingExtensions(model: PdfDocumentModel, signed: boolean): Dictionary['entries'] | undefined {
   const version=effectivePdfVersion(model);
   if (version==='2.0') return;
-  if (!/^1\.[0-7]$/u.test(version!)) return unavailable('无法确认 PDF 版本，已停止签署。');
+  if (!/^1\.[0-7]$/u.test(version ?? '')) return unavailable('无法确认 PDF 版本，已停止签署。');
   const current=model.catalog.entries.Extensions;
   const groups=dictionary(model,current);
   const raw=groups?.entries.ESIC;
@@ -77,7 +79,7 @@ function signingExtensions(model: PdfDocumentModel, signed: boolean): Dictionary
 }
 
 function forms(model: PdfDocumentModel): FormField[] {
-  return extractPdfAcroFormFields(model) as FormField[];
+  return extractPdfAcroFormFields(model);
 }
 
 function formFlags(value: unknown): number | undefined {
@@ -94,8 +96,8 @@ function fieldRule(model: PdfDocumentModel, entries: Dictionary['entries'], name
   const action = pdfNameValue(model.resolve(entries.Action));
   if (action !== 'All' && action !== 'Include' && action !== 'Exclude') return;
   if (action === 'All') return { action, names: [], entries };
-  const fields: unknown = model.resolve(entries.Fields);
-  if (!Array.isArray(fields)) return;
+  const fields = model.resolve(entries.Fields);
+  if (!isList(fields)) return;
   const ordered = fields.map(value => pdfStructureStringValue(model.resolve(value)));
   if (!ordered.every((name): name is string => typeof name === 'string' && names.has(name))) return;
   return { action, names: ordered, entries };
@@ -110,7 +112,7 @@ function locked(rule: FieldRule, name: string | undefined): boolean {
 function signatureField(model: PdfDocumentModel, signature: string): FormField {
   const candidates = forms(model).filter(field => field.ref && field.type === 'Sig' && field.terminal
     && pdfSignatureRefKey(dictionary(model, parseRefSnapshot(field.ref))?.entries.V) === signature);
-  return candidates.length === 1 ? candidates[0]! : unavailable('The prior PDF signature field cannot be identified uniquely.');
+  return candidates.length === 1 ? itemAt(candidates, 0) : unavailable('The prior PDF signature field cannot be identified uniquely.');
 }
 
 function sameFieldLock(left: FieldRule, right: FieldRule): boolean {
@@ -122,14 +124,16 @@ function permissionNumber(value: unknown): 1 | 2 | 3 | undefined {
 }
 
 function earlierRestrictions(model: PdfDocumentModel, row: PriorSignature, field: FormField, priorCount: number) {
-  const signature = model.objects.get(row.reference!)?.value as Dictionary;
+  if(!row.reference)unavailable('An earlier signature is missing its reference.');
+  const signature = model.objects.get(row.reference)?.value;
+  if(!isPdfDict(signature))unavailable('An earlier signature has no dictionary.');
   const entries = signature.entries;
   const catalog = model.trailer.entries.Root;
   const names = knownNames(model);
   const raw = entries.Reference;
   const values = model.resolve(raw);
-  if (raw !== undefined && !Array.isArray(values)) unavailable('An earlier signature has an unsupported PDF transform.');
-  const references = Array.isArray(values) ? values : [];
+  if (raw !== undefined && !isList(values)) unavailable('An earlier signature has an unsupported PDF transform.');
+  const references = isList(values) ? values : [];
   const locks: FieldRule[] = [];
   let permission: 1 | 2 | 3 | undefined;
   let doc = false;
@@ -142,30 +146,31 @@ function earlierRestrictions(model: PdfDocumentModel, row: PriorSignature, field
       unavailable('An earlier signature has an unsupported PDF transform.');
     if (method === 'DocMDP') {
       if (doc || row.kind !== 'certification' || priorCount !== 0
-        || transform!.entries.Data !== undefined && !isDeepStrictEqual(transform!.entries.Data, catalog))
+        || transform.entries.Data !== undefined && !isDeepStrictEqual(transform.entries.Data, catalog))
         unavailable('The PDF certification history is ambiguous.');
       doc = true;
-      const chosen = params!.entries.P === undefined ? 2 : permissionNumber(params!.entries.P);
+      const chosen = params.entries.P === undefined ? 2 : permissionNumber(params.entries.P);
       if (!chosen) unavailable('The earlier certification does not specify supported permissions.');
       permission = chosen;
     } else if (method === 'FieldMDP') {
-      if (!isDeepStrictEqual(transform!.entries.Data, catalog))
+      if (!isDeepStrictEqual(transform.entries.Data, catalog))
         unavailable('An earlier field lock does not identify the document field tree.');
-      const rule = fieldRule(model, params!.entries, names);
+      const rule = fieldRule(model, params.entries, names);
       if (!rule) unavailable('An earlier signature declares an unsupported field lock.');
-      locks.push(rule!);
+      locks.push(rule);
     } else unavailable('An earlier signature has an unsupported PDF transform.');
   }
   if (row.kind === 'certification' && !doc) unavailable('The PDF certification policy cannot be established.');
-  const nativeField = dictionary(model, parseRefSnapshot(field.ref!))!;
+  const nativeField = dictionary(model, parseRefSnapshot(field.ref));
+  if(!nativeField)unavailable('An earlier signature field has no dictionary.');
   const rawLock = nativeField.entries.Lock;
   if (rawLock !== undefined && rawLock !== null) {
     const lock = dictionary(model, rawLock);
     const rule = lock && fieldRule(model, lock.entries, names);
-    if (!rule || !locks.some(other => sameFieldLock(other, rule)))
+    if (!lock || !rule || !locks.some(other => sameFieldLock(other, rule)))
       unavailable('An earlier signature field lock does not match its signed transform.');
-    const lockPermission = lock!.entries.P === undefined ? undefined : permissionNumber(lock!.entries.P);
-    if (lock!.entries.P !== undefined && !lockPermission) unavailable('An earlier signature field has invalid access permissions.');
+    const lockPermission = lock.entries.P === undefined ? undefined : permissionNumber(lock.entries.P);
+    if (lock.entries.P !== undefined && !lockPermission) unavailable('An earlier signature field has invalid access permissions.');
     if (lockPermission && (!permission || lockPermission < permission)) permission = lockPermission;
   }
   return { permission, locks };
@@ -178,9 +183,9 @@ export function signingTrailerEntries(model: PdfDocumentModel) {
   return Object.fromEntries(Object.entries(model.trailer.entries).filter(([key]) => !keys.has(key)));
 }
 
-function normalizedTrailer(model: PdfDocumentModel): Record<string, unknown> {
+function normalizedTrailer(model: PdfDocumentModel): Record<string, PdfValue | undefined> {
   const entries = signingTrailerEntries(model);
-  if (Array.isArray(entries.ID)) return { ...entries, ID: entries.ID[0] };
+  if (isList(entries.ID)) return { ...entries, ID: entries.ID[0] };
   return entries;
 }
 
@@ -197,10 +202,10 @@ function signatureAppearance(previous: PdfDocumentModel, next: PdfDocumentModel,
   const native = next.objects.get(key)?.value;
   if (!isPdfStream(native) || pdfNameValue(native.dict.entries.Subtype) !== 'Form') return;
   const { BBox: box, Matrix: matrix, FormType: formType } = native.dict.entries;
-  if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite) || box[2]! <= box[0]! || box[3]! <= box[1]!
+  if (!isBox(box) || box[2] <= box[0] || box[3] <= box[1]
     || formType !== undefined && formType !== 1
-    || matrix !== undefined && (!Array.isArray(matrix) || matrix.length !== 6 || !matrix.every(Number.isFinite)
-      || (matrix[0]! as number) * (matrix[3]! as number) === (matrix[1]! as number) * (matrix[2]! as number))) return;
+    || matrix !== undefined && (!isMatrix(matrix)
+      || matrix[0] * matrix[3] === matrix[1] * matrix[2])) return;
   const only = next.objectReferences.incoming.get(key);
   if (only?.length !== 1 || only[0]?.fromKey !== fieldKey || !isDeepStrictEqual(only[0]?.path, ['AP', 'N'])) return;
   return key;
@@ -208,11 +213,12 @@ function signatureAppearance(previous: PdfDocumentModel, next: PdfDocumentModel,
 
 function signingTransition(previous: PdfDocumentModel, next: PdfDocumentModel, row: PriorSignature, field: FormField): boolean {
   if (!isDeepStrictEqual(normalizedTrailer(previous), normalizedTrailer(next))) return false;
-  const fieldKey = pdfSignatureRefKey(parseRefSnapshot(field.ref!))!;
+  const fieldKey = pdfSignatureRefKey(parseRefSnapshot(field.ref));
+  if(!fieldKey || !row.reference)return false;
   const before = previous.objects.get(fieldKey)?.value;
   const after = next.objects.get(fieldKey)?.value;
   if (!isPdfDict(before) || !isPdfDict(after) || before.entries.V != null
-    || pdfSignatureRefKey(after.entries.V) !== row.reference || previous.objects.has(row.reference!)) return false;
+    || pdfSignatureRefKey(after.entries.V) !== row.reference || previous.objects.has(row.reference)) return false;
   const expected = { ...before.entries, V: after.entries.V };
   let appearance: string | undefined;
   if (!isDeepStrictEqual(before.entries.AP, after.entries.AP)) {
@@ -267,23 +273,24 @@ async function inspectHistory(model: PdfDocumentModel, signal?: AbortSignal) {
       unavailable('An unrecognized PDF signature prevents a safe signing update.');
   }
   if (!signed.length && countPdfSignatures(model)) unavailable('An unrecognized PDF signature prevents a safe signing update.');
-  if (!signed.length) return { signed: false, locks: [] as FieldRule[] };
-  if (signed.some(row => row.integrity !== 'valid' || row.rangeStatus !== 'covered' || !row.attachedToCurrentField
-    || !row.reference || row.revision === undefined || row.byteRange?.length !== 4
-    || row.trailingUnsignedBytes || row.kind !== 'approval' && row.kind !== 'certification'))
+  if (!signed.length) return { signed: false, locks: [] };
+  if (!signed.every((row):row is PriorSignature & {reference:string;revision:number;byteRange:[number,number,number,number]} =>
+    row.integrity === 'valid' && row.rangeStatus === 'covered' && row.attachedToCurrentField===true
+    && typeof row.reference==='string' && row.reference.length>0 && typeof row.revision==='number' && isBox(row.byteRange)
+    && !row.trailingUnsignedBytes && (row.kind==='approval' || row.kind==='certification')))
     unavailable('A previous PDF signature or its covered revision could not be verified.');
-  signed.sort((left, right) => left.revision! - right.revision!);
+  signed.sort((left, right) => left.revision - right.revision);
   const locks: FieldRule[] = [];
   let previous: PdfDocumentModel | undefined;
   let lastPermission: 1 | 2 | 3 | undefined;
   for (const [index, row] of signed.entries()) {
     signal?.throwIfAborted();
-    if (row.revision !== signed[0]!.revision! + index || index > 0 && row.kind !== 'approval')
+    if (row.revision !== itemAt(signed, 0).revision + index || index > 0 && row.kind !== 'approval')
       unavailable('The PDF contains an intervening revision whose changes cannot be proven safe.');
-    const end = row.byteRange![2]! + row.byteRange![3]!;
+    const end = row.byteRange[2] + row.byteRange[3];
     const covered = end === model.originalBytes.length ? model : parsePdfDocumentModel(model.originalBytes.subarray(0, end));
-    const field = signatureField(covered, row.reference!);
-    const currentField = signatureField(model, row.reference!);
+    const field = signatureField(covered, row.reference);
+    const currentField = signatureField(model, row.reference);
     if (currentField.ref !== field.ref) unavailable('A previous PDF signature was moved to a different field.');
     if (previous && (lastPermission === 1 || locks.some(rule => locked(rule, field.name))
       || !signingTransition(previous, covered, row, field)))
@@ -329,7 +336,7 @@ export async function pdfSigningPlan(source: Uint8Array, signal?: AbortSignal): 
   const fields = forms(model).flatMap(field => {
     if (!field.ref || !field.terminal || field.type !== 'Sig' || ((field.flags ?? 0) & 1) !== 0
       || field.value != null || field.inheritedValue != null || history.locks.some(rule => locked(rule, field.name))) return [];
-    const key = parseRefSnapshot(field.ref) as Ref | undefined;
+    const key = parseRefSnapshot(field.ref);
     const native = dictionary(model, key);
     if (!key || !native || native.entries.V != null) return [];
     let seed: PdfSigningSeed | undefined;

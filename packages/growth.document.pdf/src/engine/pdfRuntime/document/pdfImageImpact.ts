@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 import { readPdfAstContentStream, type createPdfDocumentAst } from './pdfDocumentAst.js';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -28,7 +29,7 @@ function visibleImage(ast:Ast,pageNumber:number,index:number) {
   if(!nodes || nodes[index-1]?.operator!=='q' || nodes[index]?.operator!=='cm')return;
   let depth=0;
   for(let i=0;i<index-1;i++){
-    const name=nodes[i]!.operator;
+    const name=itemAt(nodes, i).operator;
     if(name==='q')depth++;
     else if(name==='Q'){if(--depth<0)return;}
     else if(depth===0 && ['cm','W','W*','gs'].includes(name))return;
@@ -40,7 +41,7 @@ function visibleImage(ast:Ast,pageNumber:number,index:number) {
   let j=index+1;
   let clip:readonly unknown[]=[0,0,1,1];
   if(nodes[j]?.operator==='re' && nodes[j+1]?.operator==='W' && nodes[j+2]?.operator==='n'){
-    clip=nodes[j]!.operands;
+    clip=itemAt(nodes,j).operands;
     j+=3;
   }
   if(nodes[j]?.operator==='gs')j++;

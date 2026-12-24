@@ -15,7 +15,7 @@ export function pdfFontDescriptorForFont(objects: Map<string, PdfIndirectObject>
     const descendant = descendantFontForFont(objects, fontDict);
     return dictFromValue(dictValue(objects, descendant ?? fontDict, 'FontDescriptor'));
 }
-export function pdfFontFileStreamForDescriptor(objects: Map<string, PdfIndirectObject>, descriptor: PdfDictValue | null, fontDict?: unknown): PdfFontFileStream | null {
+export function pdfFontFileStreamForDescriptor(objects: Map<string, PdfIndirectObject>, descriptor: PdfDictValue | null, fontDict?: PdfDictValue | null): PdfFontFileStream | null {
     if (!descriptor) {
         return null;
     }
@@ -25,9 +25,9 @@ export function pdfFontFileStreamForDescriptor(objects: Map<string, PdfIndirectO
     }
     // /FontFile belongs to a Type 1 or multiple-master font only. In
     // particular it cannot take precedence over a CID program in /FontFile3.
-    const owner=fontDict && (descendantFontForFont(objects,fontDict as PdfDictValue | null) ?? fontDict);
-    const subtypeName=owner && nameValue(dictValue(objects,owner as PdfDictValue | null | undefined,'Subtype'));
-    const type1 = (!subtypeName || ['MMType1','Type1'].includes(subtypeName as string)) &&
+    const owner=fontDict && (descendantFontForFont(objects,fontDict) ?? fontDict);
+    const subtypeName=owner && nameValue(dictValue(objects,owner,'Subtype'));
+    const type1 = (!subtypeName || ['MMType1','Type1'].includes(subtypeName)) &&
         streamFromValue(dictValue(objects, descriptor, 'FontFile'));
     if (type1) {
         return { stream: type1, mimeType: 'application/x-font-type1', format: 'type1', sourceKind: 'FontFile' };

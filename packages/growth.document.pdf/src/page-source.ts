@@ -1,5 +1,6 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt, pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
-import { type PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfRefValue, type PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type {CanvasEnvironment} from '@mokrew/contracts/environment';
 import {record} from '@mokrew/contracts/schema';
 import {createBlankPdfAst} from './blank-pdf.js';
@@ -18,7 +19,7 @@ function textPages(data:Buffer,environment:Environment,signal:AbortSignal) {
   catch { throw new Error('请选择 UTF-8 编码的文本文件。') }
   if(!text.trim() || /[\x00-\x08\x0b\x0c\x0e-\x1f]/u.test(text))throw new Error('请输入有效的 UTF-8 正文。');
   const lines=text.replace(/\r\n?/gu,'\n').replaceAll('\t','    ').split('\n');
-  let glyphs;
+  let glyphs: ReturnType<typeof pdfSystemGlyphs>;
   try { glyphs=pdfSystemGlyphs(lines,environment) }
   catch(error){
     throw new Error('无法生成可搜索正文，请检查本机可用字体。'+(error instanceof Error?error.message:''));
@@ -47,7 +48,7 @@ function textPages(data:Buffer,environment:Environment,signal:AbortSignal) {
     return ref;
   };
   const {codes,fonts}=buildPdfOutlineFonts({runs:rows.map(text=>({text})),glyphs},add,'MokrewText');
-  const kids=[];
+  const kids: PdfRefValue[]=[];
   for(let i=0;i<rows.length;i+=pageLines){
     const ops:string[]=[];
     for(const [line,row] of rows.slice(i,i+pageLines).entries()){
@@ -80,7 +81,7 @@ export async function projectPdfPageSource(input:unknown,drawing:CanvasEnvironme
   const name=source.name;
   if(typeof name!=='string'||!name||name.length>256||/[\/\\]/u.test(name))throw new Error('页面来源名称无效。');
   const files=source.files;
-  if(!Array.isArray(files)||!files.length||files.length>64)throw new RangeError('一次选择 1 至 64 张图片或页面。');
+  if(!isList(files)||!files.length||files.length>64)throw new RangeError('一次选择 1 至 64 张图片或页面。');
   let size=0;
   const content=files.map(f=>{
     const file=record(f,'来源页');

@@ -73,10 +73,10 @@ const GLYPH_NAME_MAP: Record<string, string> = {
 export function glyphNameToUnicode(name: string): string | null {
     const normalized = name.replace(/[\s-]+/g, '');
     if (Object.hasOwn(GLYPH_NAME_MAP, name)) {
-        return GLYPH_NAME_MAP[name]!;
+        return GLYPH_NAME_MAP[name] ?? null;
     }
     if (Object.hasOwn(GLYPH_NAME_MAP, normalized)) {
-        return GLYPH_NAME_MAP[normalized]!;
+        return GLYPH_NAME_MAP[normalized] ?? null;
     }
     const uniMatch = /^uni([0-9A-Fa-f]{4,})$/.exec(name);
     if (uniMatch) {

@@ -1,5 +1,5 @@
 import { isBox } from '@mokrew/contracts/pdf-values';
-import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { selectMatch, waitForDocumentMatch } from '@mokrew/document/ui/document-search';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
@@ -113,7 +113,7 @@ export function createPdfSearch(context: SearchContext) {
     const current=new AbortController();
     pdfSearchController=current;
     const cancel=AbortSignal.any([lifetime,current.signal,...(signal?[signal]:[])]);
-    const result=await get({view:'search-matches',query,...pdfResults.options()},cancel).catch(error=>{
+    const result=await get({view:'search-matches',query,...pdfResults.options()},cancel).catch((error: unknown) =>{
       if(!cancel.aborted)throw error;
       return undefined;
     });
@@ -121,7 +121,7 @@ export function createPdfSearch(context: SearchContext) {
     if (serial!==searchTick || lifetime.aborted || context.document?.id!==result.document.id ||
         result.document.revision!==revision || context.document?.revision!==revision) return;
     const matches=list(result.content.matches);
-    const partial=Array.isArray(result.content.unreadable) && result.content.unreadable.length>0;
+    const partial=isList(result.content.unreadable) && result.content.unreadable.length>0;
     pdfSearch={query,matches,index:-1,partial,truncated:result.content.truncated===true};
     pdfResults.open(query,pdfSearch);
     pdfNextMatch.disabled=pdfPreviousMatch.disabled=matches.length<2;
@@ -168,7 +168,7 @@ export function createPdfSearch(context: SearchContext) {
             loaded=page;
             runs=list(list(result.content.pages)[0]?.textItems);
           }
-          if(!Array.isArray(entry.range))continue;
+          if(!isBox(entry.range))continue;
           const [from,start,to,end]=entry.range;
           const run=runs[from] ?? {};
           const source=text(run.text), target=obj(run.editTarget);

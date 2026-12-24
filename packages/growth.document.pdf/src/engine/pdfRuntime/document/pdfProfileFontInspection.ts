@@ -1,10 +1,11 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfDecodedGlyph, PdfFontDefinition } from '../pdfTypes.js';
-import type { PdfArrayValue, PdfValue, PdfDictValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfValue, PdfDictValue, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { decodePdfStream } from '../content/pdfStreamContexts.js';
 import { pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor } from '../font/pdfFontDescriptors.js';
-import { pdfDictFromValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { pdfArrayValue, pdfDictFromValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfStructureRefSnapshot } from './pdfDocumentStructureHelpers.js';
 
@@ -25,7 +26,7 @@ const showText = new Set(['Tj','TJ',"'",'"']);
 const fillPaint = new Set(['f','F','f*','B','B*','b','b*']);
 const strokePaint = new Set(['S','s','B','B*','b','b*']);
 
-export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal: AbortSignal, checkUnicode=false) {
+export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal?: AbortSignal, checkUnicode=false) {
     const definitions=new Map<PdfDictValue,PdfFontDefinition>();
     const streams=new Map<PdfStreamValue,string>();
     const unmapped: MissingMapping[]=[];
@@ -55,7 +56,7 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
         const active = new Set<PdfStreamValue>();
         const scannedType3 = new Set<PdfDictValue>();
         const initial:ScanState = { mode:0, fontName:undefined, font:undefined, fillPattern:undefined, strokePattern:undefined };
-        function inspectCodes(state: ScanState,strings: PdfArrayValue,stream: PdfStreamValue,operatorIndex: number) {
+        function inspectCodes(state: ScanState,strings: readonly PdfValue[],stream: PdfStreamValue,operatorIndex: number) {
             const fontDict=object(state.font);
             if (!isPdfDict(fontDict)) { mapping.unresolved=true; return; }
             let definition=definitions.get(fontDict);
@@ -129,7 +130,7 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                     else if (operator === 'gs') {
                         const settings = graphics(resources,pdfNameValue(operands[0]));
                         const selected = value(settings,'Font');
-                        if (Array.isArray(selected)) {
+                        if (isList(selected)) {
                             state.font = selected[0];
                             state.fontName = undefined;
                         }
@@ -143,8 +144,8 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
                     } else if (['cs','rg','g','k','sc'].includes(operator)) state.fillPattern = undefined;
                     else if (['CS','RG','G','K','SC'].includes(operator)) state.strokePattern = undefined;
                     else if (showText.has(operator) && state.mode !== 3) {
-                        const operandsForText = operator === 'TJ' ? operands[0] : operands;
-                        if (Array.isArray(operandsForText) && operandsForText.some(item=>typeof item==='string' && item.length)) {
+                        const operandsForText = operator === 'TJ' ? pdfArrayValue(operands[0]) : operands;
+                        if (operandsForText.some(item=>typeof item==='string' && item.length)) {
                             note(state,resources);
                             if(checkUnicode) inspectCodes(state,operandsForText,stream,operatorIndex);
                         }
@@ -167,7 +168,7 @@ export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal
         const fields = value(document.catalog,'AcroForm');
         const defaults = isPdfDict(fields) ? value(fields,'DR') : undefined;
         const annots = value(page.dict,'Annots');
-        for (const raw of Array.isArray(annots) ? annots : []) {
+        for (const raw of isList(annots) ? annots : []) {
             const annotations = value(object(raw),'AP');
             for (const key of ['N','R','D']) {
                 const entry = value(annotations,key);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfDict, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -15,15 +16,14 @@ interface SoundLayout {
 }
 
 const audioLimit = 24 * 1024 * 1024;
-const encodings = new Set(['Raw','Signed','muLaw','ALaw']);
 
 function validLayout(samplingRate: unknown, channels: unknown, bits: unknown, encoding: unknown): SoundLayout | undefined {
     if (typeof samplingRate !== 'number' || !Number.isFinite(samplingRate) || samplingRate < 1 || samplingRate > 384_000
         || typeof channels !== 'number' || !Number.isInteger(channels) || channels < 1 || channels > 8
         || typeof bits !== 'number' || !Number.isInteger(bits) || bits < 1 || bits > 32
-        || typeof encoding !== 'string' || !encodings.has(encoding)
+        || encoding !== 'Raw' && encoding !== 'Signed' && encoding !== 'muLaw' && encoding !== 'ALaw'
         || (encoding === 'muLaw' || encoding === 'ALaw') && bits !== 8) return undefined;
-    return { samplingRate: Math.round(samplingRate), channels, bits, encoding: encoding as SoundEncoding };
+    return { samplingRate: Math.round(samplingRate), channels, bits, encoding: encoding };
 }
 
 function sampleOf(value: number, layout: SoundLayout) {
@@ -49,7 +49,7 @@ function packedWord(bytes: Buffer, start: number, bits: number) {
     while (bits > 0) {
         const shift = start % 8;
         const take = Math.min(8 - shift, bits);
-        const byte = bytes[Math.floor(start / 8)]!;
+        const byte = itemAt(bytes, Math.floor(start / 8));
         value = value * (2 ** take) + ((byte >> (8 - shift - take)) & ((1 << take) - 1));
         bits -= take;
         start += take;
@@ -116,7 +116,7 @@ function readAiff(bytes: Buffer) {
     const rateExponent = common.readUInt16BE(8) - 16383;
     const rate = Number(common.readBigUInt64BE(10)) * 2 ** (rateExponent - 63);
     const format = compressed ? common.toString('ascii',18,22) : 'NONE';
-    const encoding = ({NONE:'Signed',twos:'Signed',sowt:'Signed',ulaw:'muLaw',ULAW:'muLaw',alaw:'ALaw',ALAW:'ALaw'} as Record<string, string>)[format];
+    const encoding = ({NONE:'Signed',twos:'Signed',sowt:'Signed',ulaw:'muLaw',ULAW:'muLaw',alaw:'ALaw',ALAW:'ALaw'})[format];
     const bits = encoding === 'ALaw' || encoding === 'muLaw' ? 8 : common.readUInt16BE(6);
     const channels = common.readUInt16BE(0);
     const frames = common.readUInt32BE(2);
@@ -133,10 +133,10 @@ function readAu(bytes: Buffer) {
     const length = bytes.readUInt32BE(8);
     const encoding = ({
         1:[8,'muLaw'], 2:[8,'Signed'], 3:[16,'Signed'], 4:[24,'Signed'], 5:[32,'Signed'], 27:[8,'ALaw'],
-    } as Record<number,[number,SoundEncoding]>)[bytes.readUInt32BE(12)];
+    } as const)[bytes.readUInt32BE(12)];
     const end = length === 0xffffffff ? bytes.length : start + length;
     if (!encoding || start < 24 || end > bytes.length || start >= end) return undefined;
-    const layout = validLayout(bytes.readUInt32BE(16),bytes.readUInt32BE(20),...encoding);
+    const layout = validLayout(bytes.readUInt32BE(16),bytes.readUInt32BE(20),encoding[0],encoding[1]);
     return layout ? waveform(bytes.subarray(start,end),layout) : undefined;
 }
 

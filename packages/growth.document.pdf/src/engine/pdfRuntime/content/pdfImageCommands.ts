@@ -1,5 +1,5 @@
 import type {
-  PdfImageColorSpace, PdfImageEncodingContext, PdfImageMaskResourceSnapshot, PdfImageResourceSnapshot,
+  PdfImagePixelInfo, PdfImageEncodingContext, PdfImageMaskResourceSnapshot, PdfImageResourceSnapshot,
   PdfImageResourceSnapshotInput, PdfImageSoftMaskResourceSnapshot, PdfRenderOpSnapshot,
   PdfXObjectContext, PdfAstSelection, PdfContentAstNode, PdfContentOwner,
 } from '../pdfTypes.js';
@@ -22,14 +22,14 @@ export function createPdfImageMaskCommand(stream: PdfStreamValue,fillColor: [num
     if (!mask) {
         return null;
     }
-    const softMask = mask.softMask ?? (external && Number(context.resolve!(stream.dict.entries.SMaskInData)??0)===0
+    const softMask = mask.softMask ?? (external && Number(context.resolve(stream.dict.entries.SMaskInData)??0)===0
         ? pdfStencilSoftMask(context,stream) : undefined);
     return {
         type: 'drawImageMask',
         ...(softMask ? {softMask} : {}),
         width: mask.width,
         height: mask.height,
-        interpolate: context.resolve!(stream.dict.entries.Interpolate) === true,
+        interpolate: context.resolve(stream.dict.entries.Interpolate) === true,
         color: [...fillColor],
         opaqueBit: mask.opaqueBit,
         data: mask.data.toString('base64'),
@@ -46,7 +46,7 @@ function streamImageMaskSnapshot(objects: Map<string, PdfIndirectObject>, value:
     }
     const imageEncodingContext = createPdfImageEncodingContext(objects);
     const pixelInfo = resolvePdfImagePixelInfo(imageEncodingContext, stream);
-    const decode = numberArray(imageEncodingContext.resolveValues!(stream.dict.entries.Decode)) ?? undefined;
+    const decode = numberArray(imageEncodingContext.resolveValues(stream.dict.entries.Decode)) ?? undefined;
     const bitsPerComponent = numericValue(stream.dict.entries.BitsPerComponent) ?? pixelInfo?.bitsPerComponent;
     const colorSpace = resolvedColorSpaceName(imageEncodingContext.colorContext, stream.dict.entries.ColorSpace)
         ?? colorSpaceNameFromImageSpace(pixelInfo?.colorSpace);
@@ -76,7 +76,7 @@ function imageSoftMaskSnapshot(objects: Map<string, PdfIndirectObject>, value: P
     }
     const imageEncodingContext = createPdfImageEncodingContext(objects);
     const pixelInfo = resolvePdfImagePixelInfo(imageEncodingContext, stream);
-    const decode = numberArray(imageEncodingContext.resolveValues!(stream.dict.entries.Decode)) ?? undefined;
+    const decode = numberArray(imageEncodingContext.resolveValues(stream.dict.entries.Decode)) ?? undefined;
     const bitsPerComponent = numericValue(stream.dict.entries.BitsPerComponent) ?? pixelInfo?.bitsPerComponent;
     const colorSpace = resolvedColorSpaceName(imageEncodingContext.colorContext, stream.dict.entries.ColorSpace)
         ?? colorSpaceNameFromImageSpace(pixelInfo?.colorSpace);
@@ -89,13 +89,13 @@ function imageSoftMaskSnapshot(objects: Map<string, PdfIndirectObject>, value: P
         ...(decode ? { decode } : {}),
     };
 }
-function colorSpaceNameFromImageSpace(colorSpace: PdfImageColorSpace | undefined): string | undefined {
+function colorSpaceNameFromImageSpace(colorSpace: PdfImagePixelInfo['colorSpace'] | undefined): string | undefined {
     return colorSpace?.kind === 'Indexed' ? `Indexed/${colorSpace.base}` : colorSpace?.kind;
 }
 export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, stream, ref, objects, transform, edit, opacity, occurrenceId, environmentBonds, resources }: PdfImageResourceSnapshotInput): PdfImageResourceSnapshot {
     const imageEncodingContext = createPdfImageEncodingContext(objects,environmentBonds,resources);
     const { resolve, resolveValues } = imageEncodingContext;
-    const renderingIntent = nameValue(resolve!(stream.dict.entries.Intent));
+    const renderingIntent = nameValue(resolve(stream.dict.entries.Intent));
     if (renderingIntent) imageEncodingContext.colorContext.renderingIntent=renderingIntent;
     const filters = pdfImageFilters(imageEncodingContext, stream);
     const pixelInfo = resolvePdfImagePixelInfo(imageEncodingContext, stream);
@@ -103,22 +103,22 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
     const resourceId = pdfImageResourceId(name, pageNumber, ref);
     const byteLengthSource = mimeType.startsWith('image/')
         ? resolvePdfStreamStorage(objects,stream,{environmentBonds}).data : imageEncodingContext.decodeStream(stream);
-    const decode = numberArray(resolveValues!(stream.dict.entries.Decode)) ?? undefined;
-    const interpolate = resolve!(stream.dict.entries.Interpolate);
+    const decode = numberArray(resolveValues(stream.dict.entries.Decode)) ?? undefined;
+    const interpolate = resolve(stream.dict.entries.Interpolate);
     const jbigIndex = filters.findIndex(filter => canonicalPdfStreamFilterName(filter)==='JBIG2Decode');
     const stored = pdfStreamStorageDictionary(stream.dict).entries;
-    const filterParams = resolve!(stored.DecodeParms ?? stored.DP);
-    const jbigParams = jbigIndex < 0 ? undefined : Array.isArray(filterParams) ? resolve!(filterParams[jbigIndex]) : filterParams;
+    const filterParams = resolve(stored.DecodeParms ?? stored.DP);
+    const jbigParams = jbigIndex < 0 ? undefined : Array.isArray(filterParams) ? resolve(filterParams[jbigIndex]) : filterParams;
     const globalsRef = isPdfDict(jbigParams) ? jbigParams.entries.JBIG2Globals : undefined;
-    const globals = streamFromValue(resolve!(globalsRef));
+    const globals = streamFromValue(resolve(globalsRef));
     const jbig2Globals = globals ? { ...(isPdfRef(globalsRef) ? { ref:refSnapshot(globalsRef) } : {}), byteLength:globals.data.length } : undefined;
     const mask = imageMaskSnapshot(objects, stream.dict.entries.Mask);
     const softMask = imageSoftMaskSnapshot(objects, stream.dict.entries.SMask);
-    const bitsPerComponent = numericValue(resolve!(stream.dict.entries.BitsPerComponent)) ?? pixelInfo?.bitsPerComponent;
+    const bitsPerComponent = numericValue(resolve(stream.dict.entries.BitsPerComponent)) ?? pixelInfo?.bitsPerComponent;
     const colorSpace = colorSpaceNameFromImageSpace(pixelInfo?.colorSpace)
         ?? resolvedColorSpaceName(imageEncodingContext.colorContext, stream.dict.entries.ColorSpace);
     const icc=pixelInfo?.colorSpace?.kind==='ICCBased' ? pixelInfo.colorSpace : undefined;
-    const declaration=icc ? resolve!(stream.dict.entries.ColorSpace) : undefined;
+    const declaration=icc ? resolve(stream.dict.entries.ColorSpace) : undefined;
     const profileRef=Array.isArray(declaration) && isPdfRef(declaration[1]) ? refSnapshot(declaration[1]) : undefined;
     return {
         resourceId,
@@ -131,8 +131,8 @@ export function createPdfImageResourceSnapshot({ filePath, pageNumber, name, str
         occurrenceId,
         name,
         pageNumber,
-        width: numericValue(resolve!(stream.dict.entries.Width)) ?? pixelInfo?.width ?? 0,
-        height: numericValue(resolve!(stream.dict.entries.Height)) ?? pixelInfo?.height ?? 0,
+        width: numericValue(resolve(stream.dict.entries.Width)) ?? pixelInfo?.width ?? 0,
+        height: numericValue(resolve(stream.dict.entries.Height)) ?? pixelInfo?.height ?? 0,
         mimeType,
         byteLength: byteLengthSource.byteLength,
         filters,
@@ -208,7 +208,7 @@ function stableCropNumber(value: number) {
     const rounded = Math.round(value * 1_000_000) / 1_000_000;
     return Object.is(rounded, -0) ? 0 : rounded;
 }
-export function createPdfInlineImageCommand(context: PdfXObjectContext, dict: PdfDictValue, data: Buffer): PdfRenderOpSnapshot {
+export function createPdfInlineImageCommand(context: Pick<PdfXObjectContext,'objects'|'environmentBonds'|'currentResources'|'graphicsState'>, dict: PdfDictValue, data: Buffer): PdfRenderOpSnapshot {
     const stream: PdfStreamValue = { kind: 'stream' as const, dict, data };
     const encoding = createPdfImageEncodingContext(context.objects, context.environmentBonds, context.currentResources());
     const mask = createPdfImageMaskCommand(stream, context.graphicsState.fillColor, encoding);
@@ -228,8 +228,8 @@ export function createPdfImageCommand(context: PdfImageEncodingContext, stream: 
         type: 'drawImage',
         resourceId,
         name,
-        width: numericValue(context.resolve!(stream.dict.entries.Width)) ?? pixelInfo?.width ?? 0,
-        height: numericValue(context.resolve!(stream.dict.entries.Height)) ?? pixelInfo?.height ?? 0,
-        interpolate: context.resolve!(stream.dict.entries.Interpolate) === true,
+        width: numericValue(context.resolve(stream.dict.entries.Width)) ?? pixelInfo?.width ?? 0,
+        height: numericValue(context.resolve(stream.dict.entries.Height)) ?? pixelInfo?.height ?? 0,
+        interpolate: context.resolve(stream.dict.entries.Interpolate) === true,
     };
 }

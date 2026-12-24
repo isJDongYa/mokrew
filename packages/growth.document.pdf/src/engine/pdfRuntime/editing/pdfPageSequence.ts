@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfObjectReference, PdfOutlineItemSnapshot, PdfPageModel } from '../pdfTypes.js';
 import type { PdfRefValue, PdfValue, PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -54,7 +55,7 @@ export function effectiveVirtualPages(originalPages: PdfPageModel[], commands: r
 }
 
 export function validatePdfPageSelection(pageNumbers: number[], pageCount: number) {
-    if (!Array.isArray(pageNumbers) || pageNumbers.length === 0) {
+    if (!isList(pageNumbers) || pageNumbers.length === 0) {
         throw new RangeError('PDF page selection must not be empty');
     }
     if (pageNumbers.length > pageCount) {
@@ -120,7 +121,7 @@ export function editablePageTreeContext(model: PdfDocumentModel, pages: readonly
         if (type !== 'Pages') throw new Error(`PDF Page Tree node has unsupported Type: ${type ?? 'missing'}`);
         const kidsRef=isPdfRef(value.entries.Kids) ? value.entries.Kids : undefined;
         const kids=kidsRef ? model.objects.get(refKey(kidsRef))?.value : value.entries.Kids;
-        if (!Array.isArray(kids)) throw new Error(`PDF Pages node requires a Kids array: ${key}`);
+        if (!isList(kids)) throw new Error(`PDF Pages node requires a Kids array: ${key}`);
         if (kidsRef) {
             const owners=model.objectReferences.incoming.get(refKey(kidsRef)) ?? [];
             const [owner]=owners;
@@ -167,7 +168,7 @@ export function materializePdfPageTreeLeafEntries(model: PdfDocumentModel, page:
         else entries[key] = effectivePageEntry(page, key);
     }
     if (entries.Hid === undefined) {
-        const hidden=readPdfLegacyPresentationHidden(model,page.dict,page.inheritance?.ancestors ?? [],effectivePdfVersion(model)!);
+        const hidden=readPdfLegacyPresentationHidden(model,page.dict,page.inheritance?.ancestors ?? [],effectivePdfVersion(model) ?? '');
         if (hidden!==undefined) entries.Hid=hidden;
     }
     return entries;
@@ -189,11 +190,11 @@ export function pdfSiblingPageOrder(model: PdfDocumentModel,tree: PageTree,origi
         replacements.set(key,next.pageRef);
         parents.add(refKey(parent));
     }
-    const changes = [];
+    const changes: Array<import('@mokrew/document/pdf/syntax/pdfValues').PdfDocumentMutation['objects'][number]> = [];
     for (const key of parents) {
         const node = tree.nodes.get(key);
         const values = node && model.resolve(node.value.entries.Kids);
-        if (!node || !Array.isArray(values) || !values.every(isPdfRef)) return undefined;
+        if (!node || !isList(values) || !values.every(isPdfRef)) return undefined;
         const kids = values.map(ref=>replacements.get(refKey(ref)) ?? ref);
         changes.push(node.kidsRef ? {ref:node.kidsRef,value:kids}
             : {ref:node.ref,value:{kind:'dict' as const,entries:{...node.value.entries,Kids:kids}}});
@@ -207,11 +208,11 @@ export function describePageReferences(model: PdfDocumentModel, page: PdfPageMod
     const target=pdfStructureRefKey(page.pageRef);
     if (!target) throw new Error('PDF page does not have an editable indirect object');
     const matches=(item?: { pageRef?: string; structureDestination?: { pageRef?: string } })=>item?.pageRef===target || item?.structureDestination?.pageRef===target;
-    const references=[];
+    const references: { kind:string; id?:string; source?:number; label:string }[]=[];
     const named=extractPdfNamedDestinations(model);
     for (const entry of named) if(matches(entry))
         references.push({kind:'named',id:entry.id,label:'命名目标 '+entry.name});
-    if (matches(extractPdfOpenDestination(model,named)!)) references.push({kind:'open',label:'打开视图'});
+    if (matches(extractPdfOpenDestination(model,named))) references.push({kind:'open',label:'打开视图'});
     const walk=(items: PdfOutlineItemSnapshot[])=>{
         for(const item of items) {
             if (matches(item)) references.push({kind:'outline',id:item.id,label:'书签 '+item.title});
@@ -221,7 +222,7 @@ export function describePageReferences(model: PdfDocumentModel, page: PdfPageMod
     walk(extractPdfOutline(model,named));
     for (const [source,annotations] of extractPdfPageAnnotations(model,named)) {
         for(const item of annotations) {
-            if(matches(item.destination!) || matches(item.action?.destination)) {
+            if(matches(item.destination) || matches(item.action?.destination)) {
                 references.push({kind:'link',id:item.id,source,label:'第 '+source+' 页链接 '+item.ref});
             }
         }

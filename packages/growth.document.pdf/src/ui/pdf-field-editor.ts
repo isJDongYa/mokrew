@@ -1,4 +1,4 @@
-import { numbers } from '@mokrew/contracts/field-values';
+import { isList, numbers } from '@mokrew/contracts/field-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -127,12 +127,12 @@ export function showPdfFieldEditor(app:Workbench,target:PdfSelection,fields:Fiel
       if(seen.has(current.id))continue;
       seen.add(current.id);
       const a=current.action,reset=a.type==='ResetForm';
-      const names=Array.isArray(a.fieldNames)?a.fieldNames.map(stringValue):[];
-      if(Array.isArray(a.fieldRefs))for(const ref of a.fieldRefs)names.push(stringValue(fields.find(f=>f.ref===ref)?.name??ref));
+      const names=isList(a.fieldNames)?a.fieldNames.map(stringValue):[];
+      if(isList(a.fieldRefs))for(const ref of a.fieldRefs)names.push(stringValue(fields.find(f=>f.ref===ref)?.name??ref));
       const description=reset?l('重置表单','Reset form')+' · '+(a.exclude?l('排除 ','Exclude '):'')+(names.join('、')||l('全部字段','All fields'))
         :stringValue(a.type)+' · '+l('保留声明，属性页不执行','Preserved, not executed in properties');
       list.append(element('li','',description));
-      if(Array.isArray(current.next))for(const id of [...current.next].reverse()){
+      if(isList(current.next))for(const id of [...current.next].reverse()){
         const node=linked.get(id);if(node)queue.unshift({action:object(node.action),next:node.next,id});
       }
     }
@@ -158,17 +158,17 @@ export function showPdfFieldEditor(app:Workbench,target:PdfSelection,fields:Fiel
   }
   async function save(){
     if(apply.disabled||signal.aborted)return;
-    const settings:Fields={widgetId:widget.id},change:Fields={operation:'updateFormField',pageNumber:target.page,fieldId:source!.id};
+    const settings:Fields={widgetId:widget.id},change:Fields={operation:'updateFormField',pageNumber:target.page,fieldId:source.id};
     if(name.value.trim()!==partial)change.partialName=name.value.trim();
-    if(tooltip.value!==stringValue(source!.alternateName))change.alternateName=tooltip.value;
+    if(tooltip.value!==stringValue(source.alternateName))change.alternateName=tooltip.value;
     if(required.checked!==!!(flags&2))settings.required=required.checked;
     if(locked.checked!==!!(flags&1))settings.readOnly=locked.checked;
     if(+visibility.value!==(visible&2?2:visible))settings.visibility=+visibility.value;
     if(text){
-      if(defaultValue.value!==stringValue(source!.defaultValue))change.defaultValue=defaultValue.value;
+      if(defaultValue.value!==stringValue(source.defaultValue))change.defaultValue=defaultValue.value;
       if(multiline.checked!==!!(flags&4096))settings.multiline=multiline.checked;
-      if(+align.value!==numeric(source!.quadding))settings.align=+align.value;
-      if(limit.value!==stringValue(source!.maxLength))settings.limit=+limit.value;
+      if(+align.value!==numeric(source.quadding))settings.align=+align.value;
+      if(limit.value!==stringValue(source.maxLength))settings.limit=+limit.value;
       if(previous()!==prior)settings.number=type.value==='none'?null:{precision:+precision.value,
         ...(validate.value==='bounds'&&min.value?{min:+min.value}:{}),...(validate.value==='bounds'&&max.value?{max:+max.value}:{})};
       if(snapshot()!==original)settings.style={ink:channels(ink.value),size:+size.value,background:channels(fill.value),

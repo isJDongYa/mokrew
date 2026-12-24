@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {PdfHitSource} from '../pdfTypes.js';
 
 type RecordData=Record<string,unknown>;
@@ -26,7 +27,7 @@ export function unlabelledOutlines(item:{points?:number[];fill?:string;source?:P
 }
 
 export function nonNativeChoices(reason:string,base:RecordData,rect:unknown) {
-  if (reason==='read-only' || !Array.isArray(rect) || rect.length!==4 || !rect.every(Number.isFinite)) return [];
+  if (reason==='read-only' || !isList(rect) || rect.length!==4 || !rect.every(Number.isFinite)) return [];
   const [x,y]=rect;
   const note={kind:'annotation',changesNativeText:false,output:'pdf-annotation',
     edit:{operation:'addTextAnnotation',...base,x,y,width:20,height:20},required:['text']};

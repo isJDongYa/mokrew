@@ -45,14 +45,14 @@ export function imagePlacements(input:unknown,operations:unknown){
     const det=a*d-b*c;
     if(!Number.isFinite(det)||Math.abs(det)<1e-10)return [];
     return [{occurrenceId,resourceId,width,height,transform,pageToPixel:[
-      width*d/det,height*b/det,-width*c/det,-height*a/det,width*(c*f-d*e)/det,height*(1+(a*f-b*e)/det)]}];
+      width*d/det,height*b/det,-width*c/det,-height*a/det,width*(c*f-d*e)/det,height*(1+(a*f-b*e)/det)] as const}];
   });
 }
 
 export function imageRegions(rect:Box,images:ReturnType<typeof imagePlacements>){
   return images.flatMap(({occurrenceId,pageToPixel:m,width,height})=>{
     const x=(rect[0]+rect[2])/2,y=(rect[1]+rect[3])/2;
-    function point(x:number,y:number){return [m[0]!*x+m[2]!*y+m[4]!,m[1]!*x+m[3]!*y+m[5]!] as const}
+    function point(x:number,y:number){return [m[0]*x+m[2]*y+m[4],m[1]*x+m[3]*y+m[5]] as const}
     const [u,v]=point(x,y);
     if(u<0||u>width||v<0||v>height)return [];
     // Preserve the quadrilateral even for rotated or sheared nested forms.

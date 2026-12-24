@@ -43,14 +43,14 @@ export async function verifiedPdfEditPolicy(model: PdfDocumentModel, trustAnchor
     const signed = inspected.entries.filter(row=>row.integrity!=='unsigned');
     if (signed.length!==1) return false;
     const [row]=signed;
-    if (!(row!.reference===certification.key && row!.kind==='certification' && row!.permission===permission
-        && row!.rangeStatus==='covered' && row!.integrity==='valid' && row!.trust==='trusted'
-        && row!.attachedToCurrentField===true && !row!.trailingUnsignedBytes
-        && (row!.changeScope?.status==='unchanged' || row!.changeScope?.status===(permission===2?'permitted-form-fill':'permitted-annotations')))) return false;
+    if (!row || !(row.reference===certification.key && row.kind==='certification' && row.permission===permission
+        && row.rangeStatus==='covered' && row.integrity==='valid' && row.trust==='trusted'
+        && row.attachedToCurrentField===true && !row.trailingUnsignedBytes
+        && (row.changeScope?.status==='unchanged' || row.changeScope?.status===(permission===2?'permitted-form-fill':'permitted-annotations')))) return false;
     const fields = permission===2 ? certifiedCheckboxes(model).map(item=>item.name) : [];
     if(permission===2 && !fields.length)return false;
-    return Object.freeze({ permission, reference:certification.key, signedRevision:row!.revision,
-        laterRevisions:row!.laterRevisions, byteRange:Object.freeze([...(row!.byteRange??[])]),
+    return Object.freeze({ permission, reference:certification.key, signedRevision:row.revision,
+        laterRevisions:row.laterRevisions, byteRange:Object.freeze([...(row.byteRange??[])]),
         strategy:'incremental', preservePrefix:true, fields:Object.freeze(fields) });
 }
 

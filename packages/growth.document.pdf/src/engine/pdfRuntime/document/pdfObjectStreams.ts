@@ -1,6 +1,7 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfParseBudget } from '@mokrew/document/pdf/document/pdfParseBudget';
 import type {
-  PdfCompressedXrefEntry, PdfCrossReference, PdfInUseObjectSource, PdfIndirectObjectSource,
+  PdfCompressedXrefEntry, PdfCrossReference, PdfIndirectObjectSource,
   PdfObjectStreamHeaderEntry,
 } from '../pdfTypes.js';
 import type { PdfIndirectObject, PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -106,10 +107,10 @@ function expandObjectStream(objects: Map<string, PdfIndirectObject>, objectSourc
     validateObjectStreamOffsets(objectStreamNumber, headerEntries, body.length);
     // A newer revision can replace a compressed object without changing its old stream.
     const entriesByIndex = validateCompressedXrefEntries(objectStreamNumber,headerEntries,compressedEntries,
-        first,(objectSources.get(objectKey(objectStreamNumber,0)) as PdfInUseObjectSource)?.offset);
+        first,sourceOffset(objectSources.get(objectKey(objectStreamNumber,0))));
     for (const [index, entry] of entriesByIndex) {
         if (index % 256 === 0) budget?.check('object-stream', location);
-        const headerEntry = headerEntries[index]!;
+        const headerEntry = itemAt(headerEntries, index);
         const key = objectKey(headerEntry.objectNumber, 0);
         if (objects.has(key)) {
             throw new Error(`Compressed object ${headerEntry.objectNumber} 0 already exists outside object stream ${objectStreamNumber}`);
@@ -161,9 +162,13 @@ export function expandPdfObjectStreams(objects: Map<string, PdfIndirectObject>, 
         } catch (error) {
             const source=objectSources.get(objectKey(objectStreamNumber,0));
             if (error instanceof Error && Object.isExtensible(error)) {
-                Object.assign(error,{objectStreamNumber,containerOffset:(source as PdfInUseObjectSource)?.offset});
+                Object.assign(error,{objectStreamNumber,containerOffset:sourceOffset(source)});
             }
             throw error;
         }
     }
+}
+
+export function sourceOffset(source: PdfIndirectObjectSource | undefined) {
+    return source?.kind === 'in-use' ? source.offset : undefined;
 }

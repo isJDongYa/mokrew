@@ -1,6 +1,6 @@
 import {watermarkStyleControls,type WatermarkImage} from './pdf-watermark-styles.js';
 import { element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -47,11 +47,11 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
   const commands = sizes.slice(first - 1, last).flatMap((page, index) => {
     if(parity!=='all'&&(first+index)%2!==Number(parity==='odd'))return [];
     const value = numbered ? text + String(number + index).padStart(kind === 'bates' ? digits : 0, '0')
-      : furniture ? text.replace(/\{(page|pages)\}/gu,(_,name)=>String(name==='page'?first+index:sizes.length)) : text;
+      : furniture ? text.replace(/\{(page|pages)\}/gu,(_,name:string)=>String(name==='page'?first+index:sizes.length)) : text;
     const rotation = numeric(page.rotation);
     const unit = numeric(page.userUnit) || 1;
     const crop = page.cropBox;
-    if (!Array.isArray(crop) || crop.length !== 4) throw new Error('PDF page has no visible bounds');
+    if (!isList(crop) || crop.length !== 4) throw new Error('PDF page has no visible bounds');
     const [left, bottom, right, top] = crop.map(numeric) as [number, number, number, number];
     const width = numeric(page.width), height = numeric(page.height);
     const length = measure?.measureText(value).width ?? value.length * fontSize * .55;

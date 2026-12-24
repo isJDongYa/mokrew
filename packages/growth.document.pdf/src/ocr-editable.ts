@@ -6,10 +6,10 @@ type Raster = { width: number; height: number; data: Uint8ClampedArray };
 
 export function editableOcrColors(image: Raster, rect: Box, width: number, height: number,
   region:number[]=[0,0,width,height], adjacent:{rect:number[]}[]=[]): { background: Color; color: Color; cover:Box } {
-  const left = Math.max(0, Math.floor(rect[0]! / width * image.width));
-  const right = Math.min(image.width - 1, Math.ceil(rect[2]! / width * image.width) - 1);
-  const top = Math.max(0, Math.floor((1 - rect[3]! / height) * image.height));
-  const bottom = Math.min(image.height - 1, Math.ceil((1 - rect[1]! / height) * image.height) - 1);
+  const left = Math.max(0, Math.floor(rect[0] / width * image.width));
+  const right = Math.min(image.width - 1, Math.ceil(rect[2] / width * image.width) - 1);
+  const top = Math.max(0, Math.floor((1 - rect[3] / height) * image.height));
+  const bottom = Math.min(image.height - 1, Math.ceil((1 - rect[1] / height) * image.height) - 1);
   if (left >= right || top >= bottom) throw new Error('识别区域太小，无法判断文字背景，已保留原图');
   const edge: Color[] = [], interior: Color[] = [];
   const strideX = Math.max(1, Math.floor((right - left) / 120));
@@ -56,7 +56,7 @@ export function editableOcrColors(image: Raster, rect: Box, width: number, heigh
   const cover:Box=[...rect];
   const extend=(side:number,axis:number,index:number,from:number,to:number,step:number,unit:number)=>{
     const sign=side<2?-1:1;
-    const cap=Math.min(2,(rect[3]!-rect[1]!)*.15);
+    const cap=Math.min(2,(rect[3]-rect[1])*.15);
     const limit=step<0?0:(axis===0?image.width:image.height)-1;
     let offset=0;
     for(let i=from;i<=to;i++) {

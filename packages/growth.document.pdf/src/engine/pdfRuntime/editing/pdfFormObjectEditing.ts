@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfFormLocation, PdfFormEdge, PdfMatrix, PdfNestedImagePath, PdfImageEdit, PdfTextEditTarget } from '../pdfTypes.js';
 import type { PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -45,7 +46,7 @@ function editingPage(model: PdfDocumentModel, pageNumber: number) {
     if (!page || !isPdfRef(page.pageRef)) throw new RangeError('PDF Form edit requires an indirect page');
     const raw = page.dict.entries.Contents;
     const resolved = model.resolve(raw);
-    const contents = Array.isArray(resolved) ? [...resolved] : raw == null ? [] : [raw];
+    const contents = isList(resolved) ? [...resolved] : raw == null ? [] : [raw];
     const resourceEntries = { ...page.resources.entries };
     const xobjects=model.resolve(resourceEntries.XObject);
     const xObjectEntries = isPdfDict(xobjects) ? {...xobjects.entries} : {};
@@ -179,13 +180,13 @@ function resourceCopy(model: PdfDocumentModel, value: PdfValue, native: FormWrit
         if (edited) native.author(copy, edited.nodes, edited);
         return copy;
     }
-    if (Array.isArray(value)) return value.map(item => resourceCopy(model, item, native, copies, depth + 1));
+    if (isList(value)) return value.map(item => resourceCopy(model, item, native, copies, depth + 1));
     if (isPdfStream(value) || isPdfDict(value)) {
         const data = isPdfStream(value) ? value.data : undefined;
         const dictionary = isPdfStream(value) ? value.dict : value;
         const { Length, ...entries } = dictionary.entries;
         const type = pdfNameValue(entries.Type);
-        if (['Catalog', 'Page', 'Pages', 'StructTreeRoot', 'DPart', 'DPartRoot', 'Annot'].includes(type!)
+        if (['Catalog', 'Page', 'Pages', 'StructTreeRoot', 'DPart', 'DPartRoot', 'Annot'].includes(type ?? '')
             || entries.StructParent !== undefined || entries.StructParents !== undefined || data && entries.F !== undefined) {
             throw new Error('PDF Form resource includes a document-level or external association');
         }
@@ -325,7 +326,7 @@ function isolateFormBranch(model: PdfDocumentModel,context: FormContext,branch:B
     const replacement=branch.kind==='image' ? branch.replacement : undefined;
     function reject():never {throw new Error(transform?'PDF 表单对象的调用路径已变化或无法安全分离':
         replacement?'PDF 嵌套图片路径已失效或无法安全分离':'PDF 文字调用路径已失效或无法安全分离');};
-    if (!Array.isArray(calls) || !calls.length || calls.length>16 || !calls[0] || !leaf) reject();
+    if (!isList(calls) || !calls.length || calls.length>16 || !calls[0] || !leaf) reject();
     const outer = calls[0];
     if (outer.nodeId !== context.operation.meta?.nodeId || outer.operatorIndex !== context.operatorIndex ||
         outer.streamIndex !== context.position || outer.streamObjectNumber !== context.source.objectNumber ||
@@ -384,7 +385,7 @@ function isolateFormBranch(model: PdfDocumentModel,context: FormContext,branch:B
         }
         const entries = {...xobjects.entries};
         const nodes = [...ast.nodes];
-        let child;
+        let child: PdfRefValue | undefined;
         if (last) {
             const image=model.resolve(original);
             const local=pdfImageEditContext(ref,index,nodes,name);
@@ -401,7 +402,7 @@ function isolateFormBranch(model: PdfDocumentModel,context: FormContext,branch:B
         while (Object.hasOwn(entries,prefix+suffix)) suffix++;
         const alias=prefix+suffix;
         entries[alias]=child;
-        nodes[index]={...node!,operands:[pdfName(alias)]};
+        nodes[index]={...node,operands:[pdfName(alias)]};
         if (last && branch.kind==='image' && (branch.fit==='contain' || branch.fit==='cover')) {
             const local=pdfImageEditContext(ref,index,ast.nodes,name);
             if(!local)reject();

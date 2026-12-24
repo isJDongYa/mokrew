@@ -1,6 +1,6 @@
 import { downloadFile } from '@mokrew/workbench/ui/download';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -31,7 +31,7 @@ export function showPdfXlsxConversion(app:Workbench,result:Fields,lifetime:Abort
     notices.setAttribute('aria-label',local('待复核的原文位置','Source regions to review'));
     for(const issue of skipped) {
       const page=String(numeric(issue.page));
-      const region=Array.isArray(issue.rect)?' ['+issue.rect.join(', ')+']':'';
+      const region=isList(issue.rect)?' ['+issue.rect.join(', ')+']':'';
       notices.append(element('li','',local('第 '+page+' 页'+region+' 未识别出可靠表格，已跳过。',
         'Page '+page+region+' skipped. No reliable table detected.')));
     }

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { extensionValue } from '../document/pdfSignatureAsn1.js';
 import { createHash, X509Certificate } from 'node:crypto';
 import { BitString } from 'asn1js';
@@ -58,12 +59,12 @@ function flags(value: unknown, supported: number, key: string): number {
 
 function entries(model: PdfDocumentModel, value: unknown, key: string): Record<string, unknown> {
   const result: unknown = model.resolve(value);
-  return isPdfDict(result) ? (result as {entries:Record<string,unknown>}).entries : unsupported(key);
+  return isPdfDict(result) ? (result).entries : unsupported(key);
 }
 
 function list<T>(model: PdfDocumentModel, raw: unknown, key: string, parse: (value: unknown) => T | undefined): T[] {
   const value: unknown = model.resolve(raw);
-  if (!Array.isArray(value) || value.length > 32) return unsupported(key);
+  if (!isList(value) || value.length > 32) return unsupported(key);
   return value.map(item => parse(model.resolve(item)) ?? unsupported(key));
 }
 
@@ -93,12 +94,12 @@ function explicitSigningPolicy(model: PdfDocumentModel, cert: Record<string, unk
   const rawDigest: unknown = model.resolve(cert.SignaturePolicyHashValue);
   const rawAlgorithm: unknown = model.resolve(cert.SignaturePolicyHashAlgorithm);
   const algorithm = rawAlgorithm == null && rawDigest == null ? 'SHA256' : pdfNameValue(rawAlgorithm);
-  if (!algorithm || !Object.hasOwn(policyDigests, algorithm)) return unsupported('Cert.SignaturePolicyHashAlgorithm');
-  const format = policyDigests[algorithm as PolicyDigestAlgorithm];
+  if (algorithm!=='SHA256' && algorithm!=='SHA384' && algorithm!=='SHA512') return unsupported('Cert.SignaturePolicyHashAlgorithm');
+  const format = policyDigests[algorithm];
   if (rawDigest != null && (typeof rawDigest !== 'string' || rawDigest.length !== format.bytes))
     return unsupported('Cert.SignaturePolicyHashValue');
-  const digest = { algorithm: algorithm as PolicyDigestAlgorithm, oid: format.oid,
-    value: typeof rawDigest === 'string' ? Buffer.from(rawDigest, 'latin1') : Buffer.alloc(format.bytes), provided: rawDigest != null };
+  const digest = { algorithm, oid: format.oid,
+    value: typeof rawDigest === 'string' ? Buffer.from(rawDigest, 'latin1') : Buffer.alloc(format.bytes), provided: rawDigest != null } as const;
   const rawCommitments: unknown = model.resolve(cert.SignaturePolicyCommitmentType);
   const supplied = rawCommitments == null ? [''] : list(model, rawCommitments, 'Cert.SignaturePolicyCommitmentType', value =>
     value === '' ? '' : certificatePolicyOid(value));
@@ -179,7 +180,7 @@ export function parsePdfSigningSeed(model: PdfDocumentModel, raw: unknown): PdfS
   if (pdfVersion!=='2.0' && !pades) return unsupported('SV PDF 版本');
   const required = flags(model.resolve(seed.Ff),pdfVersion==='2.0' ? 511 : 127,'SV.Ff');
   const capability = model.resolve(seed.V);
-  if (required & fieldFlags.version && capability != null && ![1,2,...(pdfVersion==='2.0' ? [3] : [])].includes(capability as number))
+  if (required & fieldFlags.version && capability != null && (typeof capability!=='number' || ![1,2,...(pdfVersion==='2.0' ? [3] : [])].includes(capability)))
     return unsupported('SV.V');
   if (required & fieldFlags.filter && seed.Filter != null && pdfNameValue(model.resolve(seed.Filter)) !== pdfSigningFilter)
     return unsupported('SV.Filter');

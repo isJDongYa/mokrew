@@ -165,7 +165,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   const selected = pdfEditableAnnotation(annotation);
   const canText = !(numeric(annotation.flags) & 512);
   const geometry = target.box ?? { ...point, width: 144, height: 38 };
-  const rect = Array.isArray(annotation.rect) ? annotation.rect as number[] : [];
+  const rect = isList(annotation.rect) ? annotation.rect as number[] : [];
   const contents = stringValue(annotation.contents);
   const update = pdfAnnotationUpdateOperation(subtype);
   const makeNote = (caption: Caption, glyph: string, kind: string, dimensions: Fields) => form(caption, glyph, [

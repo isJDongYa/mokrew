@@ -39,7 +39,7 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
         // Keep one page-wide object and point budget across all invocations.
         enterForm(box?: PdfHitClip) {
             const saved={clips,draft,stack,textClip};
-            clips=(clips && box && clips.length<64 ? [...clips,box] : null)!;
+            clips=(clips && box && clips.length<64 ? [...clips,box] : null);
             stack=[];
             draft=undefined;
             textClip=undefined;
@@ -61,7 +61,7 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
         endText() {
             if (textClip===null) clips=null;
             else if (textClip?.length && clips) clips=(clips.length>=64 ? null
-                : [...clips,{points:textClip,matrix:IDENTITY_PDF_MATRIX,rule:'nonzero'}])!;
+                : [...clips,{points:textClip,matrix:IDENTITY_PDF_MATRIX,rule:'nonzero'}]);
             textClip=undefined;
         },
         stack(operator: string) {

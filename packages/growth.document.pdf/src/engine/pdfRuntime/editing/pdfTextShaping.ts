@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import bidiFactory, {type Bidi} from 'bidi-js';
 import * as hb from 'harfbuzzjs';
 
@@ -28,13 +29,13 @@ function visualRuns(text:string){
   order.forEach((source,i)=>ranks[source]=i);
   const runs:{start:number;end:number;level:number;script:string;rank:number}[]=[];
   for(const {index,segment} of graphemes.segment(text)){
-    const level=result.levels[index]!,script=scriptOf(segment);
+    const level=itemAt(result.levels, index),script=scriptOf(segment);
     const last=runs.at(-1),end=index+segment.length;
     if(!last || last.level!==level || (script && last.script && last.script!==script)){
-      runs.push({start:index,end,level,script,rank:ranks[index]!});
+      runs.push({start:index,end,level,script,rank:itemAt(ranks,index)});
     } else {
       last.end=end;
-      last.rank=Math.min(last.rank,ranks[index]!);
+      last.rank=Math.min(last.rank,itemAt(ranks,index));
       last.script ||= script;
     }
   }
@@ -58,13 +59,13 @@ export function shapePdfText(data:Buffer,text:string) {
     const part=buffer.getGlyphInfosAndPositions();
     if(!part.length||glyphs.length+part.length>8192)throw bad();
     const starts=Array.from(new Set(part.map(g=>start+g.cluster))).sort((a,b)=>a-b);
-    if(starts[0]!==start||starts.at(-1)!>=end)throw bad();
+    if(starts[0]!==start||itemAt(starts,starts.length-1)>=end)throw bad();
     const ends=new Map(starts.map((v,i)=>[v,starts[i+1]??end]));
     let previous=-1;
     for(const g of part){
-      const from=start+g.cluster,to=ends.get(from)!;
+      const from=start+g.cluster,to=ends.get(from);
       const advance=g.xAdvance??0;
-      if(!g.codepoint || g.codepoint>65535 || advance<0 || g.yAdvance || to-from>256)throw bad();
+      if(to===undefined || !g.codepoint || g.codepoint>65535 || advance<0 || g.yAdvance || to-from>256)throw bad();
       glyphs.push({gid:g.codepoint,start:from,end:to,x:x+(g.xOffset??0),y:g.yOffset??0,
         advance,unicode:previous===from?'':text.slice(from,to)});
       previous=from;
@@ -77,12 +78,12 @@ export function shapePdfText(data:Buffer,text:string) {
   // reversed digits, nor duplicate letters in a multi-glyph cluster.
   glyphs.sort((a,b)=>a.start-b.start);
   for(let left=0;left<glyphs.length;){
-    const first=glyphs[left]!;
+    const first=itemAt(glyphs, left);
     let right=left+1;
-    while(right<glyphs.length && glyphs[right]!.start===first.start)right++;
+    while(right<glyphs.length && itemAt(glyphs, right).start===first.start)right++;
     const points=Array.from(text.slice(first.start,first.end));
     if(points.length>=right-left){
-      for(let i=left;i<right;i++)glyphs[i]!.unicode=i===right-1 ? points.slice(i-left).join('') : points[i-left]!;
+      for(let i=left;i<right;i++)itemAt(glyphs, i).unicode=i===right-1 ? points.slice(i-left).join('') : itemAt(points, i-left);
     }
     left=right;
   }

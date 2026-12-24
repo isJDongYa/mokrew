@@ -63,7 +63,7 @@ function radialPaths(measure:ModelMeasure,b:Vector3,normal:Vector3):Vector3[][] 
 function measurementPaths(measure:ModelMeasure):Vector3[][] {
     const a=measure.anchor1,b=measure.anchor2;
     if (!b) return [[a,measure.textPosition]];
-    const normal=measure.anchorNormal ? unit3(measure.anchorNormal)??[0,0,1] : [0,0,1] as Vector3;
+    const normal:Vector3=measure.anchorNormal ? unit3(measure.anchorNormal)??[0,0,1] : [0,0,1];
     if (measure.type==='AD3') return angularPaths(measure,b,normal);
     if (measure.type==='RD3') return radialPaths(measure,b,normal);
     if (measure.type==='PD3' && measure.direction1) {
@@ -125,9 +125,9 @@ export function paintPdfModelMeasurements(context:Context,measures:ModelMeasure[
         context.lineWidth=Math.max(1,unit*0.8);
         for (const path of measurementPaths(measure)) {
             const points=path.map(project);
-            if (points.length<2 || points.some(point=>!point)) continue;
+            if (points.length<2 || !points.every(point=>point!==undefined)) continue;
             context.beginPath();
-            points.forEach((point,index)=>index ? context.lineTo(...point!) : context.moveTo(...point!));
+            points.forEach((point,index)=>index ? context.lineTo(...point) : context.moveTo(...point));
             context.stroke();
         }
         if (measure.type==='LD3' && measure.anchor2) {

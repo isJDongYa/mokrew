@@ -1,5 +1,5 @@
-import { finite, isList, isObject } from '@mokrew/contracts/field-values';
-import { isGlyphRun, isQuad } from '@mokrew/contracts/pdf-values';
+import { numbers, finite, isList, isObject } from '@mokrew/contracts/field-values';
+import { isMatrix, isGlyphRun, isQuad } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { pdfRunCaption, placePdfTextTools, type PdfContext } from './pdf-context.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -338,7 +338,7 @@ export function createPdfInlineTextEditor(options: {
       if(edit.composing || edit.run?.writingMode===1)return;
       const layout=currentLayout(edit);
       const matrix=layout?.runs[0]?.item.transform;
-      if(!layout || !Array.isArray(matrix))return;
+      if(!layout || !isMatrix(matrix))return;
       const [a,b]=matrix, norm=Math.hypot(a,b);
       if(!norm)return;
       const lines=caretLines(layout,input.value);
@@ -454,7 +454,7 @@ export function createPdfInlineTextEditor(options: {
       }
       if (projectCaret && typeof item.text==='string' && start>=offset && start<=offset+item.text.length) {
         const quad=pdfTextMarkupQuad(item,0,item.text.length);
-        const advances=Array.isArray(item.advances) ? item.advances : [];
+        const advances=isGlyphRun(item.advances) ? item.advances : [];
         if (!quad || !advances.length) continue;
         let length=offset, pitch=0, total=0;
         for (const [character,width] of advances) {
@@ -565,7 +565,7 @@ export function createPdfInlineTextEditor(options: {
       if (signal.aborted || active !== edit) return;
       if (restore && document.activeElement === edit.input) viewport.focus({ preventScroll: true });
       await apply(draft,next);
-    }).then(() => close(edit), error => {
+    }).then(() => close(edit), (error: unknown) => {
       if (active === edit) {
         edit.pending = undefined;
         edit.input.readOnly = false;
@@ -663,7 +663,7 @@ export function createPdfInlineTextEditor(options: {
           if(task.signal.aborted)return;
           status.textContent=face+' · '+point+' · '+local(['可用','Available']);
           insert.disabled=false;
-        },error=>{
+        }, (error: unknown) => {
           if(!task.signal.aborted)status.textContent=face+' · '+point+' · '+(error instanceof Error?error.message:String(error));
         });
       });
@@ -893,7 +893,7 @@ export function createPdfInlineTextEditor(options: {
       frame.style.fontWeight = appearance.bold===true ? '700' : '400';
       frame.style.fontStyle = appearance.italic===true ? 'italic' : 'normal';
       const color = appearance.color;
-      if (Array.isArray(color) && color.length===3 && color.every(Number.isFinite)) {
+      if (numbers(color) && color.length===3) {
         frame.style.setProperty('--pdf-inline-ink', 'rgb(' + color.map(channel=>Math.round(channel*255)).join(',') + ')');
       }
       if (typeof appearance.spacing === 'number' && Number.isFinite(appearance.spacing)) {

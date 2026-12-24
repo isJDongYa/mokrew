@@ -1,3 +1,5 @@
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { writeObject, writeTrailerDict, fileIdentifiers } from '@mokrew/document/pdf/document/pdfIncrementalUpdate';
 import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -9,18 +11,18 @@ const sum=(code:Buffer[])=>code.reduce((n,b)=>n+b.length,0);
 const field=(n:number)=>String(n).padStart(10,'0');
 const latin=(s:string)=>Buffer.from(s,'latin1');
 const ref=(objectNumber:number):Ref=>({kind:'ref',objectNumber,generationNumber:0});
-function entries(value:unknown):Record<string,unknown> {
-  return isPdfDict(value)?(value as {entries:Record<string,unknown>}).entries:{};
+function entries(value:unknown):Record<string,PdfValue> {
+  return isPdfDict(value)?(value).entries:{};
 }
 function linked(value:unknown) {
   const refs:Ref[]=[];
   const pending=[value];
   while(pending.length){
     const next=pending.pop();
-    if(isPdfRef(next))refs.push(next as Ref);
-    else if(Array.isArray(next))for(const item of next)pending.push(item);
+    if(isPdfRef(next))refs.push(next);
+    else if(isList(next))for(const item of next)pending.push(item);
     else if(isPdfDict(next))for(const item of Object.values(entries(next)))pending.push(item);
-    else if(isPdfStream(next))pending.push((next as {dict:unknown}).dict);
+    else if(isPdfStream(next))pending.push((next).dict);
   }
   return refs;
 }
@@ -28,13 +30,15 @@ function linked(value:unknown) {
 // The full rewriter already flattened inheritance and created one fresh reference per object.
 // Only those new identities receive physical numbers. No live AST or content stream is patched.
 function plan(objects:Body[],root:Ref) {
-  const object=(r:Ref)=>objects[r.objectNumber-1]!;
+  const object=(r:Ref)=>itemAt(objects, r.objectNumber-1);
   const catalog=object(root);
-  const tree=object(entries(catalog.value).Pages as Ref);
-  const kids=entries(tree.value).Kids as Ref[];
-  if(!Array.isArray(kids)||!kids.length||kids.some(k=>!isPdfRef(k)))throw new Error('线性化要求页树完整。');
+  const pagesRef=entries(catalog.value).Pages;
+  if(!isPdfRef(pagesRef))throw new Error('线性化要求页树完整。');
+  const tree=object(pagesRef);
+  const kids=entries(tree.value).Kids;
+  if(!isList(kids)||!kids.length||!kids.every(isPdfRef))throw new Error('线性化要求页树完整。');
   const pages=kids.map(object);
-  if(new Set(pages).size!==kids.length || pages.some(p=>(entries(p.value).Type as {value?:string})?.value!=='Page'))
+  if(new Set(pages).size!==kids.length || pages.some(p=>pdfNameValue(entries(p.value).Type)!=='Page'))
     throw new Error('快速 Web 查看要求每个页面都有独立的页面对象。');
   const blocked=new Set([...pages,tree,catalog]);
   const access=(values:unknown[])=>{
@@ -49,8 +53,8 @@ function plan(objects:Body[],root:Ref) {
   for(const body of early)blocked.add(body);
   // Structural destinations of outline items can also belong to page annotation graphs.
   const outlines=access([docs.Outlines]).filter(item=>{
-    const type=entries(item.value).Type as {value?:string}|undefined;
-    return type?.value!=='StructTreeRoot'&&type?.value!=='StructElem';
+    const type=pdfNameValue(entries(item.value).Type);
+    return type!=='StructTreeRoot'&&type!=='StructElem';
   });
   for(const body of outlines)blocked.add(body);
   const owners=new Map<Body,number>();
@@ -70,7 +74,7 @@ function plan(objects:Body[],root:Ref) {
     }
     return seen;
   });
-  const first=dependencies[0]!;
+  const first=itemAt(dependencies, 0);
   const later=objects.filter(o=>!first.has(o)&&(owners.get(o)??0)>1);
   const others=objects.filter(o=>!owners.has(o)&&(!blocked.has(o)||o===tree));
   const groups=[...first,...later];
@@ -88,7 +92,7 @@ function plan(objects:Body[],root:Ref) {
 // Keep columns byte aligned. The header records the actual minimum for delta columns.
 // A constant column consumes no bytes.
 function column(values:number[],absolute=false) {
-  const min=absolute?0:values.reduce((least,n)=>Math.min(least,n),values[0]!);
+  const min=absolute?0:values.reduce((least,n)=>Math.min(least,n),itemAt(values, 0));
   const range=values.reduce((max,n)=>Math.max(max,n-min),0);
   const size=range===0?0:range<=255?1:range<=65535?2:4;
   const bytes=Buffer.alloc(size*values.length);
@@ -122,7 +126,7 @@ function hints(pages:Page[],widths:number[],pageOffset:number,sharedOffset:numbe
   const sharedHeader=Buffer.alloc(24);
   sharedHeader.writeUInt32BE(sharedNumber,0);
   sharedHeader.writeUInt32BE(sharedOffset,4);
-  sharedHeader.writeUInt32BE(pages[0]!.objects.length,8);
+  sharedHeader.writeUInt32BE(itemAt(pages, 0).objects.length,8);
   sharedHeader.writeUInt32BE(widths.length,12);
   sharedHeader.writeUInt32BE(groupSizes.min,18);
   sharedHeader.writeUInt16BE(groupSizes.bits,22);
@@ -135,13 +139,13 @@ function hints(pages:Page[],widths:number[],pageOffset:number,sharedOffset:numbe
     tables.push(table);
   }
   if(sum(tables)>32*1024*1024)throw new RangeError('PDF 线性化提示表过大。');
-  return {kind:'stream',dict:{kind:'dict',entries:dict},data:Buffer.concat(tables)};
+  return {kind:'stream' as const,dict:{kind:'dict' as const,entries:dict},data:Buffer.concat(tables)};
 }
 
 export function createLinearizedPdf(objects:Body[],root:Ref,info?:Ref,version='1.7',previousId?:string){
   if(!/^(?:1\.[0-7]|2\.0)$/u.test(version))throw new Error('Unsupported PDF output version');
   const {catalog,sections,groups,later,others,early,outlines}=plan(objects,root);
-  const first=sections[0]!;
+  const first=itemAt(sections, 0);
   const tail=[...sections.slice(1).flatMap(p=>p.objects),...later,...others,...outlines];
   if(tail.length+first.objects.length+early.length+1!==objects.length)throw new Error('PDF 线性化对象未能唯一归类。');
   // Later page objects are numbered first. Their xref at EOF is reached from
@@ -153,12 +157,17 @@ export function createLinearizedPdf(objects:Body[],root:Ref,info?:Ref,version='1
   early.forEach((item,i)=>item.ref.objectNumber=begin+2+i);
   first.objects.forEach((item,i)=>item.ref.objectNumber=hint.objectNumber+1+i);
   const encoded=new Map(objects.map(body=>[body,writeObject(body.ref,body.value)]));
-  const chunks=(items:Body[])=>items.map(item=>encoded.get(item)!);
+  const encodedBody=(item: Body)=>{
+    const bytes=encoded.get(item);
+    if(!bytes)throw new Error('线性化页引用了未编码的对象。');
+    return bytes;
+  };
+  const chunks=(items:Body[])=>items.map(encodedBody);
   for(const page of sections){
-    const contents=new Set(linked(entries(page.objects[0]!.value).Contents));
+    const contents=new Set(linked(entries(itemAt(page.objects, 0).value).Contents));
     for(const body of page.objects){
       const start=page.bytes;
-      page.bytes+=encoded.get(body)!.length;
+      page.bytes+=encodedBody(body).length;
       if(contents.has(body.ref)){
         if(!page.contentLength)page.contentStart=start;
         page.contentLength=page.bytes-page.contentStart;
@@ -168,8 +177,8 @@ export function createLinearizedPdf(objects:Body[],root:Ref,info?:Ref,version='1
   const id=fileIdentifiers(chunks(objects),previousId);
   const trailer={Size:objects.length+3,Root:root,...(info?{Info:info}:{}),ID:id};
   const header=latin('%PDF-'+(Number(version)<1.2?'1.2':version)+'\n%\xE2\xE3\xCF\xD3\n');
-  const widths=groups.map(item=>encoded.get(item)!.length);
-  const firstPage=first.objects[0]!.ref.objectNumber;
+  const widths=groups.map(item=>encodedBody(item).length);
+  const firstPage=itemAt(first.objects, 0).ref.objectNumber;
   const layout=(length:number,position:number,size:number,end:number,t:number)=>latin(
     linear.objectNumber+' 0 obj\n<< /Linearized 1 /L '+field(length)+' /H ['+field(position)+' '+field(size)+'] /O '+firstPage+' /E '+field(end)+' /N '+sections.length+' /T '+field(t)+' >>\nendobj\n');
   const offsets=new Map<number,number>();
@@ -180,20 +189,21 @@ export function createLinearizedPdf(objects:Body[],root:Ref,info?:Ref,version='1
   // Reserve fixed-width decimal fields. Neither /Prev nor /L may shift later offsets.
   const windowStart=header.length+layout(0,0,0,0,0).length;
   offsets.set(begin,header.length);
-  offsets.set(catalog.ref.objectNumber,windowStart+headTable(0).length);
+  const catalogOffset=windowStart+headTable(0).length;
+  offsets.set(catalog.ref.objectNumber,catalogOffset);
   const doc=chunks([catalog,...early]);
-  let hintPosition=offsets.get(catalog.ref.objectNumber)!+doc[0]!.length;
-  for(const item of early){offsets.set(item.ref.objectNumber,hintPosition);hintPosition+=encoded.get(item)!.length;}
+  let hintPosition=catalogOffset+itemAt(doc, 0).length;
+  for(const item of early){offsets.set(item.ref.objectNumber,hintPosition);hintPosition+=encodedBody(item).length;}
   offsets.set(hint.objectNumber,hintPosition);
   // Hint table offsets omit the hint stream itself. Xref offsets include it.
   const sharedStart=sections.reduce((n,p)=>n+p.bytes,hintPosition);
-  const outline=outlines.length?[outlines[0]!.ref.objectNumber,sharedStart+sum(chunks(later))+sum(chunks(others)),outlines.length,sum(chunks(outlines))]:[];
-  const stream=writeObject(hint,hints(sections,widths,hintPosition,later.length?sharedStart:0,later[0]?.ref.objectNumber??0,outline) as Parameters<typeof writeObject>[1]);
+  const outline=outlines.length?[itemAt(outlines, 0).ref.objectNumber,sharedStart+sum(chunks(later))+sum(chunks(others)),outlines.length,sum(chunks(outlines))]:[];
+  const stream=writeObject(hint,hints(sections,widths,hintPosition,later.length?sharedStart:0,later[0]?.ref.objectNumber??0,outline));
   const start=hintPosition+stream.length;
   let cursor=start;
   for(const body of [...first.objects,...tail]){
     offsets.set(body.ref.objectNumber,cursor);
-    cursor+=encoded.get(body)!.length;
+    cursor+=encodedBody(body).length;
   }
   const mainStart=cursor;
   const mainHeading='xref\n0 '+begin+'\n';

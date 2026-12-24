@@ -1,3 +1,4 @@
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { imageRegions,reviewCharacters,type imagePlacements } from './pdfOcrGeometry.js';
 import { randomUUID } from 'node:crypto';
@@ -105,6 +106,12 @@ type InputPage=import('../editing/pdfOcrTextLayer.js').LayerRequest['pages'][num
 
 type BatchDecision={lineId:number;text:string;confirmed:true};
 type BatchProposal={pageNumber:number;candidateId:string;decisions:BatchDecision[]};
+
+export function batchProposals(value:unknown):value is BatchProposal[] {
+  return isList(value) && value.every(row=>isObject(row) && typeof row.pageNumber==='number'
+    && typeof row.candidateId==='string' && isList(row.decisions)
+    && row.decisions.every(item=>isObject(item) && typeof item.lineId==='number' && typeof item.text==='string' && item.confirmed===true));
+}
 
 // The client only returns decisions on uncertain digits. All other text and
 // geometry are taken from the immutable candidate attached to the source AST.

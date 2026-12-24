@@ -5,7 +5,8 @@ import {serializePdfNumber} from '@mokrew/document/pdf/document/pdfIncrementalUp
 export function pdfModelOverlayDocument(ast:ReturnType<typeof createPdfDocumentAst>,overlayRef:string,width:number,height:number,scale:number) {
     const model=ast.model;
     const [objectNumber,generationNumber]=overlayRef.split(':').map(Number);
-    const overlay={...ref(objectNumber!),generationNumber:generationNumber!};
+    if (objectNumber===undefined || generationNumber===undefined) throw new Error('Invalid PDF model overlay reference');
+    const overlay={...ref(objectNumber),generationNumber:generationNumber};
     const last=maxPdfObjectNumber(model);
     const root=ref(last+1),pages=ref(last+2),page=ref(last+3),drawing=ref(last+4);
     const original=model.catalog.entries;

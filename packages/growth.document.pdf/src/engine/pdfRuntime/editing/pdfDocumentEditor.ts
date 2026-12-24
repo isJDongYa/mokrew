@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { ContentAst } from '../document/pdfDocumentContentAst.js';
 import type { PdfEnvironment, Pdf2DocumentEditCommand } from '../pdfTypes.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
@@ -41,7 +42,7 @@ function sameReference(left: PdfValue | undefined, right: PdfRefValue) {
 function pageContents(model: PdfDocumentModel, page: PdfPageModel) {
     const contents = page.dict.entries.Contents;
     const resolved = model.resolve(contents);
-    return Array.isArray(resolved) ? resolved : [contents];
+    return isList(resolved) ? resolved : [contents];
 }
 
 export type PdfEditInput = DocumentFields | PdfReplayCommand;
@@ -55,7 +56,7 @@ function readSelection(value: unknown): Selection {
 }
 
 function selectionPath(value: unknown): value is DocumentFields[] {
-    return Array.isArray(value) && value.length>0 && value.length<=16 && value.every(isCommandObject);
+    return isList(value) && value.length>0 && value.length<=16 && value.every(isCommandObject);
 }
 
 function selectionIndex(value: unknown): number {
@@ -71,10 +72,10 @@ function normalizeAstTarget(base: PdfDocumentAst, staged: PdfDocumentAst, comman
         if (!isCommandObject(handle) || typeof handle.nodeId!=='string' || handle.revision===undefined || handle.documentId===undefined)
             throw conflict('PDF 对象编辑目标不完整','PDF_AST_INVALID_SELECTION');
         checkRevision(base,handle);
-        let ref;
+        let ref: string | undefined;
         if (command.kind==='pdf.setFormFieldValue') {
             const matches=extractPdfAcroFormFields(staged.model).filter(field=>field.terminal && field.name===command.fieldName);
-            if (matches.length===1) ref=matches[0]!.ref;
+            if (matches.length===1) ref=itemAt(matches, 0).ref;
         } else if (typeof command.annotationId==='string' && command.annotationId.startsWith('annot:')) {
             ref=command.annotationId.slice(6);
         }
@@ -199,7 +200,7 @@ function operationState(node: ContentAst['nodes'][number] | undefined) {
 function contentChanges(before: ContentAst | undefined, after: ContentAst | undefined) {
     const previous = new Map((before?.nodes ?? []).map(node => [node.meta.nodeId, node]));
     const current = new Map((after?.nodes ?? []).map(node => [node.meta.nodeId, node]));
-    const changes = [];
+    const changes: { kind: string; nodeId: string; }[] = [];
     for (const id of new Set([...previous.keys(), ...current.keys()])) {
         const oldNode = previous.get(id);
         const newNode = current.get(id);
@@ -237,7 +238,7 @@ export function resolvePdfEditorSelection(ast: PdfDocumentAst, edit: DocumentFie
 }
 
 function checkedEditorInput<T extends Record<string, unknown>>(edit: T) {
-    if (!edit || typeof edit !== 'object' || Array.isArray(edit) || typeof edit.operation !== 'string'
+    if (!edit || typeof edit !== 'object' || isList(edit) || typeof edit.operation !== 'string'
         || !editorOperationName.test(edit.operation) || Object.hasOwn(edit, 'kind')) {
         throw new TypeError('Expected a PDF editor operation');
     }
@@ -258,7 +259,7 @@ function editorReplayInput(edit: DocumentFields, nested = false): Selection {
     const {operation, ...details} = checkedEditorInput(edit);
     if (operation !== 'batch') return { ...details, kind: 'pdf.' + operation };
     const { edits, ...scope } = details;
-    if (nested || !Array.isArray(edits) || edits.length === 0 || edits.length > 1_000) {
+    if (nested || !isList(edits) || edits.length === 0 || edits.length > 1_000) {
         throw new RangeError('A PDF edit batch requires 1 to 1,000 individual operations');
     }
     return { ...scope, kind: 'document.batch', commands: edits.map((item: unknown) => {
@@ -283,7 +284,7 @@ function decodeCommand(input: Selection): Pdf2DocumentEditCommand {
 }
 
 function batchCommands(value: unknown): Selection[] {
-    if (!Array.isArray(value) || value.length === 0) throw new RangeError('PDF document batch commands must not be empty');
+    if (!isList(value) || value.length === 0) throw new RangeError('PDF document batch commands must not be empty');
     if (value.length > 1_000) throw new RangeError('PDF document batch cannot contain more than 1,000 commands');
     return value.map((item: unknown) => {
         if (!isCommandObject(item) || typeof item.kind !== 'string' || item.kind === 'document.batch') {
@@ -344,7 +345,7 @@ export function editPdfDocumentAst(before: PdfDocumentAst, edit: PdfEditInput, {
             if(resolved.decoration?.role==='watermark'){
                 validatePdfDecoration(resolved);
                 if(resolved.decoration.face||/[^\x20-\xff]/u.test(resolved.text))
-                    resolved={...resolved,watermarkGlyphs:pdfSystemGlyphs([resolved.text],environmentBonds!,resolved.decoration.face)};
+                    resolved={...resolved,watermarkGlyphs:pdfSystemGlyphs([resolved.text],environmentBonds,resolved.decoration.face)};
             }
         }
         const prepared = replay ? resolved : preparePdfDocumentOperation(resolved, clock);
@@ -376,7 +377,7 @@ export function editPdfDocumentAst(before: PdfDocumentAst, edit: PdfEditInput, {
           { code:'code' in error ? error.code : undefined, operationIndex:index });
       }
     }
-    const structuralChanges = [];
+    const structuralChanges: { kind:string; nodeId:string; objectNumber?:number; generationNumber?:number }[] = [];
     for (const [id, ref] of references) {
         const oldObject = before.objectNodes.get(id);
         const newObject = after.objectNodes.get(id);

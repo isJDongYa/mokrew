@@ -13,7 +13,7 @@ import { createPdfTextMarkupAppearanceStream, pdfTextMarkupRect, validatePdfText
 import { encodeFormValue as encodeTextValue, pdfAppendedTextOperations, writePdfAppendedTextFont, writePdfFormFieldValues, } from './pdfTextAppearanceEditing.js';
 import { createPdfPageTextStreamEdits, validatePdfReplaceTextCommand, } from './pdfPageTextEditing.js';
 import { clonePdfPageForDuplication, validateDuplicatablePdfPage } from './pdfPageDuplication.js';
-import { assertPageCanBeDetached, editablePageTreeContext, materializePdfPageTreeLeafEntries, pdfPageObjectKey as pageObjectKey, pdfSiblingPageOrder, validateCurrentPageNumber, validatePagePosition, validatePdfPageSelection } from './pdfPageSequence.js';
+import { type EditablePage, assertPageCanBeDetached, editablePageTreeContext, materializePdfPageTreeLeafEntries, pdfPageObjectKey as pageObjectKey, pdfSiblingPageOrder, validateCurrentPageNumber, validatePagePosition, validatePdfPageSelection } from './pdfPageSequence.js';
 import { createPdfLinkAnnotationEntries, updatePdfLinkAnnotationEntries, validatePdfLinkAnnotationCommand } from './pdfLinkAnnotationEditing.js';
 import { validatePageBox, validatePdfTextString, validateRgb } from './pdfEditingValidation.js';
 import { isOutlineCommand, validatePdfOutlineCommand, writePdfOutlineCommand } from './pdfOutlineEditing.js';
@@ -59,7 +59,7 @@ import { planPdfPageImport } from './pdfPageImport.js';
 import { planPdfTextStyle } from './pdfTextStyleEditing.js';
 import { planPdfTextBlockGeometry, validatePdfTextBlockGeometry } from './pdfTextBlockGeometry.js';
 import { isPdfStructureMutation, planPdfStructureMutation } from './pdfStructureEditing.js';
-import { planPdfDocumentPartRanges, writePdfDocumentPartRanges } from './pdfDocumentPartEditing.js';
+import { type DocumentPartRange, planPdfDocumentPartRanges, writePdfDocumentPartRanges } from './pdfDocumentPartEditing.js';
 import { pdfInfoXmpChanges, validatePdfCatalogMetadataCommand, validatePdfMetadataCommand, writePdfCatalogMetadata, writePdfMetadata } from './pdfMetadataEditing.js';
 import type { FormChange } from './pdfFormEditingValues.js';
 import { applyPdfFormCommandValues, applyPdfStandardCalculations, validatePdfFormCommand } from './pdfFormEditing.js';
@@ -617,7 +617,7 @@ function validatePdfCommand(model: PdfDocumentModel, command: Pdf2DocumentEditCo
         const page = pdfPageAt(model.getPages(), command.pageNumber);
         const annotation = writablePdfAnnotationContext(model, page, command);
         const subtype = isPdfName(annotation.entries.Subtype) ? annotation.entries.Subtype.value : undefined;
-        if (!PDF_SHAPE_ANNOTATION_TYPES.includes(subtype!)) throw new Error(`PDF shape update requires a ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}, annotation`);
+        if (!PDF_SHAPE_ANNOTATION_TYPES.includes(subtype ?? '')) throw new Error(`PDF shape update requires a ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}, annotation`);
         validatePdfShapeAnnotationCommand({ ...command, shapeType: subtype }, { update: true });
         if (command.text !== undefined) validatePdfTextString(command.text);
         return;
@@ -757,7 +757,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     if (operation.kind === 'pdf.setTextBlockGeometry') return planPdfTextBlockGeometry(model, operation, environmentBonds);
     if (operation.kind==='pdf.replaceImageOccurrence' && operation.target?.nested) return planPdfNestedImageReplacement(model,operation);
     if (operation.kind==='pdf.replaceText' && operation.target?.formText)
-        return planPdfFormTextReplacement(model,operation,environmentBonds!);
+        return planPdfFormTextReplacement(model,operation,environmentBonds);
     switch (operation.kind) {
         case 'pdf.transformPageContent': return planPdfContentTransform(model, operation);
         case 'pdf.importAnnotations': return buildPdfAnnotationImport(model, operation);
@@ -785,7 +785,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     if (graphic) return graphic;
     const metadata:Record<string,string|null> = {};
     const catalogMetadata: import('./pdfMetadataEditing.js').CatalogMetadata = {};
-    let documentPartRanges;
+    let documentPartRanges: DocumentPartRange[] | undefined;
     const viewerPreferences: import('./pdfViewerPreferencesEditing.js').ViewerPreferences = {};
     const optionalContentMutation = createPdfOptionalContentMutation();
     const annotations = new Map<string, Edit<`pdf.add${string}Annotation` | 'pdf.addEmbeddedMedia'>[]>();
@@ -797,7 +797,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     const decorationDeletes = new Map<string, Edit<'pdf.removePageDecoration' | 'pdf.removePageWatermark'>[]>();
     const pageVectors = new Map<string, Edit<'pdf.addVectorShape'>[]>();
     const pageTextReplacements = new Map<string, Edit<'pdf.replaceText'>[]>();
-    const contentStreams = [];
+    const contentStreams: { ref: import('@mokrew/document/pdf/syntax/pdfValues').PdfRefValue; ast: import('../document/pdfDocumentContentAst.js').ContentAst }[] = [];
     const pageImageReplacements = new Set<string>();
     const pageImageAdditions = new Map<string,import('./pdfImageReplacement.js').ImageAddition[]>();
     const pageImageOccurrenceEdits = new Map<string,import('./pdfImagePlacementEditing.js').ImageCommand[]>();
@@ -830,7 +830,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     };
     const originalPages = model.getPages();
     const virtualPages:import('./pdfPageSequence.js').EditablePage[] = originalPages.map(page=>({ ...page }));
-    const detachedPages = [];
+    const detachedPages: EditablePage[] = [];
     const hasPageStructureCommands = commands.some(({ kind }) => ['pdf.insertBlankPage', 'pdf.duplicatePage', 'pdf.deletePage', 'pdf.movePage', 'pdf.keepPages'].includes(kind));
     const pageTree = hasPageStructureCommands ? editablePageTreeContext(model, originalPages) : null;
     function requiredPageTree() {
@@ -1145,7 +1145,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
     const siblingOrder = pageTreeChanged && commands.every(command=>command.kind==='pdf.movePage')
         ? pdfSiblingPageOrder(model,requiredPageTree(),originalPages,virtualPages) : undefined;
     const rebuildPageTree = pageTreeChanged && !siblingOrder;
-    let appendedTextFontRef = null;
+    let appendedTextFontRef: PdfRefValue | null = null;
     const pageSurfaceImages:import('./pdfPageSurfaceEditing.js').SurfaceImages = new Map();
     const touchedPages = new Set([...annotations.keys(), ...annotationDeletes.keys(), ...pageGeometry.keys(), ...pagePresentation.keys(), ...pageTabOrders.keys(),
         ...pageText.keys(), ...decorationDeletes.keys(), ...pageImageReplacements, ...pageImageAdditions.keys(), ...pageImageOccurrenceEdits.keys(), ...pageSurfaces.keys(), ...pageVectors.keys()]);
@@ -1175,7 +1175,7 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
             const existingAnnots = resolveArray(model, page.dict.entries.Annots)
                 .filter((value) => !isPdfRef(value)
                     || !deletedAnnotations.has(objectKey(value.objectNumber, value.generationNumber)));
-            const annotationRefs = [];
+            const annotationRefs: PdfRefValue[] = [];
             for (const addition of additions) {
                 const annotationRef = ref(nextObjectNumber++);
                 annotationRefs.push(annotationRef);
@@ -1248,9 +1248,8 @@ function planPdfMutation(model: PdfDocumentModel, commands: readonly Pdf2Documen
                     if (!addition.stateModel) {
                         const appearanceRef = ref(nextObjectNumber++);
                         addObject(appearanceRef, createPdfNoteAppearance(reply.Rect, reply.C, 1, true));
-                        (reply as typeof reply & { AP: PdfDictValue }).AP = dict({ N: appearanceRef });
-                    }
-                    addObject(annotationRef, dict(reply));
+                        addObject(annotationRef, dict({...reply, AP: dict({ N: appearanceRef })}));
+                    } else addObject(annotationRef, dict(reply));
                 }
                 else if (addition.kind === 'pdf.addFreeTextAnnotation') {
                     const style = pdfFreeTextStyle(addition);

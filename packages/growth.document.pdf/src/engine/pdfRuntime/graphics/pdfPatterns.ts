@@ -1,3 +1,4 @@
+import { isMatrix } from '@mokrew/contracts/pdf-values';
 import type { PdfPatternContext, PdfPatternDict, PdfTilingPatternMetadata } from '../pdfTypes.js';
 import { pdfDictFromValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 function resolvePatternValue(context: PdfPatternContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined): unknown {
@@ -8,7 +9,7 @@ function dictValue(context: PdfPatternContext, dict: PdfPatternDict, key: string
 }
 function integerInRange<const TValues extends readonly number[]>(value: unknown, allowedValues: TValues, fallback: TValues[number]): TValues[number] {
     const numberValue = numericValue(value);
-    return allowedValues.includes(numberValue ?? NaN) ? numberValue! : fallback;
+    return numberValue!==null && allowedValues.includes(numberValue) ? numberValue : fallback;
 }
 function normalizedPdfBox(value: unknown): [number, number, number, number] | null {
     const values = numberArray(value);
@@ -22,9 +23,9 @@ function normalizedPdfBox(value: unknown): [number, number, number, number] | nu
     return [x1, y1, x2, y2];
 }
 function normalizedPdfMatrix(value: unknown): [number, number, number, number, number, number] {
-    const values = numberArray(value);
-    return values && values.length >= 6
-        ? values.slice(0, 6) as [number, number, number, number, number, number]
+    const values = numberArray(value)?.slice(0,6);
+    return isMatrix(values)
+        ? values
         : [1, 0, 0, 1, 0, 0];
 }
 export function resolvePdfTilingPattern(context: PdfPatternContext, value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined): PdfTilingPatternMetadata | null {

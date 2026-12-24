@@ -16,7 +16,8 @@ export function pdfInlineImageResourceId(pageNumber: number, target: { streamObj
 export function parsePdfInlineImageResourceId(resourceId: string) {
     const match = /^pdf-inline-image:(\d+):(\d+):(\d+):(\d+)$/u.exec(resourceId);
     if (!match) return null;
-    const [objectNumber, generationNumber, pageNumber, operatorIndex] = (match.slice(1).map(Number)) as [number, number, number, number];
+    const objectNumber=Number(match[1]), generationNumber=Number(match[2]);
+    const pageNumber=Number(match[3]), operatorIndex=Number(match[4]);
     if (![objectNumber, generationNumber, pageNumber, operatorIndex].every(Number.isSafeInteger)
         || objectNumber < 1 || pageNumber < 1) return null;
     return { objectNumber, generationNumber, pageNumber, operatorIndex, name: pdfInlineImageEditName };

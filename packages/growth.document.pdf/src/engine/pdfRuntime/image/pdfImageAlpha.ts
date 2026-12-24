@@ -27,8 +27,8 @@ function graySoftMask(context: PdfImageEncodingContext,stream: PdfStreamValue,ma
         const raw=readPdfImageRawSamples(data,dimensions.width,1,dimensions.bitsPerComponent,column,row)[0] ?? 0;
         return clampUnit(decodePdfImageSample(raw,dimensions.bitsPerComponent,decode,0));
     };
-    return {...dimensions,opacityAt,matte:numberArray(context.resolveValues!(mask.dict.entries.Matte)),
-        interpolate:context.resolve!(mask.dict.entries.Interpolate)===true};
+    return {...dimensions,opacityAt,matte:numberArray(context.resolveValues(mask.dict.entries.Matte)),
+        interpolate:context.resolve(mask.dict.entries.Interpolate)===true};
 }
 
 function softMaskAlpha(context: PdfImageEncodingContext,stream: PdfStreamValue,width: number,height: number) {
@@ -40,7 +40,7 @@ function softMaskAlpha(context: PdfImageEncodingContext,stream: PdfStreamValue,w
 }
 
 export function pdfStencilSoftMask(context: PdfImageEncodingContext,stream: PdfStreamValue) {
-    let mask;
+    let mask: ReturnType<typeof graySoftMask>;
     try {
         mask=graySoftMask(context,stream,16_777_216);
     } catch {
@@ -59,11 +59,11 @@ function explicitMaskAlpha(context: PdfImageEncodingContext, stream: PdfStreamVa
     const mask = streamFromValue(dictValue(context.objects, stream.dict, 'Mask'));
     if (!mask)
         return null;
-    const imageMask = resolvePdfImageMask(context, mask)!;
+    const imageMask = resolvePdfImageMask(context, mask);
     if (!imageMask) {
         return null;
     }
-    function opacityAt(x: number, y: number) {
+    const opacityAt = (x: number, y: number) => {
         const maskY = maskCoordinate(y, height, imageMask.height);
         const maskX = maskCoordinate(x, width, imageMask.width);
         const raw = readPdfImageRawSamples(imageMask.data, imageMask.width, 1, 1, maskX, maskY)[0] ?? 0;

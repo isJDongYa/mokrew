@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -25,8 +26,8 @@ export const pdfTransitionChoices = [
 ] as const;
 
 const seconds = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
-const fields = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
-const records = (value: unknown): Fields[] => Array.isArray(value) ? value.map(fields) : [];
+const fields = (value: unknown): Fields => value && typeof value === 'object' && !isList(value) ? value as Fields : {};
+const records = (value: unknown): Fields[] => isList(value) ? value.map(fields) : [];
 
 export function startPdfPresentation(app: Workbench, options: PresentationOptions): void {
   const local = (caption: Caption) => officeLabel(app, caption);
@@ -241,7 +242,7 @@ export function startPdfPresentation(app: Workbench, options: PresentationOption
     if (finished) return;
     exit.focus({ preventScroll: true });
     show(enter(current.page, 1));
-  }).catch(error => { close(); app.alert(error) });
+  }).catch((error: unknown) => { close(); app.alert(error) });
 }
 
 function runTransition(old: HTMLElement, current: HTMLElement, transition: Fields): Animation[] {

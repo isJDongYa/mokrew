@@ -18,9 +18,9 @@ export function applyPdfPageGraphicsStateStackOperator(context: PdfPageGraphicsS
         if (previous) {
             restorePdfGraphicsState(context.graphicsState, previous.graphicsState);
             context.textOperationState.textState = { ...previous.textState };
-            if (previous.textMatrix) {
+            if (previous.textMatrix && previous.textLineMatrix) {
                 context.textOperationState.textMatrix = previous.textMatrix;
-                context.textOperationState.textLineMatrix = previous.textLineMatrix!;
+                context.textOperationState.textLineMatrix = previous.textLineMatrix;
             }
         }
         if (previous) context.renderOps.push({ type: 'restore' });

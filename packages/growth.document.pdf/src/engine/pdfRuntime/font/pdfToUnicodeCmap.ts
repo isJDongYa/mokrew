@@ -38,13 +38,13 @@ function parseMapping(text: string,base: PdfToUnicodeMap | null | undefined): Pd
         maxCodeBytes=Math.max(maxCodeBytes,hex.length/2);
     };
     for(const block of text.matchAll(/beginbfchar\b([\s\S]*?)\bendbfchar/gu)){
-        for(const record of block[1]!.matchAll(/<([0-9A-Fa-f\s]+)>\s*<([0-9A-Fa-f\s]*)>/gu)) add(record[1]!,record[2]!);
+        for(const record of (block[1]??'').matchAll(/<([0-9A-Fa-f\s]+)>\s*<([0-9A-Fa-f\s]*)>/gu)) add(record[1]??'',record[2]??'');
     }
     for(const block of text.matchAll(/beginbfrange\b([\s\S]*?)\bendbfrange/gu)){
         const pattern=/<([0-9A-Fa-f\s]+)>\s*<([0-9A-Fa-f\s]+)>\s*(?:<([0-9A-Fa-f\s]+)>|\[([^\]]*)\])/gu;
-        for(const record of block[1]!.matchAll(pattern)){
-            const first=pdfCmapSourceHex(record[1]!);
-            const last=pdfCmapSourceHex(record[2]!);
+        for(const record of (block[1]??'').matchAll(pattern)){
+            const first=pdfCmapSourceHex(record[1]??'');
+            const last=pdfCmapSourceHex(record[2]??'');
             if(!first || first.length!==last?.length) continue;
             const low=Number.parseInt(first,16);
             const high=Number.parseInt(last,16);
@@ -57,9 +57,9 @@ function parseMapping(text: string,base: PdfToUnicodeMap | null | undefined): Pd
                 }
             }
             else{
-                const targets=Array.from(record[4]!.matchAll(/<([0-9A-Fa-f\s]*)>/gu),match=>match[1]);
+                const targets=Array.from((record[4]??'').matchAll(/<([0-9A-Fa-f\s]*)>/gu),match=>match[1]);
                 for(let i=0;i<targets.length && low+i<=high;i++) {
-                    add((low+i).toString(16).padStart(first.length,'0'),targets[i]!);
+                    add((low+i).toString(16).padStart(first.length,'0'),targets[i]??'');
                 }
             }
         }
@@ -83,7 +83,7 @@ function parseMapping(text: string,base: PdfToUnicodeMap | null | undefined): Pd
     function rangeSources(value: string) {
         if (!value || !lengths.has(value.length)) return [];
         const target=BigInt('0x'+Buffer.from(value,'utf16le').swap16().toString('hex'));
-        const candidates=[];
+        const candidates: string[]=[];
         for (const span of spans) {
             if (span.targetLength!==value.length*4) continue;
             const delta=target-span.value;

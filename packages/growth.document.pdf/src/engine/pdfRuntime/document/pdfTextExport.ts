@@ -1,3 +1,5 @@
+import { reader, shape, text, list, optional, flag } from '@mokrew/contracts/response-checks';
+import { object, isObject, numbers, isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { paragraphRegions } from './pdfParagraphRegions.js';
 import { readPdfSemanticAst } from './pdfSemanticAst.js';
@@ -5,7 +7,11 @@ import { readPdfSemanticAst } from './pdfSemanticAst.js';
 type Ast=Parameters<typeof readPdfSemanticAst>[0];
 type Options=Parameters<typeof readPdfSemanticAst>[2];
 type Fields=Record<string,unknown>;
-const rows=(input:unknown):Fields[]=>Array.isArray(input)?input:[];
+const rows=(input:unknown):Fields[]=>isList(input)?input.filter(isObject):[];
+const readBlock=reader(shape({
+  text,role:text,confidence:text,listItem:optional(flag),
+  parts:list(shape({rect:numbers,selection:optional(isObject)})),
+}),'PDF 段落');
 const maxBytes=48*1024*1024;
 
 // Source positions, glyph intervals and line separators are measured in the
@@ -15,7 +21,7 @@ export async function exportPdfText(ast:Ast,selection:unknown,format:unknown,opt
   if((order!=='reading'&&order!=='drawing'&&order!=='geometry')||typeof nativeOnly!=='boolean')
     throw new RangeError('PDF 文字顺序或来源无效');
   const requested=selection??Array.from({length:ast.pages.length},(_,index)=>index+1);
-  if(!Array.isArray(requested)||!requested.length||
+  if(!numbers(requested)||!requested.length||
      requested.some(page=>!Number.isSafeInteger(page)||page<1||page>ast.pages.length))throw new RangeError('PDF 文字导出页码无效');
   const selected=[...new Set<number>(requested)].sort((a,b)=>a-b);
   const pages:Fields[]=[],skipped:Fields[]=[],unresolved:Fields[]=[];
@@ -53,10 +59,10 @@ export async function exportPdfText(ast:Ast,selection:unknown,format:unknown,opt
     const regions=new Map<string,unknown>();
     const emit=paragraphRegions(false,block=>{regions.set(block.id,block.region);return true},new Map());
     for(const data of pages){
-      const area=data.area as Fields;
-      const blocks=rows(data.paragraphs).map(row=>({...row,id:data.page+'/'+String(row.id)}));
+      const area=object(data.area);
+      const blocks=rows(data.paragraphs).map(row=>({...readBlock(row),id:data.page+'/'+String(row.id)}));
       emit({page:Number(data.page),pageId:String(data.pageId),width:Number(area.width),height:Number(area.height),
-        blocks:blocks as NonNullable<Parameters<typeof emit>[0]>['blocks']});
+        blocks:blocks});
     }
     emit();
     for(const data of pages)for(const block of rows(data.paragraphs))block.region=regions.get(data.page+'/'+String(block.id));

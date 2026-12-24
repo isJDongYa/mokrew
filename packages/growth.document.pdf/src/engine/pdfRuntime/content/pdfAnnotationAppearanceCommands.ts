@@ -1,7 +1,8 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import type {
-  PdfAnnotationAppearanceCommandContext, PdfPathState, PdfTransparencyGroupSnapshot, PdfXObjectContext,
+  PdfAnnotationAppearanceCommandContext, PdfPathState,
 } from '../pdfTypes.js';
-import type { PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfValue, PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { restorePdfGraphicsState, snapshotPdfGraphicsState, } from './pdfGraphicsStateOperations.js';
 import { clearPdfPathState } from './pdfPathOperations.js';
 import { pdfFreeTextAppearanceProgram, pdfFreeTextStyle } from '../editing/pdfFreeTextEditing.js';
@@ -67,10 +68,10 @@ function appendEmbeddedPoster(context: PdfAnnotationAppearanceCommandContext, va
     const width=pdfNumericValue(pdfDictValue(context.document.objects,stream.dict,'Width'));
     const height=pdfNumericValue(pdfDictValue(context.document.objects,stream.dict,'Height'));
     const box=normalizedRect(rect);
-    if (!box?.width || !box.height || !Number.isInteger(width) || !Number.isInteger(height)
-        || width!<=0 || height!<=0 || width!*height!>4_194_304) return false;
+    if (!box?.width || !box.height || width===null || height===null || !Number.isInteger(width) || !Number.isInteger(height)
+        || width<=0 || height<=0 || width*height>4_194_304) return false;
     try {
-        const image=createPdfInlineImageCommand({ ...context,objects:context.document.objects } as PdfAnnotationAppearanceCommandContext & PdfXObjectContext,stream.dict,stream.data);
+        const image=createPdfInlineImageCommand({ ...context,objects:context.document.objects },stream.dict,stream.data);
         context.renderOps.push({type:'save'}, {type:'transform',matrix:[box.width,0,0,box.height,box.x,box.y]},
             image,{type:'restore'});
         return true;
@@ -91,12 +92,12 @@ export function appendPdfAnnotationAppearanceCommands(context: PdfAnnotationAppe
         // Never treat it as ordinary text, searchable content or a form object.
         const protectedWidget = document.agentReading && subtype==='Widget'
             && pdfNameValue(resolvePdfValue(document.objects,inheritedPdfFormFieldValue(document,annotation,'FT')))==='Tx'
-            && (pdfNumericValue(resolvePdfValue(document.objects,inheritedPdfFormFieldValue(document,annotation,'Ff')))! & 8192);
+            && ((pdfNumericValue(resolvePdfValue(document.objects,inheritedPdfFormFieldValue(document,annotation,'Ff'))) ?? 0) & 8192);
         if (protectedWidget || context.hideReview && !['Widget','Link','Redact'].includes(subtype)
             || context.comments === false && subtype !== 'Widget' || context.forms === false && subtype === 'Widget'
             || !pdfAnnotationIsVisible(annotation, context.usage, document.objects)
-            || annotation.entries.ExData && !pdfModelMarkupIsVisible(document as typeof document & Parameters<typeof pdfModelMarkupIsVisible>[0],annotation.entries.ExData,page)
-            || !context.optionalContent!.isOptionalContentVisible(annotation.entries.OC, context.currentResources())) {
+            || annotation.entries.ExData && !pdfModelMarkupIsVisible(document,annotation.entries.ExData,page)
+            || !context.optionalContent.isOptionalContentVisible(annotation.entries.OC, context.currentResources())) {
             hidden.add(id);
             continue;
         }
@@ -106,30 +107,31 @@ export function appendPdfAnnotationAppearanceCommands(context: PdfAnnotationAppe
         const authoredAppearance = pdfAnnotationAppearanceStream(document.objects, annotation, phase);
         const inputs = !authoredAppearance && subtype === 'FreeText' && pdfGeneratedFreeTextInputs(document,annotation);
         const generated = inputs && pdfFreeTextAppearanceProgram(pdfFreeTextStyle({},inputs));
-        const transient = generated ? { dict:{kind:'dict' as const,entries:generated.entries} } : undefined;
-        const appearance = authoredAppearance ?? transient ?? (subtype === 'Widget' && rect
+        const transient: {dict:PdfDictValue} | undefined = generated ? { dict:{kind:'dict' as const,entries:generated.entries} } : undefined;
+        const stored = authoredAppearance ?? (subtype === 'Widget' && rect
             ? createPdfPushButtonIconAppearance(document, annotation, rect, phase)
             : null);
-        const bbox = pdfNumberArray(pdfDictValue(document.objects, appearance?.dict as Parameters<typeof pdfDictValue>[1], 'BBox'));
+        const appearance = stored ?? transient;
+        const bbox = pdfNumberArray(pdfDictValue(document.objects, appearance?.dict, 'BBox'));
         if (!rect) {
             continue;
         }
-        if (!appearance || !bbox) {
+        if (!appearance || !isBox(bbox)) {
             if (!appendEmbeddedPoster(context,value,subtype,rect)) appendGeneratedAnnotationAppearance(context, annotation, rect);
             continue;
         }
-        if (!context.optionalContent!.isOptionalContentVisible((appearance.dict.entries as Record<string, PdfValue>).OC,context.currentResources())) continue;
-        const matrix = pdfAnnotationAppearancePlacement(rect, bbox, pdfNumberArray(pdfDictValue(document.objects, appearance.dict as Parameters<typeof pdfDictValue>[1], 'Matrix'))!,
-            annotation,page,value=>resolvePdfValue(document.objects,value as PdfValue | undefined));
+        if (!context.optionalContent.isOptionalContentVisible((appearance.dict.entries).OC,context.currentResources())) continue;
+        const matrix = pdfAnnotationAppearancePlacement(rect, bbox, pdfNumberArray(pdfDictValue(document.objects, appearance.dict, 'Matrix')) ?? undefined,
+            annotation,page,value=>resolvePdfValue(document.objects,value));
         if (!matrix) {
             continue;
         }
         const previousGraphicsState = snapshotPdfGraphicsState(context.graphicsState);
         const previousPathState = { ...context.pathState };
-        const appearanceResources = pdfDictFromValue(pdfDictValue(document.objects, appearance.dict as Parameters<typeof pdfDictValue>[1], 'Resources'))
+        const appearanceResources = pdfDictFromValue(pdfDictValue(document.objects, appearance.dict, 'Resources'))
             ?? context.currentResources();
         const blend=pdfBlendModeFromValue(pdfDictValue(document.objects,annotation,'BM')) ?? 'Normal';
-        const authoredGroup=resolvePdfTransparencyGroup(document.objects,(appearance.dict.entries as Record<string, PdfValue>).Group,bbox as [number, number, number, number]);
+        const authoredGroup=resolvePdfTransparencyGroup(document.objects,(appearance.dict.entries).Group,bbox);
         const group=authoredGroup ?? (blend!=='Normal' ? {bbox,isolated:true,knockout:false} : undefined);
         context.renderOps.push({ type: 'save' }, { type: 'transform', matrix: [...matrix] });
         context.renderOps.push({ type: 'beginPath' }, {
@@ -142,7 +144,7 @@ export function appendPdfAnnotationAppearanceCommands(context: PdfAnnotationAppe
         if (group) {
             context.renderOps.push({type:'setGraphicsAlpha',fillAlpha:1,strokeAlpha:1},
                 {type:'setSoftMask',softMask:null},{type:'setGraphicsBlendMode',mode:blend},
-                {type:'beginTransparencyGroup',group: group as PdfTransparencyGroupSnapshot});
+                {type:'beginTransparencyGroup',group: group});
             context.graphicsState.fillAlpha=1;
             context.graphicsState.strokeAlpha=1;
             context.graphicsState.blendMode='Normal';
@@ -152,7 +154,9 @@ export function appendPdfAnnotationAppearanceCommands(context: PdfAnnotationAppe
         context.graphicsState.ctm = multiplyPdfMatrix(context.graphicsState.ctm, matrix);
         clearPdfPathState(context.pathState);
         try {
-            context.processContent(generated ? generated.program : appearance as PdfStreamValue, undefined, {
+            const program=generated ? generated.program : stored;
+            if (program==null) continue;
+            context.processContent(program, undefined, {
                 kind: generated ? 'generated-annotation-appearance' : 'annotation-appearance',
             });
         }

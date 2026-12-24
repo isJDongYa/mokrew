@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -43,18 +44,18 @@ export function validPdfIsoDeclaration(entry: import('@mokrew/document/pdf/synta
 }
 export function pdfExtensionDeclarations(document: PdfDocumentModel, effectiveVersion = effectivePdfVersion(document)) {
     const declarations = document.catalog.entries.Extensions;
-    const extensions = [];
+    const extensions: { prefix: string; baseVersion: string | null; level: number; revision: string | undefined; url: string | undefined; standard: string | undefined; versionMatches: boolean; revisionMatches: boolean | undefined; support: string; }[] = [];
     if (isPdfDict(declarations)) {
         for (const [prefix, group] of Object.entries(declarations.entries)) {
             if (prefix === 'Type') continue;
-            for (const entry of Array.isArray(group) ? group : [group]) {
+            for (const entry of isList(group) ? group : [group]) {
                 if (!isPdfDict(entry)) continue;
                 const baseVersion = pdfNameValue(entry.entries.BaseVersion);
                 const level = entry.entries.ExtensionLevel;
-                if (!versionParts(baseVersion) || typeof level!=='number' || !Number.isSafeInteger(level)) continue;
+                if (!baseVersion || !versionParts(baseVersion) || typeof level!=='number' || !Number.isSafeInteger(level)) continue;
                 const published = publishedExtensions[(prefix + '/' + baseVersion + '/' + level)];
                 const revision = decodePdfTextString(entry.entries.ExtensionRevision);
-                const versionMatches = !versionIsHigher(baseVersion, effectiveVersion!);
+                const versionMatches = effectiveVersion !== null && !versionIsHigher(baseVersion, effectiveVersion);
                 const revisionMatches = published?.revision === revision || published?.revision === undefined;
                 extensions.push({
                     prefix, baseVersion, level,

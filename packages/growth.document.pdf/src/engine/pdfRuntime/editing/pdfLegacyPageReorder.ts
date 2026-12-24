@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { Pdf2DocumentEditCommand } from '../pdfTypes.js';
 import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -15,7 +16,7 @@ function isStructuralValue(value: PdfValue): boolean {
   if (value === null || typeof value === 'boolean' || Number.isFinite(value)) return true;
   if (isPdfName(value)) return true;
   if (isPdfRef(value)) return Number.isSafeInteger(value.objectNumber) && Number.isSafeInteger(value.generationNumber);
-  if (Array.isArray(value)) return value.every(isStructuralValue);
+  if (isList(value)) return value.every(isStructuralValue);
   return isPdfDict(value) && Object.values(value.entries).every(isStructuralValue);
 }
 
@@ -24,7 +25,7 @@ export function openPdfLegacyPageReorder(locked: PdfDocumentModel, authenticated
   const { security, catalog } = authenticated;
   const { Encrypt, ID, AuthCode } = locked.trailer.entries;
   const encryption = locked.resolve(Encrypt);
-  if (!isPdfDict(encryption)) return;
+  if (security.decryption.status !== 'authenticated' || !isPdfDict(encryption)) return;
   const bits = encryption.entries.Length ?? 40;
   const { method, keyLengthBits, authenticatedAs } = security.decryption;
   const passwordProtected = security.filter === 'Standard' && security.revision === 3;
@@ -33,7 +34,7 @@ export function openPdfLegacyPageReorder(locked: PdfDocumentModel, authenticated
     || method !== 'RC4' || authenticatedAs !== 'owner' || bits !== keyLengthBits
     || !Number.isInteger(bits) || bits < 40 || bits > 128 || bits % 8 !== 0
     || !supportedVersions.has(effectivePdfVersion(authenticated) ?? '')
-    || !isPdfRef(Encrypt) || !Array.isArray(ID) || ID.length !== 2
+    || !isPdfRef(Encrypt) || !isList(ID) || ID.length !== 2
     || typeof ID[0] !== 'string' || !ID[0].length || typeof ID[1] !== 'string'
     || encryption.entries.CF !== undefined || encryption.entries.StmF !== undefined
     || encryption.entries.StrF !== undefined || encryption.entries.EFF !== undefined
@@ -47,7 +48,7 @@ export function openPdfLegacyPageReorder(locked: PdfDocumentModel, authenticated
   const permanentId=ID[0];
   const pages = authenticated.getPages();
   if (pages.length < 2) return;
-  let tree;
+  let tree: ReturnType<typeof editablePageTreeContext>;
   try {
     tree = editablePageTreeContext(authenticated, pages);
   } catch {
@@ -56,7 +57,7 @@ export function openPdfLegacyPageReorder(locked: PdfDocumentModel, authenticated
   if (tree.nodes.size !== 1 || !isStructuralValue(tree.root)) return;
   const rootKey = referenceKey(tree.rootRef);
   const { Kids, ...originalEntries } = tree.root.entries;
-  if (!Array.isArray(Kids) || !Kids.every(isPdfRef)) return;
+  if (!isList(Kids) || !Kids.every(isPdfRef)) return;
   const originalOrder = Kids.map(referenceKey).sort();
 
   let open = true;
@@ -79,7 +80,7 @@ export function openPdfLegacyPageReorder(locked: PdfDocumentModel, authenticated
         throw new Error('Legacy PDF encryption only permits a structural page-tree update');
       }
       const { Kids: reordered, ...unchanged } = value.entries;
-      if (!Array.isArray(reordered) || reordered.length !== Kids.length || !reordered.every(isPdfRef)
+      if (!isList(reordered) || reordered.length !== Kids.length || !reordered.every(isPdfRef)
         || !isDeepStrictEqual(reordered.map(referenceKey).sort(), originalOrder)
         || !isDeepStrictEqual(unchanged, originalEntries)) {
         throw new Error('Legacy PDF encryption only permits rearranging the original page references');

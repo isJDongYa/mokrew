@@ -43,7 +43,8 @@ export function resolvePdfStructureAttributes(elements:Element[],classes:ClassEn
         };
         if (parent) for (const item of parent.effectiveAttributes??[]) {
             for (const [key,value] of Object.entries(item.values)) {
-                if(inherits(item.owner,key,parent,element,version)) put(item.owner,key,value,item.origins[key]!);
+                const origin=item.origins[key];
+                if(origin && inherits(item.owner,key,parent,element,version)) put(item.owner,key,value,origin);
             }
         }
         function assign(entries:Attr[]|undefined,className?:string) {
@@ -71,12 +72,13 @@ export function pdfStructureAttribute(element:Element,owner:string,key:string,wt
     initialStyle?:{fillColor?:number[];horizontal?:number;vertical?:number}) {
     const attr=element.effectiveAttributes?.find(item=>item.owner===owner);
     if(attr && Object.hasOwn(attr.values,key)) {
-        const via=attr.origins[key]!;
-        return {value:attr.values[key],origin:via.element===element.id ? via.source : 'inherited',via};
+        const via=attr.origins[key];
+        if(via) return {value:attr.values[key],origin:via.element===element.id ? via.source : 'inherited',via};
     }
     if(owner==='FENote' && key==='NoteType' && wtpdf) return {origin:'default',value:'None'};
-    if(Object.hasOwn(defaults,owner) && Object.hasOwn(defaults[owner]!,key))
-        return {origin:'default',value:defaults[owner]![key]};
+    const ownerDefaults=defaults[owner];
+    if(ownerDefaults && Object.hasOwn(defaults,owner) && Object.hasOwn(ownerDefaults,key))
+        return {origin:'default',value:ownerDefaults[key]};
     if(owner==='Layout') {
         if (['BorderColor','Color','TextDecorationColor'].includes(key)) return {origin:'content',
             property:'initialFillColor',value:initialStyle?.fillColor};

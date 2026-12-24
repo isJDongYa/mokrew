@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { attributeValue } from '../document/pdfSignatureAsn1.js';
 import { createPrivateKey, createPublicKey, X509Certificate } from 'node:crypto';
 import type { KeyObject } from 'node:crypto';
@@ -45,7 +46,7 @@ async function signingBags(input: Uint8Array, password: ArrayBuffer): Promise<Ba
     throw new Error('The PKCS #12 file has an unsupported privacy mode.');
   await safe.parseInternalValues({ safeContents: safe.safeContents.map(() => ({ password })) });
   const decoded: unknown = safe.parsedValue;
-  if (!decoded || typeof decoded !== 'object' || !('safeContents' in decoded) || !Array.isArray(decoded.safeContents))
+  if (!decoded || typeof decoded !== 'object' || !('safeContents' in decoded) || !isList(decoded.safeContents))
     throw new Error('Missing PKCS #12 safe contents.');
   const entries: readonly unknown[] = decoded.safeContents;
   return entries.flatMap((entry, index) => {
@@ -128,7 +129,7 @@ export async function loadPdfSigningMaterial(input: Uint8Array, password: string
         const keyed = id === undefined ? [] : matching.filter(item => item.keyIds.has(id));
         const candidates = id === undefined ? matching : keyed.length ? keyed : matching.filter(item => !item.keyIds.size);
         if (candidates.length !== 1) continue;
-        const leaf = candidates[0]!;
+        const leaf = itemAt(candidates, 0);
         const x509 = leaf.x509;
         const fingerprint = x509.fingerprint256;
         if (result.has(fingerprint) || selected !== undefined && selected !== fingerprint
@@ -138,7 +139,7 @@ export async function loadPdfSigningMaterial(input: Uint8Array, password: string
           validFrom: x509.validFromDate.toISOString(), validUntil: x509.validToDate.toISOString(), algorithm: rsa ? 'RSA' : 'EC',
         };
         const privateKey = selected === undefined ? undefined : await crypto.subtle.importKey('pkcs8', der,
-          rsa ? { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } : { name: 'ECDSA', namedCurve: curve! }, false, ['sign']);
+          rsa ? { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' } : { name: 'ECDSA', namedCurve: curve }, false, ['sign']);
         result.set(fingerprint, { identity, leaf, chain: issuingChain(leaf, all.values()), privateKey });
       } finally { new Uint8Array(der).fill(0) }
     }

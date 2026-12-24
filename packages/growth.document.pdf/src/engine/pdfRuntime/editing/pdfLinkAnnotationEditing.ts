@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { type Link, type LinkTarget } from './pdfAnnotationCommands.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validateCurrentPageNumber } from './pdfPageSequence.js';
@@ -21,8 +22,8 @@ export function validatePdfLinkAnnotationCommand(command: Link, { pageCount, upd
     if (command.x !== undefined && hasQuadPoints) {
         const bounds = pdfLinkQuadPointsRect(quad);
         const epsilon = 0.001;
-        if (bounds[0]! < command.x - epsilon || bounds[1]! < command.y - epsilon
-            || bounds[2]! > command.x + command.width + epsilon || bounds[3]! > command.y + command.height + epsilon) {
+        if (itemAt(bounds, 0) < command.x - epsilon || itemAt(bounds, 1) < command.y - epsilon
+            || itemAt(bounds, 2) > command.x + command.width + epsilon || itemAt(bounds, 3) > command.y + command.height + epsilon) {
             throw new RangeError('PDF Link QuadPoints must be contained by the annotation rectangle');
         }
     }
@@ -63,7 +64,7 @@ export function updatePdfLinkAnnotationEntries(source: Record<string, PdfValue>,
 }
 
 function validatePdfLinkQuadPoints(value: number[]) {
-    if (!Array.isArray(value) || value.length < 8 || value.length % 8 !== 0
+    if (!isList(value) || value.length < 8 || value.length % 8 !== 0
         || value.some((coordinate) => !Number.isFinite(coordinate))) {
         throw new TypeError('PDF Link QuadPoints must contain one or more groups of eight finite coordinates');
     }
@@ -84,7 +85,7 @@ function pdfLinkQuadPointsRect(value: number[]) {
 }
 
 function validatePdfLinkTarget(target: LinkTarget, pageCount: number, namedDestinationNames: Set<string>) {
-    if (!target || typeof target !== 'object' || Array.isArray(target)) {
+    if (!target || typeof target !== 'object' || isList(target)) {
         throw new TypeError('PDF Link annotation requires a target');
     }
     if (target.kind === 'page') {
@@ -104,7 +105,7 @@ function validatePdfLinkTarget(target: LinkTarget, pageCount: number, namedDesti
         throw new TypeError('PDF Link annotation target must be a URI or page');
     }
     if (/\p{Surrogate}/u.test(target.uri)) throw new TypeError('PDF Link annotation URI contains an invalid Unicode scalar value');
-    let uri;
+    let uri: URL;
     try { uri = new URL(target.uri); }
     catch { throw new TypeError('PDF Link annotation URI must be absolute'); }
     if (!SAFE_URI_SCHEMES.has(uri.protocol.toLocaleLowerCase('und'))) {

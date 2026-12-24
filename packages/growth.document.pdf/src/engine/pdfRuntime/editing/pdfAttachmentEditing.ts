@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Pdf2DocumentEditCommand } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -186,7 +187,7 @@ function collectionTextBytes(value: string, previous = '') {
 }
 
 function renameCollectionAttachment(previousKey: string, filename: string, folderIds: Set<number>) {
-    const folderTag = /^(<([0-9]+)>)/u.exec(decodePdfTextString(previousKey)!);
+    const folderTag = /^(<([0-9]+)>)/u.exec(decodePdfTextString(previousKey) ?? '');
     const prefix = folderTag && folderIds.has(Number(folderTag[2])) ? folderTag[1] : '';
     return collectionTextBytes(prefix + filename, previousKey);
 }
@@ -269,7 +270,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
         const originalFileSpecValue = context.fileSpecRef ?? context.nameTreeValue ?? context.associatedValue ?? context.fileSpec;
         if (command.kind === 'pdf.deleteAttachment') {
             if (index >= 0) {
-                if (initialDocument === entries[index]!.name) initialDocument = undefined;
+                if (initialDocument === itemAt(entries, index).name) initialDocument = undefined;
                 entries.splice(index, 1);
                 namesChanged = true;
             }
@@ -342,7 +343,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
         }
         replaceEntries(fileSpecRef, fileSpecEntries);
         if (index >= 0 && (command.filename !== undefined || !context.fileSpecRef)) {
-            const previousKey = entries[index]!.name;
+            const previousKey = itemAt(entries, index).name;
             const nextKey = command.filename === undefined ? previousKey : collection
                 ? renameCollectionAttachment(previousKey, filename, folderIds) : pdfNameTreeTextKey(filename);
             if (collection && nextKey !== previousKey) {
@@ -351,7 +352,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
                 }
                 if (initialDocument === previousKey) initialDocument = nextKey;
             }
-            entries[index] = { ...entries[index]!, name: nextKey, value: fileSpecRef };
+            entries[index] = { ...itemAt(entries, index), name: nextKey, value: fileSpecRef };
             namesChanged = true;
         }
     }

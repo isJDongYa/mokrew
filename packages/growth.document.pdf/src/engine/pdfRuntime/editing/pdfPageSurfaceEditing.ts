@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfPageModel } from '../pdfTypes.js';
 import type { PdfStreamValue, PdfValue, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { privateValue } from '../privateEntries.js';
@@ -67,9 +68,9 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
     }) {
     if (!background && !watermarks.length) return;
     const source = resolveValue(entries.Contents);
-    const contents = Array.isArray(source) ? [...source] : entries.Contents ? [entries.Contents] : [];
+    const contents = isList(source) ? [...source] : entries.Contents ? [entries.Contents] : [];
     const box = resolveValue(entries.CropBox) ?? page.cropBox;
-    if (!Array.isArray(box)) throw new Error('Invalid PDF background box');
+    if (!isList(box)) throw new Error('Invalid PDF background box');
     const [left,bottom,right,top]=box;
     if(typeof left!=='number' || typeof bottom!=='number' || typeof right!=='number' || typeof top!=='number') throw new Error('Invalid PDF background box');
     const width = right - left, height = top - bottom;
@@ -100,8 +101,8 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
             if (isPdfName(binding)) delete xObjects[binding.value];
         }
         if (background.color !== null) {
-            let program;
-            let resource;
+            let program: string;
+            let resource: string | undefined;
             if (background.color) {
                 program = ['/Artifact BMC', 'q', `${background.color.map(num).join(' ')} rg`,
                     `${[left, bottom, width, height].map(num).join(' ')} re f`, 'Q', 'EMC'].join('\n');

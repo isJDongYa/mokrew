@@ -58,7 +58,7 @@ export function evaluateSampledPdfFunction(context: PdfFunctionContext, stream: 
         }
         if (weight === 0) continue;
         for (let component = 0; component < outputComponents; component += 1) {
-            result[component]! += readComponent(indices, component) * weight;
+            result[component] = (result[component] ?? 0) + readComponent(indices, component) * weight;
         }
     }
     return clampPdfFunctionOutputs(result, range);

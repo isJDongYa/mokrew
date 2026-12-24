@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { normalizedBox } from './pdfRedactionCoverage.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import type { PdfDictValue, PdfValue, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -159,7 +160,7 @@ export function updatePdfRedactAnnotation({ model, command, entries, annotationR
 }
 
 function validateRedactQuadPoints(value: readonly number[]) {
-    if (!Array.isArray(value) || value.length === 0 || value.length % 8 !== 0
+    if (!isList(value) || value.length === 0 || value.length % 8 !== 0
         || value.some((item) => !Number.isFinite(item))) {
         throw new TypeError('PDF Redact annotation QuadPoints must contain one or more groups of eight finite coordinates');
     }
@@ -180,12 +181,12 @@ function validateDefaultAppearance(value: string) {
 }
 
 function cloneOptionalArray(value: PdfValue | undefined) {
-    return Array.isArray(value) ? [...value] : undefined;
+    return isList(value) ? [...value] : undefined;
 }
 
 function assignOptionalEntry(entries: Record<string, PdfValue>, key: string, value: PdfValue | undefined) {
     if (value === undefined || value === null || value === '') delete entries[key];
-    else entries[key] = Array.isArray(value) ? [...value] : value;
+    else entries[key] = isList(value) ? [...value] : value;
 }
 
 function normalizedRect(value: PdfValue | undefined): Rect {
@@ -195,14 +196,14 @@ function normalizedRect(value: PdfValue | undefined): Rect {
 }
 
 function validateRgb(value: readonly number[], label: string) {
-    if (!Array.isArray(value) || value.length !== 3
+    if (!isList(value) || value.length !== 3
         || value.some((item) => !Number.isFinite(item) || item < 0 || item > 1)) {
         throw new TypeError(`PDF Redact annotation ${label} must contain three numbers from 0 through 1`);
     }
 }
 
 function rgb(value: PdfValue | undefined, fallback: number[]) {
-    return Array.isArray(value) && value.length === 3 && value.every((c): c is number=>typeof c==="number"&&Number.isFinite(c))
+    return isList(value) && value.length === 3 && value.every((c): c is number=>typeof c==="number"&&Number.isFinite(c))
         ? [...value]
         : [...fallback];
 }

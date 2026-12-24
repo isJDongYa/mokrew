@@ -182,7 +182,7 @@ export interface PdfAnnotationAppearanceCommandContext {
   comments?: boolean;
   forms?: boolean;
   usage?: string;
-  optionalContent?: PdfOptionalContentVisibilityContext;
+  optionalContent: PdfOptionalContentVisibilityContext;
   annotationAppearance?: { id:string; phase:string };
   environmentBonds?: PdfEnvironment;
 }
@@ -875,13 +875,7 @@ export interface PdfSecuritySnapshot {
   };
   cryptFilters: PdfCryptFilterSnapshot[];
   fileIds: string[];
-  decryption: {
-    status: 'not-encrypted' | 'unsupported' | 'authenticated';
-    reason?: string;
-    authenticatedAs?: 'user' | 'owner';
-    method?: Exclude<PdfStandardCryptMethod, 'Unsupported'>;
-    keyLengthBits?: number;
-  };
+  decryption: import('./document/pdfSecurity.js').PdfSecuritySnapshot['decryption'];
   integrity?: import('./document/pdfSecurityExtensions.js').PdfMacDeclaration;
   publicKeyHandler?: import('./document/pdfSecurityExtensions.js').PdfPublicKeyHandler;
   extensionAlgorithms?: string[];
@@ -1210,7 +1204,7 @@ export interface PdfTextState {
   wordSpacing: number;
   horizontalScale: number;
   textRise: number;
-  renderingMode: number;
+  renderingMode: 0|1|2|3|4|5|6|7;
   fontReference?: PdfRefValue;
 }
 
@@ -1220,7 +1214,7 @@ export interface PdfExtGStateContext {
   textOperationState: PdfTextOperationState;
   objects: Map<string, PdfIndirectObject>;
   resources: PdfDictValue;
-  resolveSoftMaskGroupCommands(stream: PdfStreamValue): PdfRenderOpSnapshot[];
+  resolveSoftMaskGroupCommands?(stream: PdfStreamValue): PdfRenderOpSnapshot[];
   environmentBonds?: PdfEnvironment;
 }
 
@@ -1362,7 +1356,7 @@ export interface PdfDecodedGlyph {
   type1Index?: number | null;
   missingGlyph?: boolean;
   sourceHex?: string;
-  width?: number;
+  width: number;
   cid?: number;
   unicodeMapped?: boolean;
   mapping?: string;
@@ -1601,10 +1595,10 @@ export interface PdfOptionalContentVisibilityContext {
   endMarkedContent(): void;
   isVisible(): boolean;
   isOptionalContentVisible(value: PdfValue | undefined, resources: PdfDictValue | undefined): boolean;
-  sources?: (value?: PdfValue, resources?: PdfDictValue) => PdfLayerSource[] | undefined;
-  version?: number;
+  sources: (value?: PdfValue, resources?: PdfDictValue) => PdfLayerSource[] | undefined;
+  version: number;
   usage?: string;
-  groupVisibility?: () => Record<string, boolean>;
+  groupVisibility: () => Record<string, boolean>;
 }
 
 export interface PdfPageFontResolver {
@@ -1665,6 +1659,9 @@ type PdfTextOrigin = {
 type PdfTextSelection = PdfAstSelection & {textOperandIndex:number;start:number;end:number};
 type PdfDecorations = {underline?:boolean; strike?:boolean};
 export interface PdfTextItemSnapshot extends PdfPageTextItemLike {
+  advances?: [string,number,number][];
+  verticalGlyphs?: { start:number; end:number; points:number[] }[];
+  ocrRecognition?: NonNullable<PdfTextShowingContext['ocr']>['ocrRecognition'];
   /** Paint order before text grouping, retained for slide conversion. */
   paintIndex?: number;
   writingMode?:number;
@@ -1707,7 +1704,8 @@ export interface PdfTextItemSnapshot extends PdfPageTextItemLike {
   layerSources?: PdfLayerSource[];
   paintsVisibleInk?: boolean;
   sourceCodes?: { hex?: string; cid?:number; unicode?: string; mapping?: string; conflict?: boolean; glyphName?: string; outlineSource?: string; gid?: number }[];
-  glyphPositions?: {origin: number[]; baseline: number[]; endPoint: number[]; widthEnd: number[]; emTop: number[]; nativeAdvance: number;
+  glyphPositions?: {origin: [number,number]; baseline: [number,number]; endPoint: [number,number]; widthEnd: [number,number]; emTop: [number,number]; nativeAdvance: number;
+    column?: [number,number][];
     ink?: {matrix: PdfMatrix; box: number[]}; outlineBounds?: ReturnType<typeof import('./geometry/pdfGlyphBounds.js').pdfGlyphBounds>}[];
   editTarget?: PdfTextEditTarget;
 }
@@ -1726,9 +1724,9 @@ export interface PdfImageEncodingContext {
   objects: Map<string, PdfIndirectObject>;
   colorContext: PdfColorContext;
   decodeStream(stream: PdfStreamValue, options?: { withoutLastFilter?: boolean }): Buffer;
-  imageFilters?: (dict: PdfDictValue) => PdfValue | undefined;
-  resolve?: (value: PdfValue | undefined) => PdfValue | undefined;
-  resolveValues?: (value: PdfValue | undefined) => PdfValue | undefined;
+  imageFilters: (dict: PdfDictValue) => PdfValue | undefined;
+  resolve: (value: PdfValue | undefined) => PdfValue | undefined;
+  resolveValues: (value: PdfValue | undefined) => PdfValue | undefined;
   resources?: PdfDictValue;
 }
 
@@ -1786,7 +1784,7 @@ export interface PdfTilingPatternCommandContext {
   optionalContent: PdfOptionalContentVisibilityContext;
   environmentBonds?: PdfEnvironment;
   renderingIntent?: string;
-  readContentAst?: (content:PdfStreamValue, reference?:PdfRefValue) => PdfContentStreamAst;
+  readContentAst: (content:PdfStreamValue, reference?:PdfRefValue) => PdfContentStreamAst;
   observeContent?: (contentAst: PdfContentStreamAst) => void;
   observeOperation?: (node:PdfContentAstNode, resources:PdfDictValue, scope:PdfResourceScope[]) => void;
   currentCtm?: PdfMatrix;
@@ -1802,7 +1800,7 @@ export interface PdfType3GlyphContext {
   pathState: PdfPathState;
   textOperationState: PdfTextOperationState;
   processContent(content: PdfStreamValue, source?: PdfRefValue, scope?: PdfResourceScope, resourceRef?: PdfRefValue, invocation?: PdfFormInvocation, glyphWidth?: number): void;
-  activeType3Glyphs?: Set<PdfStreamValue>;
+  activeType3Glyphs: Set<PdfStreamValue>;
 }
 
 export interface PdfXObjectContext {
@@ -1865,7 +1863,7 @@ export interface PdfConformancePageInput {
 }
 
 export interface PdfConformanceInput {
-  metadata: Record<string, unknown>;
+  metadata: Record<string, unknown> & {pdfCapabilities?:PdfCapabilityReport};
   pages: PdfConformancePageInput[];
 }
 
@@ -1890,7 +1888,7 @@ export interface PdfDocumentSnapshot {
   pageOffset: number;
   pageLimit: number;
   pageSizes: PdfPageSizeSnapshot[];
-  metadata: Record<string, unknown>;
+  metadata: Record<string, unknown> & {pdfCapabilities?:PdfCapabilityReport};
   objectIndex: PdfDocumentObjectIndexSnapshot;
   streamFilters: PdfStreamFilterSnapshot[];
   outline: PdfOutlineItem[];
@@ -2082,7 +2080,7 @@ export interface PdfDocumentParseOptions extends PdfSecurityOptions {
 export interface PdfSecurityOptions {
   password?: string;
   recipient?: import('./document/pdfPublicKeyProtection.js').PdfRecipientKey;
-  originalBytes?: Uint8Array;
+  originalBytes?: Buffer;
   environmentBonds?: PdfEnvironment;
   attachedMacCoverage?: (reference: string | undefined) => import('./document/pdfSignatureCoverage.js').PdfSignatureCoverage | undefined;
 }
@@ -2142,9 +2140,9 @@ export interface PdfStandardDecryptor {
   stringMethod: PdfStandardCryptMethod;
   streamMethod: PdfStandardCryptMethod;
   embeddedFileMethod: PdfStandardCryptMethod;
-  resolve?: (value: PdfValue | undefined) => PdfValue | undefined;
-  methodForFilter?: (name: string) => PdfStandardCryptMethod;
-  cryptography?: typeof import('node:crypto');
+  resolve: (value: PdfValue | undefined) => PdfValue | undefined;
+  methodForFilter: (name: string) => PdfStandardCryptMethod;
+  cryptography: typeof import('node:crypto');
 }
 
 export type PdfStandardCryptMethod = 'Identity' | 'RC4' | 'AESV2' | 'AESV3' | 'AESV4' | 'Unsupported';
@@ -2407,7 +2405,7 @@ export interface PdfMeshReadContext {
   bitsPerComponent: number;
   componentCount: number;
   decode: number[];
-  colorSpace: PdfImageColorSpace;
+  colorSpace: PdfPaintingColorSpace;
   colorContext: PdfColorContext;
   functionValue: PdfValue | undefined;
 }
@@ -2468,7 +2466,7 @@ export interface PdfImagePixelInfo {
   width: number;
   height: number;
   bitsPerComponent: number;
-  colorSpace: PdfImageColorSpace;
+  colorSpace: Exclude<PdfPaintingColorSpace,{kind:"Pattern"}>;
 }
 
 export interface PdfDecodedImagePixels {
@@ -2486,7 +2484,7 @@ export interface PdfImageDimensions {
 export interface PdfImageContext {
   decodeStream(stream: PdfImageStream): Buffer;
   resolve?: (value: PdfValue | undefined) => PdfValue | undefined;
-  resolveValues?: (value: PdfValue | undefined) => PdfValue | undefined;
+  resolveValues: (value: PdfValue | undefined) => PdfValue | undefined;
 }
 
 export type PdfImageStream = PdfStreamValue;

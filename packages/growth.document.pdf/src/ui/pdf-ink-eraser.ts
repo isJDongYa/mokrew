@@ -86,7 +86,7 @@ export function mountPdfInkEraser(viewport:HTMLElement,lifetime:AbortSignal,stra
     cursor.toggleAttribute('data-pdf-ink-hit',hits.length>0);
     preview.replaceChildren(...hits.flatMap(({native})=>native.map(coords=>{
       const line=document.createElementNS(svg,'polyline');
-      const points=[];
+      const points: string[]=[];
       for (let i=0;i<coords.length;i+=2) {
         const mapped=target.toPaper({x:coords[i]!,y:coords[i+1]!});points.push(`${mapped.x*1000},${mapped.y*1000}`);
       }

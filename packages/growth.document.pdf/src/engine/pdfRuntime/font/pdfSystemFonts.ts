@@ -48,7 +48,9 @@ function parseEnvFontMappings(environment: { ECHO_PDF_SYSTEM_FONT_PATHS?: string
 }
 const fontFace = (name: string, style: string) => name + (style === 'Regular' ? '' : ' ' + style.replace('BoldItalic', 'Bold Italic'));
 const windowsFont = (file: string) => win32.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'Fonts', file);
-function latinPaths(name: string, style: string) {
+type LatinFamily = 'Arial'|'Times New Roman'|'Courier New';
+type LatinStyle = 'Regular'|'Bold'|'Italic'|'BoldItalic';
+function latinPaths(name: LatinFamily, style: LatinStyle) {
     if (process.platform === 'darwin') {
         const file = '/System/Library/Fonts/Supplemental/' + fontFace(name, style) + '.ttf';
         if (name === 'Times New Roman') return [file, '/System/Library/Fonts/Times.ttc'];
@@ -57,9 +59,9 @@ function latinPaths(name: string, style: string) {
         }
         return [file];
     } else if (process.platform === 'win32') {
-        const base = { Arial: 'arial', 'Times New Roman': 'times', 'Courier New': 'cour' };
-        const variant = { Regular: '', Bold: 'bd', Italic: 'i', BoldItalic: 'bi' };
-        return [windowsFont(base[name as keyof typeof base] + variant[style as keyof typeof variant] + '.ttf')];
+        const base:Record<LatinFamily,string> = { Arial: 'arial', 'Times New Roman': 'times', 'Courier New': 'cour' };
+        const variant:Record<LatinStyle,string> = { Regular: '', Bold: 'bd', Italic: 'i', BoldItalic: 'bi' };
+        return [windowsFont(base[name] + variant[style] + '.ttf')];
     } else {
         const family = { Arial: 'Sans', 'Times New Roman': 'Serif', 'Courier New': 'Mono' }[name];
         const substitute = family === 'Mono' ? 'SansMono' : family;
@@ -91,7 +93,7 @@ const STIX_PATHS = process.platform === 'darwin' ? ['/System/Library/Fonts/Suppl
     : process.platform === 'win32' ? [windowsFont('STIXGeneral-Regular.otf')] : [
         '/usr/share/fonts/opentype/stix/STIXGeneral-Regular.otf', '/usr/share/fonts/truetype/stix/STIXGeneral.ttf',
     ];
-const STANDARD_LATIN = {
+const STANDARD_LATIN: Record<string, [LatinFamily, LatinStyle]> = {
     helvetica: ['Arial', 'Regular'],
     helveticabold: ['Arial', 'Bold'],
     helveticaoblique: ['Arial', 'Italic'],
@@ -202,10 +204,11 @@ export function listPdfSystemFontCandidates(fontName: string, environment: { ECH
         const path = fileURLToPath(new URL('../../../../assets/standard-fonts/' + file, import.meta.url));
         entries.push({ name:fontName, path, source:'standard-font', packaged:true });
     }
-    if (Object.hasOwn(STANDARD_LATIN, normalized)) {
-        const [family, style] = STANDARD_LATIN[normalized as keyof typeof STANDARD_LATIN];
-        const name = fontFace(family!, style!);
-        for (const path of latinPaths(family!, style!)) entries.push({ name, path, source: 'standard-font' });
+    const standard = Object.hasOwn(STANDARD_LATIN,normalized) ? STANDARD_LATIN[normalized] : undefined;
+    if (standard) {
+        const [family, style] = standard;
+        const name = fontFace(family, style);
+        for (const path of latinPaths(family, style)) entries.push({ name, path, source: 'standard-font' });
     }
     for (const candidate of PLATFORM_FONT_CANDIDATES[normalized] ?? []) {
         for (const candidatePath of candidate.paths) {
@@ -232,7 +235,7 @@ function cffFontFromOpenType(data: Buffer, preferred: string) {
     const collection = data.toString('ascii',0,4)==='ttcf';
     const count = collection ? data.readUInt32BE(8) : 1;
     if (count<1 || collection && 12+count*4>data.length) return null;
-    let fallback;
+    let fallback: PdfCffFont | undefined;
     for (let index=0;index<count;index++) {
         const offset = collection ? data.readUInt32BE(12+index*4) : 0;
         const tables = readPdfSfntTables(data,offset);
@@ -244,7 +247,7 @@ function cffFontFromOpenType(data: Buffer, preferred: string) {
         const unicode = cmap && parsePdfTrueTypeCmap(cmap).unicode;
         const hhea=pdfSfntTableSlice(data,tables,'hhea');
         const hmtx=pdfSfntTableSlice(data,tables,'hmtx');
-        const count=hhea!?.length!>=36 ? hhea!.readUInt16BE(34) : 0;
+        const count=hhea && hhea.length>=36 ? hhea.readUInt16BE(34) : 0;
         const face = {...font,glyphIndexForCodePoint:(code: number)=>unicode?.get(code) ?? null,
             advanceWidth(index: number) {
                 if (!Number.isInteger(index) || index<0 || !count || !hmtx || count*4>hmtx.length) return null;
@@ -315,7 +318,7 @@ export function resolvePdfSystemFont(fontName: string, environmentBonds: PdfEnvi
         if (font && (!candidate.packaged || font.cffFont?.postScriptName) && accepts(font)) {
             return {
                 requestedName: fontName,
-                substituteName: (candidate.packaged ? font.cffFont!.postScriptName : candidate.name)!,
+                substituteName: candidate.packaged ? font.cffFont?.postScriptName ?? candidate.name : candidate.name,
                 packaged: candidate.packaged,
                 source: candidate.source,
                 path: candidate.path,

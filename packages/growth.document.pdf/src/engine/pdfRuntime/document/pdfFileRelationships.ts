@@ -1,4 +1,4 @@
-import {isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfValue, isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
 import {pdfNameValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import {collectPdfNameTree,pdfStructureResolvedDict} from './pdfDocumentStructureHelpers.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
@@ -26,8 +26,8 @@ export function pdfWrapperFiles(model:PdfDocumentModel) {
         .filter(r=>payloads.has(model.resolve(r.value))).map(r=>r.name);
 }
 
-export function validPdfCollectionMember(model:PdfDocumentModel,container:Record<string,unknown>,
-    key:string,value:unknown,payloads:string[]) {
+export function validPdfCollectionMember(model:PdfDocumentModel,container:Record<string, PdfValue>,
+    key:string,value:PdfValue | undefined,payloads:string[]) {
     const version=Number(effectivePdfVersion(model));
     if(key==='D'){
         if(typeof value!=='string')return false;
@@ -43,7 +43,7 @@ export function validPdfCollectionMember(model:PdfDocumentModel,container:Record
     return view==='D'||view==='T'||view==='H';
 }
 
-export function validPdfRelatedStreams(model:PdfDocumentModel,files:unknown){
+export function validPdfRelatedStreams(model:PdfDocumentModel,files:PdfValue | undefined){
     const spec=pdfStructureResolvedDict(model,files);
     if(!spec)return false;
     const names=['F','UF'].filter(n=>spec.entries[n]!=null);
@@ -53,7 +53,7 @@ export function validPdfRelatedStreams(model:PdfDocumentModel,files:unknown){
     });
 }
 
-export function validPdfAssociation(model:PdfDocumentModel,container:Record<string,unknown>,value:unknown){
+export function validPdfAssociation(model:PdfDocumentModel,container:Record<string, PdfValue>,value:PdfValue | undefined){
     const role=pdfNameValue(value);
     if(!role)return false;
     if(standard.has(role))return true;

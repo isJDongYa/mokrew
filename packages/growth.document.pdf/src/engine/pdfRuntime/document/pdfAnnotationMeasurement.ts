@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfDictValue, PdfPageModel, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { projectPdfViewport } from './pdfViewportRegistration.js';
@@ -36,8 +37,8 @@ const stringValue=(value: PdfValue | undefined)=>typeof value==='string' ? pdfSt
 
 function formatUnits(value: PdfValue | undefined,resolve: Resolve) {
     const values=resolve(value);
-    if (!Array.isArray(values) || values.length<1 || values.length>256) return undefined;
-    const formats=[];
+    if (!isList(values) || values.length<1 || values.length>256) return undefined;
+    const formats: { unit: string; factor: number; fractionMode: string; precision: number; keepUnits: boolean; groupingSeparator: string; decimalSeparator: string; prefix: string; suffix: string; placement: string; }[]=[];
     for (const item of values) {
         const format=resolve(item);
         if (!isPdfDict(format)) return undefined;
@@ -98,12 +99,12 @@ export function readPdfMeasurementDefinition(measure: PdfValue | undefined,resol
 export function readPdfPageMeasurements(document: Pick<PdfDocumentModel, 'objects'>,page: PdfDictValue,includeSource=false) {
     const resolve=(value: PdfValue | undefined)=>pdfStructureResolvedValue(document,value);
     const viewports=resolve(page.entries.VP);
-    if (!Array.isArray(viewports)) return [];
+    if (!isList(viewports)) return [];
     return viewports.flatMap(value=>{
         const viewport=resolve(value);
         if (!isPdfDict(viewport)) return [];
         const raw=resolve(viewport.entries.BBox);
-        const bounds=Array.isArray(raw)&&raw.length===4?pdfNumberArray(raw.map(resolve)):null;
+        const bounds=isList(raw)&&raw.length===4?pdfNumberArray(raw.map(resolve)):null;
         if(!bounds)return [];
         const [l,b]=point(bounds,0), [r,t]=point(bounds,2);
         const box:[number,number,number,number]=[Math.min(l,r),Math.min(b,t),Math.max(l,r),Math.max(b,t)];
@@ -115,7 +116,7 @@ export function readPdfPageMeasurements(document: Pick<PdfDocumentModel, 'object
 }
 
 function formatMeasuredValue(value: number,formats: UnitGroup) {
-    const parts=[];
+    const parts: string[]=[];
     let amount=value;
     for (const [index,format] of formats.entries()) {
         if (index) amount*=format.factor;
@@ -157,7 +158,7 @@ function formatMeasuredValue(value: number,formats: UnitGroup) {
 
 export function readPdfAnnotationMeasurement(measure: PdfValue | undefined, shapeType: string, geometry: number[] | undefined, resolve: Resolve=value=>value, definition?: ReturnType<typeof readPdfMeasurementDefinition>) {
     const scale=definition ?? readPdfMeasurementDefinition(measure,resolve);
-    if (scale?.subtype!=='RL' || !scale.units || !Array.isArray(geometry) || !['Line','Polygon','PolyLine'].includes(shapeType)
+    if (scale?.subtype!=='RL' || !scale.units || !isList(geometry) || !['Line','Polygon','PolyLine'].includes(shapeType)
         || geometry.length<4 || geometry.length%2 || !geometry.every(Number.isFinite)) return;
     const area=shapeType==='Polygon';
     const axis=scale.units.horizontal?.[0];
@@ -194,7 +195,7 @@ export function readPdfAnnotationMeasurement(measure: PdfValue | undefined, shap
 export function measurePdfPagePath(document: PdfDocumentModel, page: PdfPageModel, request: Record<string, unknown>) {
     const { measurePath: points, measureKind: kind = 'distance', space = 'page' } = request;
     if ((kind!=='distance' && kind!=='perimeter' && kind!=='area') || (space!=='user' && space!=='page')
-        || !Array.isArray(points) || points.length % 2 || points.length > 2048
+        || !isList(points) || points.length % 2 || points.length > 2048
         || (kind === 'distance' ? points.length !== 4 : points.length < 6)
         || !points.every((v:unknown):v is number=>typeof v==='number' && Number.isFinite(v))) throw new Error('PDF 测量需要有效的坐标和测量类型');
     const [a,b,c,d,e,f]: import('../pdfTypes.js').PdfMatrix = space === 'page' ? pdfPageToUserTransform(page) : [1,0,0,1,0,0];
@@ -235,7 +236,7 @@ export function measurePdfPagePath(document: PdfDocumentModel, page: PdfPageMode
     const formats = kind==='area' ? units.area : units.distance;
     if (!formats || !units.horizontal) return {...result,viewport,label,reason:'unsupported-calibration'};
     const formatted = formatMeasuredValue(measured.value,formats);
-    const coordinates = [];
+    const coordinates: { x:ReturnType<typeof coordinate>; y:ReturnType<typeof coordinate> }[] = [];
     const coordinate = (v: number,group: UnitGroup)=> {
         if(!group[0])throw new RangeError("PDF 测量单位缺失");
         const value = v*group[0].factor;

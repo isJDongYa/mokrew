@@ -2,7 +2,7 @@ import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { pdfStructureResolvedDict, pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
-import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfValue, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfThumbnailSource, readPdfThumbnail } from './pdfAuthoredThumbnail.js';
 import { pdfIntegerValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 
@@ -11,7 +11,7 @@ export function pdfCollectionFields(document: PdfDocumentModel) {
   return readPdfCollectionSchema(document,collection?.entries.Schema);
 }
 
-export function readPdfCollectionSchema(document: PdfDocumentModel, value: unknown) {
+export function readPdfCollectionSchema(document: PdfDocumentModel, value: PdfValue | undefined) {
   const schema = pdfStructureResolvedDict(document,value);
   return Object.entries(schema?.entries ?? {}).flatMap(([key, value]) => {
     const field = pdfStructureResolvedDict(document, value);
@@ -27,12 +27,12 @@ export function isPdfCollectionValueField(field: Field) {
   return field.type === 'S' || field.type === 'D' || field.type === 'N';
 }
 
-export function readPdfAttachmentCollection(document: PdfDocumentModel, value: unknown, listed: boolean) {
+export function readPdfAttachmentCollection(document: PdfDocumentModel, value: PdfValue | undefined, listed: boolean) {
   if (!listed || Number(effectivePdfVersion(document)) < 1.7) return [];
   return readCollectionValues(document,isPdfRef(value) ? value : undefined);
 }
 
-function readCollectionValues(document: PdfDocumentModel, value: unknown) {
+function readCollectionValues(document: PdfDocumentModel, value: PdfValue | undefined) {
   const item = pdfStructureResolvedDict(document, value);
   const fields = pdfCollectionFields(document).filter(field => field.visible && isPdfCollectionValueField(field));
   return fields.sort((a,b) => (a.order ?? Infinity) - (b.order ?? Infinity)).map(field => {
@@ -52,7 +52,7 @@ type CollectionFolder = {
   parentId?:number;
   name:string;
   description?:string;
-  source:unknown;
+  source:PdfValue | undefined;
   dictionary:NonNullable<ReturnType<typeof pdfStructureResolvedDict>>;
 };
 
@@ -61,7 +61,7 @@ export function collectPdfCollectionFolders(document: PdfDocumentModel) {
   const folders: CollectionFolder[]=[];
   const seen=new Set<CollectionFolder['dictionary']>();
   const ids=new Set<number>();
-  function append(first: unknown,parentId: number | undefined,depth: number) {
+  function append(first: PdfValue | undefined,parentId: number | undefined,depth: number) {
     if (depth>32) return;
     for (let current=first; current && folders.length<2048;) {
       const dictionary=pdfStructureResolvedDict(document,current);

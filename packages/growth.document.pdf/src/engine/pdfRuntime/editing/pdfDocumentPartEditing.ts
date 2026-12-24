@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfDocumentPartIndex } from '../document/pdfDocumentPartStructure.js';
@@ -11,7 +12,7 @@ type RangeWriter = CatalogWriter & {
 };
 
 export function planPdfDocumentPartRanges(model: PdfDocumentModel, changes: DocumentPartRange[], pages:PdfPageModel[] = model.getPages()) {
-  if (!Array.isArray(changes) || !changes.length || changes.length > pages.length) {
+  if (!isList(changes) || !changes.length || changes.length > pages.length) {
     throw new TypeError('PDF document parts require a range edit');
   }
   const tree = pdfDocumentPartIndex(model);
@@ -27,7 +28,7 @@ export function planPdfDocumentPartRanges(model: PdfDocumentModel, changes: Docu
     byId.set(id,{ start, end });
   }
   const assignments = new Map<PdfRefValue, PdfRefValue>();
-  const intervals = [];
+  const intervals: { leafRef:PdfRefValue; first:PdfRefValue; last:PdfRefValue }[] = [];
   let next = 1;
   for (const leaf of leaves) {
     const { start, end } = byId.get(leaf.id) ?? {};

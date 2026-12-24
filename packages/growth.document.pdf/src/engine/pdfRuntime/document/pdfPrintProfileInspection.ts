@@ -73,7 +73,7 @@ function wrongColor(result: IntentResult, rule: Rule) {
   return !common;
 }
 
-export function inspectPdfPrintProfile(document: PdfDocumentModel, label: string, signal: AbortSignal) {
+export function inspectPdfPrintProfile(document: PdfDocumentModel, label: string, signal?: AbortSignal) {
   const base=editions.get(label) ?? label;
   const rule = rules.get(base);
   if(!rule)throw new RangeError('Unsupported PDF print profile ' + label);
@@ -86,7 +86,7 @@ export function inspectPdfPrintProfile(document: PdfDocumentModel, label: string
     list.push(intent);
     byPage.set(intent.pageNumber,list);
   }
-  const missingCoverage = [];
+  const missingCoverage: string[] = [];
   const covered = new Map<string,Profile>();
   for (const { pageNumber } of pages) {
     const perPage = byPage.get(pageNumber);

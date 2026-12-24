@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 // Matroska/WebM presentation timestamps and named chapters, RFC 9559 §§ 11, 20.
 // Only read timing metadata. The browser decodes the media payload.
 type Element = { id: number; start: number; end: number };
@@ -15,7 +16,7 @@ const identifiers = {
 
 function variableInteger(bytes: Buffer, offset: number, end: number, keepMarker = false): Integer | undefined {
     if (offset >= end) return;
-    const head = bytes[offset]!;
+    const head = itemAt(bytes, offset);
     if (!head) return;
     const width = Math.clz32(head) - 23;
     if (width + offset > end || keepMarker && width > 4) return;
@@ -23,7 +24,7 @@ function variableInteger(bytes: Buffer, offset: number, end: number, keepMarker 
     let value = keepMarker ? head : head & mask;
     let unknown = !keepMarker && value === mask;
     for (let i = 1; i < width; i++) {
-        const byte = bytes[offset + i]!;
+        const byte = itemAt(bytes, offset + i);
         value = value * 256 + byte;
         unknown = unknown && byte === 255;
     }
@@ -52,7 +53,7 @@ export function readPdfWebmTimeline(bytes: Buffer): Timeline | undefined {
     const uint=(entry?:Element)=>{
         if (!entry || entry.end-entry.start>8) return;
         let value=0;
-        for (let i=entry.start;i<entry.end;i++) value=value*256+bytes[i]!;
+        for (let i=entry.start;i<entry.end;i++) value=value*256+itemAt(bytes, i);
         return Number.isSafeInteger(value) ? value : undefined;
     };
     const float=(entry?:Element)=>{
@@ -83,7 +84,7 @@ export function readPdfWebmTimeline(bytes: Buffer): Timeline | undefined {
 
     function readFrames(track: number) {
         const checked:number[]=[];
-        for (const cluster of segment!.filter(item=>item.id===i.cluster)) {
+        for (const cluster of (segment ?? []).filter(item=>item.id===i.cluster)) {
             const blocks=children(cluster);
             const timestamp=uint(blocks?.find(item=>item.id===i.clusterTime));
             if (!blocks || timestamp===undefined) return;
@@ -95,7 +96,7 @@ export function readPdfWebmTimeline(bytes: Buffer): Timeline | undefined {
                 if (number.value!==track) continue;
                 const time=block.start+number.width;
                 if (time+3>=block.end) return;
-                const flags=bytes[time+2]!;
+                const flags=itemAt(bytes, time+2);
                 if (flags&6) return; // Laced timings require the individual frame durations.
                 if (flags&8) continue;
                 const presentation=(timestamp+bytes.readInt16BE(time))*scale;
@@ -104,7 +105,7 @@ export function readPdfWebmTimeline(bytes: Buffer): Timeline | undefined {
             }
         }
         checked.sort((a,b)=>a-b);
-        if (checked.length && checked.every((time,index)=>index===0 || time>checked[index-1]!)) return checked;
+        if (checked.length && checked.every((time,index)=>index===0 || time>itemAt(checked, index-1))) return checked;
     }
 
     const section=segment.find(item=>item.id===i.chapters);

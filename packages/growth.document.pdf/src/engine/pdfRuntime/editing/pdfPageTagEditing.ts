@@ -1,10 +1,11 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfDocumentMutation } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from '../document/pdfDocumentAst.js';
 import { collectPdfNumberTree } from '../document/pdfCatalogResources.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfStreamValue, isPdfDict, isPdfRef, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { validatePdfTextString } from './pdfEditingValidation.js';
 import { samePdfRef } from './pdfSessionMutationValues.js';
 import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from '@mokrew/document/pdf/syntax/pdfObjectValues';
@@ -29,12 +30,12 @@ function selectedPainting(page: Page, model: PdfDocumentModel, target: ContentTa
     }
     const raw = page.dict.entries.Contents;
     const resolved = model.resolve(raw);
-    const references = Array.isArray(resolved) ? resolved : [raw];
+    const references = isList(resolved) ? resolved : [raw];
     const reference = references.find(value => isPdfRef(value) && value.objectNumber === target.streamObjectNumber
         && value.generationNumber === target.streamGenerationNumber);
     if (!isPdfRef(reference)) throw new Error('PDF content tag target is outside of the selected page');
     const allowedOwnerKeys = new Set([objectKey(page.pageRef.objectNumber,page.pageRef.generationNumber)]);
-    if (Array.isArray(resolved) && isPdfRef(raw)) {
+    if (isList(resolved) && isPdfRef(raw)) {
         const key = objectKey(raw.objectNumber,raw.generationNumber);
         if ((model.objectReferences.incoming.get(key) ?? []).every(owner => owner.fromKey!==null && allowedOwnerKeys.has(owner.fromKey))) allowedOwnerKeys.add(key);
     }
@@ -44,7 +45,7 @@ function selectedPainting(page: Page, model: PdfDocumentModel, target: ContentTa
     }
 
     let depth = 0;
-    let witness;
+    let witness: { reference:PdfRefValue; stream:PdfStreamValue; ast:ReturnType<typeof readPdfDocumentContentStreamAst>; index:number; operator:string } | undefined;
     const mcids = new Set<number>();
     for (const source of references) {
         const stream = model.resolve(source);
@@ -75,7 +76,7 @@ function selectedPainting(page: Page, model: PdfDocumentModel, target: ContentTa
 function children(model: PdfDocumentModel, value: PdfValue | undefined) {
     if (value === undefined) return [];
     const resolved = model.resolve(value);
-    return Array.isArray(resolved) ? [...resolved] : [value];
+    return isList(resolved) ? [...resolved] : [value];
 }
 
 function attachStructureTag(model: PdfDocumentModel, page: Page, command: ContentTag, mcids: ReadonlySet<number>) {
@@ -119,7 +120,7 @@ function attachStructureTag(model: PdfDocumentModel, page: Page, command: Conten
         put(page.pageRef,{ ...page.dict.entries, StructParents:key });
     }
     const previous = model.resolve(parentEntries.get(key));
-    if (previous !== undefined && !Array.isArray(previous)) throw new Error('PDF page parent number tree key does not identify an array');
+    if (previous !== undefined && !isList(previous)) throw new Error('PDF page parent number tree key does not identify an array');
     const parents = previous ? [...previous] : [];
     let mcid = parents.length;
     for (const existing of mcids) mcid = Math.max(mcid,existing + 1);

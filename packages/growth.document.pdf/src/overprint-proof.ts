@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {processColorants} from './engine/pdfRuntime/graphics/pdfProcessScreenProof.js';
 
 type Space={kind:string;colorantName?:string;colorantNames?:string[];alternate?:Space | null;tintTransform?:unknown};
@@ -14,7 +15,7 @@ function unsupported(reason:string):never {
   throw new Error('当前页无法模拟叠印（'+reason+'）。可关闭叠印查看普通印刷预览。');
 }
 function cmyk(kind:string,components:number[]){
-  if(!Array.isArray(components)||!components.every(Number.isFinite))unsupported('无效色值');
+  if(!isList(components)||!components.every(Number.isFinite))unsupported('无效色值');
   const values=components.map(clamp);
   if(kind==='DeviceCMYK' && values.length===4)return values;
   if(kind==='DeviceGray' && values.length===1)return [0,0,0,1-values[0]!];
@@ -106,7 +107,7 @@ function inkCoverage(brush:Brush,ink:string,overprint:boolean,mode:number){
   return tint;
 }
 
-export function plateCommands(source:Command[],ink:string){
+export function plateCommands(source:readonly Command[],ink:string){
   const stack:State[]=[];
   const ops:Command[]=[];
   let state:State={fill:black,stroke:black,op:false,OP:false,mode:0,fillAlpha:1,strokeAlpha:1};
@@ -114,8 +115,8 @@ export function plateCommands(source:Command[],ink:string){
     const fill=inkCoverage(state.fill,ink,state.op,state.mode);
     const stroke=inkCoverage(state.stroke,ink,state.OP,state.mode);
     ops.push({type:'setGraphicsAlpha',fillAlpha:fill===undefined?0:state.fillAlpha,strokeAlpha:stroke===undefined?0:state.strokeAlpha});
-    if(fill!==undefined)ops.push({type:'setFillColor',color:Array(3).fill(1-fill)});
-    if(stroke!==undefined)ops.push({type:'setStrokeColor',color:Array(3).fill(1-stroke)});
+    if(fill!==undefined)ops.push({type:'setFillColor',color:Array<number>(3).fill(1-fill)});
+    if(stroke!==undefined)ops.push({type:'setStrokeColor',color:Array<number>(3).fill(1-stroke)});
   }
   colors();
   for(const op of source){

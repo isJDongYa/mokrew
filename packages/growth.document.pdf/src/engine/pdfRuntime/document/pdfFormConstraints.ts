@@ -91,7 +91,7 @@ export function inspectPdfFormConstraints(model:PdfDocumentModel) {
         if (isPdfDict(seed) && seed.entries.LockDocument!=null) {
             const id=reference(entries.SV)??owner;
             if (!adbe) fail(id,'SV/LockDocument','version');
-            else if (!['true','false','auto'].includes(name(resolve(seed.entries.LockDocument))!))
+            else if (!['true','false','auto'].includes(name(resolve(seed.entries.LockDocument)) ?? ''))
                 fail(id,'SV/LockDocument','mode');
         }
     }

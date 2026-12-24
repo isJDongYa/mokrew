@@ -1,9 +1,10 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {labToRgb} from './pdfColorConversion.js';
 
 // ICC v4 A-to-B with CMYK inputs, an n-dimensional CLUT and Lab PCS.
 // Other pipelines (in particular M curves and a matrix) are left to the
 // general ICC runtime. Never skip a curve or interpret an offset as a color.
-const d50={whitePoint:[.9642,1,.8249],range:[-128,127,-128,127]};
+const d50:Parameters<typeof labToRgb>[0]={kind:'Lab',whitePoint:[.9642,1,.8249],range:[-128,127,-128,127]};
 const unit=(x:number)=>Math.min(1,Math.max(0,x));
 type Curve=(x:number)=>number;
 export function pdfCmykLabTable(bytes:Uint8Array) {
@@ -61,23 +62,23 @@ export function pdfCmykLabTable(bytes:Uint8Array) {
     grid.reduce((p,n)=>p*n,precision*3)>length-base)return;
   return (ink:number[])=>{
     if(ink.length!==4||!ink.every(Number.isFinite))throw new Error('CMYK 分量无效。');
-    const positions=grid.map((n,i)=>a[i]!(ink[i]!)*(n-1));
-    const lower=grid.map((n,i)=>Math.min(n-2,Math.floor(positions[i]!)));
+    const positions=grid.map((n,i)=>itemAt(a, i)(itemAt(ink, i))*(n-1));
+    const lower=grid.map((n,i)=>Math.min(n-2,Math.floor(itemAt(positions, i))));
     const out=[0,0,0];
     for(let corner=0;corner<16;corner++){
       let index=0,weight=1;
       for(let i=0;i<4;i++){
-        const upper=(corner>>i)&1,t=positions[i]!-lower[i]!;
+        const upper=(corner>>i)&1,t=itemAt(positions, i)-itemAt(lower, i);
         weight*=upper?t:1-t;
-        index=index*grid[i]!+lower[i]!+upper;
+        index=index*itemAt(grid, i)+itemAt(lower, i)+upper;
       }
       if(!weight)continue;
       for(let c=0;c<3;c++){
         const pos=base+(index*3+c)*precision;
-        out[c]=out[c]!+weight*(precision===1?tag.getUint8(pos)/255:tag.getUint16(pos)/65535);
+        out[c]=itemAt(out, c)+weight*(precision===1?tag.getUint8(pos)/255:tag.getUint16(pos)/65535);
       }
     }
-    const [l=0,u=0,v=0]=out.map((x,i)=>b[i]!(x));
-    return labToRgb(d50 as Parameters<typeof labToRgb>[0],[l*100,u*255-128,v*255-128]) as number[];
+    const [l=0,u=0,v=0]=out.map((x,i)=>itemAt(b, i)(x));
+    return labToRgb(d50,[l*100,u*255-128,v*255-128]);
   };
 }

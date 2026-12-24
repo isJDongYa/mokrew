@@ -1,8 +1,9 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { resolvePdfValue, pdfDictValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfStreamValue, isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import { pdfThumbnailSource, readPdfThumbnail } from './pdfAuthoredThumbnail.js';
@@ -34,8 +35,8 @@ const attachmentVariants = ['UF', 'F', 'DOS', 'Mac', 'Unix'];
 
 function readAttachmentCompanions(document: FileLookup, fileSpec: PdfDictValue, embedded: ReturnType<typeof pdfStructureFirstStreamEntry>, params: PdfDictValue | null) {
     const related = pdfStructureResolvedDict(document, fileSpec.entries.RF);
-    const relatedFiles = [];
-    const streams = [];
+    const relatedFiles: { filename:string; variant:string; suffix:string; contentType?:string }[] = [];
+    const streams: { filename: string; suffix: string; contentType: string | undefined; stream: PdfStreamValue; }[] = [];
     for (const key of attachmentVariants) {
         const array = pdfStructureResolvedArray(document, related?.entries[key]);
         if (array.length % 2 !== 0) continue;
@@ -90,7 +91,7 @@ function listAssociatedFiles(document: PdfDocumentModel) {
         if (resolved === null || resolved === undefined) continue;
         const ownerRef = selfRef ?? ref;
         const ownerPath = selfRef ? '' : path;
-        if (Array.isArray(resolved)) {
+        if (isList(resolved)) {
             resolved.forEach((item, index) => {
                 if (item && typeof item === 'object') pending.push({ value:item, path:ownerPath + '[' + index + ']', ref:ownerRef });
             });
@@ -167,7 +168,7 @@ export function collectPdfAttachmentContexts(document: PdfDocumentModel) {
     const associatedFiles = pdfStructureResolvedArray(document, document.catalog.entries.AF);
     const byIdentity = listAssociatedFiles(document);
     const attachmentIdentity = (value: PdfValue) => isPdfRef(value) ? pdfStructureRefKey(value) : pdfStructureResolvedDict(document, value);
-    const contexts = [];
+    const contexts: AttachmentContext[] = [];
     const seen = new Set<string | PdfDictValue | null>();
     for (const { name, value } of collectPdfNameTree(document, embeddedFiles).entries) {
         const identity = attachmentIdentity(value);
@@ -188,7 +189,7 @@ export function collectPdfAttachmentContexts(document: PdfDocumentModel) {
 }
 
 export function collectPdfFileAttachmentAnnotationContexts(document: PdfDocumentModel) {
-    const contexts = [];
+    const contexts: (AttachmentContext & { annotationId:string; pageNumber:number })[] = [];
     for (const page of document.getPages()) {
         const annotations = pdfStructureResolvedArray(document, page.dict.entries.Annots);
         for (let index = 0; index < annotations.length; index += 1) {

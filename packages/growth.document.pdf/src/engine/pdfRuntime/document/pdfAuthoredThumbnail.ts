@@ -3,11 +3,11 @@ import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { createPdfImageEncodingContext } from '../content/pdfStreamContexts.js';
 import { encodePdfImageStreamAsPng } from '../image/pdfImageEncoding.js';
 import { pdfIntegerValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfDictValue, type PdfStreamValue, type PdfValue, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export const pdfThumbnailPixelLimit = 1024 * 1024;
 
-export function pdfThumbnailSource(document: PdfDocumentModel, value: unknown, embeddedOnly = false) {
+export function pdfThumbnailSource(document: PdfDocumentModel, value: PdfValue | undefined, embeddedOnly = false) {
   const thumbnail = document.resolve(value);
   if (!isPdfStream(thumbnail) || embeddedOnly && (thumbnail.dict.entries.F != null
     || thumbnail.data.length > 4 * 1024 * 1024)) return undefined;
@@ -18,15 +18,18 @@ export function pdfThumbnailSource(document: PdfDocumentModel, value: unknown, e
   return { thumbnail, width, height };
 }
 
-export function readPdfThumbnail(document: PdfDocumentModel, value: unknown, environmentBonds: PdfEnvironment | undefined,
-  resources?: unknown, embeddedOnly = false) {
+export function readPdfThumbnail(document: PdfDocumentModel, value: PdfValue | undefined, environmentBonds: PdfEnvironment | undefined,
+  resources?: PdfDictValue, embeddedOnly = false) {
   const source = pdfThumbnailSource(document, value, embeddedOnly);
   if (!source) return undefined;
   const { thumbnail, width, height } = source;
   const keys = ['Width','Height','ColorSpace','BitsPerComponent','Decode','Filter','DecodeParms','F','FFilter','FDecodeParms'];
-  const entries = Object.fromEntries(keys.filter(key => Object.hasOwn(thumbnail.dict.entries,key))
-    .map(key => [key,thumbnail.dict.entries[key]]));
-  const image = {...thumbnail,dict:{kind:'dict',entries}};
-  const context = createPdfImageEncodingContext(document.objects,environmentBonds,resources as Parameters<typeof createPdfImageEncodingContext>[2]);
-  return {width,height,bytes:encodePdfImageStreamAsPng(context,image as Parameters<typeof encodePdfImageStreamAsPng>[1])};
+  const entries: Record<string, PdfValue> = {};
+  for (const key of keys) {
+    const field = thumbnail.dict.entries[key];
+    if (Object.hasOwn(thumbnail.dict.entries, key) && field !== undefined) entries[key] = field;
+  }
+  const image: PdfStreamValue = {...thumbnail,dict:{kind:'dict',entries}};
+  const context = createPdfImageEncodingContext(document.objects,environmentBonds,resources);
+  return {width,height,bytes:encodePdfImageStreamAsPng(context,image)};
 }

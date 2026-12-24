@@ -64,7 +64,7 @@ export function requestPdfCertificate<T>(app: Workbench, name: string, workspace
       void open(path, password.value, controller.signal).then(result => {
         unlocked = result;
         dialog.close();
-      }).catch(error => {
+      }).catch((error: unknown) => {
         if (controller.signal.aborted) return;
         status.textContent = error instanceof Error && 'code' in error && error.code === pdfCertificateRequiredCode
           ? local(['无法用此身份解锁，请检查收件人身份和密码。', 'This identity could not unlock the PDF. Check the recipient identity and password.'])

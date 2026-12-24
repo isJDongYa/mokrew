@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { finiteArray, isRectangle } from './pdfAnnotationCommands.js';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { ParsedPdfDocument } from '../pdfTypes.js';
@@ -80,13 +81,13 @@ function rgb(value: PdfValue | undefined, fallback?: number[]) {
   return fallback;
 }
 const resolve = (document: Pick<PdfDocumentModel, "objects">, value: PdfValue | undefined) => resolvePdfValue(document.objects, value);
-const comparisons = (value: unknown) => JSON.stringify(value, (_key, item) => typeof item === 'number' ? Number(item.toFixed(6)) : item);
+const comparisons = (value: unknown) => JSON.stringify(value, (_key, item:unknown) => typeof item === 'number' ? Number(item.toFixed(6)) : item);
 
 function pageAnnotations(document: Pick<PdfDocumentModel, "objects">, pages: ParsedPdfPage[]) {
   const byPage = new Map<number, PageAnnotation[]>();
   for (const page of pages) {
     const array = resolve(document, page.dict.entries.Annots);
-    byPage.set(page.pageNumber, !Array.isArray(array) ? [] : array.flatMap((value, index) => {
+    byPage.set(page.pageNumber, !isList(array) ? [] : array.flatMap((value, index) => {
       const annotation = resolve(document, value);
       if (!isPdfDict(annotation)) return [];
       const { entries } = annotation;
@@ -250,7 +251,7 @@ export function previewPdfAnnotationImport(model: PdfDocumentModel, command: Ann
 export function buildPdfAnnotationImport(model: PdfDocumentModel, command: AnnotationImport) {
   const items=readAnnotationImport(model,command);
   const scope=command.pageNumbers;
-  if (scope!==undefined && (!Array.isArray(scope) || !scope.length || new Set(scope).size!==scope.length || !scope.every(page=>Number.isSafeInteger(page) && page>0))) {
+  if (scope!==undefined && (!isList(scope) || !scope.length || new Set(scope).size!==scope.length || !scope.every(page=>Number.isSafeInteger(page) && page>0))) {
     throw new RangeError('Choose the XFDF annotation pages to import');
   }
   if(scope?.some(page=>page>model.getPages().length||!items.some(item=>item.pageNumber===page)))
@@ -364,7 +365,7 @@ export function buildPdfAnnotationImport(model: PdfDocumentModel, command: Annot
   for (const [pageNumber, refs] of additions) {
     const page = pdfPageAt(pages, pageNumber);
     const previous = resolve(model, page.dict.entries.Annots);
-    add(page.pageRef, dict({ ...page.dict.entries, Annots: [...(Array.isArray(previous) ? previous : []), ...refs] }));
+    add(page.pageRef, dict({ ...page.dict.entries, Annots: [...(isList(previous) ? previous : []), ...refs] }));
   }
   return { objects: objectChanges };
 }
@@ -372,14 +373,14 @@ export function buildPdfAnnotationImport(model: PdfDocumentModel, command: Annot
 export function exportPdfAnnotations(document: ParsedPdfDocument, selection: AnnotationExport, filename: string) {
   const all = pageAnnotations(document, document.pages);
   const pages = selection?.pageNumbers;
-  if (!Array.isArray(pages) || !pages.length || pages.some(page => !Number.isSafeInteger(page) || !all.has(page))) {
+  if (!isList(pages) || !pages.length || pages.some(page => !Number.isSafeInteger(page) || !all.has(page))) {
     throw new RangeError('PDF annotation export requires valid selected pages');
   }
   const active = new Set(pages);
   const index = [...all.values()].flat();
   const byRef = new Map(index.filter(item => item.ref).map(item => [refId(item.ref), item]));
   const requested = selection?.annotationIds;
-  if (requested !== undefined && (!Array.isArray(requested) || !requested.length
+  if (requested !== undefined && (!isList(requested) || !requested.length
     || requested.some(id => typeof id !== 'string' || !index.some(item => item.id === id && active.has(item.page.pageNumber))))) {
     throw new RangeError('PDF annotation export selection no longer exists');
   }
@@ -437,12 +438,12 @@ export function exportPdfAnnotations(document: ParsedPdfDocument, selection: Ann
     item.color = pdfNumberArray(get('C')) ?? undefined;
     item.interiorColor = pdfNumberArray(get('IC')) ?? undefined;
     const endings = get('LE');
-    if (Array.isArray(endings) && endings.length === 2) {
+    if (isList(endings) && endings.length === 2) {
       const label = (value: PdfValue | undefined) => pdfNameValue(resolve(document, value)) ?? 'None';
       item.lineEndings = [label(endings[0]),label(endings[1])];
     }
     const strokes = get('InkList');
-    if (Array.isArray(strokes)) item.inkList = strokes.map(path => pdfNumberArray(resolve(document, path))).filter(finiteArray);
+    if (isList(strokes)) item.inkList = strokes.map(path => pdfNumberArray(resolve(document, path))).filter(finiteArray);
     const bs = get('BS');
     if (isPdfDict(bs)) {
       const width = resolve(document, bs.entries.W);

@@ -93,7 +93,7 @@ export function mountPdfVectorEditor(shape:PdfHitShape,options:{signal:AbortSign
       owner.abort();
       if (moved && !cancelled) {
         pending=true;paint(next);
-        void options.commit(next).catch(error=>{paint(coordinates);options.report(error)}).finally(()=>{pending=false});
+        void options.commit(next).catch((error: unknown) =>{paint(coordinates);options.report(error)}).finally(()=>{pending=false});
       }
     },{signal});
     handle.addEventListener('lostpointercapture',()=>owner.abort(),{signal,once:true});

@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPdfDict, type PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { BaseBlock, Primitive, Constructed, Integer, ObjectIdentifier, OctetString, Sequence, Set as DerSet, fromBER } from 'asn1js';
 import { ContentInfo, SignedData } from 'pkijs';
@@ -59,8 +60,8 @@ function decodeDer(data: Uint8Array, maxNodes = 600) {
 function equalBytes(left: Uint8Array,right: Uint8Array,cryptography: typeof import('node:crypto')) {
     return left.length === right.length && cryptography.timingSafeEqual(left,right);
 }
-function documentHash(cryptography: typeof import('node:crypto'), name: string | undefined) {
-    return name === 'shake256' ? cryptography.createHash(name,{outputLength:64}) : cryptography.createHash(name!);
+function documentHash(cryptography: typeof import('node:crypto'), name: string) {
+    return name === 'shake256' ? cryptography.createHash(name,{outputLength:64}) : cryptography.createHash(name);
 }
 function authenticateToken(bytes: Uint8Array, fileKey: Buffer, salt: Buffer, cryptography: typeof import('node:crypto'), signatureValue?: Uint8Array) {
     const cms = new ContentInfo({schema:decodeDer(bytes)});
@@ -86,7 +87,7 @@ function authenticateToken(bytes: Uint8Array, fileKey: Buffer, salt: Buffer, cry
     requirePdfMac(wrappedKey.length === 40,'invalid wrapped key size');
 
     const keyEncryptionKey = Buffer.from(cryptography.hkdfSync('sha256',fileKey,salt,Buffer.from('PDFMAC'),32));
-    let key;
+    let key: Buffer | undefined;
     try {
         const unwrap = cryptography.createDecipheriv('id-aes256-wrap',keyEncryptionKey,Buffer.alloc(8,0xa6));
         key = Buffer.concat([unwrap.update(wrappedKey),unwrap.final()]);
@@ -145,7 +146,7 @@ export function verifyPdfStandaloneMac(file: Buffer | undefined, encryption: Pdf
     const bytes = typeof entry?.MAC === 'string' ? Buffer.from(entry.MAC,'latin1') : undefined;
     const range = entry?.ByteRange;
     requirePdfMac(typeof salt === 'string' && salt.length === 32 && bytes && bytes.length > 0 && bytes.length <= 16384,'missing salt or standalone token');
-    requirePdfMac(file && Array.isArray(range) && range.length === 4,'missing document or MAC byte range');
+    requirePdfMac(file && isList(range) && range.length === 4,'missing document or MAC byte range');
     const [start, tokenStart, tokenEnd, tail] = range;
     requirePdfMac(start === 0 && typeof tokenStart === 'number' && typeof tokenEnd === 'number' && typeof tail === 'number'
         && [tokenStart, tokenEnd, tail].every(value=>Number.isSafeInteger(value) && value>=0)
@@ -173,7 +174,7 @@ export function verifyPdfAttachedMac(file: Buffer, encryption: PdfDictValue, cov
     requirePdfMac(cms.contentType === SIGNED_DATA,'signature envelope must hold CMS SignedData');
     const signed = new SignedData({schema:cmsContent(cms)});
     requirePdfMac(signed.signerInfos.length === 1,'exactly one signer is required');
-    const signer = signed.signerInfos[0]!;
+    const signer = itemAt(signed.signerInfos, 0);
     const value = octets(signer.signature);
     requirePdfMac(value.length > 0,'missing signer value');
     const authData = oneAttribute(signer.unsignedAttrs?.attributes ?? [],PDF_MAC_ATTRIBUTE);
@@ -191,7 +192,7 @@ function tokenEncoder(cryptography: typeof import('node:crypto'), fileKey: Buffe
     const digestOid = [...digestAlgorithms].find(([, name]) => name === digestName)?.[0];
     requirePdfMac(digestOid, 'invalid digest algorithm for incremental save');
     const key = cryptography.randomBytes(32);
-    let kek;
+    let kek: Buffer | undefined;
     const oid = (value: string | undefined) => new ObjectIdentifier({ value });
     const zero = () => new Integer({value:0});
     const bytes = (value: Uint8Array) => new OctetString({valueHex:Uint8Array.from(value).buffer});

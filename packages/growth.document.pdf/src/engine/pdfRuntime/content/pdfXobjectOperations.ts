@@ -64,10 +64,10 @@ function appendPdfImage(context: PdfXObjectContext,name: string,stream: PdfStrea
     if (context.images.has(occurrenceId) && image.instanceKey) image.occurrenceId = image.instanceKey;
     const layerSources=context.optionalContent?.sources?.(stream.dict.entries.OC,context.currentResources());
     if (layerSources) image.layerSources=layerSources;
-    context.images.set(image.occurrenceId!, image);
+    context.images.set(image.occurrenceId ?? occurrenceId, image);
     return image;
 }
-function appendPdfForm(context: PdfXObjectContext, stream: PdfStreamValue, name: string, ref: PdfRefValue): void {
+function appendPdfForm(context: PdfXObjectContext, stream: PdfStreamValue, name: string, ref: PdfRefValue|null): void {
     if (context.resourceStack.length > 16) {
         const at = ref ? ref.objectNumber+' '+ref.generationNumber+' R' : '/'+name;
         throw Object.assign(new RangeError('PDF Form depth limit at '+at),
@@ -85,7 +85,7 @@ function appendPdfForm(context: PdfXObjectContext, stream: PdfStreamValue, name:
         context.renderOps.push({ type: 'transform', matrix: [...matrix] });
     }
     const bbox = numberArray(stream.dict.entries.BBox);
-    const formBBox = bbox && bbox.length >= 4
+    const formBBox:[number,number,number,number]|undefined = bbox && bbox.length >= 4
         ? [bbox[0] ?? 0, bbox[1] ?? 0, bbox[2] ?? 0, bbox[3] ?? 0]
         : undefined;
     if (ref && formBBox) context.formPaint?.(ref, name, stream, formBBox, context.graphicsState.ctm);
@@ -100,7 +100,7 @@ function appendPdfForm(context: PdfXObjectContext, stream: PdfStreamValue, name:
         }, { type: 'clip', rule: 'nonzero' }, { type: 'endPath' });
         clearPdfPathState(context.pathState);
     }
-    const transparencyGroup = resolvePdfTransparencyGroup(context.objects, stream.dict.entries.Group, formBBox as [number, number, number, number]);
+    const transparencyGroup = resolvePdfTransparencyGroup(context.objects, stream.dict.entries.Group, formBBox);
     if (transparencyGroup) {
         context.renderOps.push({ type: 'beginTransparencyGroup', group: transparencyGroup });
         context.graphicsState.blendMode = 'Normal';
@@ -115,7 +115,7 @@ function appendPdfForm(context: PdfXObjectContext, stream: PdfStreamValue, name:
         name,
         ownsResources: Boolean(ownResources),
         ...(ref ? { objectNumber: ref.objectNumber, generationNumber: ref.generationNumber } : {}),
-    }, ref, context.formInvocation?.(ref,name,stream,formBBox,context.graphicsState.ctm));
+    }, ref ?? undefined, ref ? context.formInvocation?.(ref,name,stream,formBBox,context.graphicsState.ctm) : undefined);
     context.resourceStack.pop();
     if (transparencyGroup) {
         context.renderOps.push({ type: 'endTransparencyGroup' });
@@ -128,12 +128,12 @@ function selectPdfImage(context: PdfXObjectContext,base: PdfStreamValue,baseRef:
     const { optionalContent, objects } = context;
     const resources=context.currentResources();
     const baseOC=base.dict.entries.OC;
-    const shown=(oc: PdfValue)=>optionalContent.isOptionalContentVisible(oc,resources);
+    const shown=(oc: PdfValue|undefined)=>optionalContent.isOptionalContentVisible(oc,resources);
     const normal={stream:base,ref:baseRef,alternate:false};
-    const candidates=optionalContent.version!>=1.3
+    const candidates=optionalContent.version>=1.3
         ? arrayValue(resolveValue(objects,base.dict.entries.Alternates)) : [];
-    if (!candidates.length) return shown(baseOC!) ? normal : undefined;
-    const corrected=optionalContent.version!>=2;
+    if (!candidates.length) return shown(baseOC) ? normal : undefined;
+    const corrected=optionalContent.version>=2;
     if (baseOC!==undefined) {
         if (shown(baseOC)) return normal;
         if (corrected) return undefined;
@@ -145,7 +145,7 @@ function selectPdfImage(context: PdfXObjectContext,base: PdfStreamValue,baseRef:
         for (const raw of candidates) {
             const dict=dictFromValue(resolveValue(objects,raw));
             const ref=dict?.entries.Image;
-            if (!isPdfRef(ref) || !select(dict!.entries)) continue;
+            if (!dict || !isPdfRef(ref) || !select(dict.entries)) continue;
             const stream=streamFromValue(resolveValue(objects,ref));
             if (stream && nameValue(resolveValue(objects,stream.dict.entries.Subtype))==='Image') {
                 return {stream,ref,alternate:true};
@@ -157,7 +157,7 @@ function selectPdfImage(context: PdfXObjectContext,base: PdfStreamValue,baseRef:
         const print=findAlternate(entries=>resolveValue(objects,entries.DefaultForPrinting)===true);
         if (print) return print;
     }
-    if (corrected || baseOC!==undefined && optionalContent.version!>=1.5) {
+    if (corrected || baseOC!==undefined && optionalContent.version>=1.5) {
         const visible=findAlternate(entries=>entries.OC!==undefined && shown(entries.OC));
         if (visible) return visible;
     }
@@ -197,9 +197,9 @@ function appendPdfXObject(context: PdfXObjectContext, name: string): void {
         const bbox=numberArray(entries.BBox);
         if (nameValue(entries.Subtype2)==='PS' && isPdfRef(entries.PS)
             && bbox?.length===4 && bbox.every(value=>value===0)) return;
-        if (entries.OC===undefined) return appendPdfForm(context, stream, name, xObjectRef!);
-        context.optionalContent.beginMarkedContent([undefined,entries.OC] as PdfValue[],context.currentResources());
-        try { appendPdfForm(context, stream, name, xObjectRef!); }
+        if (entries.OC===undefined) return appendPdfForm(context, stream, name, xObjectRef);
+        context.optionalContent.beginMarkedContent([null,entries.OC],context.currentResources());
+        try { appendPdfForm(context, stream, name, xObjectRef); }
         finally { context.optionalContent.endMarkedContent(); }
     }
 }

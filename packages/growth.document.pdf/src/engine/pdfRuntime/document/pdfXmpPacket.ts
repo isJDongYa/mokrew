@@ -1,4 +1,4 @@
-import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
+import { itemAt } from '@mokrew/contracts/field-values';
 // PDF metadata uses namespace-aware RDF/XML regardless of the source prefixes.
 import {
   childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, parseOoxmlXml,
@@ -44,7 +44,7 @@ type XmlElement = { kind: 'element'; name: NodeName; attributes: Array<{ name: N
 type XmlPacket = { kind: 'document'; declaration?: { encoding?: string }; children: Array<XmlElement | XmlText> };
 
 function elements(parent: XmlPacket | XmlElement, namespace: string, key: string): XmlElement[] {
-  return childOoxmlElements(parent, namespace, key) as XmlElement[];
+  return childOoxmlElements(parent, namespace, key);
 }
 
 function newElement(prefix: string, localName: string, namespace: string): XmlElement {
@@ -62,11 +62,11 @@ function parsePacket(xml: string) {
   if (packet.children.some((node: { kind: string }) => node.kind === 'doctype')) {
     throw new TypeError('PDF XMP cannot contain a document type declaration');
   }
-  return packet as XmlPacket;
+  return packet;
 }
 
 function rdfDescriptions(packet: ReturnType<typeof parsePacket>) {
-  return (findOoxmlElements(packet, RDF, 'RDF') as XmlElement[]).flatMap(rdf => elements(rdf, RDF, 'Description'));
+  return (findOoxmlElements(packet, RDF, 'RDF')).flatMap(rdf => elements(rdf, RDF, 'Description'));
 }
 
 function textContent(element: XmlElement): string {
@@ -137,7 +137,7 @@ export function readPdfXmpPacket(bytes: Uint8Array) {
   const values: XmpProperties = {};
   for (const [key, [namespace, , localName, container]] of Object.entries(properties)) {
     const value = propertyValue(descriptions, namespace, localName, container);
-    if (value !== undefined) values[key as keyof XmpProperties] = value;
+    if (value !== undefined) Object.assign(values, { [key]: value });
   }
   return { properties: values, declarations: identifierProperties(descriptions) };
 }
@@ -164,7 +164,7 @@ export function writePdfXmpPacket(bytes: Uint8Array | undefined, changes: PdfXmp
       continue;
     }
     const property = matches[0]?.node ?? newElement(prefix, localName, namespace);
-    if (!matches.length) descriptions[0]!.children.push(property);
+    if (!matches.length) itemAt(descriptions, 0).children.push(property);
     for (const description of descriptions) setOoxmlAttribute(description, ooxmlName(prefix, localName, namespace), undefined);
     const text = { kind: 'text', value };
     if (!container) {
@@ -186,8 +186,8 @@ export function writePdfXmpPacket(bytes: Uint8Array | undefined, changes: PdfXmp
     item.children = [text];
     if (!existing) array.children.unshift(item);
   }
-  if (packet.declaration?.encoding) packet.declaration.encoding = 'UTF-8';
-  return Buffer.from(serializeOoxmlXml(packet as OoxmlXmlDocument), 'utf8');
+  const result = packet.declaration?.encoding ? { ...packet, declaration: { ...packet.declaration, encoding: 'UTF-8' } } : packet;
+  return Buffer.from(serializeOoxmlXml(result), 'utf8');
 }
 
 export function writePdfa4Identification(bytes:Uint8Array|undefined,profile:'4'|'4e'|'4f') {
@@ -202,11 +202,12 @@ export function writePdfa4Identification(bytes:Uint8Array|undefined,profile:'4'|
       keys.includes(child.name.localName)));
     for(const key of keys) setOoxmlAttribute(parent,ooxmlName('pdfaid',key,namespace),undefined);
   }
-  const values=[['part','4'],['rev','2020'],...(profile==='4'?[]:[['conformance',profile[1]!.toUpperCase()]])];
+  const values:[string,string][]=[['part','4'],['rev','2020']];
+  if(profile!=='4') values.push(['conformance',profile.slice(1).toUpperCase()]);
   for(const [key,value] of values) {
-    const item=newElement('pdfaid',key!,namespace);
+    const item=newElement('pdfaid',key,namespace);
     item.children.push({kind:'text',value});
-    descriptions[0]!.children.push(item);
+    itemAt(descriptions, 0).children.push(item);
   }
-  return Buffer.from(serializeOoxmlXml(packet as OoxmlXmlDocument),'utf8');
+  return Buffer.from(serializeOoxmlXml(packet),'utf8');
 }

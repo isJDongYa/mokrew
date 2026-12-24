@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {pdfClassic3dPlacementAvailable,selectPdfRichMediaView} from '../document/pdfRichMediaLegacy.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import type {PdfDocumentModel} from '../document/pdfDocumentModel.js';
@@ -64,7 +65,7 @@ export function planPdfClassic3dNodeVisibility(model:PdfDocumentModel,command:{
         return node && pdfStructureStringValue(model.resolve(node.entries.N))===nodeName ? [{node,index}] : [];
     });
     if (matches.length!==1) throw new RangeError('The 3D node name must identify one node in the selected view.');
-    const {node,index}=matches[0]!;
+    const {node,index}=itemAt(matches, 0);
     const updated=[...nodes];
     updated[index]=pdfDict({...node.entries,V:visible});
     return {objects:[{ref,value:pdfDict({...annotation.entries,

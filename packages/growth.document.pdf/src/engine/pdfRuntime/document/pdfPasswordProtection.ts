@@ -77,7 +77,7 @@ function reachableCopyObjects(source: ReturnType<typeof parsePdfDocumentModel>) 
       if (objects.has(key)) continue;
       const object = source.objects.get(key);
       if (!object) throw new Error('Unresolved reachable PDF reference ' + key);
-      if (key === policyKey || isPdfStream(object.value) && ['XRef','ObjStm'].includes(pdfNameValue(object.value.dict.entries.Type)!))
+      if (key === policyKey || isPdfStream(object.value) && ['XRef','ObjStm'].includes(pdfNameValue(object.value.dict.entries.Type) ?? ''))
         throw new Error('An internal PDF object cannot be carried into the protected copy');
       objects.set(key,{ ref:entry, value:object.value });
       remaining.push(object.value);

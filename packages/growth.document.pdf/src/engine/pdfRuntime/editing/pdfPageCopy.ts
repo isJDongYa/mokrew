@@ -1,3 +1,4 @@
+import { numbers } from '@mokrew/contracts/field-values';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
 import { extractPdfNamedDestinations } from '../document/pdfDestinationStructure.js';
 import { extractPdfOutline } from '../document/pdfOutlineStructure.js';
@@ -10,15 +11,15 @@ import { resolvePdfArray } from './pdfSessionMutationValues.js';
 import { pdfDict } from '@mokrew/document/pdf/syntax/pdfObjectValues';
 
 type Ast = ReturnType<typeof createPdfDocumentAst>;
-type Field = {id:string; terminal:boolean; widgets?: {pageNumber?:number;ref?:string}[]};
 type Ref = {kind:'ref'; objectNumber:number;generationNumber:number};
 const keyOf = (ref:Ref) => objectKey(ref.objectNumber,ref.generationNumber);
 
 /** Derive a full-copy AST without making ordinary page deletion less strict. */
 export function selectPdfCopyPages(source:Ast, pageNumbers:unknown, omitUnselectedBookmarks=false) {
     const pages=source.model.getPages();
-    validatePdfPageSelection(pageNumbers as number[],pages.length);
-    const selection=new Set(pageNumbers as number[]);
+    if(!numbers(pageNumbers))throw new RangeError('请选择有效的页码。');
+    validatePdfPageSelection(pageNumbers,pages.length);
+    const selection=new Set(pageNumbers);
     const keep={kind:'pdf.keepPages',pageNumbers};
     if (selection.size===pages.length) return previewPdfDocumentAstCommand(source,keep);
 
@@ -42,7 +43,7 @@ export function selectPdfCopyPages(source:Ast, pageNumbers:unknown, omitUnselect
 
     // The field editor also checks dependencies, signatures and calculation order.
     // A field with widgets on both sides cannot be dropped as a whole.
-    const fields:Field[]=extractPdfAcroFormFields(source.model) as Field[];
+    const fields=extractPdfAcroFormFields(source.model);
     const fieldIds:string[]=[];
     for (const field of fields) {
         if (!field.terminal || !field.widgets?.length) continue;
@@ -66,7 +67,7 @@ export function selectPdfCopyPages(source:Ast, pageNumbers:unknown, omitUnselect
         }
         function visit(items:Bookmark[]) {
             for (const item of items) {
-                if (disposable(item)) remove.push(item.id!);
+                if (item.id && disposable(item)) remove.push(item.id);
                 else if (item.items?.length) visit(item.items);
             }
         }
@@ -79,7 +80,7 @@ export function selectPdfCopyPages(source:Ast, pageNumbers:unknown, omitUnselect
     // annotation still accessible via the catalog, a reply or a retained page.
     const reachable=new Set(omitted);
     inspectReachablePdfValues(draft.model,reachable);
-    const objects=[];
+    const objects: Array<import('@mokrew/document/pdf/syntax/pdfValues').PdfDocumentMutation['objects'][number]>=[];
     for (const key of owned) {
         if (reachable.has(key)) throw new Error('未选页的批注仍被引用，无法安全抽取。');
     }

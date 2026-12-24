@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 // Unicode 3.2 ranges for the password preparation profile in RFC 4013.
 // A.1 and C.1.2–C.9 describe unavailable inputs. D.1 and D.2 enforce bidirectional text.
 type Range = readonly [start: number, end: number];
@@ -190,7 +191,7 @@ function has(code: number, ranges: readonly Range[]): boolean {
   let upper = ranges.length - 1;
   while (lower <= upper) {
     const midpoint = Math.floor((lower + upper) / 2);
-    const [first, last] = ranges[midpoint]!;
+    const [first, last] = itemAt(ranges, midpoint);
     if (code < first) upper = midpoint - 1;
     else if (code > last) lower = midpoint + 1;
     else return true;
@@ -200,18 +201,23 @@ function has(code: number, ranges: readonly Range[]): boolean {
 
 export function preparePdfPassword(value: string): Buffer {
   const invalid = () => new Error('The PDF password contains characters outside the Standard security password profile.');
+  const scalar = (character: string) => {
+    const point = character.codePointAt(0);
+    if (point === undefined) throw invalid();
+    return point;
+  };
   let mapped = '';
   for (const character of value) {
-    const code = character.codePointAt(0)!;
+    const code = scalar(character);
     if (has(code, mappedToNothing)) continue;
     if (has(code, nonAsciiSpace)) { mapped += ' '; continue }
     if (has(code, unavailable)) throw invalid();
     mapped += normalizationCorrections.get(character) ?? character;
   }
   const normalized = mapped.normalize('NFKC');
-  const codes = Array.from(normalized, character => character.codePointAt(0)!);
+  const codes = Array.from(normalized, scalar);
   if (codes.some(code => has(code, unavailable))) throw invalid();
   if (codes.some(code => has(code, rightToLeft)) && (codes.some(code => has(code, leftToRight))
-    || !has(codes[0]!, rightToLeft) || !has(codes.at(-1)!, rightToLeft))) throw invalid();
+    || !has(itemAt(codes, 0), rightToLeft) || !has(itemAt(codes, codes.length - 1), rightToLeft))) throw invalid();
   return Buffer.from(normalized, 'utf8');
 }

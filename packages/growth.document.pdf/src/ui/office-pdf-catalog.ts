@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { numbers, isList } from '@mokrew/contracts/field-values';
 import { isPair } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
@@ -90,14 +90,14 @@ function meetsRenditionCriteria(criteria: Fields, environment: RenditionEnvironm
   if (typeof criteria.minimumBitrate==='number'
     && (environment.bitrate===undefined || environment.bitrate<criteria.minimumBitrate)) return false;
   // A restricted software identity or a fully supported PDF multimedia version cannot be declared by this player.
-  if (Array.isArray(criteria.software) && criteria.software.length
-    || Array.isArray(criteria.pdfVersions) && criteria.pdfVersions.length) return false;
+  if (isList(criteria.software) && criteria.software.length
+    || isList(criteria.pdfVersions) && criteria.pdfVersions.length) return false;
   if (numeric(criteria.bitDepth) > screen.colorDepth) return false;
-  if (Array.isArray(criteria.screenSize)) {
+  if (isPair(criteria.screenSize)) {
     const [width, height] = criteria.screenSize;
     if (width > screen.width * devicePixelRatio || height > screen.height * devicePixelRatio) return false;
   }
-  if (!Array.isArray(criteria.languages) || criteria.languages.length === 0) return true;
+  if (!isList(criteria.languages) || criteria.languages.length === 0) return true;
   const readerLanguage = environment.language.toLowerCase();
   return criteria.languages.some(value => {
     const candidate = stringValue(value).toLowerCase();
@@ -130,7 +130,7 @@ function renditionMedia(rendition: Fields, environment: RenditionEnvironment): F
 }
 
 function matchesRequiredMediaFields(presentation: Fields, name: string): boolean {
-  return Array.isArray(presentation.required) && presentation.required.includes(name);
+  return isList(presentation.required) && presentation.required.includes(name);
 }
 
 function floatingMediaDimensions(floating: Fields): [number, number] | undefined {
@@ -142,11 +142,11 @@ function moviePlayback(details: Fields): Fields {
   const asset=object(details.asset);
   const controls=object(details.controls);
   const timing=object(details.timing);
-  const [width,height]=Array.isArray(details.aspect) ? details.aspect : [];
-  const [numerator,denominator]=Array.isArray(controls.scale) ? controls.scale : [];
+  const [width,height]=isPair(details.aspect) ? details.aspect : [0,0];
+  const [numerator,denominator]=isPair(controls.scale) ? controls.scale : [0,0];
   const validScale=[width,height,numerator,denominator].every(value=>Number.isSafeInteger(value) && value>0);
   const dimensions=validScale ? [width,height].map(value=>Math.max(1,Math.round(value*(numerator/denominator)))) : undefined;
-  const position=Array.isArray(controls.position) && controls.position.length===2
+  const position=isPair(controls.position)
     && controls.position.every(value=>typeof value==='number' && value>=0 && value<=1) ? controls.position : [0.5,0.5];
   const rate=typeof controls.rate==='number' && controls.rate>0 ? controls.rate : undefined;
   return {...asset,playOnOpen:true,showControls:controls.mode==='Open' || controls.showControls===true,rate,
@@ -453,7 +453,7 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
       justifyItems:x,alignItems:y,padding:`${Math.min(vertical,window.innerHeight/4)}px ${Math.min(horizontal,window.innerWidth/4)}px`});
     Object.assign(frame.style,{pointerEvents:'auto',minWidth:'0',maxWidth:'100%',display:'grid',background:'var(--panel, Canvas)',color:'var(--text, CanvasText)',
       border:'1px solid var(--line, ButtonBorder)'});
-    if (Array.isArray(floating.relativePosition)) {
+    if (isPair(floating.relativePosition)) {
       const [x,y]=floating.relativePosition;
       Object.assign(panel.style,{
         gridTemplateColumns:`minmax(0, ${x}fr) auto minmax(0, ${1-x}fr)`,
@@ -465,7 +465,7 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
     surface.dataset.pdfMediaSurface = '';
     Object.assign(surface.style,{width:`${size[0]}px`,height:`${size[1]}px`,maxWidth:'calc(100vw - 32px)',maxHeight:'calc(100vh - 88px)',
       overflow:asset.fit===3 ? 'auto' : 'hidden',display:'grid',placeItems:'center'});
-    const background=Array.isArray(presentation.background) && presentation.background.length===3
+    const background=numbers(presentation.background) && presentation.background.length===3
       && presentation.background.every(value=>typeof value==='number' && value>=0 && value<=1) ? presentation.background : undefined;
     if (background) {
       const opacity = typeof presentation.opacity==='number' && presentation.opacity>=0 && presentation.opacity<=1 ? presentation.opacity : 1;
@@ -682,7 +682,7 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
         head.append(header);
         const body=element('tbody');
         for (const point of controlPoints) {
-          if (!Array.isArray(point.world) || !Array.isArray(point.coordinate)) continue;
+          if (!isList(point.world) || !isList(point.coordinate)) continue;
           const row=element('tr');
           row.append(element('td','',point.world.join(', ')),element('td','',point.coordinate.join(', ')));
           body.append(row);
@@ -728,7 +728,7 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
     for (const box of records(details.linkedBoxes).filter(box => box.name === 'TrimBox' || box.name === 'BleedBox')) {
       const location = box.position === 'inside' ? local('内部', 'Inside') : box.position === 'outside'
         ? local('外部', 'Outside') : local('相交', 'Intersects');
-      const edges = Array.isArray(box.alignedEdges) ? box.alignedEdges.map(axis => axis === 'left' ? local('左', 'left')
+      const edges = isList(box.alignedEdges) ? box.alignedEdges.map(axis => axis === 'left' ? local('左', 'left')
         : axis === 'right' ? local('右', 'right') : axis === 'top' ? local('上', 'top') : local('下', 'bottom')) : [];
       const position = [stringValue(box.name), location, ...edges].join(' · ');
       const row = element('p', '', position);
@@ -802,7 +802,7 @@ export function showPdfCatalogDetails(app: Workbench, snapshot: Fields,
     section.dataset.pdfStoredCalculations = '';
     section.append(element('legend', '', local('表单计算的保存结果', 'Stored form calculation results')));
     for (const calculation of calculations) {
-      const value = Array.isArray(calculation.value) ? calculation.value.map(stringValue).join('、') : stringValue(calculation.value);
+      const value = isList(calculation.value) ? calculation.value.map(stringValue).join('、') : stringValue(calculation.value);
       section.append(element('p', '', [stringValue(calculation.name), calculation.status === 'stored' ? value
         : local('没有保存结果', 'No stored result')].join(' · ')));
     }
@@ -815,7 +815,7 @@ export function showPdfCatalogDetails(app: Workbench, snapshot: Fields,
     section.append(element('legend', '', local('旧式 XFA', 'Legacy XFA')));
     const packets = records(xfa.packets).map(packet => stringValue(packet.name)).filter(Boolean);
     if (packets.length) section.append(element('p', '', packets.join(' · ')));
-    const pages = Array.isArray(xfa.staticPages) ? xfa.staticPages.map(stringValue).join('、') : '';
+    const pages = isList(xfa.staticPages) ? xfa.staticPages.map(stringValue).join('、') : '';
     section.append(element('p', '', xfa.needsRendering ? local('此表单需要动态呈现。', 'This form requires dynamic rendering.')
       : pages ? [local('静态后备页', 'Static fallback pages'),pages].join(' · ') : local('没有静态后备页。', 'No static fallback pages.')));
     body.append(section);

@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfAnnotationSnapshot } from '../pdfTypes.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -14,9 +15,9 @@ function logicalOrder(document: PdfDocumentModel) {
     function visit(value: PdfValue | undefined, depth: number) {
         if (depth > 128) return;
         const resolved = pdfStructureResolvedValue(document, value);
-        if (!Array.isArray(resolved) && !isPdfDict(resolved) || seen.has(resolved)) return;
+        if (!isList(resolved) && !isPdfDict(resolved) || seen.has(resolved)) return;
         seen.add(resolved);
-        if (Array.isArray(resolved)) {
+        if (isList(resolved)) {
             for (const child of resolved) visit(child, depth + 1);
         } else if (pdfNameValue(resolved.entries.Type) === 'OBJR') {
             const ref = resolved.entries.Obj;
@@ -48,8 +49,8 @@ function geometricOrder(items: PdfAnnotationSnapshot[], rotation: number, byRow:
     const across = 1 - axis;
     const direction = !byRow && rightToLeft ? -1 : 1;
     const aligned = byRow && rightToLeft ? -1 : 1;
-    const start = (rect: number[], axis: number, direction: number) => direction * rect[axis + (direction === -1 ? 2 : 0)]!;
-    const stop = (rect: number[], axis: number, direction: number) => direction * rect[axis + (direction === -1 ? 0 : 2)]!;
+    const start = (rect: number[], axis: number, direction: number) => direction * itemAt(rect, axis + (direction === -1 ? 2 : 0));
+    const stop = (rect: number[], axis: number, direction: number) => direction * itemAt(rect, axis + (direction === -1 ? 0 : 2));
     bounds.sort((a, b) => start(a.rect, axis, direction) - start(b.rect, axis, direction));
     const bands: {start: number; end: number; items: typeof bounds}[] = [];
     for (const item of bounds) {
@@ -70,7 +71,7 @@ function geometricOrder(items: PdfAnnotationSnapshot[], rotation: number, byRow:
 
 export function extractPdfAnnotationTabOrders(document: PdfDocumentModel, pageAnnotations: Map<number, PdfAnnotationSnapshot[]>, rightToLeft = false) {
     let tags: ReturnType<typeof logicalOrder> | undefined;
-    const result = [];
+    const result: { mode: string; entries: { id: string; ref: string | undefined; subtype: string; position: number; }[]; declaredMode?: string | undefined; pageNumber: number; }[] = [];
     for (const { pageNumber, dict, rotation } of document.getPages()) {
         const source = pdfNameValue(pdfStructureResolvedValue(document, dict.entries.Tabs));
         const items = pageAnnotations.get(pageNumber) ?? [];

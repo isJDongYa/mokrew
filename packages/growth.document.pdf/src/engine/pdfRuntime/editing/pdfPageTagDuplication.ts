@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfDictValue, PdfPageModel, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { collectPdfNumberTree } from '../document/pdfCatalogResources.js';
@@ -10,7 +11,7 @@ const refId = (value: PdfRefValue) => value.objectNumber + ':' + value.generatio
 
 function kidList(model: PdfDocumentModel, value: PdfValue | undefined) {
     const resolved = model.resolve(value);
-    return Array.isArray(resolved) ? resolved : value === undefined ? [] : [value];
+    return isList(resolved) ? resolved : value === undefined ? [] : [value];
 }
 
 function unsafeTagReferences(dictionary: PdfDictValue) {
@@ -27,7 +28,7 @@ export function planPdfTaggedPageDuplication(model: PdfDocumentModel,page: PdfPa
     }
     const parentTree = collectPdfNumberTree(model,root.entries.ParentTree);
     const parents = model.resolve(parentTree.entries.find(entry => entry.key === key)?.value);
-    if (!Array.isArray(parents)) throw new Error('PDF tagged page has no ParentTree mapping to duplicate');
+    if (!isList(parents)) throw new Error('PDF tagged page has no ParentTree mapping to duplicate');
     const elements = new Map<string,{ref:PdfRefValue;dict:PdfDictValue}>();
     const leaves = new Map<string,Set<number>>();
     const branches = new Map<string,{ref:PdfRefValue;parent:PdfRefValue}>();
@@ -44,7 +45,7 @@ export function planPdfTaggedPageDuplication(model: PdfDocumentModel,page: PdfPa
         leaves.set(reference,markedIds);
         const seen = new Set<string>();
         let cursor = ref;
-        let child;
+        let child: PdfRefValue | undefined;
         while (isPdfRef(cursor) && !samePdfRef(cursor,rootRef)) {
             const id = refId(cursor);
             if (seen.has(id)) throw new Error('PDF structure tag ancestry is circular');

@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { isList, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { pdfProfileCheckCaptions } from './office-pdf-catalog.js';
@@ -62,7 +62,7 @@ export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
           row.append(element('small','muted',' · '+source));
           batch.append(row);
         }
-        if(Array.isArray(model.incomplete)&&model.incomplete.length)
+        if(isList(model.incomplete)&&model.incomplete.length)
           batch.append(element('p','',local('未能完整检查的页 ','Incomplete pages ')+model.incomplete.join(', ')));
       }
       for (const issue of [...records(model.checks),...records(model.pressChecks)]) {
@@ -71,13 +71,13 @@ export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
         const status = issue.passed === true ? local('通过', 'Passed')
           : issue.passed === false ? local('需修复', 'Needs attention') : local('待核对', 'Requires verification');
         const row = element('p', '', [officeLabel(app, caption), status].join(' · '));
-        const issues = Array.isArray(issue.objects) ? issue.objects.map(stringValue).filter(Boolean) : [];
+        const issues = isList(issue.objects) ? issue.objects.map(stringValue).filter(Boolean) : [];
         if (issues.length) row.append(element('small', 'muted', ' · ' + issues.join(', ')));
         batch.append(row);
       }
       for (const font of records(model.fonts)) {
         const status = font.embedded ? local('已嵌入', 'Embedded') : local('未嵌入', 'Not embedded');
-        const pages = Array.isArray(font.pages) ? local('页', 'Pages') + ' ' + font.pages.join(', ') : '';
+        const pages = isList(font.pages) ? local('页', 'Pages') + ' ' + font.pages.join(', ') : '';
         batch.append(element('p', '', [stringValue(font.name), stringValue(font.ref), status, pages].filter(Boolean).join(' · ')));
       }
       const hierarchy = object(model.hierarchy);
@@ -100,7 +100,7 @@ export function showPdfProfileInspection(app: Workbench, declarations: Fields[],
       for (const profile of records(model.profiles)) {
         const source = profileSources.get(stringValue(profile.source));
         if (!source) continue;
-        const pages = Array.isArray(profile.pages) ? local('页', 'Pages') + ' ' + profile.pages.join(', ') : '';
+        const pages = isList(profile.pages) ? local('页', 'Pages') + ' ' + profile.pages.join(', ') : '';
         batch.append(element('p', '', [source, stringValue(profile.color), pages].filter(Boolean).join(' · ')));
       }
       results.replaceChildren(batch);

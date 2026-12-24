@@ -1,3 +1,5 @@
+import { shape, finite, optional, text, strings, reader } from '@mokrew/contracts/response-checks';
+import { object, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { publicPdfDiagnostics, publicContentDiagnostics } from './pdfAgentDiagnostics.js';
 import { pdfPageViewportSize,pdfPageUserSpaceTransform,pdfPageToUserTransform } from '../geometry/pdfPageGeometry.js';
@@ -38,23 +40,23 @@ function previewValue(value: unknown, depth = 0): unknown {
   if (Buffer.isBuffer(value)) return { bytes: value.length };
   if (isPdfRef(value)) return value;
   if (depth === 3) return { truncated: true };
-  if (Array.isArray(value)) {
+  if (isList(value)) {
     const items = value.slice(0, 16).map(item => previewValue(item, depth + 1));
     return value.length > items.length ? { items, length: value.length } : items;
   }
   if (isPdfStream(value)) {
-    const stream = value as { dict: unknown; data: Uint8Array };
+    const stream = value;
     return { kind: 'stream', dictionary: previewValue(stream.dict, depth + 1), bytes: stream.data.length };
   }
   if (isPdfDict(value)) {
-    const entries = Object.entries((value as { entries: Record<string, unknown> }).entries);
+    const entries = Object.entries((value).entries);
     return {
       kind: 'dict',
       entries: Object.fromEntries(entries.slice(0, 12).map(([key, item]) => [key, previewValue(item, depth + 1)])),
       ...(entries.length > 12 ? { entryCount: entries.length } : {}),
     };
   }
-  const named = value as { kind?: unknown; value?: unknown };
+  const named = object(value);
   return { kind: named.kind, value: typeof named.value === 'string' ? previewValue(named.value) : undefined };
 }
 
@@ -67,7 +69,7 @@ type PdfExpansion = {
 };
 function expand(value:PdfValue | undefined, request:Record<string,unknown>, changed?:boolean):PdfExpansion {
   if (request.path===undefined) return {};
-  const rawPath: readonly unknown[] | undefined=Array.isArray(request.path) ? request.path : undefined;
+  const rawPath: readonly unknown[] | undefined=isList(request.path) ? request.path : undefined;
   if (!rawPath || rawPath.length>16 || !rawPath.every((key): key is string | number =>
     typeof key==='string' ? key.length<=512 : typeof key==='number' && Number.isSafeInteger(key) && key>=0))
     throw new RangeError('PDF 节点展开路径无效');
@@ -83,7 +85,7 @@ function expand(value:PdfValue | undefined, request:Record<string,unknown>, chan
       } else missing();
     } else if (isPdfDict(entry) && typeof key==='string' && Object.hasOwn(entry.entries,key)) {
       entry=entry.entries[key];
-    } else if (Array.isArray(entry) && typeof key==='number' && key<entry.length) entry=entry[key];
+    } else if (isList(entry) && typeof key==='number' && key<entry.length) entry=entry[key];
     else missing();
   }
   const offset=integer(request.offset??0,'节点起点',0);
@@ -103,7 +105,7 @@ function expand(value:PdfValue | undefined, request:Record<string,unknown>, chan
     const keys=Object.keys(entry.entries);
     return page('dict',keys.length,keys.slice(offset,offset+limit).map(key=>({key,value:previewValue(entry.entries[key],2)})));
   }
-  if (Array.isArray(entry)) return page('array',entry.length,entry.slice(offset,offset+limit).map(item=>previewValue(item,2)));
+  if (isList(entry)) return page('array',entry.length,entry.slice(offset,offset+limit).map(item=>previewValue(item,2)));
   return page(typeof entry==='object' ? entry.kind : typeof entry,1,offset===0?[previewValue(entry)]:[]);
 }
 
@@ -118,7 +120,7 @@ function textTargets(ast:PdfAst,ref:PdfRef,options:Options) {
       const pages=ast.pages.flatMap((entry,index:number)=>{
         const raw=entry.dict.entries.Contents;
         const value=ast.model.resolve(raw);
-        return (Array.isArray(value) ? value : [raw]).filter(r=>isPdfRef(r) &&
+        return (isList(value) ? value : [raw]).filter(r=>isPdfRef(r) &&
           r.objectNumber===ref.objectNumber && r.generationNumber===ref.generationNumber).map(()=>index+1);
       });
       if (pages.length!==1) return undefined;
@@ -144,7 +146,7 @@ function inspectOperation(operation: Operation, index: number, ast: PdfAst, edit
   const { operator, operands, meta, sourceSpan } = operation;
   const base = { documentId: ast.documentId, revision: ast.revision, nodeId: meta.nodeId };
   const last = operands.at(-1);
-  const textCount = operator === 'TJ' && Array.isArray(last)
+  const textCount = operator === 'TJ' && isList(last)
     ? last.filter(item => typeof item === 'string').length
     : (operator === 'Tj' || operator === "'" || operator === '"') && typeof last === 'string' ? 1 : 0;
   // Return the exact target issued for this revision and operand. Recreating
@@ -170,7 +172,7 @@ function inspectOperation(operation: Operation, index: number, ast: PdfAst, edit
 }
 
 function inspectPage(ast: PdfAst, page: number) {
-  const entry = ast.pages[page - 1]!;
+  const entry = itemAt(ast.pages, page - 1);
   const raw = entry.dict.entries.Contents;
   const contents = ast.model.resolve(raw);
   return {
@@ -185,7 +187,7 @@ function inspectPage(ast: PdfAst, page: number) {
       return [name,{rect:entry[key],kind,source}];
     })),
     viewport:'CropBox',paper:'MediaBox',rotation:entry.rotation,userUnit:entry.userUnit,
-    streams: (Array.isArray(contents) ? contents : [raw]).filter(isPdfRef),
+    streams: (isList(contents) ? contents : [raw]).filter(isPdfRef),
     resources: previewValue(entry.dict.entries.Resources ?? entry.resources),
   };
 }
@@ -290,7 +292,7 @@ export function readPdfAgentAst(ast: PdfAst, value: unknown, options: Options = 
   }
   if ((request.point!==undefined || request.intent!==undefined) &&
       ((request.scope!=='page' && request.scope!=='selection' && !(request.scope==='objects' && request.intent===undefined))
-      || !Array.isArray(request.point) || request.point.length!==2 || !request.point.every(Number.isFinite)))
+      || !isList(request.point) || request.point.length!==2 || !request.point.every(Number.isFinite)))
     throw new Error('请为 PDF 页面指定有效的点坐标');
   if ((request.measurePath!==undefined || request.measureKind!==undefined) &&
       (request.scope!=='page' || request.measurePath===undefined)) throw new Error('请为 PDF 页面指定测量路径');
@@ -309,15 +311,16 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     const object=inspectObject(ast,ref);
     if (request.path===undefined) return {object};
     const key=objectKey(ref.objectNumber,ref.generationNumber);
-    const current=ast.objectNodes.get(key)!.value;
+    const node=ast.objectNodes.get(key);
+    if (!node) throw new Error('PDF object was not found');
+    const current=node.value;
     const changed=ast.contentStreams.has(key);
     const data=changed ? pendingContent(current) : current;
     const expansion=expand(data,request,changed);
     const section=expansion.section;
     if (section?.kind==='bytes' && section.path.length===1 && section.path[0]==='data'
-        && isPdfStream(current) && Array.isArray(section.items)) {
+        && isPdfStream(current) && isList(section.items)) {
       const start=section.offset,end=start+section.items.length;
-      const node=ast.objectNodes.get(key)!;
       const span=current.source?.dataSpan;
       const physical=node.meta.dirtyState==='clean' && !ast.model.security.encrypted && span
         && span.endOffset-span.startOffset===section.total;
@@ -335,7 +338,7 @@ function query(ast: PdfAst, value: unknown, options: Options) {
   if (scope === 'compilation') {
     if (request.mode!==undefined && request.mode!=='full' && request.mode!=='incremental') throw new Error('PDF 编译模式无效');
     if(request.inventory!==undefined && typeof request.inventory!=='boolean') throw new Error('PDF 对象清单选项无效');
-    const {objects,...plan}=planPdfCompilation(ast,request.mode as 'full'|'incremental'|undefined,'save',request.inventory===true);
+    const {objects,...plan}=planPdfCompilation(ast,request.mode,'save',request.inventory===true);
     const offset=integer(request.offset ?? 0,'对象起点',0);
     const limit=integer(request.limit ?? 40,'对象数量',1,100);
     return {...plan,scope,objects:objects.slice(offset,offset+limit),total:objects.length,
@@ -376,10 +379,10 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     const numbers=request.pageId!==undefined || request.label!==undefined
       ? selectPdfPages(ast,pageLabels,request) : [integer(request.page,'PDF 页码',1,ast.pages.length)];
     if (numbers.length!==1) throw new Error('PDF 页标签对应多页，请使用页号或页面 ID。');
-    const page=numbers[0]!;
+    const page=itemAt(numbers, 0);
     const projected=request.point===undefined ? undefined : readPdfSemanticAst(ast,
       {scope:'selection',page,point:request.point,space:request.space,intent:request.intent,order:'drawing'},options);
-    const selected=ast.pages[page-1]!;
+    const selected=itemAt(ast.pages, page-1);
     if (scope==='selection') {
       if (!projected || !('hit' in projected) || !projected.hit) throw new Error('无法查询 PDF 点选目标。');
       return {...identity,scope,page,pageId:selected.meta.nodeId,hit:projected.hit};
@@ -401,7 +404,7 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     }
     const pageIndex = ast.pages.findIndex((page: { meta: { nodeId: string } }) => page.meta.nodeId === request.nodeId);
     if (pageIndex >= 0) return { ...identity, scope, node: inspectPage(ast, pageIndex + 1),
-      ...expand(ast.pages[pageIndex]!.dict,request) };
+      ...expand(itemAt(ast.pages, pageIndex).dict,request) };
     const result = readPdfAstOperation(ast, request.nodeId,options.signal);
     if (!result?.operation) throw new RangeError('PDF 内容流节点不存在或已失效');
     return { ...identity, scope, ref: result.ref, node: inspectOperation(result.operation, result.operatorIndex, ast,textTargets(ast,result.ref,options)),
@@ -416,7 +419,7 @@ function query(ast: PdfAst, value: unknown, options: Options) {
       return {...identity,scope,...result,boundaries:pdfTableBoundaryReview(ast,request.page,options)};
     }
     if (scope==='diagnostics' && 'items' in result) return {...identity,scope,...result,
-      items:publicPdfDiagnostics(ast,result.items as typeof ast.diagnostics,options.signal)};
+      items:publicPdfDiagnostics(ast,result.items.map(readDiagnostic),options.signal)};
     return {...identity,scope,...result};
   }
   const ref: PdfRef = {
@@ -432,10 +435,10 @@ function query(ast: PdfAst, value: unknown, options: Options) {
   const limit = integer(request.limit ?? 40, '操作数量', 1, 100);
   let streamIndex:number|undefined;
   if (request.page !== undefined) {
-    const page = ast.pages[integer(request.page,'PDF 页码',1,ast.pages.length)-1]!;
+    const page = itemAt(ast.pages, integer(request.page,'PDF 页码',1,ast.pages.length)-1);
     const raw = page.dict.entries.Contents;
     const resolved = model.resolve(raw);
-    const refs = Array.isArray(resolved) ? resolved : [raw];
+    const refs = isList(resolved) ? resolved : [raw];
     const indexes = refs.flatMap((entry,index)=>isPdfRef(entry) && entry.objectNumber===ref.objectNumber &&
       entry.generationNumber===ref.generationNumber ? [index] : []);
     if (request.streamIndex!==undefined) {
@@ -461,3 +464,6 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     ...(offset + limit < nodes.length ? { nextOffset: offset + limit } : {}),
   };
 }
+
+const diagnosticRef = shape({objectNumber:finite,generationNumber:finite});
+const readDiagnostic = reader(shape({code:text,ref:optional(diagnosticRef),ownerRef:optional(diagnosticRef),path:optional(strings)}),'PDF 诊断');

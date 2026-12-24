@@ -1,10 +1,11 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { deflateSync, inflateSync } from 'node:zlib';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { collectPdfAttachmentContexts } from '../document/pdfAttachmentStructure.js';
 import { collectPdfCollectionFolders, isPdfCollectionValueField, pdfCollectionFields, supportsPdfCollectionFolderPresentation } from '../document/pdfAttachmentCollection.js';
 import { pdfThumbnailPixelLimit } from '../document/pdfAuthoredThumbnail.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
-import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfValue, isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfAttachmentBase64, validatePdfAttachmentDescription } from './pdfAttachmentEditing.js';
 import { encodeFormValue } from './pdfTextAppearanceEditing.js';
 import { decodePdfImportedPng } from './pdfPngImport.js';
@@ -54,7 +55,7 @@ function revisedCollectionValues(model: PdfDocumentModel, original: unknown, com
   const fields = new Map(pdfCollectionFields(model).filter(field => field.visible && field.editable
     && isPdfCollectionValueField(field) && field.key !== 'Type').map(field => [field.key,field]));
   const existing = model.resolve(original);
-  const values = { ...(isPdfDict(existing) ? existing.entries : {}), Type:pdfName('CollectionItem') } as Record<string,unknown>;
+  const values:Record<string,PdfValue> = { ...(isPdfDict(existing) ? existing.entries : {}), Type:pdfName('CollectionItem') };
   for (const change of command.values) {
     const field = fields.get(change?.key);
     if (!field) throw new Error('集合字段不可编辑或已重复指定。');
@@ -115,10 +116,10 @@ function readThumbnailPng(value: unknown) {
     const colors = inflateSync(samples,{maxOutputLength:count*channels});
     const alpha = inflateSync(image.alpha,{maxOutputLength:count});
     for (let pixel=0;pixel<count;pixel++) {
-      const opacity = alpha[pixel]!/255;
+      const opacity = itemAt(alpha, pixel)/255;
       for (let channel=0;channel<channels;channel++) {
         const offset = pixel*channels+channel;
-        colors[offset] = Math.round(colors[offset]!*opacity + 255*(1-opacity));
+        colors[offset] = Math.round(itemAt(colors, offset)*opacity + 255*(1-opacity));
       }
     }
     samples = deflateSync(colors);

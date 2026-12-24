@@ -1,5 +1,5 @@
 import { finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
-import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfValue, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
 import { readPdfAgentAst } from './engine/pdfRuntime/document/pdfAgentAst.js';
 import { readPdfAstContentStream } from './engine/pdfRuntime/document/pdfDocumentAst.js';
@@ -43,7 +43,7 @@ const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).d
 const digest=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 const nodeIdOf=(row:unknown)=>isObject(row) && typeof row.nodeId==='string'?row.nodeId:undefined;
 const excluded = new Set(['source','editTarget','handle','nodeId','resourceId','occurrenceId','pageNumber','pageRef','id','ref','documentId','revision','paintIndex']);
-const shape=(v:unknown)=>JSON.stringify(v,(key,value)=>excluded.has(key)?undefined:value);
+const shape=(v:unknown)=>JSON.stringify(v,(key,value:unknown)=>excluded.has(key)?undefined:value);
 
 export async function pdfComparisonPlan(ast:Ast, options:Parameters<typeof readPdfAgentAst>[2], signal:AbortSignal,
   only?:number):Promise<ComparisonPlan> {
@@ -90,12 +90,12 @@ export async function pdfComparisonPlan(ast:Ast, options:Parameters<typeof readP
         key:hash([r.type,shape(item),isPdfStream(image)?digest(image.data):undefined])};
     });
     for(const r of collect('annotations'))objects.push({nodeId:nodeIdOf(r.handle)??handle.nodeId,key:hash(shape(r.annotation))});
-    const programs=[];
-    const streams=[];
+    const programs: (string | readonly PdfValue[])[][]=[];
+    const streams: string[]=[];
     const raw=entry.dict.entries.Contents;
     const resolved=ast.model.resolve(raw);
     let depth=0;
-    for(const ref of (Array.isArray(resolved)?resolved:[raw])){
+    for(const ref of (isList(resolved)?resolved:[raw])){
       if(!ref)continue;
       const stream=ast.model.resolve(ref);
       if(isPdfStream(stream))streams.push(digest(stream.data));
@@ -205,7 +205,7 @@ export function comparePdfNodes({left,right,moved}:Pair,pixels?:number) {
   const side=(p?:ComparisonPage)=>p?{page:p.page,handle:p.handle}:undefined;
   const diff=(key:'textNodes'|'objects')=>{
     const a=left?.[key]??[],b=right?.[key]??[];
-    const list=[];
+    const list: { before: string | undefined; after: string | undefined; }[]=[];
     for(let i=0;i<Math.max(a.length,b.length);i++)if(a[i]?.key!==b[i]?.key)
       list.push({before:a[i]?.nodeId,after:b[i]?.nodeId});
     return list;

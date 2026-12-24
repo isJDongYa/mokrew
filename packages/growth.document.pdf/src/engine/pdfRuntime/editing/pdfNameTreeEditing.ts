@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {isDeepStrictEqual} from 'node:util';
 import {type PdfValue,type PdfRefValue,isPdfDict,isPdfRef} from '@mokrew/document/pdf/syntax/pdfValues';
 import {encodePdfTextStringHex} from '@mokrew/document/pdf/syntax/pdfTextString';
@@ -52,11 +53,11 @@ export function editPdfNameTree(writer:Writer,root:PdfValue|undefined,pairs:read
         return {name,value,bytes:Buffer.from(name,'latin1')};
     }).sort((a,b)=>a.bytes.compare(b.bytes));
     for (let i=1;i<sorted.length;i++)
-        if (sorted[i]!.name===sorted[i-1]!.name) throw new Error('PDF 名称树存在重复的键。');
+        if (itemAt(sorted, i).name===itemAt(sorted, i-1).name) throw new Error('PDF 名称树存在重复的键。');
     const rootNode=readTree(writer,root,new Set(),0);
     function distribute(node:Node,start:number,end:number):Dictionary {
         const {Kids:_kids,Names:_names,Limits:_limits,...entries}=node.entries;
-        if (node!==rootNode) entries.Limits=[sorted[start]!.name,sorted[end-1]!.name];
+        if (node!==rootNode) entries.Limits=[itemAt(sorted, start).name,itemAt(sorted, end-1).name];
         if (!node.children.length) {
             entries.Names=sorted.slice(start,end).flatMap(({name,value})=>[name,value]);
             return entries;

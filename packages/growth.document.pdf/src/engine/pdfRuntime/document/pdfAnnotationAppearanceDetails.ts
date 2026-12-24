@@ -57,7 +57,7 @@ export function extractPdfAnnotationIconFit(document: Pick<PdfDocumentModel, 'ob
     const scaleType = pdfNameValue(resolve('S'));
     const alignment = pdfNumberArray(resolve('A'));
     return {
-        scaleWhen: ['A', 'B', 'S', 'N'].includes(scaleWhen!) ? scaleWhen : 'A',
+        scaleWhen: ['A', 'B', 'S', 'N'].includes(scaleWhen ?? '') ? scaleWhen : 'A',
         scaleType: scaleType === 'A' ? 'A' : 'P',
         alignment: alignment?.length === 2 ? alignment.map(value => Math.max(0, Math.min(1, value))) : [.5, .5],
         fitBounds: resolve('FB') === true,

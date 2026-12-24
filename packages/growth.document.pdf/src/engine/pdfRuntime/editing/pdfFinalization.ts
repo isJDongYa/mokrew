@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import {countPdfSignatures} from './pdfSignatureEditingPolicy.js';
 import {extractPdfAcroFormFields} from '../document/pdfAcroformStructure.js';
 import {createPdfAnnotationSnapshot} from '../document/pdfAnnotationStructure.js';
@@ -7,22 +8,20 @@ import type {createPdfDocumentAst} from '../document/pdfDocumentAst.js';
 
 type Ast=ReturnType<typeof createPdfDocumentAst>;
 type Plan=Record<string,unknown>;
-type Field={id:string;name:string;type:string;terminal?:boolean;flags?:number;signatureStatus?:string;
-  widgets?:{pageNumber?:number;ref?:string}[]};
 const supported=new Set(['Text','FreeText','Line','Square','Circle','Polygon','PolyLine','Highlight',
   'Underline','Squiggly','StrikeOut','Stamp','Caret','Ink']);
 
 export function pdfFinalizationInventory(ast:Ast,signal?:AbortSignal){
   const {model}=ast;
   const signed=countPdfSignatures(model)>0;
-  const fields=(extractPdfAcroFormFields(model) as Field[]).filter(field=>field.terminal).map(field=>{
+  const fields=(extractPdfAcroFormFields(model)).filter(field=>field.terminal).map(field=>{
     const widgets=field.widgets??[];
     return {id:field.id,name:field.name,type:field.type,pages:widgets.map(widget=>widget.pageNumber),
       readOnly:!!((field.flags??0)&1),signatureStatus:field.signatureStatus,
       selectable:!signed&&field.type!=='Sig'&&!!widgets.length&&widgets.every(w=>w.ref&&w.pageNumber)&&
         !(field.type==='Tx'&&((field.flags??0)&8192))};
   });
-  const annotations=[];
+  const annotations: { id:string; page:number; subtype:string; locked:boolean; selectable:boolean }[]=[];
   for(const page of model.getPages()){
     signal?.throwIfAborted();
     let at=0;
@@ -42,9 +41,9 @@ export function pdfFinalizationInventory(ast:Ast,signal?:AbortSignal){
 
 function selection(raw:unknown,allowed:{id:string;selectable:boolean}[]){
   const available=new Set(allowed.filter(item=>item.selectable).map(item=>item.id));
-  if(!Array.isArray(raw)||raw.length>1000||new Set(raw).size!==raw.length||
+  if(!isList(raw)||raw.length>1000||new Set(raw).size!==raw.length||
       raw.some(id=>typeof id!=='string'||!available.has(id)))throw new Error('选择中含不可固化或已失效的对象。');
-  return raw as string[];
+  return raw;
 }
 
 // Unselected fields and annotations remain interactive. Signature widgets are
@@ -66,13 +65,14 @@ export function preparePdfFinalization(ast:Ast,plan:Plan,environment:import('../
   const selected=new Set(annotationIds);
   const pages=new Map<number,string[]>();
   for(const item of before.annotations)if(selected.has(item.id)){
-    if(!pages.has(item.page))pages.set(item.page,[]);
-    pages.get(item.page)!.push(item.id);
+    const ids=pages.get(item.page) ?? [];
+    ids.push(item.id);
+    pages.set(item.page,ids);
   }
   const edits:Plan[]=[];
   for(const [pageNumber,ids]of pages)edits.push({operation:'flattenAnnotations',pageNumber,annotationIds:ids});
   if(fieldIds.length)edits.push({operation:'flattenFields',fieldIds});
-  const draft=previewPdfDocumentAstCommand(ast,{operation:'batch',edits},environment) as Ast;
+  const draft=previewPdfDocumentAstCommand(ast,{operation:'batch',edits},environment);
   signal?.throwIfAborted();
   const after=pdfFinalizationInventory(draft,signal);
   if(after.signed||after.fields.length!==before.fields.length-fieldIds.length||

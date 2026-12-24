@@ -1,11 +1,12 @@
-import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
+import { isBox } from '@mokrew/contracts/pdf-values';
+import { itemAt } from '@mokrew/contracts/field-values';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { getOoxmlAttribute, childOoxmlElements, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { deflateSync, inflateSync } from 'node:zlib';
 import { escapePdfXfdfText as escape, parsePdfXfdfRoot, xfdfChildren, xfdfNamespace } from './pdfXfdf.js';
 
-type XmlNode = { kind: string; value?: string; children?: XmlNode[] };
-type XmlElement = XmlNode & { name: { localName: string }; children: XmlNode[] };
-const elements = (node: unknown, name?: string): XmlElement[] => xfdfChildren(node, name);
+type XmlElement = OoxmlXmlElement;
+const elements = (node: Parameters<typeof xfdfChildren>[0], name?: string): XmlElement[] => xfdfChildren(node, name);
 const subtypes = ['Text', 'FreeText', 'Line', 'Square', 'Circle', 'Polygon', 'PolyLine', 'Highlight',
   'Underline', 'Squiggly', 'StrikeOut', 'Stamp', 'Caret', 'Ink', 'Popup', 'Redact', 'FileAttachment'] as const;
 export type XfdfSubtype = typeof subtypes[number];
@@ -56,13 +57,13 @@ const flags = ['invisible', 'hidden', 'print', 'nozoom', 'norotate', 'noview', '
   'locked', 'togglenoview', 'lockedcontents'];
 const endings = new Set(['None', 'Square', 'Circle', 'Diamond', 'OpenArrow', 'ClosedArrow', 'Butt',
   'ROpenArrow', 'RClosedArrow', 'Slash']);
-const borderStyles = { solid: 'S', dash: 'D', bevelled: 'B', inset: 'I', underline: 'U' } as const;
-const namedBorderStyles = new Map(Object.entries(borderStyles).map(([key, value]) => [value as string, key]));
+const borderStyles: Readonly<Record<string, string>> = { solid: 'S', dash: 'D', bevelled: 'B', inset: 'I', underline: 'U' } as const;
+const namedBorderStyles = new Map(Object.entries(borderStyles).map(([key, value]) => [value, key]));
 const justify = ['left', 'centered', 'right'];
 const states: Record<string, string[]> = { Marked: ['Marked', 'Unmarked'], Review: ['None', 'Accepted', 'Rejected', 'Cancelled', 'Completed'] };
 const isMarkup = (type: XfdfSubtype) => ['Highlight', 'Underline', 'Squiggly', 'StrikeOut'].includes(type);
 
-function xmlText(node: XmlNode): string {
+function xmlText(node: XmlElement): string {
   return (node.children ?? []).map(child => child.kind === 'text' || child.kind === 'cdata' ? child.value ?? ''
     : child.kind === 'element' ? xmlText(child) : '').join('');
 }
@@ -102,12 +103,13 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
   const type = xfdfSubtype(node.name.localName);
   if (!type) throw new TypeError('Unsupported XFDF annotation: ' + node.name.localName);
   if (type === 'Popup' && parentPage === undefined) throw new TypeError('A standalone XFDF popup needs its parent annotation');
-  const attr = (key: string) => attribute(node as OoxmlXmlElement, key);
+  const attr = (key: string) => attribute(node, key);
   const page = attr('page');
   const index = page === undefined ? (parentPage ?? 0) - 1 : finite(page, 'page index');
   if (!Number.isSafeInteger(index) || index < 0 || parentPage !== undefined && index + 1 !== parentPage) throw new RangeError('Invalid XFDF annotation page');
   const box = coordinates(attr('rect') ?? '', 'rectangle', 4, 4, 4);
-  const rect: XfdfRect = [Math.min(box[0]!, box[2]!), Math.min(box[1]!, box[3]!), Math.max(box[0]!, box[2]!), Math.max(box[1]!, box[3]!)];
+  if (!isBox(box)) throw new RangeError('Invalid XFDF annotation rectangle');
+  const rect: XfdfRect = [Math.min(box[0], box[2]), Math.min(box[1], box[3]), Math.max(box[0], box[2]), Math.max(box[1], box[3])];
   if (rect[0] === rect[2] || rect[1] === rect[3]) throw new RangeError('XFDF annotation rectangle must have positive size');
   const data: XfdfAnnotation = { subtype: type, pageNumber: index + 1, rect };
   for (const [field, name] of [
@@ -130,7 +132,7 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
     const value = attr(name);
     if (value !== undefined) data[field] = rgb(value);
   }
-  if (data.style !== undefined && Object.hasOwn(borderStyles, data.style)) data.style = borderStyles[data.style as keyof typeof borderStyles];
+  if (data.style !== undefined && Object.hasOwn(borderStyles, data.style)) data.style = borderStyles[data.style];
   const alignment = attr('justification');
   if (alignment !== undefined) {
     const index = justify.indexOf(alignment.toLowerCase().replace('-justified', ''));
@@ -159,7 +161,7 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
   if (rich) {
     const body = childOoxmlElements(rich, 'http://www.w3.org/1999/xhtml', 'body')[0];
     if (body) {
-      data.richText = serializeOoxmlXml({ children: [body] } as OoxmlXmlDocument);
+      data.richText = serializeOoxmlXml({ kind: 'document', children: [body] });
       if (data.contents === undefined) data.contents = xmlText(body);
     }
   }
@@ -193,9 +195,9 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
     const filename = attr('file') ?? attr('File');
     const payload = elements(node, 'data')[0];
     if (!filename || !payload) throw new TypeError('An XFDF file attachment requires an embedded payload and filename');
-    const mode = attribute(payload as OoxmlXmlElement, 'mode');
-    const encoding = attribute(payload as OoxmlXmlElement, 'encoding');
-    const filter = attribute(payload as OoxmlXmlElement, 'filter');
+    const mode = attribute(payload, 'mode');
+    const encoding = attribute(payload, 'encoding');
+    const filter = attribute(payload, 'filter');
     const source = xmlText(payload);
     if (!['raw', 'filtered'].includes(mode ?? '')) throw new TypeError('Invalid XFDF attachment stream mode');
     let bytes: Uint8Array;
@@ -205,7 +207,7 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
       bytes = Buffer.from(hex, 'hex');
     } else if (encoding === 'ascii' && /^[\x00-\x7f]+$/u.test(source)) bytes = Buffer.from(source, 'ascii');
     else throw new TypeError('Unsupported XFDF attachment stream encoding');
-    const length = attribute(payload as OoxmlXmlElement, 'length');
+    const length = attribute(payload, 'length');
     if (length !== undefined && finite(length, 'attachment length') !== bytes.length) throw new RangeError('Incorrect XFDF attachment stream length');
     if (mode === 'raw' && filter) {
       if (filter !== 'FlateDecode') throw new RangeError('Unsupported XFDF attachment stream filter: ' + filter);
@@ -218,12 +220,12 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
   }
   const popups = elements(node, 'popup');
   if (popups.length > 1 || popups.length && type === 'Popup') throw new TypeError('Invalid XFDF popup nesting');
-  if (popups.length) data.popup = annotation(popups[0]!, data.pageNumber);
+  if (popups[0]) data.popup = annotation(popups[0], data.pageNumber);
   return data;
 }
 
-export function parsePdfXfdfAnnotations(bytes: Uint8Array,model?:unknown): XfdfAnnotation[] {
-  const root = parsePdfXfdfRoot(bytes,model as Parameters<typeof parsePdfXfdfRoot>[1]);
+export function parsePdfXfdfAnnotations(bytes: Uint8Array,model?:Parameters<typeof parsePdfXfdfRoot>[1]): XfdfAnnotation[] {
+  const root = parsePdfXfdfRoot(bytes,model);
   const nodes = elements(root, 'annots').flatMap(container => elements(container));
   if (nodes.length > 1000) throw new RangeError('An XFDF file can import up to 1,000 annotations at a time');
   return nodes.map(node => annotation(node));
@@ -231,8 +233,8 @@ export function parsePdfXfdfAnnotations(bytes: Uint8Array,model?:unknown): XfdfA
 
 function hexColor(channels: number[]): string | undefined {
   if (!channels.every(channel => Number.isFinite(channel) && channel >= 0 && channel <= 1)) return undefined;
-  const rgb = channels.length === 1 ? [channels[0]!, channels[0]!, channels[0]!]
-    : channels.length === 4 ? channels.slice(0, 3).map(value => (1 - value) * (1 - channels[3]!)) : channels;
+  const rgb = channels.length === 1 ? [itemAt(channels,0), itemAt(channels,0), itemAt(channels,0)]
+    : channels.length === 4 ? channels.slice(0, 3).map(value => (1 - value) * (1 - itemAt(channels,3))) : channels;
   return rgb.length === 3 ? '#' + rgb.map(value => Math.round(value * 255).toString(16).padStart(2, '0')).join('').toUpperCase() : undefined;
 }
 
@@ -246,7 +248,7 @@ function markup(annotation: XfdfAnnotation, indent: string): string {
   const attrs: Record<string, string | number | boolean | undefined> = {
     page: annotation.pageNumber - 1, rect: annotation.rect.join(','), name: annotation.name, title: annotation.title,
     subject: annotation.subject, creationdate: annotation.createdAt, date: annotation.modifiedAt,
-    flags: annotation.flags === undefined ? undefined : flags.filter((_, i) => annotation.flags! & 1 << i).join(','),
+    flags: annotation.flags === undefined ? undefined : flags.filter((_, i) => (annotation.flags ?? 0) & 1 << i).join(','),
     color: annotation.color && hexColor(annotation.color), 'interior-color': annotation.interiorColor && hexColor(annotation.interiorColor),
     opacity: annotation.opacity, width: annotation.width, style: annotation.style && (namedBorderStyles.get(annotation.style) ?? annotation.style), dashes: annotation.dash?.join(','),
     icon: annotation.iconName, symbol: annotation.symbol, [annotation.subtype === 'Popup' ? 'Open' : 'open']: annotation.open === undefined ? undefined : annotation.open ? 'yes' : 'no',

@@ -7,7 +7,7 @@ import { openPdfPrintLayout } from './pdf-print-layout.js';
 import { openPdfConversion } from './pdf-page-output.js';
 import type { createPdfNavigation } from './pdf-navigation.js';
 import type { createPdfOutput } from './pdf-output.js';
-import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openPdfProtection } from './pdf-protection.js';
 import { showPdfSpecialAnnotations } from './office-pdf-catalog.js';
@@ -63,7 +63,7 @@ export function createPdfFileCommands(session: PdfSession, services:FileServices
       const found=await session.read({view:'contents-plan',action:'inspect'},signal);
       assertCurrent(found.document.revision);
       const current=found.content;
-      const pages=Array.isArray(current.pages)?current.pages.map(Number):[];
+      const pages=isList(current.pages)?current.pages.map(Number):[];
       const apply=async(action:'add'|'update'|'remove',params:Fields={})=>{
         assertCurrent(found.document.revision);
         const planned=await session.read({view:'contents-plan',action,...params,language:local(['zh','en'])},signal);

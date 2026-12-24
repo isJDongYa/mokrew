@@ -40,9 +40,9 @@ function pdfButtonWidgetOnStates(field: PdfFormFieldSnapshot | undefined, widget
     if (typeof widget?.appearanceState === 'string' && widget.appearanceState !== 'Off') {
         return [widget.appearanceState];
     }
-    if ((field!.widgets?.length ?? 0) <= 1 && typeof field!.value === 'string' && field!.value !== 'Off') {
-        return [field!.value];
+    if (field && (field.widgets?.length ?? 0) <= 1 && typeof field.value === 'string' && field.value !== 'Off') {
+        return [field.value];
     }
-    if (!isPdfRadioField(field!)) return ['Yes'];
+    if (!field || !isPdfRadioField(field)) return ['Yes'];
     return [];
 }

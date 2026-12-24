@@ -80,17 +80,17 @@ function groupFromSoftMaskSource(objects: Map<string, PdfIndirectObject>, value:
         return undefined;
     }
     const bbox = pdfNumberArray(source.dict.entries.BBox);
-    const fallbackBBox = bbox && bbox.length >= 4
+    const fallbackBBox: [number,number,number,number]|undefined = bbox && bbox.length >= 4
         ? [bbox[0] ?? 0, bbox[1] ?? 0, bbox[2] ?? 0, bbox[3] ?? 0]
         : undefined;
     const commands = resolveCommands?.(source);
-    const group = resolvePdfTransparencyGroup(objects, source.dict.entries.Group, fallbackBBox as [number, number, number, number], sourceRef) ?? {
+    const group = resolvePdfTransparencyGroup(objects, source.dict.entries.Group, fallbackBBox, sourceRef) ?? {
         ...(sourceRef ? { ref: refSnapshot(sourceRef) } : {}),
         ...(fallbackBBox ? { bbox: fallbackBBox } : {}),
         isolated: false,
         knockout: false,
     };
-    return commands ? { ...group, commands } as PdfTransparencyGroupSnapshot : group as PdfTransparencyGroupSnapshot;
+    return commands ? { ...group, commands } : group;
 }
 export function resolvePdfSoftMask(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined, resolveGroupCommands?: (stream: PdfStreamValue) => PdfRenderOpSnapshot[]): PdfSoftMaskSnapshot | null | undefined {
     if (typeof value === 'undefined') {

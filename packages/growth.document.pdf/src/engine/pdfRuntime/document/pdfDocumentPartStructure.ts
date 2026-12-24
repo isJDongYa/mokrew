@@ -1,5 +1,6 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfIntegerValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfRef, isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfDictValue, type PdfValue, isPdfRef, isPdfDict } from '@mokrew/document/pdf/syntax/pdfValues';
 import {
   pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue,
 } from './pdfDocumentStructureHelpers.js';
@@ -7,7 +8,7 @@ import type { PdfDocumentModel } from './pdfDocumentModel.js';
 
 type PartMetadata = boolean | number | string | PartMetadata[] | { [key: string]: PartMetadata };
 type PdfRef = { objectNumber: number; generationNumber: number; kind: 'ref' };
-type PartPage = { pageRef: PdfRef; pageNumber: number; dict: { entries: Record<string, unknown> } };
+type PartPage = { pageRef: PdfRef; pageNumber: number; dict: PdfDictValue };
 type PageCoverage = { first: number; last: number; count: number; contiguous: boolean };
 type PartNode = {
   ref: string;
@@ -22,7 +23,7 @@ type PartNode = {
   childGroups: string[][];
 };
 
-function readableDpm(document: PdfDocumentModel, value: unknown, seen = new Set<string>(),
+function readableDpm(document: PdfDocumentModel, value: PdfValue | undefined, seen = new Set<string>(),
   budget = { remaining: 50_000 }, depth = 0): PartMetadata | undefined {
   if (depth > 12 || budget.remaining-- <= 0) return undefined;
   if (isPdfRef(value)) {
@@ -37,12 +38,12 @@ function readableDpm(document: PdfDocumentModel, value: unknown, seen = new Set<
   if (typeof value === 'boolean' || typeof value === 'number') return value;
   const name = pdfNameValue(value);
   if (name !== null) return name;
-  if (Array.isArray(value)) return value.flatMap(item => {
+  if (isList(value)) return value.flatMap(item => {
     const result = readableDpm(document,item,seen,budget,depth + 1);
     return result === undefined ? [] : [result];
   });
   if (!isPdfDict(value)) return undefined;
-  const entries = (value as { entries: Record<string, unknown> }).entries;
+  const entries = (value).entries;
   return Object.fromEntries(Object.entries(entries).flatMap(([key, item]) => {
     const result = readableDpm(document,item,seen,budget,depth + 1);
     if (result === undefined) return [];
@@ -55,11 +56,11 @@ export function pdfDocumentPartIndex(document: PdfDocumentModel) {
   const rootRef = document.catalog.entries.DPartRoot;
   const root = pdfStructureResolvedDict(document, rootRef);
   if (!root) return undefined;
-  const names = pdfStructureResolvedArray(document, root.entries.NodeNameList).flatMap((value: unknown) => {
+  const names = pdfStructureResolvedArray(document, root.entries.NodeNameList).flatMap((value: PdfValue | undefined) => {
     const resolved = pdfStructureResolvedValue(document,value);
     const text = pdfStructureStringValue(resolved) ?? pdfNameValue(resolved);
     return text === null || text === undefined ? [] : [text];
-  }) as string[];
+  });
   const parsedLevel = pdfIntegerValue(pdfStructureResolvedValue(document,root.entries.RecordLevel));
   const recordLevel = parsedLevel !== null && parsedLevel >= 0 ? parsedLevel : undefined;
   const pages: PartPage[] = document.getPages();
@@ -70,12 +71,12 @@ export function pdfDocumentPartIndex(document: PdfDocumentModel) {
   const references = new Map<string,PdfRef>();
   const issues = new Set<string>();
   const seen = new Set<string>();
-  function walk(value: unknown, expectedParent: string | undefined, depth: number): string | undefined {
+  function walk(value: PdfValue | undefined, expectedParent: string | undefined, depth: number): string | undefined {
     if (depth > 40 || nodes.length >= 100_000 || !isPdfRef(value)) {
       issues.add('invalid-node');
       return undefined;
     }
-    const ref = pdfStructureRefKey(value) as string;
+    const ref = pdfStructureRefKey(value);
     if (seen.has(ref)) {
       issues.add('repeated-node');
       return undefined;
@@ -86,7 +87,7 @@ export function pdfDocumentPartIndex(document: PdfDocumentModel) {
       issues.add('missing-node');
       return undefined;
     }
-    const parentRef = pdfStructureRefKey((isPdfRef(node.entries.Parent) ? node.entries.Parent : undefined)!) ?? undefined;
+    const parentRef = pdfStructureRefKey((isPdfRef(node.entries.Parent) ? node.entries.Parent : undefined)) ?? undefined;
     if (expectedParent && parentRef !== expectedParent) issues.add('unexpected-parent');
     const hasStart = node.entries.Start !== undefined;
     const startRef = isPdfRef(node.entries.Start) && pdfStructureRefKey(node.entries.Start);
@@ -105,13 +106,13 @@ export function pdfDocumentPartIndex(document: PdfDocumentModel) {
     };
     nodes.push(snapshot);
     byId.set(snapshot.id, snapshot);
-    references.set(snapshot.id, value as PdfRef);
+    references.set(snapshot.id, value);
     const children = pdfStructureResolvedArray(document,node.entries.DParts);
     for (const groupValue of children) {
       const group = pdfStructureResolvedArray(document,groupValue);
       // Early files sometimes use a flat array of indirect references.
       const children = group.length ? group : isPdfRef(groupValue) ? [groupValue] : [];
-      const ids = children.flatMap((child: unknown) => {
+      const ids = children.flatMap((child: PdfValue | undefined) => {
         const id = walk(child, ref, depth + 1);
         return id ? [id] : [];
       });

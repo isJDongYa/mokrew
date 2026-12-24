@@ -1,4 +1,4 @@
-import type { PdfIndirectObjectSource } from '../pdfTypes.js';
+import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { createHash } from 'node:crypto';
 import { skipPdfTrivia } from '@mokrew/document/pdf/syntax/objectParser/pdfStreamBoundaries';
 import { isPdfDict, isPdfRef, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -9,7 +9,6 @@ import { parsePdfZeroOffsetRecoveryModel } from './pdfDocumentModel.js';
 type Tree = ReturnType<typeof createPdfDocumentAst>;
 type Span = { startOffset:number; endOffset:number };
 type Ref = { kind:'ref'; objectNumber:number; generationNumber:number };
-type Missing = { from:Ref; fromKey:string; toKey:string; path:string[] };
 type Value = import('@mokrew/document/pdf/syntax/pdfValues').PdfValue;
 
 // Full copies renumber references and replace stream Length with a direct
@@ -21,8 +20,8 @@ function graphIdentity(tree:Tree) {
     const queue:string[] = [];
     const digest = createHash('sha256');
     function dictionary(entries:Record<string,Value>, stream=false):unknown {
-        return Object.keys(entries).sort().filter(key=>!stream || key!=='Length')
-            .map(key=>[key, encode(entries[key]!)]);
+        return Object.entries(entries).sort(([a],[b])=>a<b?-1:a>b?1:0).filter(([key])=>!stream || key!=='Length')
+            .map(([key,value])=>[key,encode(value)]);
     }
     function encode(value:Value):unknown {
         if (value === null || typeof value !== 'object') return value;
@@ -66,7 +65,10 @@ export function preparePdfZeroOffsetRecovery(source:Uint8Array) {
     // No scanning for plausible "obj" tokens inside streams. Every region
     // outside a declared object must consist entirely of PDF trivia.
     const spans:Span[] = [];
-    for (const {objectSpan} of model.objectSources.values() as Iterable<Extract<PdfIndirectObjectSource, {kind:'in-use'}>>) spans.push(objectSpan);
+    for (const source of model.objectSources.values()) {
+        if (source.kind !== 'in-use') throw new Error('无法核验压缩对象的文件区间。');
+        spans.push(source.objectSpan);
+    }
     let offset = 0;
     for (const span of spans.sort((a,b)=>a.startOffset-b.startOffset)) {
         if (skipPdfTrivia(buffer,offset)!==span.startOffset)
@@ -85,12 +87,12 @@ export function preparePdfZeroOffsetRecovery(source:Uint8Array) {
         throw new Error('目录或页面树不完整，无法安全生成恢复副本。');
     const detached:{object:string;field:string;target:string}[] = [];
     const objects: {ref:Ref;value:Value}[] = [];
-    for (const edge of model.objectReferences.unresolved as Missing[]) {
-        const parent = model.objects.get(edge.fromKey)?.value;
+    for (const edge of model.objectReferences.unresolved) {
+        const parent = edge.fromKey ? model.objects.get(edge.fromKey)?.value : undefined;
         // Popup.Parent is optional. Do not invent an owner based on position,
         // date or nearby IDs. Required links and unrelated faults stay blocked.
-        if (!isolated.has(edge.toKey) || !isPdfDict(parent) || (parent.entries.Subtype as { value?: string })?.value!=='Popup'
-            || (parent.entries.Type as { value?: string })?.value!=='Annot' || edge.path.length!==1 || edge.path[0]!=='Parent') {
+        if (!edge.from || !edge.fromKey || !isolated.has(edge.toKey) || !isPdfDict(parent) || pdfNameValue(parent.entries.Subtype)!=='Popup'
+            || pdfNameValue(parent.entries.Type)!=='Annot' || edge.path.length!==1 || edge.path[0]!=='Parent') {
             throw new Error('不能安全移除对缺失对象 ' + edge.toKey + ' R 的引用，未生成恢复副本。');
         }
         const {Parent,...entries} = parent.entries;

@@ -1,8 +1,9 @@
+import { numbers, isList } from '@mokrew/contracts/field-values';
 import { pdfHitPath } from './pdf-glyph-hit.js';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 type Matrix=[number,number,number,number,number,number];
-const matrix=(value:unknown): Matrix|undefined=>Array.isArray(value) && value.length===6 && value.every(Number.isFinite) ? value as Matrix : undefined;
+const matrix=(value:unknown): Matrix|undefined=>isList(value) && value.length===6 && value.every(Number.isFinite) ? value as Matrix : undefined;
 const cap:CanvasLineCap[]=['butt','round','square'];
 const join:CanvasLineJoin[]=['miter','round','bevel'];
 const record=(item:unknown)=>item && typeof item==='object' ? item as Fields : {};
@@ -16,7 +17,7 @@ function localPath(value:Fields,rule:unknown): PdfHitClip|undefined {
   return parsed && transform ? {path:parsed.path,rule:parsed.rule,transform,bounds:parsed.bounds,points:value.points as number[]} : undefined;
 }
 export function pdfHitClips(value:unknown): PdfHitClip[] | undefined {
-  if (!Array.isArray(value)) return;
+  if (!isList(value)) return;
   const clips:PdfHitClip[]=[];
   for (const raw of value) {
     const clip=record(raw), parsed=localPath(clip,clip.rule);
@@ -35,14 +36,14 @@ export function pdfPointInClips(context:CanvasRenderingContext2D,clips:PdfHitCli
   } finally { context.restore() }
 }
 export function pdfPathShapes(value:unknown): PdfHitShape[] {
-  if (!Array.isArray(value)) return [];
+  if (!isList(value)) return [];
   return value.toReversed().flatMap(candidate=>{
     const item=record(candidate);
     const path=localPath(item,item.fill);
     const clips=pdfHitClips(item.clips);
     if (!path || !clips) return [];
     const line=record(item.stroke);
-    const stroke=typeof line.width==='number' && Array.isArray(line.dash) && line.dash.every(Number.isFinite) ? {
+    const stroke=typeof line.width==='number' && numbers(line.dash) ? {
       width:line.width,cap:cap[Number(line.cap)] ?? 'butt',join:join[Number(line.join)] ?? 'miter',
       miter:Number(line.miter)||10,dash:line.dash,phase:Number(line.phase)||0,
     } : undefined;

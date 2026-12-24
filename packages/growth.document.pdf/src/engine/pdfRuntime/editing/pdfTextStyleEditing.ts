@@ -1,3 +1,5 @@
+import { isMatrix } from '@mokrew/contracts/pdf-values';
+import { isObject, itemAt } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { privateValue } from '../privateEntries.js';
@@ -56,7 +58,7 @@ const distinctName=(entries:Record<string,unknown>,hint:string)=>{
 function shapedGroup(nodes:readonly OperationDraft[],start:number,operation:number) {
   const marker=nodes[operation-2];
   if(marker?.operator!=='BDC'||marker.operandError||marker.operands.length!==2||
-    !isPdfName(marker.operands[0]) || (marker.operands[0] as {value:string}).value!=='Span' ||
+    !isPdfName(marker.operands[0]) || (marker.operands[0]).value!=='Span' ||
     nodes.slice(start+1,operation-2).map(n=>n.operator).join(' ')!=='Tf Tc Tw Tz Ts Tr TL Tm')return;
   const properties=pdfDictFromValue(marker.operands[1])?.entries;
   const text=decodePdfTextString(properties?.ActualText);
@@ -68,15 +70,15 @@ function shapedGroup(nodes:readonly OperationDraft[],start:number,operation:numb
   const close=operation-1+2*count;
   if(!shape || nodes[close]?.operator!=='EMC'||nodes[close+1]?.operator!=='ET')return;
   if(nodes.slice(start,close+2).some(n=>n.operandError))return;
-  const matrix=nodes[operation-3]!.operands;
-  if(matrix.length!==6||!matrix.every(v=>typeof v==='number'&&Number.isFinite(v)))return;
+  const matrix=nodes[operation-3]?.operands;
+  if(!isMatrix(matrix))return;
   for(let i=0;i<count;i++){
-    const pos=nodes[operation+2*i-1]!,show=nodes[operation+2*i]!;
-    if(pos.operator!=='Tm'||pos.operands.length!==6||!pos.operands.every(Number.isFinite)||
+    const pos=nodes[operation+2*i-1],show=nodes[operation+2*i];
+    if(!pos || !show || pos.operator!=='Tm'||pos.operands.length!==6||!pos.operands.every(Number.isFinite)||
       show.operator!=='Tj'||show.operands.length!==1||typeof show.operands[0]!=='string'||
       show.operands[0].length!==2||Buffer.from(show.operands[0],'latin1').readUInt16BE()!==i+1)return;
   }
-  return {...shape,text,matrix:matrix as number[],end:close+1};
+  return {...shape,text,matrix:[...matrix],end:close+1};
 }
 
 // Changes of size and tracking preserve every unselected glyph origin. Compare
@@ -88,14 +90,14 @@ function checkInlineClearance(run:NativeRun,others:NativeRun[],before:number,aft
   const measured=decodeAndMeasurePdfText(codes,font,{...state,fontSize:size,charSpacing:spacing});
   let edge=0,advance=0;
   for (const glyph of measured.glyphs) {
-    if (spacing<state.charSpacing && glyph.width!*direction>0 && glyph.advance*direction<=0)
+    if (spacing<state.charSpacing && glyph.width*direction>0 && glyph.advance*direction<=0)
       throw new RangeError('字符间距过密，字形将停止前进或反向排列。请增大字符间距。');
-    if (glyph.text.trim()) edge=Math.max(edge,advance+direction*glyph.width!);
+    if (glyph.text.trim()) edge=Math.max(edge,advance+direction*glyph.width);
     advance+=direction*glyph.advance;
   }
   const original=direction*(after-before);
   if (edge<=original+.01) return;
-  const inverse=invertPdfMatrix(multiplyPdfMatrix(run.ctm,run.textMatrix) as [number,number,number,number,number,number]);
+  const inverse=invertPdfMatrix(multiplyPdfMatrix(run.ctm,run.textMatrix));
   if (!inverse) throw new Error('无法核对当前文字行的方向。');
   let limit=Infinity;
   const check=(glyphs:NativeRun['decoded']['glyphs'],offset:number,scale:number)=>{
@@ -162,7 +164,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     : showing?.operator==='Tj' || showing?.operator==="'" || showing?.operator==='"';
   const group=start>=0 && replacing && !command.replacement?.missingOnly ? shapedGroup(ast.nodes,start,operation) : undefined;
   let end=group?.end ?? operation+1;
-  while (end<ast.nodes.length && trailingTextPositions.has(ast.nodes[end]!.operator) && !ast.nodes[end]!.operandError) end++;
+  while (end<ast.nodes.length && trailingTextPositions.has(itemAt(ast.nodes, end).operator) && !itemAt(ast.nodes, end).operandError) end++;
   const independent=!!group || ast.nodes[end]?.operator==='ET' && ast.nodes.slice(start+1,operation).every(({operator})=>allowedTextSetup.has(operator));
   const groupEnd=independent ? end : ast.nodes.findIndex(({operator:indexed},index)=>index>operation && (indexed==='BT' || indexed==='ET'));
   const canSplit=command.kind==='pdf.setTextStyle' && showing?.operator==='Tj' && ast.nodes[groupEnd]?.operator==='ET'
@@ -211,8 +213,8 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     throw new RangeError('请选择有效的 PDF 字符范围。');
   }
   let markerIndex=start-1, markerEnd=end+1;
-  while(markerIndex>=0 && wrapperPrefix.has(ast.nodes[markerIndex]!.operator)) markerIndex--;
-  while(markerEnd<ast.nodes.length && wrapperSuffix.has(ast.nodes[markerEnd]!.operator)) markerEnd++;
+  while(markerIndex>=0 && wrapperPrefix.has(itemAt(ast.nodes,markerIndex).operator)) markerIndex--;
+  while(markerEnd<ast.nodes.length && wrapperSuffix.has(itemAt(ast.nodes,markerEnd).operator)) markerEnd++;
   const marker=ast.nodes[markerIndex];
   const tags=marker?.operator==='BDC' ? pdfDictFromValue(marker.operands[1])?.entries : undefined;
   const baseline=privateValue(tags, typographyKey);
@@ -232,18 +234,18 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     };
     return {objects:[],captured};
   }
-  const parts=[{codes:[] as number[],advance:0},{codes:[] as number[],advance:0},{codes:[] as number[],advance:0}];
+  const parts:{codes:number[];advance:number}[]=[{codes:[],advance:0},{codes:[],advance:0},{codes:[],advance:0}];
   let offset=0;
   for (const glyph of decoded.glyphs) {
     const next=offset+glyph.text.length;
     if (offset<command.start && next>command.start || offset<command.end && next>command.end) throw new Error('不能拆分一个原生字形。');
-    const part=parts[offset<command.start ? 0 : offset<command.end ? 1 : 2]!;
+    const part=itemAt(parts, offset<command.start ? 0 : offset<command.end ? 1 : 2);
     part.codes.push(...glyph.codeBytes);
     part.advance+=glyph.advance;
     offset=next;
   }
-  const bytes=(index:number)=>Buffer.from(parts[index]!.codes).toString('latin1');
-  if (!parts[1]!.codes.length) throw new Error('所选文字没有可修改的原生字形。');
+  const bytes=(index:number)=>Buffer.from(itemAt(parts, index).codes).toString('latin1');
+  if (!itemAt(parts, 1).codes.length) throw new Error('所选文字没有可修改的原生字形。');
   const set=(fontName:string,fontSize:number,charSpacing:number,textRise:number,scale=textState.horizontalScale)=>[
     node('Tf',[pdfName(fontName),fontSize]),node('Tc',[charSpacing]),node('Tw',[textState.wordSpacing]),
     node('Tz',[scale]),node('Ts',[textRise]),node('Tr',[0]),node('TL',[textState.leading]),
@@ -252,8 +254,8 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
   const block=(offset:number,codes:string,properties=oldSet)=>[
     node('BT'),...properties,node('Tm',multiplyPdfMatrix(textMatrix,[1,0,0,1,offset,0])),node('Tj',[codes]),node('ET'),
   ];
-  const before=parts[0]!.advance;
-  const after=before+parts[1]!.advance;
+  const before=itemAt(parts, 0).advance;
+  const after=before+itemAt(parts, 1).advance;
   function decoration(x:number,width:number,size:number,rise:number,underline:boolean,strike:boolean) {
     if (!underline && !strike) return [];
     const line=(y:number)=>[node('m',[x,y]),node('l',[x+width,y]),node('S')];
@@ -271,12 +273,12 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     const restored=[node('BT'),node('Tf',[originalFont,size]),node('Tc',[charSpacing]),node('Tw',[wordSpacing]),
       node('Tz',[horizontalScale]),node('Ts',[rise]),node('Tr',[0]),node('TL',[leading]),
       node('Tm',multiplyPdfMatrix(textMatrix,[1,0,0,1,before,0])),
-      {...ast.nodes[operation]!,operator:'Tj',operands:[originalText]},node('ET')];
+      {...ast.nodes[operation],operator:'Tj',operands:[originalText]},node('ET')];
     // Each surviving run owns its marker and decorations. Keep the original
     // glyph advances as anchors even when the restored font has other metrics.
     const underline=tags?.Underline===true,strike=tags?.Strike===true;
     const keep=(part:0|2,x:number)=>{
-      const {codes,advance}=parts[part]!;
+      const {codes,advance}=itemAt(parts, part);
       if (!codes.length) return [];
       const lines=Number(underline)+Number(strike);
       const suffix=ast.nodes.slice(end+1,markerEnd).map(n=>n.operator).join(' ');
@@ -294,16 +296,16 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     return {objects:[],contentStreams:[{ref:source.ref,ast:replacePdfContentStreamAstNodes(ast,nodes)}]};
   }
   let reflow:ReturnType<typeof measurePdfTextBlock> | undefined;
-  if (reflowing) {
+  if (reflowing && command.layout) {
     if (command.start!==0 || command.end!==decoded.text.length) throw new Error('请选取完整的原生文字块。');
     if(run.font.program?.issue)throw new Error('当前段落的内嵌字库不可用，不能重排。');
-    reflow=measurePdfTextBlock(run.font,textState,command.layout!,{model,target:key+':'+operation});
+    reflow=measurePdfTextBlock(run.font,textState,command.layout,{model,target:key+':'+operation});
     if (inspect==='layout') {
       const {lines,usedWidth,usedHeight,overflow}=reflow;
       return {objects:[],layout:{lines:lines.map(({text,x,y,width,start,end,final,paragraph})=>({text,x,y,width,start,end,final,paragraph})),work:reflow.work,paragraphs:reflow.params,usedWidth,usedHeight,overflow,unfitted:reflow.unfitted,fontSize:textState.fontSize}};
     }
     if (reflow.overflow) {
-      const first=reflow.unfitted[0]!;
+      const first=itemAt(reflow.unfitted, 0);
       throw new Error('新文字超出了选定文字块。首个未容纳行范围 ['+first.start+', '+first.end+')。请扩大范围或缩短文字。');
     }
   }
@@ -313,14 +315,14 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
   let font=run.font, name=textState.fontName, selected=bytes(1);
   let shaped:ReturnType<typeof planPdfEditableFont>['shaped'];
   let fallback:ReturnType<typeof planPdfSubsetFallback>|undefined;
-  if (replacing) {
-    const {missingOnly,extendLine,fontBase64,text}=command.replacement!;
-    if ([missingOnly,extendLine,command.replacement!.fitOriginal].some(v=>v!==undefined && typeof v!=='boolean'))
+  if (replacing && command.replacement) {
+    const {missingOnly,extendLine,fontBase64,text}=command.replacement;
+    if ([missingOnly,extendLine,command.replacement.fitOriginal].some(v=>v!==undefined && typeof v!=='boolean'))
       throw new Error('替代字体选项无效。');
     if (extendLine && (!missingOnly || command.end!==decoded.text.length))
       throw new Error('仅能在原文字对象末端按缺字范围延长。请保留后方的原生文字。');
     const fonts={...pdfDictFromValue(model.resolve(resources.Font))?.entries};
-    if (missingOnly) fallback=planPdfSubsetFallback(model,model.resolve(fonts[textState.fontName]),run,
+    if (missingOnly) fallback=planPdfSubsetFallback(model,pdfDictFromValue(model.resolve(fonts[textState.fontName])),run,
       command.start,command.end,text,fontBase64,()=>pdfRef(nextObject++));
     const embedded=fallback?.embedded ?? planPdfEditableFont(fontBase64,text,()=>pdfRef(nextObject++),model,undefined,!missingOnly);
     shaped=embedded.shaped;
@@ -331,7 +333,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     name=matching ?? distinctName(fonts,'MokrewEmbedded');
     const {fontSize,charSpacing,horizontalScale}=textState;
     const width=fallback?.width ?? (embedded.advance*fontSize/1000+embedded.encoded.length/2*charSpacing)*horizontalScale/100;
-    const available=parts[1]!.advance;
+    const available=itemAt(parts, 1).advance;
     const fits=width<=available+.01 || extendLine===true;
     if (inspect==='replacement') {
       // A glyph supplied by the replacement font says nothing about the ability
@@ -342,14 +344,14 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
           const encoded=encodePdfTextForFont(text,run.font);
           originalCanEncode=decodeAndMeasurePdfText(encoded,run.font,textState).text===text;
         } catch (error) {
-          const code=(error as {code?:string})?.code;
+          const code=isObject(error)?error.code:undefined;
           if (code!=='PDF_FONT_UNENCODABLE' && code!=='PDF_FONT_MISSING_GLYPH') throw error;
         }
       }
       return {objects:[],replacement:{width,available,fits,fontSize,originalCanEncode,replacementCanRender:true,
         ...(fallback?{family:embedded.family,ranges:fallback.pieces.map(({codes,...piece})=>piece)}:{})}};
     }
-    if ((missingOnly || command.replacement!.fitOriginal) && !fits) throw new RangeError('替代字形超出了所选原生文字的宽度。请缩短替换文字或扩大选区。');
+    if ((missingOnly || command.replacement.fitOriginal) && !fits) throw new RangeError('替代字形超出了所选原生文字的宽度。请缩短替换文字或扩大选区。');
     selected=embedded.encoded;
     objects.push(...embedded.objects);
     if (!matching) resources.Font=pdfDict({...fonts,[name]:embedded.fontRef});
@@ -365,7 +367,7 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     name=distinctName(fonts,'MokrewTextStyle');
     const ref=pdfRef(nextObject++);
     const value=pdfDict({Type:pdfName('Font'),Subtype:pdfName('Type1'),BaseFont:pdfName(base),Encoding:pdfName('WinAnsiEncoding')});
-    font=createPdfFontDefinition(model.objects,name,value,null,environmentBonds as Parameters<typeof createPdfFontDefinition>[4]);
+    font=createPdfFontDefinition(model.objects,name,value,null,environmentBonds);
     selected=encodePdfTextForFont(decoded.text.slice(command.start,command.end),font);
     objects.push({ref,value});
     resources.Font=pdfDict({...fonts,[name]:ref});
@@ -415,11 +417,11 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
     ...(codes ? [justified ? node('TJ',[justified]) : node('Tj',[codes])] : []),
   ]);
   const positioned=()=>{
-    if(!shaped)return;
+    if(!shaped || !command.replacement)return;
     const scale=size/1000,h=scale*textState.horizontalScale/100;
-    const actual=command.replacement!.text;
+    const actual=command.replacement.text;
     const properties={MokrewShape:1, ActualText:Buffer.from(encodePdfTextStringHex(actual),'hex').toString('latin1'),
-      First:[shaped.glyphs[0]!.x*h,shaped.glyphs[0]!.y*scale],Advance:shaped.advance*h,
+      First:[itemAt(shaped.glyphs, 0).x*h,itemAt(shaped.glyphs, 0).y*scale],Advance:shaped.advance*h,
       Ranges:shaped.glyphs.flatMap(g=>[g.start,g.end])};
     if(!pdfShapeMap(actual,properties,shaped.glyphs.length))throw new Error('塑形结果不能安全对应到原文字簇。');
     const origin=multiplyPdfMatrix(textMatrix,[1,0,0,1,before,0]);
@@ -435,22 +437,23 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, environmentBon
       ...(command.layout?.spacing!==undefined ? [node('Tc',[command.layout.spacing])] : []),
       ...geometry(),...reflowNodes,...(command.layout?.spacing!==undefined ? [node('Tc',[textState.charSpacing])] : []),node('ET')] : block(before,selected,set(name,size,spacing,rise,scale)));
   const selectedShowing=selectedBlock.find(value=>value.operator==='TJ' || value.operator==='Tj');
-  if (selectedShowing) Object.assign(selectedShowing,{meta:ast.nodes[operation]!.meta});
-  const replacement=[...(parts[0]!.codes.length ? block(0,bytes(0)) : []),...graphics,...selectedBlock];
+  if (selectedShowing) Object.assign(selectedShowing,{meta:itemAt(ast.nodes,operation).meta});
+  const replacement=[...(itemAt(parts, 0).codes.length ? block(0,bytes(0)) : []),...graphics,...selectedBlock];
   if (underline || strike) {
     const width=decodeAndMeasurePdfText(selected,font,{...textState,fontSize:size,charSpacing:spacing,horizontalScale:scale}).advance;
     replacement.push(...decoration(before,width,size,rise,underline,strike));
   }
   replacement.push(node('Q'),...(recordStyle ? [node('EMC')] : []));
-  if (!reuseWrapper) replacement.push(...(parts[2]!.codes.length ? block(after,bytes(2)) : [node('BT'),...oldSet,node('ET')]));
+  if (!reuseWrapper) replacement.push(...(itemAt(parts, 2).codes.length ? block(after,bytes(2)) : [node('BT'),...oldSet,node('ET')]));
   const firstNode=!independent ? operation : reuseWrapper ? markerIndex-1 : start;
   const lastNode=!independent ? operation+1 : reuseWrapper ? markerEnd+2 : end+1;
   if (!independent) {
+    if(!isMatrix(run.textLineMatrix))throw new Error('无法恢复文字行的坐标。');
     const [a,b,,,x,y]=run.textLineMatrix;
-    const magnitude=a!*a!+b!*b!;
+    const magnitude=a*a+b*b;
     const advanceUnit=textState.fontSize*textState.horizontalScale/100;
     if (!(magnitude>0) || !advanceUnit) throw new Error('无法恢复原生文字行的后续位置。');
-    const priorAdvance=((textMatrix[4]!-x!)*a!+(textMatrix[5]!-y!)*b!)/magnitude;
+    const priorAdvance=((itemAt(textMatrix, 4)-x)*a+(itemAt(textMatrix, 5)-y)*b)/magnitude;
     // A positioning-only TJ advances the text matrix without changing the line matrix used by Td and T*.
     replacement.unshift(node('ET'));
     replacement.push(node('BT'),...oldSet,node('Tm',run.textLineMatrix),

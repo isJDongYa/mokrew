@@ -35,7 +35,7 @@ export function collectPdfPageLabelRanges(document: PdfDocumentModel, rootValue:
 }
 
 function resolvePdfPageLabels(ranges: LabelRange[], pageCount: number) {
-    const labels = [];
+    const labels: { pageNumber: number; label: string; rangePageNumber: number; style: string | null; prefix: string; number: number; }[] = [];
     let rangeIndex = 0;
     for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
         while ((ranges[rangeIndex + 1]?.pageIndex ?? Infinity) <= pageIndex) rangeIndex += 1;

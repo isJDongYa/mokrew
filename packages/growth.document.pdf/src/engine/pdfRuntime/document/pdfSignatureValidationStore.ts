@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { cmsContent } from './pdfSignatureAsn1.js';
 import { describePdfDate } from '../syntax/pdfDate.js';
 import { createHash } from 'node:crypto';
@@ -61,7 +62,7 @@ export function readPdfValidationStore(document: PdfDocumentModel, signal?: Pick
   const readItem = (kind: MaterialKind, ref: unknown) => {
     signal?.throwIfAborted();
     if (!isPdfRef(ref)) { faults.malformed++; return undefined }
-    const { objectNumber, generationNumber } = ref as { objectNumber: number; generationNumber: number };
+    const { objectNumber, generationNumber } = ref;
     const reference = objectKey(objectNumber, generationNumber);
     const key = `${kind}:${reference}`;
     if (read.has(key)) return read.get(key);
@@ -83,8 +84,9 @@ export function readPdfValidationStore(document: PdfDocumentModel, signal?: Pick
       }
       const values = { reference, sha256, bytes: bytes.length, ...(ocspStatus !== undefined ? { ocspStatus } : {}) };
       if (timestamp) native?.timestamps?.set(reference, timestamp);
-      if (!material.has(kind)) material.set(kind, new Map());
-      material.get(kind)!.set(values.sha256, values);
+      const entries = material.get(kind) ?? new Map<string, Material>();
+      entries.set(values.sha256, values);
+      material.set(kind, entries);
       read.set(key, values);
       return values;
     } catch (error) {
@@ -96,7 +98,7 @@ export function readPdfValidationStore(document: PdfDocumentModel, signal?: Pick
   const list = (kind: MaterialKind, value: unknown) => {
     if (value === undefined) return [];
     const entries = document.resolve(value);
-    if (!Array.isArray(entries)) { faults.malformed++; return [] }
+    if (!isList(entries)) { faults.malformed++; return [] }
     if (entries.length > maxEntries) faults.limited = true;
     const values = new Map<string, Material>();
     for (const entry of entries.slice(0, maxEntries)) {

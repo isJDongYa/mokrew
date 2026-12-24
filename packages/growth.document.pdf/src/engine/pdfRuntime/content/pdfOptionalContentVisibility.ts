@@ -58,7 +58,7 @@ function createOptionalContentState(document: VisibilityDocument, { usage = 'Vie
 function resolvedDict(objects: Map<string, PdfIndirectObject>, value: PdfValue | undefined): PdfDictValue | null {
     return pdfDictFromValue(resolvePdfValue(objects, value));
 }
-function propertyListValue(objects: Map<string, PdfIndirectObject>, resources: PdfDictValue, value: PdfValue | undefined): PdfValue | undefined {
+function propertyListValue(objects: Map<string, PdfIndirectObject>, resources: PdfDictValue | undefined, value: PdfValue | undefined): PdfValue | undefined {
     if (!isPdfName(value)) {
         return value;
     }
@@ -68,7 +68,7 @@ function propertyListValue(objects: Map<string, PdfIndirectObject>, resources: P
 function groupVisible(state: PdfOptionalContentState, ref: PdfRefValue | null): boolean {
     return ref ? state.groupStates.get(refStateKey(ref)) ?? state.baseVisible : state.baseVisible;
 }
-function visibilityExpressionValue(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState, resources: PdfDictValue, value: PdfValue, depth: number): boolean {
+function visibilityExpressionValue(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState, resources: PdfDictValue | undefined, value: PdfValue, depth: number): boolean {
     if (depth > 40) {
         return true;
     }
@@ -78,7 +78,7 @@ function visibilityExpressionValue(objects: Map<string, PdfIndirectObject>, stat
     }
     return optionalContentVisible(objects, state, resources, value, depth + 1);
 }
-function visibilityExpression(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState, resources: PdfDictValue, expression: PdfValue[], depth: number): boolean {
+function visibilityExpression(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState, resources: PdfDictValue | undefined, expression: PdfValue[], depth: number): boolean {
     const operator = isPdfName(expression[0]) ? expression[0].value : null;
     const operands = expression.slice(1);
     if (operator === 'And') {
@@ -93,7 +93,7 @@ function visibilityExpression(objects: Map<string, PdfIndirectObject>, state: Pd
     }
     return true;
 }
-function ocmdVisible(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState, resources: PdfDictValue, ocmd: PdfDictValue, depth: number): boolean {
+function ocmdVisible(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState, resources: PdfDictValue | undefined, ocmd: PdfDictValue, depth: number): boolean {
     const expression = pdfArrayValue(resolvePdfValue(objects, ocmd.entries.VE));
     if (expression.length > 0) {
         return visibilityExpression(objects, state, resources, expression, depth + 1);
@@ -117,11 +117,11 @@ function ocmdVisible(objects: Map<string, PdfIndirectObject>, state: PdfOptional
     }
     return visibilities.some(Boolean);
 }
-function optionalContentVisible(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState | undefined, resources: PdfDictValue | undefined, value: PdfValue | undefined, depth = 0): boolean {
+function optionalContentVisible(objects: Map<string, PdfIndirectObject>, state: PdfOptionalContentState, resources: PdfDictValue | undefined, value: PdfValue | undefined, depth = 0): boolean {
     if (depth > 40 || typeof value === 'undefined') {
         return true;
     }
-    const propertyValue = propertyListValue(objects, resources!, value);
+    const propertyValue = propertyListValue(objects, resources, value);
     const ref = isPdfRef(propertyValue) ? propertyValue : null;
     const dict = resolvedDict(objects, propertyValue);
     if (!dict) {
@@ -129,10 +129,10 @@ function optionalContentVisible(objects: Map<string, PdfIndirectObject>, state: 
     }
     const type = pdfNameValue(dict.entries.Type);
     if (type === 'OCG') {
-        return groupVisible(state!, ref);
+        return groupVisible(state, ref);
     }
     if (type === 'OCMD') {
-        return ocmdVisible(objects, state!, resources!, dict, depth + 1);
+        return ocmdVisible(objects, state, resources, dict, depth + 1);
     }
     return optionalContentVisible(objects, state, resources, dict.entries.OC, depth + 1);
 }
@@ -144,8 +144,8 @@ export function createPdfOptionalContentVisibilityContext(document: VisibilityDo
     // Keep the actual OCG / OCMD reference and both evaluations. All-content
     // inspection must never mean turning all switches on (e.g. AllOff, Not).
     function describe(value: PdfValue | undefined,resources: PdfDictValue | undefined): PdfLayerSource | undefined {
-        if (!sources || value===undefined) return;
-        const raw=propertyListValue(document.objects,resources!,value);
+        if (!sources || !base || value===undefined) return;
+        const raw=propertyListValue(document.objects,resources,value);
         const dict=resolvedDict(document.objects,raw);
         if (!dict) return;
         const type=pdfNameValue(dict?.entries.Type);

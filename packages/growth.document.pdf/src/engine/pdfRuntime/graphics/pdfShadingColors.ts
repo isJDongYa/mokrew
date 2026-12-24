@@ -1,6 +1,6 @@
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type {
-  PdfColorContext, PdfFunctionContext, PdfFunctionStream, PdfGradientStopSnapshot, PdfImageColorSpace,
+  PdfColorContext, PdfFunctionContext, PdfFunctionStream, PdfGradientStopSnapshot, PdfPaintingColorSpace,
 } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { colorFromPdfPaintingSpace, resolvePdfImageColorSpace, resolvePdfPaintingColorSpace, } from '../color/pdfColorspaces.js';
@@ -37,7 +37,7 @@ export function createPdfShadingColorContext(objects: Map<string, PdfIndirectObj
     };
 }
 export function pdfShadingGradientStops(objects: Map<string, PdfIndirectObject>, colorSpaceValue: PdfValue | undefined, functionValue: PdfValue, resources: PdfDictValue | null, domain: number[], environmentBonds: PdfEnvironment | undefined, renderingIntent: string | undefined): PdfGradientStopSnapshot[] | null {
-    const colorSpace = resolvePdfShadingColorSpace(objects, colorSpaceValue, resources!, environmentBonds, renderingIntent);
+    const colorSpace = resolvePdfShadingColorSpace(objects, colorSpaceValue, resources, environmentBonds, renderingIntent);
     if (!colorSpace) {
         return null;
     }
@@ -48,9 +48,9 @@ export function pdfShadingGradientStops(objects: Map<string, PdfIndirectObject>,
         color: colorFromPdfPaintingSpace(context, colorSpace, stop.components),
     }));
 }
-export function resolvePdfShadingColorSpace(objects: Map<string, PdfIndirectObject>, colorSpaceValue: PdfValue | undefined, resources: PdfDictValue | null, environmentBonds: PdfEnvironment | undefined, renderingIntent: string | undefined): PdfImageColorSpace | null {
+export function resolvePdfShadingColorSpace(objects: Map<string, PdfIndirectObject>, colorSpaceValue: PdfValue | undefined, resources: PdfDictValue | null, environmentBonds: PdfEnvironment | undefined, renderingIntent: string | undefined): PdfPaintingColorSpace | null {
     const colorContext = createPdfShadingColorContext(objects, environmentBonds, renderingIntent);
     return isPdfName(colorSpaceValue)
-        ? resolvePdfPaintingColorSpace(colorContext, resources ?? {kind:'dict',entries:{}}, colorSpaceValue.value) as PdfImageColorSpace | null
+        ? resolvePdfPaintingColorSpace(colorContext, resources ?? {kind:'dict',entries:{}}, colorSpaceValue.value)
         : resolvePdfImageColorSpace(colorContext, colorSpaceValue);
 }

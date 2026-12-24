@@ -1,6 +1,7 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { numbers, isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -12,7 +13,7 @@ import { pdfNumberProperty } from './pdf-number-property.js';
 type Edit = (edit: Fields) => Promise<void>;
 
 function colorHex(value: unknown, fallback: string): string {
-  return Array.isArray(value) && value.length === 3 && value.every(Number.isFinite)
+  return numbers(value) && value.length === 3
     ? '#' + value.map(component => Math.round(Math.min(1, Math.max(0, component)) * 255).toString(16).padStart(2, '0')).join('')
     : fallback;
 }
@@ -57,7 +58,7 @@ export function pdfObjectProperties(app: Workbench, selection: PdfSelection, edi
     const count=records(selectedField.widgets).length;
     if(count>1)note(['共享值 · '+count+' 个控件。复制为独立字段可分别填写。','Shared value · '+count+' widgets. Duplicate as a separate field to fill independently.']);
     const identity=element('dl','pdf-field-identity');
-    const display=(value:unknown)=>value==null ? '—' : Array.isArray(value) ? value.join(', ') : String(value);
+    const display=(value:unknown)=>value==null ? '—' : isList(value) ? value.join(', ') : String(value);
     const secret=selectedField.type==='Tx' && (numeric(selectedField.flags)&8192)!==0;
     for (const [name,value] of [
       [local(['字段名','Field name']),display(selectedField.name)],
@@ -76,8 +77,8 @@ export function pdfObjectProperties(app: Workbench, selection: PdfSelection, edi
     const selectedWidget = object(selectedField.widget);
     const widget = pdfEditableAnnotation(selectedWidget) && records(selectedField.widgets).find(candidate =>
       candidate.id === selectedWidget.id && candidate.pageNumber === selection.page && typeof candidate.ref === 'string');
-    const rect = widget && Array.isArray(widget.rect) && widget.rect.length === 4 && widget.rect.every(Number.isFinite)
-      ? widget.rect as [number,number,number,number] : undefined;
+    const rect = widget && isBox(widget.rect)
+      ? widget.rect : undefined;
     if (widget && rect) {
       const [left,bottom,right,top] = rect;
       const width = right - left, height = top - bottom;
@@ -157,7 +158,7 @@ export function pdfObjectProperties(app: Workbench, selection: PdfSelection, edi
     caption(['嵌套图片','Nested image']);
     note(['仅替换当前实例。其他位置继续使用原图。','Replace this occurrence only. Other placements keep the original image.']);
     panel.append(button(local(['替换图片','Replace image']),event=>
-      replaceImage(event.currentTarget as HTMLElement,selection.page!,image),'image-up'));
+      replaceImage(event.currentTarget as HTMLElement,selection.page,image),'image-up'));
     return panel;
   }
   const imageTarget = object(image?.editTarget);
@@ -177,7 +178,7 @@ export function pdfObjectProperties(app: Workbench, selection: PdfSelection, edi
       opacity=>action('setImageOpacity',{...details,opacity:opacity/100}), 0, 100);
     panel.append(button(local(['水平翻转','Flip horizontally']),()=>app.act(()=>place({flipX:placement.flipX!==true})),'flip-horizontal'));
     if (replaceImage) panel.append(button(local(['替换图片','Replace image']),event=>
-      replaceImage(event.currentTarget as HTMLElement,selection.page!,image),'image-up'));
+      replaceImage(event.currentTarget as HTMLElement,selection.page,image),'image-up'));
     return panel;
   }
 

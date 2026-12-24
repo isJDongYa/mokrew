@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfLogicalStructureSnapshot, PdfStructureElementSnapshot, Pdf2DocumentEditCommand } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -68,13 +69,13 @@ function editStructureReadingOrder(model: PdfDocumentModel, command: OrderEdit, 
     if (!isPdfRef(parentRef)) throw new Error('PDF reading order edit requires an indirect structure parent');
     const parent = requireDictionary(model.resolve(parentRef));
     const current = model.resolve(parent.entries.K);
-    if (!Array.isArray(current)) throw new Error('PDF reading order requires an array of sibling children');
+    if (!isList(current)) throw new Error('PDF reading order requires an array of sibling children');
     const element = (value: PdfValue) => {
         const dictionary = isPdfRef(value) && model.resolve(value);
         return dictionary && isPdfDict(dictionary) && [null,'StructElem'].includes(pdfNameValue(dictionary.entries.Type)) && Boolean(pdfNameValue(dictionary.entries.S));
     };
     const siblings = current.filter(element);
-    if (!Array.isArray(command.order) || command.order.length < 2 || command.order.length !== siblings.length
+    if (!isList(command.order) || command.order.length < 2 || command.order.length !== siblings.length
         || new Set(command.order).size !== siblings.length) throw new RangeError('PDF reading order requires exactly the current sibling element IDs');
     const order = command.order.map(id => {
         const { ref } = referenceForElement(structure,id);
@@ -108,7 +109,7 @@ function ancestorTable(structure: PdfLogicalStructureSnapshot, item: PdfStructur
 
 function tableHeaderAttributes(model: PdfDocumentModel, current: PdfValue | undefined, keys: string[]) {
     const resolved = model.resolve(current);
-    const entries = Array.isArray(resolved) ? [...resolved] : current === undefined ? [] : [current];
+    const entries = isList(resolved) ? [...resolved] : current === undefined ? [] : [current];
     let updated = false;
     for (let index = entries.length - 1; index >= 0; index--) {
         const attributes = model.resolve(entries[index]);
@@ -128,7 +129,7 @@ function editTableCellHeaders(model: PdfDocumentModel, command: HeadersEdit, str
     const { ref:cellRef, item:cell } = referenceForElement(structure,command.elementId);
     const tableRef = ancestorTable(structure,cell);
     if (!tableRef || !cell.effectiveRole || !['TD','TH'].includes(cell.effectiveRole.role ?? '')) throw new Error('PDF header links require a table cell');
-    if (!Array.isArray(command.headerIds) || command.headerIds.length > 128 || new Set(command.headerIds).size !== command.headerIds.length) {
+    if (!isList(command.headerIds) || command.headerIds.length > 128 || new Set(command.headerIds).size !== command.headerIds.length) {
         throw new TypeError('PDF table header links require distinct structure element IDs');
     }
 
@@ -140,7 +141,7 @@ function editTableCellHeaders(model: PdfDocumentModel, command: HeadersEdit, str
         const id = isPdfDict(value) ? value.entries.ID : undefined;
         return typeof id === 'string' ? [id] : [];
     }));
-    const objects = [];
+    const objects: Array<import('@mokrew/document/pdf/syntax/pdfValues').PdfDocumentMutation['objects'][number]> = [];
     let dirtyTree = false;
     let objectNumber = maxPdfObjectNumber(model);
     const keys = command.headerIds.map(id => {

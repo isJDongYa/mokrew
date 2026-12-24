@@ -1,19 +1,23 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfNameTreeTraversal } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfArrayValue, pdfDictFromValue, pdfDictValue, pdfNameArray, pdfNameValue, pdfNumberArray, resolvePdfValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef, isPdfStream, objectKey, } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfTextString } from '@mokrew/document/pdf/syntax/pdfTextString';
-export function pdfStructureResolvedValue(document: Pick<PdfDocumentModel, 'objects'>, value: unknown): PdfValue | undefined {
-    return resolvePdfValue(document.objects, value as PdfValue | undefined);
+export function pdfStructureResolvedValue(document: Pick<PdfDocumentModel, 'objects'>, value: PdfValue | undefined): PdfValue | undefined {
+    return resolvePdfValue(document.objects, value);
 }
-export function pdfStructureResolvedDict(document: Pick<PdfDocumentModel, 'objects'>, value: unknown): PdfDictValue | null {
+export function pdfStructureResolvedDict(document: Pick<PdfDocumentModel, 'objects'>, value: PdfValue | undefined): PdfDictValue | null {
     return pdfDictFromValue(pdfStructureResolvedValue(document, value));
 }
 export function pdfStructureStringValue(value: unknown): string | undefined {
     return typeof value === 'string' ? decodePdfTextString(value) : undefined;
 }
-export function pdfStructureRefKey(value: Pick<PdfRefValue,'objectNumber'|'generationNumber'> | null): string | null {
+type Reference = Pick<PdfRefValue,'objectNumber'|'generationNumber'>;
+export function pdfStructureRefKey(value: Reference): string;
+export function pdfStructureRefKey(value: Reference | null | undefined): string | null;
+export function pdfStructureRefKey(value: Reference | null | undefined): string | null {
     return value ? objectKey(value.objectNumber, value.generationNumber).replace(' ', ':') : null;
 }
 type SnapshotValue = string | number | boolean | SnapshotValue[];
@@ -32,7 +36,7 @@ export function pdfStructureNormalizedRect(value: PdfValue | undefined): [number
     const rect = pdfNumberArray(value);
     return rect && rect.length >= 4 ? [rect[0] ?? 0, rect[1] ?? 0, rect[2] ?? 0, rect[3] ?? 0] : undefined;
 }
-export function pdfStructureResolvedArray(document: Pick<PdfDocumentModel, 'objects'>, value: unknown): PdfValue[] {
+export function pdfStructureResolvedArray(document: Pick<PdfDocumentModel, 'objects'>, value: PdfValue | undefined): PdfValue[] {
     return pdfArrayValue(pdfStructureResolvedValue(document, value));
 }
 export function pdfStructureRefSnapshot(value: Pick<PdfRefValue,'objectNumber'|'generationNumber'> | null): string | undefined {
@@ -154,8 +158,8 @@ function collectPdfNameTreeInto(document: PdfDocumentModel, value: PdfValue | un
     for (const kid of kids) {
         collectPdfNameTreeInto(document, kid, traversal, depth + 1, visited, requireStrings);
     }
-    if (depth && traversal.entries.length>start && (!limits || limits[0]!==traversal.entries[start]!.name ||
-        limits[1]!==traversal.entries.at(-1)!.name)) issue('limits');
+    if (depth && traversal.entries.length>start && (!limits || limits[0]!==itemAt(traversal.entries, start).name ||
+        limits[1]!==traversal.entries.at(-1)?.name)) issue('limits');
 }
 
 export function collectPdfNameTree(document: PdfDocumentModel, value: PdfValue | undefined, requireStrings = false): PdfNameTreeTraversal {

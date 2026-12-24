@@ -8,7 +8,7 @@ function decode(data: Uint8Array, seed: number, skip: number): Uint8Array {
   const result = new Uint8Array(Math.max(0, data.length - skip));
   let state = seed;
   for (let i = 0; i < data.length; i++) {
-    const cipher = data[i]!;
+    const cipher = data[i] ?? 0;
     if (i >= skip) result[i-skip] = cipher ^ (state >>> 8);
     state = ((cipher + state) * 52845 + 22719) & 0xffff;
   }
@@ -21,8 +21,8 @@ function splitProgram(data: Buffer, clearLength?: number, encryptedLength?: numb
     if (first + 6 > data.length || data[first] !== 128 || data[first+1] !== 2) return undefined;
     return { clear:data.subarray(6,first), encrypted:data.subarray(first+6,first+6+data.readUInt32LE(first+2)) };
   }
-  const declared = Number.isSafeInteger(clearLength) && clearLength! > 0 && clearLength! < data.length;
-  const boundary = declared ? clearLength! : /\beexec[ \t]*(?:\r\n?|\n| )/u.exec(data.subarray(0,1_048_576).toString('latin1'));
+  const declared = typeof clearLength==='number' && Number.isSafeInteger(clearLength) && clearLength > 0 && clearLength < data.length;
+  const boundary = declared ? clearLength : /\beexec[ \t]*(?:\r\n?|\n| )/u.exec(data.subarray(0,1_048_576).toString('latin1'));
   const start = typeof boundary === 'number' ? boundary : boundary ? boundary.index + boundary[0].length : undefined;
   if (!start) return undefined;
   const clear = data.subarray(0,start);
@@ -59,7 +59,7 @@ export function parsePdfType1(data: Buffer, clearLength?: number, encryptedLengt
   if (declaredEncoding) {
     for (const entry of clear.slice(declaredEncoding.index).matchAll(/\bdup\s+(\d{1,3})\s+\/([^\s/]+)\s+put\b/gu)) {
       const code = Number(entry[1]);
-      if (code < 256) encoding.set(code,entry[2]!);
+      if (code < 256 && entry[2]!==undefined) encoding.set(code,entry[2]);
     }
   }
   const charstringsStart = /\/CharStrings\s+\d+/u.exec(privateText)?.index;

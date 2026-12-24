@@ -84,7 +84,7 @@ function geometrySource(Path2D: RedactionCanvas['Path2D'], nodes: PathNode[]) {
 // equivalent PDF cubics; an unrecognised output operator aborts the export.
 function nativeContours(svg: string) {
     const token = /[A-Za-z]|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[\s,]+/gyu;
-    const tokens = [];
+    const tokens: string[] = [];
     while (token.lastIndex < svg.length) {
         const value = token.exec(svg)?.[0];
         if (!value) throw invalidGeometry();
@@ -92,7 +92,7 @@ function nativeContours(svg: string) {
         if (tokens.length > 150_000) throw invalidGeometry();
     }
     const counts:Readonly<Record<string,number>> = { M:2, L:2, H:1, V:1, C:6, Q:4, Z:0 };
-    const nodes = [];
+    const nodes: NumericNode[] = [];
     let current:Point|undefined;
     let start:Point|undefined;
     let last:string|undefined;

@@ -1,7 +1,7 @@
-import { finite, isList } from '@mokrew/contracts/field-values';
+import { isMatrix } from '@mokrew/contracts/pdf-values';
+import { object, itemAt, finite, isList } from '@mokrew/contracts/field-values';
 type Fields=Record<string,unknown>;
-const obj=(value:unknown):Fields=>value && typeof value==='object' && !Array.isArray(value)?value as Fields:{};
-const list=(value:unknown):Fields[]=>Array.isArray(value)?value.map(obj):[];
+const list=(value:unknown):Fields[]=>isList(value)?value.map(object):[];
 const num=(value:unknown):number=>typeof value==='number'?value:0;
 
 type Stroke={cross:number;start:number;end:number};
@@ -27,7 +27,8 @@ function gridStrokes(data:Fields) {
       case 'save': stack.push(matrix); break;
       case 'restore': matrix=stack.pop()??identity; break;
       case 'transform': {
-        const [a,b,c,d,e,f]=op.matrix as Matrix;
+        if(!isMatrix(op.matrix))return [];
+        const [a,b,c,d,e,f]=op.matrix;
         const [p,q,r,s]=matrix;
         matrix=[p*a+r*b,q*a+s*b,p*c+r*d,q*c+s*d,...apply(matrix,e,f)];
         break;
@@ -46,10 +47,10 @@ function gridStrokes(data:Fields) {
         const x=num(op.x),y=num(op.y),right=x+num(op.width),top=y+num(op.height);
         const corners=[point(x,y),point(right,y),point(right,top),point(x,top)];
         rectangle=!pending.length && corners.every(([x,y],i)=>{
-          const next=corners[(i+1)%4]!;
+          const next=itemAt(corners, (i+1)%4);
           return Math.abs(x-next[0])<.01 || Math.abs(y-next[1])<.01;
         });
-        corners.forEach((corner,i)=>pending.push([corner,corners[(i+1)%4]!]));
+        corners.forEach((corner,i)=>pending.push([corner,itemAt(corners, (i+1)%4)]));
         break;
       }
       case 'stroke':
@@ -81,7 +82,7 @@ function gridStrokes(data:Fields) {
       case 'endPath': clear(); break;
     }
   }
-  const groups=[{horizontal:joined(horizontal),vertical:joined(vertical),tiles:undefined as Set<string>|undefined}];
+  const groups:{horizontal:Stroke[];vertical:Stroke[];tiles?:Set<string>}[]=[{horizontal:joined(horizontal),vertical:joined(vertical),tiles:undefined}];
   if(tiles.size>=4 && tiles.size<=512) groups.push({horizontal:joined(filledRows),vertical:joined(filledColumns),tiles});
   return groups;
 }
@@ -107,10 +108,10 @@ type Item={text:string;x:number;y:number;width:number;height:number;transform?:u
 const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'});
 function allocate<T extends Item>(item:T,xs:number[],row:T[][]) {
   const right=item.x+item.width;
-  const first=xs.findIndex((x,i)=>i<row.length && item.x>=x-.6 && item.x<xs[i+1]!-.6);
-  if(first<0 || right>xs.at(-1)!+.6 || item.width<0) return false;
-  if(right<=xs[first+1]!+.6) {
-    row[first]!.push(item);
+  const first=xs.findIndex((x,i)=>i<row.length && item.x>=x-.6 && item.x<itemAt(xs, i+1)-.6);
+  if(first<0 || right>itemAt(xs,xs.length-1)+.6 || item.width<0) return false;
+  if(right<=itemAt(xs, first+1)+.6) {
+    itemAt(row, first).push(item);
     return true;
   }
   const {glyphs,astSelection}=item;
@@ -125,7 +126,7 @@ function allocate<T extends Item>(item:T,xs:number[],row:T[][]) {
       || end<=x || Math.abs(x-lastX)>.1 || glyph.start!==priorEnd || glyph.end<=priorEnd) return false;
     lastX=end;
     priorEnd=glyph.end;
-    const edge=xs[column+1]!;
+    const edge=itemAt(xs, column+1);
     if(right>edge+.6 && end<edge-.5) continue;
     if(right>edge+.6 && (end>edge+.5 || !legal.has(priorEnd))) return false;
     if(right<=edge+.6 && priorEnd<item.text.length) continue;
@@ -138,7 +139,7 @@ function allocate<T extends Item>(item:T,xs:number[],row:T[][]) {
     left=end;
   }
   if(from!==item.text.length || Math.abs(right-lastX)>.1 || column>row.length || pieces.length<2) return false;
-  pieces.forEach((part,i)=>row[first+i]!.push(part));
+  pieces.forEach((part,i)=>itemAt(row, first+i).push(part));
   return true;
 }
 type Grid<T extends Item>={
@@ -163,26 +164,26 @@ export function pdfTableGrids<T extends Item>(data:Fields,raw:T[]):Grid<T>[] {
       const xs=[...new Set(vertical.filter(line=>line.cross>=edge.start-.6 && line.cross<=edge.end+.6
           && edge.cross>=line.start-.6 && edge.cross<=line.end+.6)
         .map(line=>Math.round(line.cross*2)/2))].sort((a,b)=>a-b);
-      if(xs.length<3 || xs.length>65 || Math.abs(xs[0]!-edge.start)>.8 || Math.abs(xs.at(-1)!-edge.end)>.8) continue;
+      if(xs.length<3 || xs.length>65 || Math.abs(itemAt(xs, 0)-edge.start)>.8 || Math.abs(itemAt(xs,xs.length-1)-edge.end)>.8) continue;
       const ys=[...new Set(horizontal.filter(line=>line.cross<=edge.cross+.6 && Math.abs(line.start-edge.start)<=.8
         && Math.abs(line.end-edge.end)<=.8).map(line=>Math.round(line.cross*2)/2))].sort((a,b)=>b-a);
-      if(ys.length<3 || ys.length>501 || Math.abs(ys[0]!-edge.cross)>.8 || xs.some(x=>!vertical.some(line=>
-        Math.abs(line.cross-x)<=.6 && line.start<=ys.at(-1)!+.8 && line.end>=ys[0]!-.8))) continue;
-      if(grids.some(grid=>grid.xs[0]!<=xs[0]! && grid.xs.at(-1)!>=xs.at(-1)! &&
-          grid.ys[0]!>=ys[0]! && grid.ys.at(-1)!<=ys.at(-1)!)) continue;
+      if(ys.length<3 || ys.length>501 || Math.abs(itemAt(ys, 0)-edge.cross)>.8 || xs.some(x=>!vertical.some(line=>
+        Math.abs(line.cross-x)<=.6 && line.start<=itemAt(ys,ys.length-1)+.8 && line.end>=itemAt(ys, 0)-.8))) continue;
+      if(grids.some(grid=>itemAt(grid.xs, 0)<=itemAt(xs, 0) && itemAt(grid.xs,grid.xs.length-1)>=itemAt(xs,xs.length-1) &&
+          itemAt(grid.ys, 0)>=itemAt(ys, 0) && itemAt(grid.ys,grid.ys.length-1)<=itemAt(ys,ys.length-1))) continue;
       // Reject partial tilings and large decorative panels surrounding smaller boxes.
       if(tiles && ((xs.length-1)*(ys.length-1)>tiles.size || !ys.slice(1).every((b,r)=>
-        xs.slice(1).every((end,c)=>tiles.has(tile(xs[c]!,b,end,ys[r]!)))))) continue;
+        xs.slice(1).every((end,c)=>tiles.has(tile(itemAt(xs, c),b,end,itemAt(ys, r))))))) continue;
       const cells=Array.from({length:ys.length-1},()=>Array.from({length:xs.length-1},():T[]=>[]));
       const uncertain:T[]=[];
       const contributors:T[]=[];
       for(const item of text) {
-        if(used.has(item)||item.x>=xs.at(-1)!||item.x+item.width<=xs[0]!) continue;
+        if(used.has(item)||item.x>=itemAt(xs,xs.length-1)||item.x+item.width<=itemAt(xs, 0)) continue;
         const y=item.y+Math.max(0,item.height)*.25;
-        const row=ys.findIndex((top,i)=>i+1<ys.length&&y<top&&y>ys[i+1]!);
+        const row=ys.findIndex((top,i)=>i+1<ys.length&&y<top&&y>itemAt(ys, i+1));
         if(row<0) continue;
         contributors.push(item);
-        if(!allocate(item,xs,cells[row]!)) uncertain.push(item);
+        if(!allocate(item,xs,itemAt(cells, row))) uncertain.push(item);
       }
       if(cells.filter(row=>row.filter(cell=>cell.some(item=>item.text.trim())).length>=2).length<2) continue;
       for(const item of contributors) used.add(item);
@@ -192,37 +193,37 @@ export function pdfTableGrids<T extends Item>(data:Fields,raw:T[]):Grid<T>[] {
   const lines:T[][]=[];
   for(const item of text.filter(row=>row.text.trim()&&!used.has(row)).sort((a,b)=>b.y-a.y||a.x-b.x)) {
     const row=lines.at(-1);
-    if(row && Math.abs(row[0]!.y-item.y)<=.3*item.height) row.push(item);
+    if(row && Math.abs(itemAt(row, 0).y-item.y)<=.3*item.height) row.push(item);
     else lines.push([item]);
   }
   for(const row of lines) row.sort((a,b)=>a.x-b.x);
   // Conservatively require a heading and two consecutive aligned numeric rows.
   // Two side-by-side paragraphs or a table of contents do not establish columns.
   for(let i=0;i+2<lines.length;i++) {
-    const header=lines[i]!,n=header.length;
-    const prices=n===2 && /^(?:price|unit price|cost|amount|单价|价格|金额)$/iu.test(header[1]!.text.trim());
+    const header=itemAt(lines, i),n=header.length;
+    const prices=n===2 && /^(?:price|unit price|cost|amount|单价|价格|金额)$/iu.test(itemAt(header,1).text.trim());
     if((n<3 && !prices) || n>64 || !header.every(a=>/\p{L}/u.test(a.text))) continue;
     const data:T[][]=[];
     for(let j=i+1;j<lines.length && j<=i+500;j++){
-      const cells=lines[j]!,previous=lines[j-1]!;
-      if(cells.length!==n || (prices ? !/^[$€£¥￥]\d+(?:[.,]\d+)*$/u.test(cells[1]!.text.trim()) :
+      const cells=itemAt(lines, j),previous=itemAt(lines, j-1);
+      if(cells.length!==n || (prices ? !/^[$€£¥￥]\d+(?:[.,]\d+)*$/u.test(itemAt(cells, 1).text.trim()) :
           cells.filter(c=>amount.test(c.text.trim())).length<2) ||
-          previous[0]!.y-cells[0]!.y>Math.max(12,cells[0]!.height*(prices?4:3.5)) ||
+          itemAt(previous, 0).y-itemAt(cells, 0).y>Math.max(12,itemAt(cells, 0).height*(prices?4:3.5)) ||
           !cells.every((item,c)=>{
-            const prior=header[c]!,space=item.height*.6;
+            const prior=itemAt(header,c),space=item.height*.6;
             return Math.min(Math.abs(item.x-prior.x),Math.abs(item.x+item.width-prior.x-prior.width))<=space &&
-              (c===0 || cells[c-1]!.x+cells[c-1]!.width+space<item.x);
+              (c===0 || itemAt(cells, c-1).x+itemAt(cells, c-1).width+space<item.x);
           })) break;
       data.push(cells);
     }
     if(data.length<2) continue;
     const rows=[header,...data];
-    const left=header.map((_,c)=>Math.min(...rows.map(r=>r[c]!.x)));
-    const right=header.map((_,c)=>Math.max(...rows.map(r=>r[c]!.x+r[c]!.width)));
-    if(left.some((value,c)=>c>0 && value<=right[c-1]!)) continue;
-    const unit=header[0]!.height;
-    const xs=[left[0]!-unit*.5,...left.slice(1).map((x,i)=>(x+right[i]!)/2),right.at(-1)!+unit*.5];
-    const ys=[header[0]!.y+unit*1.2,...data.map((r,k)=>(r[0]!.y+rows[k]![0]!.y)/2+unit*.3),rows.at(-1)![0]!.y-unit*.45];
+    const left=header.map((_,c)=>Math.min(...rows.map(r=>itemAt(r, c).x)));
+    const right=header.map((_,c)=>Math.max(...rows.map(r=>itemAt(r, c).x+itemAt(r, c).width)));
+    if(left.some((value,c)=>c>0 && value<=itemAt(right, c-1))) continue;
+    const unit=itemAt(header,0).height;
+    const xs=[itemAt(left, 0)-unit*.5,...left.slice(1).map((x,i)=>(x+itemAt(right, i))/2),itemAt(right,right.length-1)+unit*.5];
+    const ys=[itemAt(header,0).y+unit*1.2,...data.map((r,k)=>(itemAt(r, 0).y+itemAt(itemAt(rows,k),0).y)/2+unit*.3),itemAt(itemAt(rows,rows.length-1),0).y-unit*.45];
     grids.push({xs,ys,evidence:prices?'price-list':'alignment',cells:rows.map(line=>line.map(item=>[item])),uncertain:[]});
     i+=data.length;
   }

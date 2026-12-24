@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import {createHash} from 'node:crypto';
 import {parsePdfDocumentAst} from '../document/pdfDocumentAst.js';
@@ -81,7 +82,7 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
   const numbers = command.pageNumbers ?? sourcePages.map((_,index)=>index+1);
   validatePdfPageSelection(numbers,sourcePages.length);
   if (numbers.length>200) throw new RangeError('每次最多导入 200 页。');
-  const selected = numbers.map(number=>sourcePages[number-1]!);
+  const selected = numbers.map(number=>itemAt(sourcePages, number-1));
   const replacement = command.replacePage;
   const position = command.position ?? oldPages.length+1;
   const prior=replacement===undefined?undefined:pdfReplacementImpact(model,replacement,command.replacementPolicy);
@@ -89,13 +90,14 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
   else {
     validateCurrentPageNumber(replacement,oldPages.length);
     if (selected.length!==1 || command.position!==undefined) throw new RangeError('替换页面时请选择一张来源页。');
-    const page=oldPages[replacement-1]!;
-    const {impact}=prior!;
+    const page=itemAt(oldPages, replacement-1);
+    if(!prior)throw new Error('无法确定旧页的保留策略。');
+    const {impact}=prior;
     if(impact.blocked.length)throw Object.assign(new Error('当前无法替换，'+impact.blocked.join('，')),{impact});
     if ((page.dict.entries.Annots!==undefined || impact.anchors.length) && !command.replacementPolicy)
       throw Object.assign(new Error('请先确认旧页字段、批注和入站引用的保留策略。'),{impact});
-    const incoming=source.getPages()[numbers[0]!-1]!;
-    if (prior!.retained.length && (page.rotation!==incoming.rotation || (page.userUnit??1)!==(incoming.userUnit??1) ||
+    const incoming=itemAt(selected,0);
+    if (prior.retained.length && (page.rotation!==incoming.rotation || (page.userUnit??1)!==(incoming.userUnit??1) ||
         JSON.stringify(page.cropBox)!==JSON.stringify(incoming.cropBox) || JSON.stringify(page.mediaBox)!==JSON.stringify(incoming.mediaBox))) {
       throw Object.assign(new Error('页面尺寸、方向或单位不同，不能原位迁移旧控件和批注。'),{impact});
     }
@@ -115,7 +117,7 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
   let number=maxPdfObjectNumber(model)+1;
   const next=()=>pdfRef(number++);
   const records:{ref:Ref;value:PdfValue}[]=[];
-  const pages=new Map(selected.map(page=>[pdfRefKey(page.pageRef),replacement===undefined ? next() : oldPages[replacement-1]!.pageRef]));
+  const pages=new Map(selected.map(page=>[pdfRefKey(page.pageRef),replacement===undefined ? next() : itemAt(oldPages, replacement-1).pageRef]));
   const copies=new Map(pages);
   const tags=importPageStructures(model,source,replacement??position,pages,copies,next);
   const sourcePageKeys=new Set(sourcePages.map(page=>pdfRefKey(page.pageRef)));
@@ -175,14 +177,16 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
   for (const page of selected) {
     const { Parent: _oldParent, ...sourceEntries } = materializePdfPageTreeLeafEntries(source,page,undefined);
     const cloned=copyEntries(pdfDict(sourceEntries),0);
-    if (prior?.retained.length) {
+    if (prior?.retained.length && replacement!==undefined) {
       const annots=source.resolve(page.dict.entries.Annots)??[];
       if (!Array.isArray(annots))throw new Error('来源批注列表无效。');
       cloned.Annots=[...prior.retained,...annots.map(v=>copy(v))];
-      const old=oldPages[replacement!-1]!;
+      const old=itemAt(oldPages,replacement-1);
       if(old.dict.entries.Tabs!==undefined)cloned.Tabs=old.dict.entries.Tabs;
     }
-    records.push({ref:pages.get(pdfRefKey(page.pageRef))!,value:pdfDict({...cloned,Parent:tree.rootRef})});
+    const target=pages.get(pdfRefKey(page.pageRef));
+    if(!target)throw new Error('导入页面没有目标引用。');
+    records.push({ref:target,value:pdfDict({...cloned,Parent:tree.rootRef})});
   }
   const kids=oldPages.map(page=>page.pageRef);
   if (replacement===undefined) kids.splice(position-1,0,...pages.values());
@@ -231,10 +235,11 @@ export function planPdfPageImport(model: ReturnType<typeof parsePdfDocumentModel
     records.push({ref:root,value:pdfDict(catalog)});
   }
   const pageOrigins: import('../document/pdfChangeImpact.js').PageOrigin[] = selected.map((page,index)=>{
-    const number=numbers[index]!;
-    const target=pages.get(pdfRefKey(page.pageRef))!;
+    const number=itemAt(numbers, index);
+    const target=pages.get(pdfRefKey(page.pageRef));
+    if(!target)throw new Error('导入页面没有目标引用。');
     return {
-      source:{documentId:command.importBinding?.documentId??treeSource.documentId,revision:command.importBinding?.revision??treeSource.revision,page:number,nodeId:treeSource.pages[number-1]!.meta.nodeId},
+      source:{documentId:command.importBinding?.documentId??treeSource.documentId,revision:command.importBinding?.revision??treeSource.revision,page:number,nodeId:itemAt(treeSource.pages, number-1).meta.nodeId},
       target:'pdf:page:'+target.objectNumber+':'+target.generationNumber,
       kind:replacement===undefined?'import':'replace',
     };

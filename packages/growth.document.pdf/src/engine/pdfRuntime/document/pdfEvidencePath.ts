@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { algorithmParameters, extensionValue } from './pdfSignatureAsn1.js';
 import { createHash, X509Certificate } from 'node:crypto';
 import { BaseBlock, BitString, Constructed, Enumerated, GeneralizedTime, Null, OctetString, fromBER } from 'asn1js';
@@ -20,7 +21,7 @@ const digestNames = new Map([
 const info = (cert: Certificate) => new X509Certificate(Buffer.from(cert.toSchema().toBER(false)));
 const validInterval = (first: Date | undefined, last: Date | undefined) =>
   first !== undefined && last !== undefined && Number.isFinite(first.valueOf()) && Number.isFinite(last.valueOf()) && first <= last;
-const within = (first: Date | undefined, last: Date | undefined, at: Date) => validInterval(first, last) && first! <= at && at <= last!;
+const within = (first: Date | undefined, last: Date | undefined, at: Date) => first !== undefined && last !== undefined && validInterval(first, last) && first <= at && at <= last;
 const allowedExtensions = (extensions: Extension[] | undefined, supported: Set<string>) => {
   const all = extensions ?? [];
   return new Set(all.map(item => item.extnID)).size === all.length && all.every(item => supported.has(item.extnID));
@@ -40,7 +41,7 @@ async function crlStatus(list: CertificateRevocationList, leaf: Certificate, iss
   const found = (list.revokedCertificates ?? []).filter(row => row.userCertificate.isEqual(leaf.serialNumber));
   if (found.length > 1) return 'unauthenticated';
   if (found.length) {
-    const row = found[0]!;
+    const row = itemAt(found, 0);
     const extensions = row.crlEntryExtensions?.extensions ?? [];
     if (!allowedExtensions(extensions,entryTypes) || !Number.isFinite(row.revocationDate.value.valueOf())) return 'unsupported';
     const claimed = extensions.find(extension => extension.extnID === invalidityDate);
@@ -63,8 +64,9 @@ async function matchingOcsp(response: BasicOCSPResponse, leaf: Certificate, issu
     const oid = single.certID.hashAlgorithm.algorithmId;
     const hashAlgorithm = digestNames.get(oid);
     if (!hashAlgorithm || (algorithmParameters(single.certID.hashAlgorithm) !== undefined && !(algorithmParameters(single.certID.hashAlgorithm) instanceof Null))) continue;
-    if (!identifiers.has(oid)) identifiers.set(oid,await CertID.create(leaf,{issuerCertificate:issuer,hashAlgorithm}));
-    if (single.certID.isEqual(identifiers.get(oid)!)) matches.push(single);
+    const identifier = identifiers.get(oid) ?? await CertID.create(leaf,{issuerCertificate:issuer,hashAlgorithm});
+    identifiers.set(oid,identifier);
+    if (single.certID.isEqual(identifier)) matches.push(single);
   }
   return matches;
 }
@@ -116,7 +118,7 @@ async function ocspStatus(response: BasicOCSPResponse, leaf: Certificate, issuer
   const matches = await matchingOcsp(response,leaf,issuer);
   if (!matches.length) return undefined;
   if (matches.length !== 1) return 'unauthenticated';
-  const row = matches[0]!;
+  const row = itemAt(matches, 0);
   if (row.singleExtensions?.some(item => item.critical) || response.tbsResponseData.responseExtensions?.some(item => item.critical)) return 'unsupported';
   const produced = response.tbsResponseData.producedAt;
   if (!Number.isFinite(produced?.valueOf()) || produced > observed || produced < row.thisUpdate
@@ -168,7 +170,7 @@ export async function certificateEvidence(leaf: Certificate, evidence: PdfDssNat
   const path = validation.certificatePath;
   const reports: EvidenceCheck[] = [];
   for (let index = 0; index < path.length-1; index++) {
-    const cert = path[index]!, issuer = path[index+1]!;
+    const cert = itemAt(path, index), issuer = itemAt(path, index+1);
     const [crl, ocsp] = await Promise.all([
       Promise.all(evidence.crls.map(item => crlStatus(item, cert, issuer, at, observed).catch(() => 'unauthenticated' as const))),
       Promise.all(evidence.ocsp.map(item => ocspStatus(item, cert, issuer, evidence.crls, at, observed).catch(() => 'unauthenticated' as const))),

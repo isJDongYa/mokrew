@@ -38,7 +38,7 @@ export function setPdfNormalAppearance(model: PdfDocumentModel, entries: Record<
         let state = pdfNameValue(model.resolve(entries.AS));
         if (!state) {
             const selected = normalPdfAnnotationAppearanceValue(model.objects, pdfDict(entries));
-            state = (selected && Object.keys(states).find(key => states[key] === selected)) as string | null;
+            state = selected ? Object.keys(states).find(key => states[key] === selected) ?? null : null;
             if (!state) {
                 state = 'Default';
                 for (let n = 1; Object.hasOwn(states, state); n++) state = 'Default' + n;

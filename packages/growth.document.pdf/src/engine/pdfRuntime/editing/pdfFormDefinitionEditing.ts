@@ -63,7 +63,7 @@ function fieldObject(model: PdfDocumentModel, reference: string | undefined) {
 }
 
 function encodedDefaultValue(model: PdfDocumentModel, field: PdfFormFieldSnapshot, value: FormInput) {
-    if (!['Tx', 'Ch', 'Btn'].includes(field.type!) || isPdfPushbuttonField(field)) {
+    if (!['Tx', 'Ch', 'Btn'].includes(field.type ?? '') || isPdfPushbuttonField(field)) {
         throw new TypeError('This PDF field type does not store a default value');
     }
     if (value === null) return undefined;
@@ -230,7 +230,7 @@ export function writePdfFormDefinition(model: PdfDocumentModel, command: FormFie
 // widget-local. Never overwrite an appearance stream shared by another widget.
 function updateFieldSettings(model: PdfDocumentModel, field: PdfFormFieldSnapshot, current: FieldUpdate,
     settings: FieldSettings, changes: FieldUpdate[], appearances: Appearance[], nextRef?: ObjectWriter['nextRef']) {
-    if(!settings || typeof settings!=='object' || !field.type || !['Tx','Ch','Btn'].includes(field.type))throw new Error('请选择可修改的表单字段。');
+    if(!settings || typeof settings!=='object' || !field.type || !['Tx','Ch','Btn'].includes(field.type ?? ''))throw new Error('请选择可修改的表单字段。');
     const entries=current.entries;
     const selected=field.widgets?.find(item=>item.id===settings.widgetId);
     if(!selected?.ref || (selected.flags??0)&(64|128|512))throw new Error('所选控件已锁定或发生变化。');

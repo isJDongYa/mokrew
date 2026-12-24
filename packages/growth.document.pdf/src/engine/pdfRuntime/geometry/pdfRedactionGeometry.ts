@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pdfBoxCoordinates } from '@mokrew/document/pdf/document/pdfPageTree';
 type Point = [number, number];
 
@@ -17,12 +18,12 @@ export function pdfRedactionPolygons(rect: number[], coordinates: unknown): Poin
       points.push([x, y]);
     }
     const center = points.reduce(([x, y], [px, py]) => [x + px / 4, y + py / 4], [0, 0]);
-    const angle = ([x, y]: Point) => Math.atan2(y - center[1]!, x - center[0]!);
+    const angle = ([x, y]: Point) => Math.atan2(y - center[1], x - center[0]);
     // Both specification-order and Acrobat-order quadrilaterals occur in authored PDFs.
     points.sort((first, second) => angle(first) - angle(second));
     const turns = points.map(([x, y], index) => {
-      const [a, b] = points[(index + 1) % 4]!;
-      const [c, d] = points[(index + 2) % 4]!;
+      const [a, b] = itemAt(points, (index + 1) % 4);
+      const [c, d] = itemAt(points, (index + 2) % 4);
       return (a - x) * (d - b) - (b - y) * (c - a);
     });
     if (turns.some(turn => turn <= 0)) return [rectangle];

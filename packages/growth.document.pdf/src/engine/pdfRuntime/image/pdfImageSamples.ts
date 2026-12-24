@@ -1,4 +1,4 @@
-import type { PdfImageColorSpace, PdfImageDimensions, PdfImageEncodingContext } from '../pdfTypes.js';
+import type { PdfImagePixelInfo, PdfImageDimensions, PdfImageEncodingContext } from '../pdfTypes.js';
 import type { PdfStreamValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfNumberArray as numberArray, pdfNumericValue as numericValue, } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { pdfColorComponentCount } from '../color/pdfColorComponents.js';
@@ -7,7 +7,8 @@ export function isPdfImageBitsPerComponent(value: number): boolean {
     return Number.isInteger(value) && SUPPORTED_BITS.has(value);
 }
 export const pdfImageComponentCount = pdfColorComponentCount;
-function defaultDecode(colorSpace: PdfImageColorSpace, bitsPerComponent: number): number[] {
+type PdfSampleColorSpace = PdfImagePixelInfo['colorSpace'];
+function defaultDecode(colorSpace: PdfSampleColorSpace, bitsPerComponent: number): number[] {
     if (colorSpace.kind === 'Indexed') {
         return [0, 2 ** bitsPerComponent - 1];
     }
@@ -19,17 +20,17 @@ function defaultDecode(colorSpace: PdfImageColorSpace, bitsPerComponent: number)
     }
     return Array.from({ length: pdfImageComponentCount(colorSpace) }, () => [0, 1]).flat();
 }
-export function pdfImageDecodeArray(context: PdfImageEncodingContext, stream: PdfStreamValue, colorSpace: PdfImageColorSpace, jpxBitsPerComponent?: number): number[] {
+export function pdfImageDecodeArray(context: PdfImageEncodingContext, stream: PdfStreamValue, colorSpace: PdfSampleColorSpace, jpxBitsPerComponent?: number): number[] {
     // JPXDecode ignores Decode except for stencils, which use a separate image path.
     if (jpxBitsPerComponent!==undefined) return defaultDecode(colorSpace,jpxBitsPerComponent);
-    const decode = numberArray(context.resolveValues!(stream.dict.entries.Decode));
+    const decode = numberArray(context.resolveValues(stream.dict.entries.Decode));
     const componentLength = pdfImageComponentCount(colorSpace) * 2;
     return decode && decode.length >= componentLength
         ? decode.slice(0, componentLength)
-        : defaultDecode(colorSpace, numericValue(context.resolve!(stream.dict.entries.BitsPerComponent)) ?? 8);
+        : defaultDecode(colorSpace, numericValue(context.resolve(stream.dict.entries.BitsPerComponent)) ?? 8);
 }
 export function pdfImageDimensions(context: PdfImageEncodingContext, stream: PdfStreamValue): PdfImageDimensions | null {
-    const read = (key: string) => numericValue(context.resolve!(stream.dict.entries[key]));
+    const read = (key: string) => numericValue(context.resolve(stream.dict.entries[key]));
     const width = read('Width');
     const height = read('Height');
     const bitsPerComponent = read('BitsPerComponent');

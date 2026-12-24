@@ -1,3 +1,4 @@
+import { strings } from '@mokrew/contracts/field-values';
 import type { PdfAdditionalActionSnapshot, PdfFormFieldSnapshot } from '../pdfTypes.js';
 
 type FieldAction = PdfAdditionalActionSnapshot;
@@ -40,7 +41,7 @@ export function pdfStandardCalculation(actions: FieldAction[] = []): Calculation
     try {
         const list: unknown = JSON.parse(match[3]);
         const names: unknown = typeof list === 'string' ? list.split(',').map(name=>name.trim()) : list;
-        if (Array.isArray(names) && names.length > 0 && names.length <= 64
+        if (strings(names) && names.length > 0 && names.length <= 64
             && names.every(name=>typeof name === 'string' && name.length > 0 && name.length <= 256)) {
             return {operation, names};
         }
@@ -51,7 +52,7 @@ export function pdfStandardCalculation(actions: FieldAction[] = []): Calculation
 // and the same parser used on import must recognize the entire declaration.
 export function pdfCalculationScript(rule:Calculation) {
     const {operation,names}=rule;
-    if(!['AVG','SUM','PRD','MIN','MAX'].includes(operation) || !Array.isArray(names) || names.length>64 ||
+    if(!['AVG','SUM','PRD','MIN','MAX'].includes(operation) || !strings(names) || names.length>64 ||
        names.some(name=>typeof name!=='string'||name.length>256))throw new RangeError('计算规则无效。');
     const script='AFSimple_Calculate("'+operation+'",'+JSON.stringify(names)+');';
     if(script.length>4096 || !pdfStandardCalculation([{event:'C',action:{type:'JavaScript',script}}]))
@@ -65,7 +66,7 @@ function numberStyle(script?:string):NumberStyle|undefined {
     const match=script?.match(/^\s*AFNumber_(?:Format|Keystroke)\s*\(\s*(\d{1,2})\s*,\s*([0-3])\s*,\s*([02])\s*,\s*0\s*,\s*(['"])([^'"\\\r\n]{0,12})\4\s*,\s*(true|false)\s*\)\s*;?\s*$/u);
     if (!match || Number(match[1])>12) return;
     return {precision:Number(match[1]),separators:Number(match[2]),parentheses:match[3]==='2',
-        currency:match[5]!,prefix:match[6]==='true'};
+        currency:match[5] ?? '',prefix:match[6]==='true'};
 }
 export function pdfStandardNumberRule(actions:FieldAction[]=[]):NumericRule|undefined {
     const rule:NumericRule={};
@@ -74,8 +75,8 @@ export function pdfStandardNumberRule(actions:FieldAction[]=[]):NumericRule|unde
         const script=unchainedScript(actions,event);
         if(event==='V') {
             const m=script?.match(/^\s*AFRange_Validate\s*\(\s*(true|false)\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*,\s*(true|false)\s*,\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*\)\s*;?\s*$/u);
-            if(!m || !Number.isFinite(+m[2]!) || !Number.isFinite(+m[4]!))return;
-            rule.range={...(m[1]==='true'?{min:+m[2]!}:{}),...(m[3]==='true'?{max:+m[4]!}:{})};
+            if(!m || !Number.isFinite(Number(m[2])) || !Number.isFinite(Number(m[4])))return;
+            rule.range={...(m[1]==='true'?{min:Number(m[2])}:{}),...(m[3]==='true'?{max:Number(m[4])}:{})};
         } else {
             const style=numberStyle(script);
             if (!style||!script?.trim().startsWith(event==='K'?'AFNumber_Keystroke':'AFNumber_Format'))return;
@@ -100,7 +101,7 @@ export function pdfNumberAppearance(text:string,rule?:NumericRule) {
     if(Math.abs(number)>=1e21)throw new RangeError('PDF 数值超出定点格式范围。');
     const [units,fraction]=Math.abs(number).toFixed(format.precision).split('.');
     const comma=format.separators>=2;
-    const group=format.separators%2===0 ? units!.replace(/\B(?=(\d{3})+(?!\d))/gu,comma?'.':',') : units!;
+    const group=format.separators%2===0 ? (units ?? '').replace(/\B(?=(\d{3})+(?!\d))/gu,comma?'.':',') : units;
     const digits=group+(fraction?(comma?',':'.')+fraction:'');
     const display=format.prefix?format.currency+digits:digits+format.currency;
     return number>=0?display:format.parentheses?'('+display+')':'-'+display;

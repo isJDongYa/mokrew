@@ -14,7 +14,7 @@ export function describePdfDate(value:unknown) {
     const month=field(4,1),day=field(6,1),hour=field(8),minute=field(10),second=field(12);
     const leap=!(year%4) && (!!(year%100) || !(year%400));
     const days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
-    if (!year || month<1 || month>12 || day<1 || day>days[month-1]! || hour>23 || minute>59
+    if (!year || month<1 || month>12 || day<1 || day>(days[month-1] ?? 0) || hour>23 || minute>59
         || second>59 || Number(hours)>23 || Number(minutes)>59) return invalid;
     const known = digits.length/2-2;
     const display=[digits.slice(0,4),...['-','-',' ',':',':'].slice(0,known)

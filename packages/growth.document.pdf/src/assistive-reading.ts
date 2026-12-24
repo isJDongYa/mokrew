@@ -1,5 +1,6 @@
+import { isObject, isList } from '@mokrew/contracts/field-values';
 type Row=Record<string,unknown>;
-const rows=(v:unknown):Row[]=>Array.isArray(v) ? v.filter(row=>row && typeof row==='object') : [];
+const rows=(v:unknown):Row[]=>isList(v) ? v.filter(isObject) : [];
 const pick=(v:Row,names:string)=>Object.fromEntries(names.split(' ').flatMap(k=>v[k]===undefined?[]:[[k,v[k]]]));
 
 // Local assistive reading uses a single projected AST page. Never carry the
@@ -10,7 +11,7 @@ export function assistivePage(snapshot:Row) {
   const pageId=String((page.astSelection as Row)?.nodeId??'').replace(/^pdf:page:/u,'');
   const items=rows(page.textItems);
   const markedContent=rows(page.markedContent).map(item=>pick(item,'elementIds'));
-  const marked=new Set(markedContent.flatMap(item=>Array.isArray(item.elementIds)?item.elementIds:[]));
+  const marked=new Set(markedContent.flatMap(item=>isList(item.elementIds)?item.elementIds:[]));
   const elements=rows((snapshot.logicalStructure as Row|undefined)?.elements);
   const byId=new Map(elements.map(node=>[node.id,node]));
   const kept=new Set<unknown>();

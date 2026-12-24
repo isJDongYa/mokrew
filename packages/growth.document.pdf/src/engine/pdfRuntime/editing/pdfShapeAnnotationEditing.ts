@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { type Shape, type Rectangle, finiteArray, readRectangle, isRectangle, rgb } from './pdfAnnotationCommands.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
@@ -121,7 +122,7 @@ export function createPdfShapeAnnotationAppearanceStream(style: ReturnType<typeo
     commands.push('Q');
     return pdfAuthoredContentDraft(commands.join('\n'), {
         Type: name('XObject'), Subtype: name('Form'), FormType: 1, BBox: [0, 0, boxWidth, boxHeight],
-        Resources: dict({ ...caption, ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), CA: style.opacity, ca: style.fillOpacity ?? style.opacity }) }) } as Record<string, PdfValue>),
+        Resources: dict({ ...caption, ExtGState: dict({ GS0: dict({ Type: name('ExtGState'), CA: style.opacity, ca: style.fillOpacity ?? style.opacity }) }) }),
     });
 }
 
@@ -194,9 +195,9 @@ function appendEllipse(commands: string[], width: number, height: number, stroke
         `${formatNumber(centerX + radiusX * k)} ${formatNumber(centerY - radiusY)} ${formatNumber(centerX + radiusX)} ${formatNumber(centerY - radiusY * k)} ${formatNumber(centerX + radiusX)} ${formatNumber(centerY)} c`, filled ? 'B' : 'S');
 }
 function appendVertices(commands: string[], vertices: number[], left: number, bottom: number, closed: boolean, filled: boolean) {
-    commands.push(`${formatNumber(vertices[0]! - left)} ${formatNumber(vertices[1]! - bottom)} m`);
+    commands.push(`${formatNumber(itemAt(vertices, 0) - left)} ${formatNumber(itemAt(vertices, 1) - bottom)} m`);
     for (let index = 2; index < vertices.length; index += 2) {
-        commands.push(`${formatNumber(vertices[index]! - left)} ${formatNumber(vertices[index + 1]! - bottom)} l`);
+        commands.push(`${formatNumber(itemAt(vertices, index) - left)} ${formatNumber(itemAt(vertices, index + 1) - bottom)} l`);
     }
     if (closed) commands.push('h');
     commands.push(closed && filled ? 'B' : 'S');
@@ -210,12 +211,12 @@ function appendCloudOutline(commands: string[], style: ReturnType<typeof pdfShap
         vertices.push({x:x-left,y:y-bottom});
     }
     const signedArea = vertices.reduce((sum,point,index)=>{
-        const next=vertices[(index+1)%vertices.length]!;
+        const next=itemAt(vertices, (index+1)%vertices.length);
         return sum+point.x*next.y-point.y*next.x;
     },0);
-    commands.push(`${formatNumber(vertices[0]!.x)} ${formatNumber(vertices[0]!.y)} m`);
+    commands.push(`${formatNumber(itemAt(vertices, 0).x)} ${formatNumber(itemAt(vertices, 0).y)} m`);
     for (const [index,point] of vertices.entries()) {
-        const next=vertices[(index+1)%vertices.length]!;
+        const next=itemAt(vertices, (index+1)%vertices.length);
         const dx=next.x-point.x, dy=next.y-point.y;
         const length=Math.hypot(dx,dy);
         if (length<1e-6) continue;

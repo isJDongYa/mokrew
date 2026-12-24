@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfModelAnimation } from '../model3d/pdfModelTimeline.js';
 import type { Preview3dSource } from '../model3d/pdfModelPreview.js';
 import type { PdfPageModel, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -59,7 +60,7 @@ const embeddedMime = {
 const ref = (value: PdfValue | undefined) => isPdfRef(value) ? pdfStructureRefKey(value) ?? undefined : undefined;
 const timelines = new WeakMap<PdfStreamValue,ReturnType<typeof readPdfWebmTimeline> | undefined>();
 
-function reader(document: Pick<PdfDocumentModel, 'objects'>, value: unknown) {
+function reader(document: Pick<PdfDocumentModel, 'objects'>, value: PdfValue | undefined) {
     const resolved=pdfStructureResolvedValue(document,value);
     const dict=isPdfStream(resolved) ? resolved.dict : pdfStructureResolvedDict(document,value);
     const raw=(key: string | undefined)=>key===undefined ? undefined : dict?.entries[key];
@@ -105,7 +106,7 @@ function streamMedia(document: PdfDocumentModel, value: PdfValue | undefined, de
     const type=reader(document,value).name('Subtype');
     const mimeType=type?.includes('/') ? type : declaredMime;
     const externalModel=type==='U3D' && stream.dict.entries.F!=null;
-    let prefix;
+    let prefix: Buffer;
     if (externalModel) {
         try {
             prefix=decodePdfEmbeddedStreamData(document.objects,stream,{limits:{maxDecodedBytes:1_048_576}}).subarray(0,96);
@@ -213,7 +214,7 @@ function view3D(document: PdfDocumentModel,value: PdfValue | undefined,instances
     const mode=pdfModelRenderMode(document,view.raw('RM'));
     const matrixSource=view.name('MS');
     const rawPath=matrixSource==='U3D' ? view.get('U3DPath') : undefined;
-    const path=(Array.isArray(rawPath) ? rawPath : [rawPath]).slice(0,33)
+    const path=(isList(rawPath) ? rawPath : [rawPath]).slice(0,33)
         .map(item=>pdfStructureStringValue(pdfStructureResolvedValue(document,item)));
     const u3dPath=path.length && path.length<=32 && path.every((part): part is string=>typeof part==='string'&&part.length>0) ? path : undefined;
     const overlay=view.get('O');
@@ -257,7 +258,7 @@ function richMediaAnimation(document: PdfDocumentModel,controls: ReturnType<type
     if (!value || (value.mode!=='Linear' && value.mode!=='Oscillating') || Number(effectivePdfVersion(document))<2) return undefined;
     const extensions=reader(document,document.catalog.entries.Extensions);
     const iso=extensions.get('ISO_');
-    const declared=(Array.isArray(iso)?iso:[iso]).some(entry=>{
+    const declared=(isList(iso)?iso:[iso]).some(entry=>{
         const extension=reader(document,entry);
         return extension.name('BaseVersion')==='2.0' && extension.numeric('ExtensionLevel')===32007
             && extension.text('ExtensionRevision')==='1:2024';
@@ -327,7 +328,7 @@ function richMedia(document: PdfDocumentModel,annotation: Reader) {
     })});
 }
 
-export function pdfAnnotationEmbeddedPoster(document: Pick<PdfDocumentModel, 'objects'>,value: unknown,subtype: string) {
+export function pdfAnnotationEmbeddedPoster(document: Pick<PdfDocumentModel, 'objects'>,value: PdfValue | undefined,subtype: string) {
     if (subtype!=='Movie' && subtype!=='RichMedia') return undefined;
     const annotation=reader(document,value);
     if (subtype==='Movie') return reader(document,annotation.raw('Movie')).get('Poster');
@@ -360,8 +361,8 @@ function screenCriteria(document: PdfDocumentModel,value: PdfValue | undefined,h
         unavailable:mustHonor && Object.keys(entries).some(key=>!knownMediaCriteria.has(key))
             || Object.keys(renditionPreferences).some(key=>Object.hasOwn(entries,key) && criteria.boolean(key)===null)
             || Object.hasOwn(entries,'R') && !(Number.isSafeInteger(minimumBitrate) && (minimumBitrate??0)>0)
-            || Object.hasOwn(entries,'V') && (!Array.isArray(criteria.get('V')) || software.some(value=>!value))
-            || Object.hasOwn(entries,'P') && (!Array.isArray(criteria.get('P')) || pdfVersions.length>2 || pdfVersions.some(value=>!value))
+            || Object.hasOwn(entries,'V') && (!isList(criteria.get('V')) || software.some(value=>!value))
+            || Object.hasOwn(entries,'P') && (!isList(criteria.get('P')) || pdfVersions.length>2 || pdfVersions.some(value=>!value))
             || Boolean(criteria.raw('D') && !((bitDepth.numeric('V')??0)>0))
             || Boolean(criteria.raw('Z') && screenSize.numbers('V')?.length!==2),
     });
@@ -385,10 +386,11 @@ function movieSeconds(document: PdfDocumentModel, value: PdfValue | undefined) {
 function assetTimeline(document: PdfDocumentModel,asset: MediaAsset | undefined) {
     if (asset?.format!=='WebM' || !asset.ref || (asset.storageBytes??0)>pdfMediaMaxBytes) return undefined;
     const [objectNumber,generationNumber]=asset.ref.split(':').map(Number);
+    if(objectNumber===undefined || generationNumber===undefined)return undefined;
     const stream=pdfStructureResolvedValue(document,{kind:'ref',objectNumber,generationNumber});
     if (!isPdfStream(stream)) return undefined;
     if (!timelines.has(stream)) {
-        let result;
+        let result: ReturnType<typeof readPdfWebmTimeline>;
         try {
             const bytes=decodePdfStreamData(stream.data,stream.dict,{limits:{maxDecodedBytes:pdfMediaMaxBytes}});
             result=readPdfWebmTimeline(bytes);
@@ -535,7 +537,7 @@ function classicModel(document:PdfDocumentModel,annotation:Reader) {
     const asset=streamMedia(document,stream);
     const resources=source.raw('Resources');
     const colorSpace=source.get('ColorSpace');
-    const artworkColorSpace=pdfNameValue(Array.isArray(colorSpace) ? pdfStructureResolvedValue(document,colorSpace[0]) : colorSpace);
+    const artworkColorSpace=pdfNameValue(isList(colorSpace) ? pdfStructureResolvedValue(document,colorSpace[0]) : colorSpace);
     const script=source.get('OnInstantiate');
     const nodeVisibilityEditable=Number(effectivePdfVersion(document))>=1.7 && asset?.modelPreview==='static-u3d'
         && isPdfDict(annotation.get('3DV')) && (initial?.nodes?.length??0)>0;
@@ -640,10 +642,11 @@ export function readPdfInitialModelSource(document: PdfDocumentModel,annotationI
             || item.format==='U3D' && (subtype==='3D' || Number(effectivePdfVersion(document))>=2)));
         if (!asset || (asset.format!=='U3D' && asset.format!=='glTF' && asset.format!=='STEP')) return undefined;
         const [objectNumber,generationNumber]=requestedRef.split(':').map(Number);
+        if(objectNumber===undefined || generationNumber===undefined)return undefined;
         const stream=pdfStructureResolvedValue(document,{kind:'ref',objectNumber,generationNumber});
         if (!isPdfStream(stream) || stream.data.length>modelPreviewMaxBytes) return undefined;
         const options={limits:{maxDecodedBytes:modelPreviewMaxBytes}};
-        let bytes;
+        let bytes: Buffer;
         if (asset.format==='U3D') {
             try {
                 bytes=decodePdfEmbeddedStreamData(document.objects,stream,options);

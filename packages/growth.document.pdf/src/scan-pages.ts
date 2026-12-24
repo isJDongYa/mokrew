@@ -1,5 +1,5 @@
-import { numbers } from '@mokrew/contracts/field-values';
-import { isBox } from '@mokrew/contracts/pdf-values';
+import { isList, numbers } from '@mokrew/contracts/field-values';
+import { isMatrix, isBox } from '@mokrew/contracts/pdf-values';
 import type { Pdf2DocumentEditCommand } from './engine/pdfRuntime/pdfTypes.js';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { record } from '@mokrew/contracts/schema';
@@ -27,10 +27,9 @@ export async function scanPage(source: ScanSource, page: number) {
   const snapshot=await source.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1},0);
   const view=record(snapshot.pages[0]);
   const images:ImageResource[]=[];
-  for (const raw of (Array.isArray(view.images) ? view.images : [])) {
+  for (const raw of (isList(view.images) ? view.images : [])) {
     const item=record(raw);
-    if (typeof item.resourceId==='string'&&typeof item.name==='string'&&Array.isArray(item.transform)&&item.transform.length===6
-      &&item.transform.every(Number.isFinite)&&typeof item.intrinsicWidth==='number'&&typeof item.intrinsicHeight==='number') {
+    if (typeof item.resourceId==='string'&&typeof item.name==='string'&&isMatrix(item.transform)&&typeof item.intrinsicWidth==='number'&&typeof item.intrinsicHeight==='number') {
       images.push({resourceId:item.resourceId,name:item.name,transform:item.transform,width:item.intrinsicWidth,
         height:item.intrinsicHeight,inPageResources:item.inPageResources === true});
     }
@@ -95,7 +94,7 @@ export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, 
     const ref=isPdfDict(table)?table.entries[image.name]:undefined;
     const stream=resolvePdfValue(source.document.objects,ref);
     const masked=isPdfStream(stream) && !!(stream.dict.entries.Mask || stream.dict.entries.SMask);
-    const hidden=Array.isArray(view.textItems) && view.textItems.some(raw=>{
+    const hidden=isList(view.textItems) && view.textItems.some(raw=>{
       const item=record(raw);
       return item.source==='ocr'||item.paintsVisibleInk===false||item.glyphOutlineStatus==='not-painted';
     });

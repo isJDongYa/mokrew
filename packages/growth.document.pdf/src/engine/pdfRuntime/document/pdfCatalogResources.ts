@@ -115,7 +115,7 @@ function catalogCollection(document: PdfDocumentModel) {
     const navigator = pdfStructureResolvedDict(document,collection.entries.Navigator);
     const legacyNavigator = legacyCollectionNavigator(document,collection,navigator);
     const layout = pdfStructureResolvedValue(document,navigator?.entries.Layout);
-    const layouts = Number.parseInt(effectivePdfVersion(document)!,10)>=2 && navigator
+    const layouts = Number.parseInt(effectivePdfVersion(document) ?? '',10)>=2 && navigator
         ? (Array.isArray(layout) ? layout : [layout]).map(item=>pdfNameValue(pdfStructureResolvedValue(document,item))).filter(Boolean) : [];
     const folders = describePdfCollectionFolders(document);
     const fields = pdfCollectionFields(document);
@@ -221,16 +221,17 @@ function rasterPageStrips(document: PdfDocumentModel, pages: import('@mokrew/doc
         });
         const strips = images.filter(image => /^strip[0-9]+$/u.test(image.name)).sort((left,right) =>
             Number(left.name.slice(5)) - Number(right.name.slice(5)));
-        const width = strips[0]?.width;
+        const firstStrip = strips[0];
+        const width = firstStrip?.width;
         const consistent = Boolean(width && strips.every((strip,index) => strip.name === 'strip' + index && strip.width === width
-            && strip.height! > 0 && strip.colorSpace === strips[0]!.colorSpace && strip.profileRef === strips[0]!.profileRef
-            && strip.bitsPerComponent === strips[0]!.bitsPerComponent));
+            && strip.height !== undefined && strip.height > 0 && strip.colorSpace === firstStrip?.colorSpace && strip.profileRef === firstStrip?.profileRef
+            && strip.bitsPerComponent === firstStrip?.bitsPerComponent));
         const [left,bottom,right,top] = pdfBoxCoordinates(page.mediaBox);
-        const height = consistent ? strips.reduce((sum, strip) => sum + strip.height!,0) : undefined;
+        const height = consistent ? strips.reduce((sum, strip) => sum + (strip.height ?? 0),0) : undefined;
         return { pageNumber:page.pageNumber, strips, unspecifiedImages:images.filter(image => !strips.includes(image)).map(image => image.name),
-            ...(consistent ? { width, height, pixelsPerInch: [
-                Math.round(720 * width! / (right - left)) / 10,
-                Math.round(720 * height! / (top - bottom)) / 10,
+            ...(width !== undefined && height !== undefined ? { width, height, pixelsPerInch: [
+                Math.round(720 * width / (right - left)) / 10,
+                Math.round(720 * height / (top - bottom)) / 10,
             ] } : {}) };
     });
 }

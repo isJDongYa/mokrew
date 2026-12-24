@@ -4,12 +4,12 @@ import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { applyPdfDocumentAstMutation, compilePdfDocumentAst, createPdfDocumentAst, materializePdfDocumentAst,
   parsePdfDocumentAst } from '../document/pdfDocumentAst.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict,isPdfRef,isPdfStream,objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfValue, isPdfDict,isPdfRef,isPdfStream,objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 
 const categories=['Font','XObject','ExtGState','ColorSpace','Pattern','Shading','Properties'] as const;
-const operators={
+const operators:Readonly<Record<string,Category>>={
   Tf:'Font',Do:'XObject',gs:'ExtGState',CS:'ColorSpace',cs:'ColorSpace',
   SCN:'Pattern',scn:'Pattern',sh:'Shading',DP:'Properties',BDC:'Properties',
 } as const;
@@ -17,8 +17,7 @@ const devices=new Set(['DeviceGray','DeviceRGB','DeviceCMYK','Pattern','G','RGB'
 const defaults=['DefaultGray','DefaultRGB','DefaultCMYK'];
 type Category=typeof categories[number];
 type Dictionary=import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue;
-type Stream={dict:Dictionary;data:Buffer};
-type Ref={objectNumber:number;generationNumber:number};
+type Stream=import('@mokrew/document/pdf/syntax/pdfValues').PdfStreamValue;
 type Scope={
   resources:Dictionary;
   owners:Set<string>;
@@ -27,10 +26,10 @@ type Scope={
   incomplete:boolean;
 };
 type Removal={category:Category;name:string;pages:number[];reference?:string};
-type Scan={page:number;streams:Map<Scope,Set<Stream>>;colors:Map<Scope,Set<unknown>>};
+type Scan={page:number;streams:Map<Scope,Set<Stream>>;colors:Map<Scope,Set<PdfValue | undefined>>};
 type Usage={removals:Removal[]; skipped:number; scopes:number; replacements:Map<Dictionary,Dictionary>};
 
-const asRef=(value:unknown)=>isPdfRef(value) ? objectKey((value as Ref).objectNumber,(value as Ref).generationNumber) as string : undefined;
+const asRef=(value:PdfValue | undefined)=>isPdfRef(value) ? objectKey(value.objectNumber,value.generationNumber) : undefined;
 
 function requireWritable(model:PdfDocumentModel) {
   if (model.security.encrypted || countPdfSignatures(model)) throw new Error('请打开未签名、未加密的 PDF 以清理未使用的资源。');
@@ -47,10 +46,10 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
   for (const [ref,{value}] of model.objects) {
     if (value && typeof value==='object') references.set(value,ref);
   }
-  const resolve=(value:unknown):unknown=>model.resolve(value);
-  const dict=(value:unknown)=>{
+  const resolve=(value:PdfValue | undefined)=>model.resolve(value);
+  const dict=(value:PdfValue | undefined)=>{
     const resolved=resolve(value);
-    return isPdfDict(resolved) ? resolved as Dictionary : undefined;
+    return isPdfDict(resolved) ? resolved : undefined;
   };
   function step() {
     if (operations % 1024===0) signal?.throwIfAborted();
@@ -67,7 +66,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     return scope;
   }
 
-  function nested(raw:unknown,scope:Scope,scan:Scan,owner?:string):Scope | undefined {
+  function nested(raw:PdfValue | undefined,scope:Scope,scan:Scan,owner?:string):Scope | undefined {
     if (raw===undefined) return scope;
     const resources=dict(raw);
     if (resources) return visit(resources,scan.page,owner);
@@ -83,9 +82,9 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     visited.add(name);
     scope.used.set(category,visited);
     const value=resolve(entries[name]);
-    const key=references.get(value as object);
+    const key=value && typeof value==='object' ? references.get(value) : undefined;
     if (category==='XObject') {
-      const type=isPdfStream(value) ? pdfNameValue((value as Stream).dict.entries.Subtype) : null;
+      const type=isPdfStream(value) ? pdfNameValue(value.dict.entries.Subtype) : null;
       if (type==='Form') form(value,scope,scan,depth+1);
       else if (type==='Image') image(value,scope,scan,depth+1);
       else scope.incomplete=true;
@@ -104,7 +103,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     } else if (category==='ColorSpace') {
       color(value,scope,scan,depth+1);
     } else if (category==='Pattern') {
-      const entries=(isPdfStream(value) ? (value as Stream).dict : dict(value))?.entries;
+      const entries=(isPdfStream(value) ? value.dict : dict(value))?.entries;
       if (entries?.PatternType===1) form(value,scope,scan,depth+1);
       else if (entries?.PatternType===2) {
         shading(entries.Shading,scope,scan,depth+1);
@@ -114,10 +113,10 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
       shading(value,scope,scan,depth+1);
     }
   }
-  function color(raw:unknown,scope:Scope,scan:Scan,depth:number) {
+  function color(raw:PdfValue | undefined,scope:Scope,scan:Scan,depth:number) {
     if (depth>40) { scope.incomplete=true; return }
     const value=resolve(raw);
-    const visited=scan.colors.get(scope) ?? new Set<unknown>();
+    const visited=scan.colors.get(scope) ?? new Set<PdfValue | undefined>();
     if (visited.has(value)) return;
     visited.add(value);
     scan.colors.set(scope,visited);
@@ -135,27 +134,27 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     } else if (family==='ICCBased') {
       const profile=resolve(value[1]);
       if (!isPdfStream(profile)) { scope.incomplete=true; return }
-      const alternative=(profile as Stream).dict.entries.Alternate;
+      const alternative=profile.dict.entries.Alternate;
       if (alternative!==undefined) color(alternative,scope,scan,depth+1);
     } else if (family!=='CalGray' && family!=='CalRGB' && family!=='Lab') {
       scope.incomplete=true;
     }
   }
-  function image(raw:unknown,scope:Scope,scan:Scan,depth:number) {
+  function image(raw:PdfValue | undefined,scope:Scope,scan:Scan,depth:number) {
     if (depth>40 || !isPdfStream(raw)) { scope.incomplete=true; return }
-    const {ColorSpace,SMask,Mask}=(raw as Stream).dict.entries;
+    const {ColorSpace,SMask,Mask}=raw.dict.entries;
     if (ColorSpace!==undefined) color(ColorSpace,scope,scan,depth+1);
     for (const value of [resolve(SMask),resolve(Mask)]) {
       if (isPdfStream(value)) image(value,scope,scan,depth+1);
     }
   }
-  function shading(raw:unknown,scope:Scope,scan:Scan,depth:number) {
+  function shading(raw:PdfValue | undefined,scope:Scope,scan:Scan,depth:number) {
     const value=resolve(raw);
-    const candidate=isPdfStream(value) ? (value as Stream).dict : dict(value);
+    const candidate=isPdfStream(value) ? value.dict : dict(value);
     if (!candidate) { scope.incomplete=true; return }
     color(candidate.entries.ColorSpace,scope,scan,depth+1);
   }
-  function graphicsState(raw:unknown,scope:Scope,scan:Scan,depth:number) {
+  function graphicsState(raw:PdfValue | undefined,scope:Scope,scan:Scan,depth:number) {
     const entries=dict(raw)?.entries;
     if (!entries) { scope.incomplete=true; return }
     const font=resolve(entries.Font);
@@ -170,11 +169,11 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     const mask=dict(entries.SMask);
     if (mask) form(mask.entries.G,scope,scan,depth+1);
   }
-  function form(raw:unknown,scope:Scope,scan:Scan,depth:number) {
+  function form(raw:PdfValue | undefined,scope:Scope,scan:Scan,depth:number) {
     if (depth>40) { scope.incomplete=true; return }
     const stream=resolve(raw);
     if (!isPdfStream(stream)) { scope.incomplete=true; return }
-    const child=nested((stream as Stream).dict.entries.Resources,scope,scan,references.get(stream as object));
+    const child=nested(stream.dict.entries.Resources,scope,scan,references.get(stream));
     if (child) {
       keepDefaults(child,scan);
       program([stream],child,scan,depth+1);
@@ -193,20 +192,21 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
         scope.incomplete=true;
         continue;
       }
-      const operator=node.operator as keyof typeof operators;
+      const operator=node.operator;
       if (node.operator==='BI' && 'inlineImage' in node) {
         const colorSpace=node.inlineImage?.dict.entries.ColorSpace;
         if (colorSpace!==undefined) color(colorSpace,scope,scan,depth+1);
       }
       if (!Object.hasOwn(operators,operator)) continue;
       const category=operators[operator];
+      if (!category) continue;
       const x=category==='Properties' ? node.operands[1] : category==='Pattern' ? node.operands.at(-1) : node.operands[0];
       if (category==='ColorSpace') { color(x,scope,scan,depth+1); continue }
       const name=pdfNameValue(x);
       if (name) touch(scope,category,name,scan,depth+1);
     }
   }
-  function program(bits:unknown[],scope:Scope,scan:Scan,depth:number) {
+  function program(bits:(PdfValue | undefined)[],scope:Scope,scan:Scan,depth:number) {
     if (depth>40) { scope.incomplete=true; return }
     const streams=scan.streams.get(scope) ?? new Set<Stream>();
     scan.streams.set(scope,streams);
@@ -214,11 +214,11 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     for (const raw of bits) {
       const value=resolve(raw);
       if (!isPdfStream(value)) { scope.incomplete=true; continue }
-      const stream=value as Stream;
+      const stream=value;
       if (bits.length===1 && streams.has(stream)) continue;
       streams.add(stream);
       if (stream.dict.entries.F!==undefined) { scope.incomplete=true; continue }
-      let decoded;
+      let decoded: ReturnType<typeof decodePdfStreamDataWithDiagnostics>;
       try { decoded=decodePdfStreamDataWithDiagnostics(stream.data,stream.dict,{limits:{maxDecodedBytes:8*1024*1024}}) }
       catch { scope.incomplete=true; continue }
       if (decoded.unsupportedFilters.length) { scope.incomplete=true; continue }
@@ -233,9 +233,9 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
       scope.incomplete=true;
     }
   }
-  function annotations(raw:unknown,scope:Scope,scan:Scan) {
+  function annotations(raw:PdfValue | undefined,scope:Scope,scan:Scan) {
     const values=resolve(raw);
-    if (!Array.isArray(values)) { if (raw!==undefined) scope.incomplete=true; return }
+    if (!isList(values)) { if (raw!==undefined) scope.incomplete=true; return }
     for (const value of values) {
       step();
       const annotation=dict(value);
@@ -245,7 +245,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
       for (const raw of Object.values(appearance ?? {})) {
         const candidate=resolve(raw);
         if (isPdfStream(candidate)) form(candidate,scope,scan,0);
-        else if (isPdfDict(candidate)) for (const branch of Object.values((candidate as Dictionary).entries)) form(branch,scope,scan,0);
+        else if (isPdfDict(candidate)) for (const branch of Object.values(candidate.entries)) form(branch,scope,scan,0);
         else scope.incomplete=true;
       }
       const decorations=dict(annotation.entries.MK)?.entries;
@@ -272,7 +272,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     // Defaults can also be used implicitly by device-color painting and by image samples.
     keepDefaults(root,scan);
     const contents=resolve(page.dict.entries.Contents);
-    if (page.dict.entries.Contents!==undefined) program(Array.isArray(contents) ? contents : [contents],root,scan,0);
+    if (page.dict.entries.Contents!==undefined) program(isList(contents) ? contents : [contents],root,scan,0);
     annotations(page.dict.entries.Annots,root,scan);
   }
 
@@ -284,7 +284,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     const key=references.get(scope.resources);
     if (key) {
       for (const edge of model.objectReferences.incoming.get(key) ?? []) {
-        if (!scope.owners.has(edge.fromKey!) || edge.path.at(-1)!=='Resources') blocked=true;
+        if (!edge.fromKey || !scope.owners.has(edge.fromKey) || edge.path.at(-1)!=='Resources') blocked=true;
       }
     }
     if (blocked) { skipped++; continue }
@@ -325,7 +325,7 @@ export function createPdfResourceCleanupCopy(source:CleanupSource,signal?:AbortS
   signal?.throwIfAborted();
   // Each direct resource dictionary belongs to a page, pages node, program
   // stream or font. Indirect dictionaries are replaced at their own object.
-  const objects=[];
+  const objects: Array<import('@mokrew/document/pdf/syntax/pdfValues').PdfDocumentMutation['objects'][number]>=[];
   for (const {objectNumber,generationNumber,value} of model.objects.values()) {
     signal?.throwIfAborted();
     const owner=isPdfStream(value) ? value.dict : value;
@@ -342,7 +342,7 @@ export function createPdfResourceCleanupCopy(source:CleanupSource,signal?:AbortS
   const changed=applyPdfDocumentAstMutation(fork,{objects});
   if (changed===fork) throw new Error('未找到需要清理的资源字典。');
   signal?.throwIfAborted();
-  const bytes=compilePdfDocumentAst(changed,{mode:'full',preservePageTree:true}) as Buffer;
+  const bytes=compilePdfDocumentAst(changed,{mode:'full',preservePageTree:true});
   signal?.throwIfAborted();
   const reopened=parsePdfDocumentAst(bytes,{strictPageTree:true});
   if (reopened.pages.length!==fork.pages.length || reopened.model.objectReferences.unresolved.length ||

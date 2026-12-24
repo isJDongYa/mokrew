@@ -1,3 +1,4 @@
+import { itemAt, isObject } from '@mokrew/contracts/field-values';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { pdfFontDescriptorForFont, pdfFontFileStreamForDescriptor } from '../font/pdfFontDescriptors.js';
 import { decodeAndMeasurePdfText } from '../font/pdfTextRun.js';
@@ -20,13 +21,13 @@ const script=(char:string)=>['Han','Latin','Hiragana','Katakana','Hangul','Greek
 
 // Retain document codes, including non-canonical aliases. Only newly required
 // scalars lacking a verified native glyph may use a user-supplied local face.
-export function planPdfSubsetFallback(model:Pdf,dictionary:unknown,run:Run,start:number,end:number,
+export function planPdfSubsetFallback(model:Pdf,dictionary:Parameters<typeof pdfFontDescriptorForFont>[1],run:Run,start:number,end:number,
   text:string,base64:string,next:Parameters<typeof planPdfEditableFont>[2]) {
   const {font,textState,decoded}=run;
   const {fontSize,charSpacing,horizontalScale}=textState;
   if (!text.length || text.length>4000 || !(fontSize>0 && horizontalScale>0) ||
     /[\p{Control}\p{Mark}\p{Format}\uD800-\uDFFF]/u.test(text)) throw new Error('不能拆分组合字符或复杂文字。请保留原字形。');
-  const file=pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,dictionary as Parameters<typeof pdfFontDescriptorForFont>[1]),dictionary);
+  const file=pdfFontFileStreamForDescriptor(model.objects,pdfFontDescriptorForFont(model.objects,dictionary),dictionary);
   if (!font.trueTypeFont || font.fontSource!=='embedded' || file?.sourceKind!=='FontFile2')
     throw new Error('无法核对原字体的字重、字宽和基线。请另选可独立替换的文字，已保留草稿。');
   const native=decodePdfEmbeddedStreamData(model.objects,file.stream);
@@ -41,9 +42,9 @@ export function planPdfSubsetFallback(model:Pdf,dictionary:unknown,run:Run,start
   const scripts=new Set(original.map(g=>script(g.text)).filter(Boolean));
   // Resolve the unchanged edges first so repeated codepoints need not share bytes.
   let prefix=0,suffix=0;
-  while(prefix<original.length && original[prefix]!.text===chars[prefix]) prefix++;
+  while(prefix<original.length && itemAt(original, prefix).text===chars[prefix]) prefix++;
   while(suffix<Math.min(original.length,chars.length)-prefix &&
-    original.at(-1-suffix)!.text===chars.at(-1-suffix)) suffix++;
+    original.at(-1-suffix)?.text===chars.at(-1-suffix)) suffix++;
   const known=new Map<string,{codes:string;width:number}|null>();
   const glyphs=chars.map((char,index)=>{
     const unchanged=index<prefix?original[index]:index>=chars.length-suffix?original[original.length+index-chars.length]:undefined;
@@ -51,11 +52,11 @@ export function planPdfSubsetFallback(model:Pdf,dictionary:unknown,run:Run,start
     if (!known.has(char)) {
       try {
         const codes=encode(char);
-        const result=decodeAndMeasurePdfText(codes,font,textState as Parameters<typeof decodeAndMeasurePdfText>[2]);
+        const result=decodeAndMeasurePdfText(codes,font,textState);
         if(result.text!==char || result.glyphs.length!==1) throw new Error('原字体的字符映射存在歧义。');
         known.set(char,{codes,width:result.advance});
       } catch(error) {
-        if (!['PDF_FONT_MISSING_GLYPH','PDF_FONT_UNENCODABLE'].includes((error as {code:string}).code)) throw error;
+        if (!isObject(error) || typeof error.code!=='string' || !['PDF_FONT_MISSING_GLYPH','PDF_FONT_UNENCODABLE'].includes(error.code)) throw error;
         const lang=script(char);
         if (!lang || !scripts.has(lang)) throw new Error('缺字与原文的书写系统不匹配，无法核对语言和基线，已保留草稿。');
         known.set(char,null);
@@ -71,7 +72,7 @@ export function planPdfSubsetFallback(model:Pdf,dictionary:unknown,run:Run,start
   const cells:{start:number;end:number;offset:number;width:number}[]=[];
   for (const [i,char] of chars.entries()) {
     const g=glyphs[i];
-    const width=g?.width ?? (embedded.advances[cid]!*fontSize/1000+charSpacing)*horizontalScale/100;
+    const width=g?.width ?? (itemAt(embedded.advances, cid)*fontSize/1000+charSpacing)*horizontalScale/100;
     const codes=g?.codes ?? embedded.encoded.slice(cid*2,cid*2+2);
     if (!g) cid++;
     if (!Number.isFinite(width) || width<=0) throw new Error('缺字的字宽不可靠，已保留草稿。');

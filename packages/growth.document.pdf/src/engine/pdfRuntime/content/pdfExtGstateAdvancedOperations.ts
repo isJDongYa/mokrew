@@ -14,8 +14,8 @@ export function resolvePdfGraphicsStateFont(objects: Map<string, PdfIndirectObje
     if (typeof size!=='number' || !Number.isFinite(size)) return;
     const fontReference=isPdfRef(value) ? value : undefined;
     const dictionary=fontReference ? resolvePdfValue(objects,fontReference) : undefined;
-    if (!isPdfDict(dictionary) && !isPdfName(value)) return;
-    const fontName=isPdfName(value) ? value.value : 'ExtGStateFont'+fontReference!.objectNumber;
+    if ((!fontReference || !isPdfDict(dictionary)) && !isPdfName(value)) return;
+    const fontName=isPdfName(value) ? value.value : 'ExtGStateFont'+fontReference?.objectNumber;
     return {fontReference,fontName,fontSize:size};
 }
 export function applyPdfAdvancedExtGStateParameters(context: PdfAdvancedExtGStateContext): void {

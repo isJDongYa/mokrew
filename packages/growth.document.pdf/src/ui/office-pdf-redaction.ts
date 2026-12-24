@@ -1,7 +1,7 @@
 import { isBox } from '@mokrew/contracts/pdf-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
-import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import { numbers, isList, numeric, object, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
@@ -50,7 +50,7 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, sizes:
   const { tools } = view;
   const selected = object(target.annotation);
   const annotationId = selected.subtype === 'Redact' && typeof selected.ref === 'string' ? stringValue(selected.id) : '';
-  const rect = Array.isArray(selected.rect) && selected.rect.length === 4 && selected.rect.every(Number.isFinite) ? selected.rect as Box : undefined;
+  const rect = isList(selected.rect) && selected.rect.length === 4 && selected.rect.every(Number.isFinite) ? selected.rect as Box : undefined;
   const writable = Boolean(annotationId) && !(numeric(selected.flags) & (64 | 128));
   const version=review?.redactionVersion?.();
   const checkVersion=()=>{
@@ -76,7 +76,7 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, sizes:
   }, { disabled: !review?.draw && !target.selectedArea });
   const appearance=(current:Fields):OfficeField[]=>{
     const color=current.interiorColor;
-    const fill=Array.isArray(color)&&color.length===3&&color.every(v=>Number.isFinite(v)&&v>=0&&v<=1)
+    const fill=numbers(color)&&color.length===3&&color.every(v=>v>=0&&v<=1)
       ? '#'+color.map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join('') : '#000000';
     return [
       {id:'fill',label:['遮盖填充','Redaction fill'],type:'color',value:fill},

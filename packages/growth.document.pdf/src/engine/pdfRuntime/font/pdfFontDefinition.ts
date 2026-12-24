@@ -1,3 +1,4 @@
+import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { PdfFontDefinition } from '../pdfTypes.js';
 import type { PdfDictValue, PdfIndirectObject, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -45,9 +46,9 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
     // A damaged font program need not invalidate ToUnicode, /Widths or the
     // rest of the page. Never let a local face disguise a damaged source.
     const slot=['FontFile2','FontFile','FontFile3'].find(key=>descriptor?.entries[key]!==undefined &&
-        (key!=='FontFile' || ['MMType1','Type1'].includes(subtype!)));
-    const raw=descriptor?.entries[slot!];
-    const sourceRef=(raw as { kind?: string })?.kind==='ref' ? [(raw as { objectNumber: number }).objectNumber,(raw as { generationNumber: number }).generationNumber] : undefined;
+        (key!=='FontFile' || ['MMType1','Type1'].includes(subtype ?? '')));
+    const raw=slot ? descriptor?.entries[slot] : undefined;
+    const sourceRef=isPdfRef(raw) ? [raw.objectNumber,raw.generationNumber] : undefined;
     let unreadable=false;
     const program=<T>(load: () => T | null)=>{
         try { return load(); }
@@ -74,7 +75,7 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
     const substitute = !slot && ((subtype === 'Type1' || subtype === 'TrueType') ? { descriptorFlags, base14: subtype === 'Type1' }
         : registry==='Adobe' && ordering==='Japan1' ? { ordering } : undefined);
     const systemFont = subtype !== 'Type3'
-        ? resolvePdfSystemFont(baseFont, environmentBonds, undefined, substitute as Exclude<typeof substitute, false>)
+        ? resolvePdfSystemFont(baseFont, environmentBonds, undefined, substitute || undefined)
         : null;
     let programDigest: string | undefined;
     const fingerprint = () => {
@@ -91,7 +92,7 @@ export function createPdfFontDefinition(objects: Map<string, PdfIndirectObject>,
         : null;
     return {
         resourceName,
-        ...(subtype==='Type0' && fontDict!.entries.MokrewShaped===1 ? {shaped:true} : {}),
+        ...(subtype==='Type0' && fontDict?.entries.MokrewShaped===1 ? {shaped:true} : {}),
         program:slot ? {slot,sourceRef,format:embeddedTrueTypeFont?'TrueType':embeddedCffFont?'CFF':type1Font?'Type1':undefined,
             ...(damaged?{issue:unreadable?'unreadable-program':'invalid-or-unsupported-program'}:{})}:undefined,
         resourceId: embeddedFont?.resourceId ?? pdfFontResourceId(resourceName, fontRef),

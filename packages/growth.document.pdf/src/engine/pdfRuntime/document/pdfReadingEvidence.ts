@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfPageOperationSnapshot as Op, PdfLogicalStructureSnapshot as Structure } from '../pdfTypes.js';
 
 type Item={text:string;contentSource?:{start?:number;streamReference?:number[];operatorIndex?:number}};
@@ -100,7 +101,7 @@ export function assignedBreaks<T extends Item>(source:T[],ops:Op[]) {
       let index=0;
       if(members.length+1===gaps.length) members.forEach((row,n)=>row.forEach((i,j)=>{
         const last=n===members.length-1 && j===row.length-1;
-        output[i]={...source[i]!,layoutBreak:{group,index,before:j?'':gaps[n]!,after:last?gaps[n+1]:undefined,
+        output[i]={...itemAt(source,i),layoutBreak:{group,index,before:j?'':itemAt(gaps, n),after:last?gaps[n+1]:undefined,
           ...(params && index===0?{params}:{})}};
         index++;
       }));

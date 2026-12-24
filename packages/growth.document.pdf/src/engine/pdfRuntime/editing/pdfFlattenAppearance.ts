@@ -64,7 +64,7 @@ export function planPdfFlattenAppearance(model: PdfDocumentModel, annotation: Pd
     const frame=subtype==='Link' && (includeLinkBorder||!reference)?linkFrame(model,annotation,rect):[];
     let stream = model.resolve(reference);
     if (!isPdfStream(stream)) {
-        if (field && ['Tx', 'Ch'].includes(field.type!) && rect.length === 4) {
+        if (field && ['Tx', 'Ch'].includes(field.type ?? '') && rect.length === 4) {
             const plan = formTextAppearancePlan(model, field, field.value ?? '');
             stream = createFormTextAppearanceStream(plan, { ...snapshot, rect });
         } else if (subtype==='Link' && frame.length) {

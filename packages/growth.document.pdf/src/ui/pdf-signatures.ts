@@ -1,6 +1,6 @@
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import { records, stringValue } from '@mokrew/contracts/field-values';
+import { isList, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -120,7 +120,7 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
       const quality = signature.declaredQuality as Fields;
       const descriptor = ['PDF/SigQ ' + String(quality.profileVersion), stringValue(quality.name),
         local(['检查器版本 ' + String(quality.checkerRevision), 'checker revision ' + String(quality.checkerRevision)])];
-      if (Array.isArray(quality.operatingSystems)) descriptor.push(...quality.operatingSystems.map(stringValue));
+      if (isList(quality.operatingSystems)) descriptor.push(...quality.operatingSystems.map(stringValue));
       row(properties, ['签名声明的文档检查', 'Signature-declared document check'], descriptor.filter(Boolean).join(' · '), 'declared-quality');
     }
     const trust = trustLabels[stringValue(signature.trust)];
@@ -133,7 +133,7 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
         Signature: ['签名','Signatures'], EF: ['附件','Attachments'] };
       for (const [group, caption] of Object.entries(groups)) {
         const actions = permissions?.[group];
-        if (Array.isArray(actions)) row(properties, caption, actions.filter(action => typeof action === 'string').join(', '), 'rights-' + group);
+        if (isList(actions)) row(properties, caption, actions.filter(action => typeof action === 'string').join(', '), 'rights-' + group);
       }
     }
     const offline=signature.offlineVerification as Fields|undefined;
@@ -183,13 +183,13 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
       const scope = signature.changeScope as Fields;
       const state = certificationChangeLabels[stringValue(scope.status)];
       if (state) row(properties, ['实际修改范围', 'Actual changes'], local(state), 'change-scope');
-      if (Array.isArray(scope.pages) && scope.pages.length)
+      if (isList(scope.pages) && scope.pages.length)
         row(properties, ['涉及的页', 'Affected pages'], scope.pages.filter(Number.isSafeInteger).join(', '), 'change-pages');
     }
     for (const lock of records(signature.fieldLocks)) {
       const action = fieldActions[stringValue(lock.action)];
       if (!action) continue;
-      const fields = Array.isArray(lock.fields) ? lock.fields.filter(field => typeof field === 'string') : [];
+      const fields = isList(lock.fields) ? lock.fields.filter(field => typeof field === 'string') : [];
       row(properties, ['字段限制', 'Field restrictions'], [local(action), ...fields].join(' · '));
     }
     row(properties, ['声明的签名人', 'Declared signer'], stringValue(signature.declaredSigner));

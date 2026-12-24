@@ -1,3 +1,4 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import type { ParsedPdfDocument } from '../pdfTypes.js';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { extractPdfAnnotationIconFit } from '../document/pdfAnnotationAppearanceDetails.js';
@@ -7,20 +8,21 @@ import { IDENTITY_PDF_MATRIX } from '../geometry/pdfGeometry.js';
 import { pdfDictFromValue, pdfDictValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 
 const defaultFit = { scaleWhen: 'A', scaleType: 'P', alignment: [.5, .5], fitBounds: false };
-const dict = (entries: Record<string, PdfValue>) => ({ kind: 'dict', entries });
-const name = (value: string) => ({ kind: 'name', value });
+const dict = (entries: Record<string, PdfValue>) => ({ kind: 'dict' as const, entries });
+const name = (value: string) => ({ kind: 'name' as const, value });
 const operands = (numbers: number[]) => numbers.map(value => Number(value.toFixed(8))).join(' ');
 
 function paintColor(value: unknown, stroke = false) {
     const components = pdfNumberArray(value);
-    const operators = stroke ? { 1: 'G', 3: 'RG', 4: 'K' } : { 1: 'g', 3: 'rg', 4: 'k' };
-    const operator = operators[components!?.length! as keyof typeof operators];
-    return operator ? operands(components!.map(value => Math.max(0, Math.min(1, value)))) + ' ' + operator : null;
+    if (!components) return null;
+    const operators:Record<number,string> = stroke ? { 1: 'G', 3: 'RG', 4: 'K' } : { 1: 'g', 3: 'rg', 4: 'k' };
+    const operator = operators[components.length];
+    return operator ? operands(components.map(value => Math.max(0, Math.min(1, value)))) + ' ' + operator : null;
 }
 
 export function createPdfPushButtonIconAppearance(document: ParsedPdfDocument, annotation: PdfDictValue, rect: number[], phase: string) {
     const icon = pdfPushButtonAppearanceIcon(document, annotation, phase);
-    if (!icon || rect.length !== 4) return null;
+    if (!icon || icon.value===undefined || !isBox(rect)) return null;
     const { objects } = document;
     const box = pdfNumberArray(pdfDictValue(objects, icon.stream.dict, 'BBox'));
     const declaredMatrix = pdfNumberArray(pdfDictValue(objects, icon.stream.dict, 'Matrix'));
@@ -28,7 +30,7 @@ export function createPdfPushButtonIconAppearance(document: ParsedPdfDocument, a
     const matrix = declaredMatrix?.length === 6 ? declaredMatrix : IDENTITY_PDF_MATRIX;
     const [left, bottom, right, top] = enclosingPdfRectangle(matrix, box);
     const iconWidth = right - left, iconHeight = top - bottom;
-    const widgetWidth = Math.abs(rect[2]! - rect[0]!), widgetHeight = Math.abs(rect[3]! - rect[1]!);
+    const widgetWidth = Math.abs(rect[2] - rect[0]), widgetHeight = Math.abs(rect[3] - rect[1]);
     if (![iconWidth, iconHeight, widgetWidth, widgetHeight].every(value => Number.isFinite(value) && value > 0)) return null;
 
     const { characteristics } = icon;
@@ -45,7 +47,7 @@ export function createPdfPushButtonIconAppearance(document: ParsedPdfDocument, a
     const style = pdfDictFromValue(pdfDictValue(objects, annotation, 'BS'));
     const stroke = paintColor(pdfDictValue(objects, characteristics, 'BC'), true);
     const fill = paintColor(pdfDictValue(objects, characteristics, 'BG'));
-    const fit = extractPdfAnnotationIconFit(document, characteristics!.entries.IF) ?? defaultFit;
+    const fit = extractPdfAnnotationIconFit(document, characteristics?.entries.IF) ?? defaultFit;
     const inset = fit.fitBounds || !stroke ? 0 : border;
     const availableWidth = width - 2 * inset, availableHeight = height - 2 * inset;
     if (availableWidth <= 0 || availableHeight <= 0) return null;
@@ -57,7 +59,7 @@ export function createPdfPushButtonIconAppearance(document: ParsedPdfDocument, a
         || fit.scaleWhen === 'S' && horizontal > 1 && vertical > 1;
     const scaleX = shouldScale ? fit.scaleType === 'A' ? horizontal : proportional : 1;
     const scaleY = shouldScale ? fit.scaleType === 'A' ? vertical : proportional : 1;
-    const [alignX, alignY] = (fit.alignment) as [number, number];
+    const [alignX=.5, alignY=.5] = fit.alignment;
     const x = inset + (availableWidth - iconWidth * scaleX) * alignX - left * scaleX;
     const y = inset + (availableHeight - iconHeight * scaleY) * alignY - bottom * scaleY;
     if (![scaleX, scaleY, x, y].every(Number.isFinite)) return null;
@@ -81,9 +83,9 @@ export function createPdfPushButtonIconAppearance(document: ParsedPdfDocument, a
     }
     commands.push('Q');
     return {
-        kind: 'stream',
+        kind: 'stream' as const,
         data: Buffer.from(commands.join('\n'), 'latin1'),
-        dict: dict({ Type: name('XObject') as PdfValue, Subtype: name('Form') as PdfValue, BBox: [0, 0, widgetWidth, widgetHeight],
-            Resources: dict({ XObject: dict({ Icon: icon.value! }) as PdfValue }) as PdfValue }),
+        dict: dict({ Type: name('XObject'), Subtype: name('Form'), BBox: [0, 0, widgetWidth, widgetHeight],
+            Resources: dict({ XObject: dict({ Icon: icon.value }) }) }),
     };
 }

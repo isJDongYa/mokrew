@@ -18,8 +18,8 @@ function* jpxBoxes(data: Buffer) {
 function imageChannelDefinition(data: Buffer) {
     const rows=data.length>=2 ? data.readUInt16BE(0) : 0;
     if (data.length!==2+rows*6 || rows>32) return undefined;
-    const colors=[];
-    let alpha;
+    const colors: { channel: number; association: number; }[]=[];
+    let alpha: number | undefined;
     for (let offset=2;offset<data.length;offset+=6) {
         const channel=data.readUInt16BE(offset), type=data.readUInt16BE(offset+2), association=data.readUInt16BE(offset+4);
         if (type===0 && association>0 && association<65535) colors.push({channel,association});
@@ -32,11 +32,11 @@ function imageChannelDefinition(data: Buffer) {
 }
 function jpxContainer(data: Buffer) {
     if (data[0]===0xff && data[1]===0x4f) return {stream:data};
-    let channelDefinition;
+    let channelDefinition: ReturnType<typeof imageChannelDefinition>;
     for (const box of jpxBoxes(data)) {
         if (box.type==='jp2c') return {stream:box.data,channelDefinition};
         if (box.type!=='jp2h') continue;
-        let mapped=false, channels;
+        let mapped=false, channels: Buffer | undefined;
         for (const field of jpxBoxes(box.data)) {
             if (field.type==='cmap') { mapped=true; break; }
             if (field.type==='cdef') channels=field.data;
@@ -74,19 +74,19 @@ function validateJpxImage(image: JpxImage): { width: number; height: number; com
     }
     return { width, height, components, tiles };
 }
-export function decodePdfJpxImage(data: Buffer | Uint8Array, maxOutputBytes = 256 * 1024 * 1024): PdfJpxImageData {
-    if (!Buffer.isBuffer(data)) data=Buffer.from(data.buffer,data.byteOffset,data.byteLength);
-    const {stream,channelDefinition}=jpxContainer(data as Buffer);
+export function decodePdfJpxImage(bytes: Buffer | Uint8Array, maxOutputBytes = 256 * 1024 * 1024): PdfJpxImageData {
+    const data=Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+    const {stream,channelDefinition}=jpxContainer(data);
     if (jpxSampleCount(stream) > maxOutputBytes) throw new RangeError('PDF JPEG 2000 raster exceeds the resource budget');
     const componentCount = stream.readUInt16BE(40);
-    const componentDepths = Array.from({ length: componentCount }, (_, index) => (stream[42 + index * 3]! & 0x7f) + 1);
+    const componentDepths = Array.from({ length: componentCount }, (_, index) => (stream.readUInt8(42 + index * 3) & 0x7f) + 1);
     let decoderInput = data;
     if (componentDepths.includes(1)) {
         // The decoder uses signed JS shifts to narrow to eight bits, which zeroes one-bit channels.
         // Read these channels at an eight-bit level shift and expand samples around the midpoint below.
         decoderInput = Buffer.from(stream);
         for (const [index, depth] of componentDepths.entries()) {
-            if (depth === 1) decoderInput[42 + index * 3] = (stream[42 + index * 3]! & 0x80) | 7;
+            if (depth === 1) decoderInput[42 + index * 3] = (stream.readUInt8(42 + index * 3) & 0x80) | 7;
         }
     }
     const image = new JpxImage();
@@ -97,9 +97,10 @@ export function decodePdfJpxImage(data: Buffer | Uint8Array, maxOutputBytes = 25
     const channels=channelDefinition ? [channelDefinition.alpha,...channelDefinition.colors] : [];
     const layout=channels.length===components && new Set(channels).size===components
         && channels.every(index=>index<components) ? channelDefinition:undefined;
-    const singleTile = tiles.length === 1 && tiles[0]!.left === 0 && tiles[0]!.top === 0
-        && tiles[0]!.width === width && tiles[0]!.height === height;
-    const output = singleTile ? Buffer.from(tiles[0]!.items) : Buffer.alloc(width * height * components);
+    const first=tiles[0];
+    const singleTile = first && tiles.length === 1 && first.left === 0 && first.top === 0
+        && first.width === width && first.height === height;
+    const output = singleTile ? Buffer.from(first.items) : Buffer.alloc(width * height * components);
     if (!singleTile) {
         for (const tile of tiles) {
             const tileRowSize = tile.width * components;
@@ -114,7 +115,7 @@ export function decodePdfJpxImage(data: Buffer | Uint8Array, maxOutputBytes = 25
     for (const [index, depth] of componentDepths.entries()) {
         if (depth !== 1) continue;
         for (let sample = index; sample < output.length; sample += components) {
-            output[sample] = output[sample]! >= 128 ? 255 : 0;
+            output[sample] = output.readUInt8(sample) >= 128 ? 255 : 0;
         }
     }
     return {

@@ -1,3 +1,5 @@
+import { isPair } from '@mokrew/contracts/pdf-values';
+import { isList } from '@mokrew/contracts/field-values';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { parsePdfDocumentHeader } from '@mokrew/document/pdf/document/pdfVersion';
 import { parsePdfIndirectObjectAt } from '@mokrew/document/pdf/syntax/objectParser/pdfIndirectObjectParser';
@@ -28,8 +30,8 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
         const {Linearized,L,H,O,E,N,T,P=0}=parameter.value.entries;
         if (typeof Linearized!=='number' || !Number.isFinite(Linearized) || Math.floor(Linearized)!==1 || L!==totalLength ||
             !positive(O) || !positive(E) || !positive(N) || !positive(T) || typeof P!=='number' || !Number.isSafeInteger(P) || P<0 || P>=N ||
-            E>=L || E>T! || T>=L || N>1_000_000 || E>64*1024*1024 ||
-            !Array.isArray(H) || H.length!==2 || !H.every(positive) || (H[0]!)+(H[1]!)>(E))
+            E>=L || E>T || T>=L || N>1_000_000 || E>64*1024*1024 ||
+            !isPair(H) || !H.every(positive) || H[0]+H[1]>E)
             return fallback('parameters');
         if (prefix.length<E) return request(E);
         const bytes=prefix.subarray(0,E);
@@ -37,7 +39,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
         const first=parseXrefSection(bytes,start,{kind:'linearized'},{parseBudget:budget});
         if (!first || first.trailer.entries.Encrypt || first.trailer.entries.XRefStm) return fallback('xref');
         const {Size,Prev}=first.trailer.entries;
-        if (!positive(Size)|| Size>2_000_000 || !positive(Prev)|| Prev<E! || Prev>L) return fallback('xref');
+        if (!positive(Size)|| Size>2_000_000 || !positive(Prev)|| Prev<E || Prev>L) return fallback('xref');
         const entries=mergePdfXrefEntries([first],[{index:0,sections:[first]}]);
         for (const e of entries.values()) {
             if (e.kind==='compressed' || e.kind==='in-use' && !(e.offset>0 && e.offset<E)) return fallback('out-of-window');
@@ -65,7 +67,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
         const laterPages=new Set<string>();
         let number=1;
         for(const page of hints.pageHints.pages.slice(1)){
-            if (page.objectCount===undefined || !positive(page.objectCount) || number+page.objectCount>(O as number)) return fallback('page-numbers');
+            if (page.objectCount===undefined || !positive(page.objectCount) || number+page.objectCount>(O)) return fallback('page-numbers');
             laterPages.add(objectKey(number,0));
             number+=page.objectCount;
         }
@@ -81,7 +83,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
                 if(path.length===3 && path[0]==='A' && path[1]==='D' && isPdfDict(entry?.A) && pdfNameValue(entry.A.entries.S)==='GoTo')return true;
             }
             if(path.length===2 && path[0]==='D' && pdfNameValue(entry?.S)==='GoTo')return true;
-            if(!Array.isArray(value)||path.length!==1)return false;
+            if(!isList(value)||path.length!==1)return false;
             const owners=index.incoming.get(from)??[];
             if(!owners.length)return false;
             for(const owner of owners){
@@ -94,7 +96,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
             return true;
         };
         const queue=[pageKey],seen=new Set(queue);
-        const dependencies=[];
+        const dependencies: { objectRef:string; start:number; end:number }[]=[];
         for (const key of queue) {
             budget.check('linearization',key);
             const node=graph.objects.get(key),source=graph.objectSources.get(key);

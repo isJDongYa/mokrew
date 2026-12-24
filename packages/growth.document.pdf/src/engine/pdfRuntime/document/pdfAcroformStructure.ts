@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfFormScalar, PdfFormFieldOptionSnapshot, PdfFormFieldSnapshot, PdfFormInheritedAttributes } from '../pdfTypes.js';
 import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -45,7 +46,7 @@ function fieldFlagNames(flags: number | undefined, type: string | undefined): st
     if (typeof flags !== 'number') {
         return undefined;
     }
-    const names = [...PDF_FORM_FIELD_FLAGS.common!, ...(type ? PDF_FORM_FIELD_FLAGS[type] ?? [] : [])]
+    const names = [...(PDF_FORM_FIELD_FLAGS.common ?? []), ...(type ? PDF_FORM_FIELD_FLAGS[type] ?? [] : [])]
         .flatMap(([bit, name]) => (flags & bit) !== 0 ? [name] : []);
     return names.length > 0 ? names : undefined;
 }
@@ -186,7 +187,7 @@ function extractFormFields(document: PdfDocumentModel, values: PdfValue[], outpu
         const selectedIndexes = type === 'Ch' && authoredIndexes && options
             && (authoredIndexes.length === values.length || !authoredIndexes.length && valueSnapshot === undefined)
             && authoredIndexes.every((index: number, i: number) => Number.isInteger(index) && index >= 0 && index < options.length
-                && (i === 0 || index > authoredIndexes[i-1]!) && options[index]?.exportValue === values[i])
+                && (i === 0 || index > itemAt(authoredIndexes, i-1)) && options[index]?.exportValue === values[i])
             ? authoredIndexes : undefined;
         const firstVisible = pdfIntegerValue(entry('TI')) ?? inherited.topIndex;
         const topIndex = type === 'Ch' && firstVisible != null && firstVisible >= 0 && firstVisible < (options?.length ?? 0) ? firstVisible : undefined;
@@ -257,8 +258,8 @@ function extractFormFields(document: PdfDocumentModel, values: PdfValue[], outpu
             fieldSnapshot.defaultAppearance = defaultAppearance;
             const face=defaultAppearance.match(/\/([^\s/()[\]<>%]+)\s+([\d.]+)\s+Tf\b/u);
             const acroForm=pdfStructureResolvedDict(document,document.catalog.entries.AcroForm);
-            const fonts=face && pdfStructureResolvedDict(document,pdfStructureResolvedDict(document,acroForm!.entries.DR)?.entries.Font);
-            const name=face && pdfNameValue(pdfStructureResolvedDict(document,fonts?.entries[face[1]!])?.entries.BaseFont);
+            const fonts=face && acroForm && pdfStructureResolvedDict(document,pdfStructureResolvedDict(document,acroForm.entries.DR)?.entries.Font);
+            const name=face?.[1] && pdfNameValue(pdfStructureResolvedDict(document,fonts?.entries[face[1]])?.entries.BaseFont);
             if (name) fieldSnapshot.appearanceFont=name;
         }
         if (typeof quadding === 'number') {
@@ -269,7 +270,7 @@ function extractFormFields(document: PdfDocumentModel, values: PdfValue[], outpu
         }
         if (additionalActions) {
             fieldSnapshot.additionalActions = additionalActions;
-            if (type === 'Tx' && !(flags! & (4096 | 8192 | 1048576 | 33554432))) {
+            if (type === 'Tx' && !((flags ?? 0) & (4096 | 8192 | 1048576 | 33554432))) {
                 const dateFormat = pdfStandardDateFormat(additionalActions);
                 if (dateFormat) fieldSnapshot.dateFormat = dateFormat;
                 const numeric=pdfStandardNumberRule(additionalActions);
@@ -285,7 +286,7 @@ function extractFormFields(document: PdfDocumentModel, values: PdfValue[], outpu
             if (isPdfRef(signatureDefault) && pdfStructureResolvedDict(document,signatureDefault))
                 fieldSnapshot.defaultSignatureRef=refSnapshot(signatureDefault);
             const signed=signature?.entries.Contents!==undefined && pdfStructureResolvedArray(document,signature.entries.ByteRange).length>=4;
-            fieldSnapshot.signatureStatus=signed ? 'signed' : signature || (flags!&1) ? 'restricted' : 'unsigned';
+            fieldSnapshot.signatureStatus=signed ? 'signed' : signature || ((flags ?? 0)&1) ? 'restricted' : 'unsigned';
             const lock = signatureLock(document, field);
             if (lock) fieldSnapshot.signatureLock = lock;
         }

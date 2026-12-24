@@ -1,5 +1,5 @@
 import { isList, isObject } from '@mokrew/contracts/field-values';
-import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfValue, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { extractPdfNamedDestinations } from './pdfDestinationStructure.js';
 import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedArray, pdfStructureResolvedDict } from './pdfDocumentStructureHelpers.js';
 import { pdfStructureActionSnapshot } from './pdfActionStructure.js';
@@ -11,7 +11,7 @@ const definitions = {
   Hide:['1.2'], Named:['1.2'], SubmitForm:['1.2'], ResetForm:['1.2'], ImportData:['1.2'],
   JavaScript:['1.3'], SetOCGState:['1.5'], Rendition:['1.5'], Trans:['1.5'], GoTo3DView:['1.6'],
   RichMediaExecute:['2.0',undefined,'ADBE ExtensionLevel 3'], NOP:['1.2','1.2'], SetState:['1.2','1.2'],
-} as Record<string,readonly [string,string?,string?]>;
+};
 
 const documentEvents: Record<string,string> = {
   WC:'before-close', WS:'before-save', DS:'after-save', WP:'before-print', DP:'after-print',
@@ -23,7 +23,7 @@ const annotationEvents: Record<string,string> = {
 };
 const fieldEvents: Record<string,string> = { K:'keystroke', F:'format-value', V:'validate-value', C:'calculate-value' };
 
-type Entries = Record<string,unknown>;
+type Entries = Record<string, PdfValue>;
 type Scope = 'document' | 'page' | 'annotation' | 'field' | 'outline' | 'name-tree' | 'presentation';
 type Trigger = { scope: Scope; key: string; event: string; owner?: string; page?: number; name?: string };
 type Action = NonNullable<ReturnType<typeof pdfStructureActionSnapshot>>;
@@ -50,9 +50,9 @@ export function extractPdfActionRegistry(document: PdfDocumentModel, signal?: Ab
     limited=true;
     return false;
   }
-  const ref = (value:unknown) => isPdfRef(value) ? pdfStructureRefSnapshot(value) as string : undefined;
-  const get = (value:unknown) => pdfStructureResolvedDict(document,value)?.entries as Entries | undefined;
-  function add(value:unknown, trigger:Trigger) {
+  const ref = (value:PdfValue | undefined) => isPdfRef(value) ? pdfStructureRefSnapshot(value) : undefined;
+  const get = (value:PdfValue | undefined) => pdfStructureResolvedDict(document,value)?.entries;
+  function add(value:PdfValue | undefined, trigger:Trigger) {
     if (value === undefined || !available()) return;
     const action=pdfStructureActionSnapshot(document,value,destinations);
     if (!action) return;
@@ -60,14 +60,14 @@ export function extractPdfActionRegistry(document: PdfDocumentModel, signal?: Ab
     if (action.limited===true) limited=true;
     actions.push({trigger,action,...(followUp.length ? {continuations:followUp} : {})});
   }
-  function additional(container:unknown, events:Record<string,string>, owner:Omit<Trigger,'key'|'event'>, excluded?:Record<string,string>) {
+  function additional(container:PdfValue | undefined, events:Record<string,string>, owner:Omit<Trigger,'key'|'event'>, excluded?:Record<string,string>) {
     for (const [key,value] of Object.entries(get(container) ?? {})) {
       if (!available()) break;
       if (Object.hasOwn(excluded ?? {},key)) continue;
-      add(value,{...owner,key,event:Object.hasOwn(events,key) ? events[key]! : 'unrecognized'});
+      add(value,{...owner,key,event:Object.hasOwn(events,key) ? events[key] ?? 'unrecognized' : 'unrecognized'});
     }
   }
-  function follow(root:unknown, links:(value:Entries)=>unknown[], visit:(value:Entries,owner?:string)=>void) {
+  function follow(root:PdfValue | undefined, links:(value:Entries)=>(PdfValue|undefined)[], visit:(value:Entries,owner?:string)=>void) {
     const pending=[root];
     const visited=new Set<Entries>();
     while (pending.length && available()) {
@@ -82,8 +82,8 @@ export function extractPdfActionRegistry(document: PdfDocumentModel, signal?: Ab
       for (let index=count-1; index>=0; index--) pending.push(children[index]);
     }
   }
-  function presentationActions(value:unknown, trigger:Trigger) {
-    const items: unknown[] = pdfStructureResolvedArray(document,value);
+  function presentationActions(value:PdfValue | undefined, trigger:Trigger) {
+    const items: PdfValue[] = pdfStructureResolvedArray(document,value);
     if (items.length) {
       for (const item of items) {
         if (!available()) break;
@@ -91,13 +91,13 @@ export function extractPdfActionRegistry(document: PdfDocumentModel, signal?: Ab
       }
     } else add(value,trigger);
   }
-  const catalog = document.catalog.entries as Entries;
+  const catalog = document.catalog.entries;
   add(catalog.OpenAction,{scope:'document',key:'OpenAction',event:'document-open'});
   additional(catalog.AA,documentEvents,{scope:'document'});
   for (const page of document.getPages()) {
     if (!available()) break;
-    const pageNumber=page.pageNumber as number;
-    const entries=page.dict.entries as Entries;
+    const pageNumber=page.pageNumber;
+    const entries=page.dict.entries;
     additional(entries.AA,pageEvents,{scope:'page',page:pageNumber,owner:ref(page.pageRef)});
     for (const value of pdfStructureResolvedArray(document,entries.Annots)) {
       if (!available()) break;
@@ -124,7 +124,7 @@ export function extractPdfActionRegistry(document: PdfDocumentModel, signal?: Ab
   });
   const javaScript = get(catalog.Names)?.JavaScript;
   if (javaScript !== undefined) {
-    for (const {name,value} of collectPdfNameTree(document,javaScript as Parameters<typeof collectPdfNameTree>[1]).entries) {
+    for (const {name,value} of collectPdfNameTree(document,javaScript).entries) {
       if (!available()) break;
       add(value,{scope:'name-tree',key:'JavaScript',event:'document-open',name});
     }

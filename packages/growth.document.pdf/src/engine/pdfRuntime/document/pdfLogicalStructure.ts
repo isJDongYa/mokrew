@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type {
   PdfLogicalStructureSnapshot, PdfStructureValue, PdfPageModel, PdfPageOperationSnapshot, PdfParentTreeSnapshot,
   PdfStructureAttributeSnapshot, PdfStructureClassMapEntrySnapshot, PdfStructureElementSnapshot,
@@ -41,7 +42,7 @@ function extractClassMapEntries(document: PdfDocumentModel, root: PdfDictValue):
     });
 }
 function extractTopLevelStructureTypes(document: PdfDocumentModel, value: PdfValue | undefined): string[] {
-    const values = Array.isArray(value) ? value : typeof value !== 'undefined' ? [value] : [];
+    const values = isList(value) ? value : typeof value !== 'undefined' ? [value] : [];
     return values.flatMap((entry) => {
         const dict = pdfStructureResolvedDict(document, entry);
         const type = pdfNameValue(dict?.entries.S);
@@ -68,7 +69,7 @@ function structureKidSnapshot(document: PdfDocumentModel, value: PdfValue, fallb
     const pageRef = isPdfRef(dict.entries.Pg) ? refSnapshot(dict.entries.Pg) : fallbackPageRef;
     if (type === 'MCR') {
         const mcid = pdfNumericValue(dict.entries.MCID);
-        return Number.isSafeInteger(mcid) ? { kind: 'marked-content', mcid: mcid!, ...(pageRef ? { pageRef } : {}),
+        return mcid !== null && Number.isSafeInteger(mcid) ? { kind: 'marked-content', mcid: mcid, ...(pageRef ? { pageRef } : {}),
             ...(isPdfRef(dict.entries.Stm) ? { streamRef:refSnapshot(dict.entries.Stm) } : {}) } : null;
     }
     if (type === 'OBJR') {
@@ -80,7 +81,7 @@ function structureKidSnapshot(document: PdfDocumentModel, value: PdfValue, fallb
 function structureKids(document: PdfDocumentModel, dict: PdfDictValue, pageRef?: string | undefined): PdfStructureKidSnapshot[] {
     const rawKids = dict.entries.K;
     const resolved = resolvePdfValue(document.objects,rawKids);
-    const kids = Array.isArray(resolved) ? resolved : typeof rawKids !== 'undefined' ? [rawKids] : [];
+    const kids = isList(resolved) ? resolved : typeof rawKids !== 'undefined' ? [rawKids] : [];
     return kids.flatMap((kid) => {
         const snapshot = structureKidSnapshot(document, kid, pageRef);
         return snapshot ? [snapshot] : [];
@@ -115,12 +116,12 @@ export function extractNamespaceDefinitions(document: PdfDocumentModel, root: Pd
         type RoleTarget={role:string;namespace?:PdfStructureNamespaceSnapshot;malformed?:boolean};
         const roleMap = Object.fromEntries(Object.entries(map?.entries ?? {}).flatMap<[string,RoleTarget]>(([role,value]) => {
             const target = resolvePdfValue(document.objects,value);
-            const targetRole = pdfNameValue(Array.isArray(target) ? target[0] : target);
+            const targetRole = pdfNameValue(isList(target) ? target[0] : target);
             if (!targetRole) return [];
-            const namespace = Array.isArray(target) ? structureNamespace(document,target[1]) : undefined;
+            const namespace = isList(target) ? structureNamespace(document,target[1]) : undefined;
             // A malformed [role, namespace] pair must not turn into a plain
             // name, which would silently place its target in the default namespace.
-            const malformed = Array.isArray(target) && (target.length !== 2 || !namespace?.name);
+            const malformed = isList(target) && (target.length !== 2 || !namespace?.name);
             return [[role,{ role:targetRole, ...(namespace ? { namespace } : {}), ...(malformed ? {malformed:true} : {}) }]];
         }));
         return [{ ...namespace, roleMap, ...(schema ? { schema } : {}) }];
@@ -175,7 +176,7 @@ export function effectiveRole(element: PdfStructureElementSnapshot, globalMap: R
 function structureAttributeValue(document: PdfDocumentModel, value: PdfValue | undefined, depth = 0): PdfStructureValue {
     if (depth > 10) return undefined;
     if (isPdfRef(value)) return { ref:refSnapshot(value) };
-    if (Array.isArray(value)) return value.map(item => structureAttributeValue(document,item,depth + 1));
+    if (isList(value)) return value.map(item => structureAttributeValue(document,item,depth + 1));
     if (isPdfDict(value)) return Object.fromEntries(Object.entries(value.entries).map(([key,item]) =>
         [key, structureAttributeValue(document,item,depth + 1)]));
     return pdfStructureStringValue(value) ?? pdfNameValue(value) ?? value;
@@ -186,7 +187,7 @@ function structureAttributeValue(document: PdfDocumentModel, value: PdfValue | u
 function attributeOperand(document: PdfDocumentModel, value: PdfValue | undefined, budget: { left: number; }, depth=0): PdfStructureValue {
     if (depth>5 || --budget.left<0) return;
     const resolved=resolvePdfValue(document.objects,value);
-    if (Array.isArray(resolved)) {
+    if (isList(resolved)) {
         if (resolved.length>budget.left) return;
         const members=resolved.map(item=>attributeOperand(document,item,budget,depth+1));
         return members.includes(undefined) ? undefined : members;
@@ -204,8 +205,8 @@ function structureAttributeSnapshot(document: PdfDocumentModel, value: PdfValue)
     const owner = pdfNameValue(resolvePdfValue(document.objects,dict.entries.O)) ?? undefined;
     const revision = pdfNumericValue(dict.entries.R);
     const operands={left:8192};
-    const resolvedValues = ['Layout','List','Table','FENote','Artifact','PrintField'].includes(owner!)
-        && keys.some(key=>isPdfRef(dict.entries[key]) || Array.isArray(dict.entries[key]))
+    const resolvedValues = ['Layout','List','Table','FENote','Artifact','PrintField'].includes(owner ?? '')
+        && keys.some(key=>isPdfRef(dict.entries[key]) || isList(dict.entries[key]))
         ? Object.fromEntries(keys.flatMap(key=>{
             const result=attributeOperand(document,dict.entries[key],operands);
             return result===undefined ? [] : [[key,result]];
@@ -223,7 +224,7 @@ function structureAttributeSnapshot(document: PdfDocumentModel, value: PdfValue)
 }
 function structureAttributes(document: PdfDocumentModel, value: PdfValue | undefined): PdfStructureAttributeSnapshot[] | undefined {
     const resolved = resolvePdfValue(document.objects,value);
-    const values = Array.isArray(resolved) ? resolved : value !== undefined ? [value] : [];
+    const values = isList(resolved) ? resolved : value !== undefined ? [value] : [];
     const attributes = values.flatMap((entry,index) => {
         const snapshot = structureAttributeSnapshot(document, entry);
         const next=values[index+1];
@@ -235,7 +236,7 @@ function structureAttributes(document: PdfDocumentModel, value: PdfValue | undef
 function collectStructureElements(document: PdfDocumentModel, value: PdfValue | undefined, output: PdfStructureElementSnapshot[], visited: Set<string>, context: {pageRef?:string;treeParentId?:string;parentRef?:string;language?:string} = {}, depth = 0): void {
     if (depth > 80) return;
     const resolved = resolvePdfValue(document.objects,value);
-    const values = Array.isArray(resolved) ? resolved : value !== undefined ? [value] : [];
+    const values = isList(resolved) ? resolved : value !== undefined ? [value] : [];
     for (const entry of values) {
         const ref = isPdfRef(entry) ? refSnapshot(entry) : undefined;
         if (ref) {
@@ -252,7 +253,7 @@ function collectStructureElements(document: PdfDocumentModel, value: PdfValue | 
         const parentRef = isPdfRef(dict.entries.P) ? refSnapshot(dict.entries.P) : undefined;
         const type = pdfNameValue(dict.entries.S) ?? undefined;
         const classValue = resolvePdfValue(document.objects,dict.entries.C);
-        const classes = (Array.isArray(classValue) ? classValue : [classValue]).flatMap(value => {
+        const classes = (isList(classValue) ? classValue : [classValue]).flatMap(value => {
             const name = pdfNameValue(resolvePdfValue(document.objects,value));
             return name ? [name] : [];
         });
@@ -279,7 +280,7 @@ function collectStructureElements(document: PdfDocumentModel, value: PdfValue | 
             ...(classes.length > 0 ? { classes } : {}),
             ...(attributes ? { attributes } : {}),
             ...(namespace ? { namespace } : {}),
-            ...(Number.isSafeInteger(revision) && revision! >= 0 ? { revision } : {}),
+            ...(revision != null && Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {}),
             kids: structureKids(document, dict, pageRef),
         });
         if (dict.entries.K !== undefined) collectStructureElements(document,dict.entries.K,output,visited,{
@@ -292,7 +293,7 @@ function parentTreeElementRefs(value: PdfValue): string[] {
         const ref = refSnapshot(value);
         return ref ? [ref] : [];
     }
-    if (Array.isArray(value)) {
+    if (isList(value)) {
         return value.flatMap(parentTreeElementRefs);
     }
     return [];
@@ -315,11 +316,11 @@ function collectParentTreeEntries(document: PdfDocumentModel, value: PdfValue | 
         const rawValue = nums[index + 1];
         if (typeof key === 'number' && typeof rawValue !== 'undefined') {
             const array=resolvePdfValue(document.objects,rawValue);
-            const slots=Array.isArray(array)?array.map(r=>isPdfRef(r)?refSnapshot(r) ?? null:null):undefined;
+            const slots=isList(array)?array.map(r=>isPdfRef(r)?refSnapshot(r) ?? null:null):undefined;
             output.push({
                 key,
                 valueType: pdfStructureValueType(rawValue),
-                ...(slots && (!Array.isArray(rawValue)||slots.includes(null)) ? {slots} : {}),
+                ...(slots && (!isList(rawValue)||slots.includes(null)) ? {slots} : {}),
                 elementRefs: parentTreeElementRefs(rawValue),
             });
         }
@@ -383,7 +384,7 @@ export function extractPdfLogicalStructure(document: PdfDocumentModel): PdfLogic
     }
     const version=Number(effectivePdfVersion(document));
     resolvePdfStructureAttributes(snapshot.elements,classMap,version);
-    let wtpdf;
+    let wtpdf: boolean | undefined;
     for (const element of snapshot.elements) {
         if (element.effectiveRole?.role!=='FENote') continue;
         wtpdf ??= version >= 2 && extractPdfMetadata(document).declarations.some(entry=>

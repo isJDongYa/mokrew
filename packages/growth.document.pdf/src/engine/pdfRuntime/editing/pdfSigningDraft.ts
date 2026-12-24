@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
 import { isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
@@ -10,7 +11,7 @@ function draftTokens(model: PdfDocumentModel, key: string) {
   const bytes: Buffer = model.originalBytes;
   const source = model.objectSources.get(key);
   if (source?.kind !== 'in-use') throw new Error('The generated PDF signature dictionary has no native byte offsets.');
-  const offset = source.objectSpan.startOffset as number;
+  const offset = source.objectSpan.startOffset;
   const text = bytes.toString('latin1', offset, source.objectSpan.endOffset);
   const header = /^\d+\s+\d+\s+obj\b/u.exec(text);
   if (!header) throw new Error('The PDF signature object header is invalid.');
@@ -41,7 +42,7 @@ export function preparePdfSigningDraft(model: PdfDocumentModel, key: string, cap
     throw new Error('The generated signature reservation is invalid.');
   const byteRange = [0, contents.start, contents.end, bytes.length - contents.end];
   const filled = '[0 ' + byteRange.slice(1).map(size => String(size).padStart(10, '0')).join(' ') + ']';
-  if (filled.length !== template.length || byteRange[3]! <= 0) throw new Error('The PDF is too large for the signature range.');
+  if (filled.length !== template.length || itemAt(byteRange, 3) <= 0) throw new Error('The PDF is too large for the signature range.');
   bytes.write(filled, range.start, filled.length, 'ascii');
   return {
     parts: [bytes.subarray(0, contents.start), bytes.subarray(contents.end)],

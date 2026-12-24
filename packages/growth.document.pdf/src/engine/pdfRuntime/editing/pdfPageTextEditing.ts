@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import type { ParsedPdfPage, PdfTextEditTarget, PdfFontDefinition, PdfPageModel, PdfContentStreamAst, PdfContentAstNode } from '../pdfTypes.js';
 import type { PdfIndirectObject, PdfRefValue, PdfStreamValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -36,13 +37,13 @@ export function validatePdfReplaceTextCommand(command: TextReplacement & {kind?:
         throw new TypeError('Provide either replacement text or a list of text ranges');
     if (command.text && command.text.length > 100_000)
         throw new RangeError('PDF replacement text exceeds 100000 characters');
-    if (command.replacements !== undefined && (!Array.isArray(command.replacements) || !command.replacements.length
+    if (command.replacements !== undefined && (!isList(command.replacements) || !command.replacements.length
         || command.replacements.length > 1_000 || command.replacements.some(change => !change
             || !Number.isSafeInteger(change.start) || !Number.isSafeInteger(change.end) || change.start < 0
             || change.end < change.start || typeof change.text !== 'string' || change.text.length > 100_000)))
         throw new RangeError('Select valid PDF replacement ranges');
     const target = command.target;
-    if (!target || typeof target !== 'object' || Array.isArray(target))
+    if (!target || typeof target !== 'object' || isList(target))
         throw new TypeError('PDF text replacement target must be an object');
     for (const property of ['streamObjectNumber', 'streamGenerationNumber', 'operatorIndex', 'textOperandIndex'] as const) {
         const value = target[property];
@@ -136,7 +137,7 @@ export function createPdfPageTextStreamEdits(model: PdfDocumentModel, page: Pars
         const key=objectKey(streamObjectNumber,streamGenerationNumber);
         const owned=sources.filter(source=>source.key===key);
         if (owned.length>1) throw new Error('Cannot replace text in a repeated content stream without isolating its occurrence');
-        if (owned.length) assertPageOwnedContentStream(model,page,owned[0]!);
+        if (owned.length) assertPageOwnedContentStream(model,page,itemAt(owned, 0));
     }
     return textProgramChanges(model,page,commands,environmentBonds,sources);
 }
@@ -155,7 +156,7 @@ export function pdfLocalFormTextProgram(objects: Map<string, PdfIndirectObject>,
         if (!node.supported || node.operandError) return false;
         switch(node.operator) {
             case 'q': if(inside)return false; states.push(local);break;
-            case 'Q': if(inside||!states.length)return false; local=states.pop()!;break;
+            case 'Q': if(inside||!states.length)return false; local=states.pop() ?? false;break;
             case 'BT': if(inside)return false; inside=true;break;
             case 'ET': if(!inside)return false; inside=false;break;
             case 'Tf': {
@@ -206,7 +207,7 @@ export function isolatedFormTextNodes(model: PdfDocumentModel,page: ParsedPdfPag
 
 function textProgramChanges(model: PdfDocumentModel,page: ParsedPdfPage,commands: readonly TextReplacement[],environmentBonds: PdfEnvironment | undefined,sources: PageSource[]) {
     const drafts = new Map<string,Draft>();
-    let lookup;
+    let lookup: ReturnType<typeof measurableSources> | undefined;
     const stateFor = (source: PageSource) => {
         const existing = drafts.get(source.key);
         if (existing) return existing;
@@ -230,7 +231,7 @@ function textProgramChanges(model: PdfDocumentModel,page: ParsedPdfPage,commands
         if (!activeFont)
             throw new Error('PDF text replacement target has no active font');
         const font = pageFont(model,page,activeFont);
-        const changed = { ...operation, operands: operation.operands.map(value => Array.isArray(value) ? [...value] : value) };
+        const changed = { ...operation, operands: operation.operands.map(value => isList(value) ? [...value] : value) };
         const operand = textOperand(changed, target.textOperandIndex);
         lookup ??= measurableSources(model,page,environmentBonds);
         const run=lookup(target);
@@ -276,7 +277,7 @@ export function assertPageOwnedContentStream(model: Pick<PdfDocumentModel, "obje
         if (fromKey === pageKey || fromKey === owningArray) return false;
         // Appending content can replace a previously indirect /Contents array with a direct array.
         // An ownerless array retained in the source bytes no longer shares its content with another page.
-        return !fromKey || !Array.isArray(model.objects.get(fromKey)?.value) || (incoming?.get(fromKey)?.length ?? 0) > 0;
+        return !fromKey || !isList(model.objects.get(fromKey)?.value) || (incoming?.get(fromKey)?.length ?? 0) > 0;
     });
     if (externalReferences.length > 0)
         throw new Error('PDF text replacement is blocked because the content stream is shared outside the selected page');
@@ -297,7 +298,7 @@ export function makePdfTextEncoder(font: PdfFontDefinition) {
     for (const [code, value] of font.subtype==='Type0' ? [] : font.encoding ?? []) {
         if (!Number.isSafeInteger(code) || code<0 || code>255 || typeof value!=='string' || !value.length) continue;
         const hex=code.toString(16).toUpperCase().padStart(2,'0');
-        const actual=font.toUnicode!?.get!(hex);
+        const actual=font.toUnicode?.get(hex);
         if (!font.toUnicode?.conflict?.(hex) && (actual===undefined || actual===value)) addShortestEncoding(reverse,value,[code]);
     }
     for (const [text,bytes] of font.verticalCodes??[]) {
@@ -309,10 +310,10 @@ export function makePdfTextEncoder(font: PdfFontDefinition) {
 }
 
 function encodeTokens(text: string,font: PdfFontDefinition,reverse: Map<string, number[]>,lengths: number[]) {
-    const output = [];
-    const missing=[];
+    const output: number[] = [];
+    const missing: { start: number; end: number; unicode: string; }[]=[];
     for (let offset = 0; offset < text.length;) {
-        let token;
+        let token: string | undefined;
         for (const length of lengths) {
             if (length > text.length-offset) continue;
             const candidate = text.slice(offset,offset+length);
@@ -346,7 +347,7 @@ function encodeTokens(text: string,font: PdfFontDefinition,reverse: Map<string, 
             ' cannot encode replacement character at '+label+count+'。请保留草稿或选择可嵌入的替代字体。'),
             {code:'PDF_FONT_UNENCODABLE',unit:'UTF-16',missing});
     }
-    if (font.subtype==='Type3' && output.some(code=>!font.type3CharProcs?.has(font.encodingGlyphNames?.get(code)!))) {
+    if (font.subtype==='Type3' && output.some(code=>!font.type3CharProcs?.has(font.encodingGlyphNames?.get(code) ?? ''))) {
         throw Object.assign(new Error('Type3 字体缺少替换字符的 CharProc，无法修改原生文字。'),
             {code:'PDF_FONT_MISSING_GLYPH'});
     }
@@ -363,8 +364,8 @@ function encodeTokens(text: string,font: PdfFontDefinition,reverse: Map<string, 
             for(const glyph of decoded.glyphs) {
                 const end=start+glyph.text.length;
                 const gid=font.trueTypeFont ? glyph.glyphIndex : glyph.cffGlyphIndex;
-                if (glyph.text.trim() && (gid == null || gid<=0 || (font.trueTypeFont && font.trueTypeFont.advanceWidth!(gid)==null))) {
-                    missing.push({start,end,unicode:'U+'+glyph.text.codePointAt(0)!.toString(16).toUpperCase().padStart(4,'0')});
+                if (glyph.text.trim() && (gid == null || gid<=0 || (font.trueTypeFont && font.trueTypeFont.advanceWidth?.(gid)==null))) {
+                    missing.push({start,end,unicode:'U+'+(glyph.text.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4,'0')});
                 }
                 start=end;
             }
@@ -391,7 +392,7 @@ function replaceEncodedTextRanges(encoded: string, font: PdfFontDefinition, repl
     }
     let previous = 0;
     let size = text.length;
-    const parts = [];
+    const parts: string[] = [];
     for (const change of replacements.toSorted((a,b) => a.start-b.start || a.end-b.end)) {
         const {start,end,text:replacement} = change;
         if (start < previous || !byteOffsets.has(start) || !byteOffsets.has(end) || !boundaries.has(start) || !boundaries.has(end)) {
@@ -416,8 +417,8 @@ function replaceEncodedTextRanges(encoded: string, font: PdfFontDefinition, repl
 export function pageContentSources(model: Pick<PdfDocumentModel,"objects">, page: ParsedPdfPage) {
     const raw = page.dict.entries.Contents;
     const resolved = resolvePdfValue(model.objects, raw);
-    const entries = raw === undefined ? [] : Array.isArray(resolved) ? resolved : [raw];
-    const arrayKey = Array.isArray(resolved) && isPdfRef(raw) ? objectKey(raw.objectNumber, raw.generationNumber) : undefined;
+    const entries = raw === undefined ? [] : isList(resolved) ? resolved : [raw];
+    const arrayKey = isList(resolved) && isPdfRef(raw) ? objectKey(raw.objectNumber, raw.generationNumber) : undefined;
     return entries.flatMap((entry, index) => {
         if (!isPdfRef(entry))
             return [];
@@ -467,7 +468,7 @@ function fontAtOperation(model: PdfDocumentModel,page: PdfPageModel,sources: rea
 function textOperand(operation: {operator:string; operands:PdfValue[]}, textOperandIndex: number) {
     if (operation.operator === 'TJ') {
         const array = operation.operands.at(-1);
-        if (!Array.isArray(array))
+        if (!isList(array))
             throw new Error('PDF TJ text replacement target has no string array');
         const indexes = array.flatMap((value, index) => typeof value === 'string' ? [index] : []);
         const arrayIndex = indexes[textOperandIndex];
@@ -496,5 +497,5 @@ function addShortestEncoding(map: Map<string, number[]>, text: string, bytes: nu
 function hexBytes(value: string) {
     if (typeof value !== 'string' || value.length === 0 || value.length % 2 !== 0 || !/^[0-9a-f]+$/iu.test(value))
         return undefined;
-    return value.match(/../gu)!.map((pair) => Number.parseInt(pair, 16));
+    return (value.match(/../gu) ?? []).map((pair) => Number.parseInt(pair, 16));
 }

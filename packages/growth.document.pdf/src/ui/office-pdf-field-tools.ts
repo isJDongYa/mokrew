@@ -2,7 +2,7 @@ import type { PdfSelectedWidget } from './pdf-selection.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import { openPdfPlacementForm, type PdfPagePlacement } from './pdf-page-placement.js';
 import { pdfWidgetBox } from './pdf-selection-transform.js';
@@ -180,7 +180,7 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
   const defaultValue = edit(['编辑字段默认值', 'Edit field default'], 'rotate-ccw', entries(defaultable), ({ field }) => {
     const options = fieldOptions(field);
     if (field.type === 'Btn' && !options.some(([value]) => value === 'Off')) options.unshift(['Off', ['关闭', 'Off']]);
-    const value = Array.isArray(field.defaultValue) ? field.defaultValue.join('\n') : stringValue(field.defaultValue);
+    const value = isList(field.defaultValue) ? field.defaultValue.join('\n') : stringValue(field.defaultValue);
     const selectValue = options.length && !multi(field) && !(field.type === 'Ch' && (numeric(field.flags) & (1 << 18)));
     return [{ id: 'mode', label: ['默认值操作', 'Default value action'], value: 'set', options: [
       ['set', ['设置默认值', 'Set default']], ['clear', ['移除本字段的默认值', 'Remove this default']],
@@ -189,7 +189,7 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
       type: multi(field) ? 'textarea' : 'text', options: selectValue ? options : undefined }];
   }, ({ field }, values) => ({ defaultValue: values.mode === 'clear' ? null
     : multi(field) ? (values.value ?? '').split(/\r?\n/u).filter(value => value.length) : values.value }));
-  const widgets = targets.flatMap<Entry>(field => records(field.widgets).filter(widget => widget.pageNumber === pageNumber && typeof widget.ref === 'string' && Array.isArray(widget.rect))
+  const widgets = targets.flatMap<Entry>(field => records(field.widgets).filter(widget => widget.pageNumber === pageNumber && typeof widget.ref === 'string' && isList(widget.rect))
     .map((widget, index, matches) => {
       const choice = records(object(widget.appearance).normal).map(state => stringValue(state.state)).find(state => state && state !== 'Off');
       return { label: stringValue(field.name) + (matches.length > 1 ? ' · ' + (choice || index + 1) : ''), field, widget };
@@ -210,8 +210,8 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
   const configure = tools.action(['配置表单动作', 'Configure form action'], 'mouse-pointer-2', anchor => tools.app.popups.menu(anchor,
     [...pushbuttons.map(({ label, field, widget }) => ({ label, run: () => {
       const current = object(widget!.action);
-      const references = Array.isArray(current.fieldRefs) ? current.fieldRefs : [];
-      const fieldNames = [...(Array.isArray(current.fieldNames) ? current.fieldNames : []),
+      const references = isList(current.fieldRefs) ? current.fieldRefs : [];
+      const fieldNames = [...(isList(current.fieldNames) ? current.fieldNames : []),
         ...fields.filter(field => references.includes(field.ref)).map(field => stringValue(field.name))];
       const actions: OfficeOption[] = [['none', ['不触发动作', 'No action']], ['all', ['重置所有字段', 'Reset all fields']],
         ['include', ['只重置指定字段', 'Reset selected fields']], ['exclude', ['重置其他字段', 'Reset other fields']]];
@@ -235,7 +235,7 @@ export function pdfFieldTools(view: OfficeView, fields: Fields[], pageNumber: nu
             options:[['SUM',['求和','Sum']],['PRD',['乘积','Product']],['AVG',['平均值','Average']],
               ['MIN',['最小值','Minimum']],['MAX',['最大值','Maximum']]]},
           {id:'fields',label:['来源字段名（每行一个）','Source field names (one per line)'],type:'textarea',
-            value:Array.isArray(rule.names)?rule.names.join('\n'):''},
+            value:isList(rule.names)?rule.names.join('\n'):''},
         ]),values=>dispatch('setFormAction',{fieldId:field.id,action:'calculate',
           rule:{operation:values.operation,names:(values.fields??'').split(/\r?\n/u).map(n=>n.trim()).filter(Boolean)}}));
       },

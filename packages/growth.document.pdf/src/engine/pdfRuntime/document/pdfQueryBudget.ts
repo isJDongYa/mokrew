@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { record } from '@mokrew/contracts/schema';
 
 type Data = Record<string, unknown>;
@@ -5,11 +6,11 @@ type Signal = Pick<AbortSignal, 'throwIfAborted'>;
 
 function limitedSection(section:Data, items:unknown[] | string) {
   const part = {...section, items, truncated:true};
-  const source = section.source as Data | undefined;
-  if (section.kind !== 'bytes' || source?.space !== 'encoded-stream') return part;
-  const file = source.fileSpan as Data | undefined;
+  const source = section.source;
+  if (section.kind !== 'bytes' || !isObject(source) || source.space !== 'encoded-stream') return part;
+  const file = source.fileSpan;
   return {...part, source:{...source, end:Number(source.start)+items.length,
-    ...(file ? {fileSpan:{...file,end:Number(file.start)+items.length}} : {})}};
+    ...(isObject(file) ? {fileSpan:{...file,end:Number(file.start)+items.length}} : {})}};
 }
 
 function bound(value:unknown, fallback:number, min:number, max:number, name:string):number {

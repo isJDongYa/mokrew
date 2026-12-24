@@ -1,6 +1,6 @@
 import { button, cursor, element, icon } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
-import { stringValue } from '@mokrew/contracts/field-values';
+import { isList, stringValue } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Bookmark = Record<string, unknown>;
@@ -109,7 +109,7 @@ export function mountPdfBookmarkPane(app:Workbench, container:HTMLElement, bookm
     return values.map((bookmark,index)=>{
       const title=stringValue(bookmark.title) || local(['书签','Bookmark']);
       const key=stringValue(bookmark.id) || (parent?.key ?? '')+'/'+index;
-      const children=Array.isArray(bookmark.items) ? bookmark.items as Bookmark[] : [];
+      const children=isList(bookmark.items) ? bookmark.items as Bookmark[] : [];
       const control=button(title,event=>{
         focus(entry);
         if (entry.group && (event.target instanceof Element && event.target.closest('.pdf-bookmark-chevron')

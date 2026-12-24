@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { Pdf2DocumentEditCommand as Command } from '../pdfTypes.js';
 
 // The editor receives untrusted operation data, including saved replay. Check
@@ -9,7 +10,7 @@ type Schema = Record<string, Check<unknown>>;
 type Fields<S extends Schema> = { [K in keyof S]: Checked<S[K]> };
 
 export function isCommandObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === 'object' && value !== null && !isList(value);
 }
 
 const text = (value: unknown): value is string => typeof value === 'string';
@@ -32,7 +33,7 @@ function oneOf<const T extends readonly (string | number | boolean)[]>(...choice
 
 function list<T>(check: Check<T>): Check<T[]> {
   return (value): value is T[] => {
-    if (!Array.isArray(value)) return false;
+    if (!isList(value)) return false;
     for (const item of value) if (!check(item)) return false;
     return true;
   };
@@ -55,12 +56,12 @@ type Vector = {
 };
 const numberList = list(numeric);
 function numbers<N extends keyof Vector>(length: N): Check<Vector[N]> {
-  return (value): value is Vector[N] => Array.isArray(value) && value.length === length && numberList(value);
+  return (value): value is Vector[N] => isList(value) && value.length === length && numberList(value);
 }
 
 const glyphOperation = oneOf('m', 'l', 'c', 'h');
 function glyphSegment(value: unknown): value is [Checked<typeof glyphOperation>, ...number[]] {
-  if (!Array.isArray(value)) return false;
+  if (!isList(value)) return false;
   const parts: readonly unknown[] = value;
   return glyphOperation(parts[0]) && numberList(parts.slice(1));
 }

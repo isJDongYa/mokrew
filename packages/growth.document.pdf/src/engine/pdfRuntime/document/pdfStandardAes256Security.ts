@@ -100,17 +100,17 @@ export function authenticatePdfStandardAes256Security(encryptDict: PdfDictValue,
         || userEncryptionEntry.length < 32
         || !permsEntry
         || permsEntry.length < 16
-        || !Number.isInteger(permissions) || permissions! < -0x80000000 || permissions! > 0xffffffff) {
+        || permissions === null || !Number.isInteger(permissions) || permissions < -0x80000000 || permissions > 0xffffffff) {
         throw new Error('PDF Standard security AES-256 revisions require O, U, OE, UE, and Perms entries');
     }
     const raw = Buffer.from(password, 'utf8');
-    let prepared;
+    let prepared: Buffer;
     try { prepared = preparePdfPassword(password) } catch { prepared = raw }
     try {
         const attempts = prepared.equals(raw) ? [raw] : [raw,prepared];
         for (const attempt of attempts) {
             const result = authenticateAes256Password(revision, attempt.subarray(0,127), ownerEntry, userEntry, ownerEncryptionEntry,
-                userEncryptionEntry, permsEntry, permissions!, pdfBooleanValue(encryptDict.entries.EncryptMetadata) ?? true, cryptography);
+                userEncryptionEntry, permsEntry, permissions, pdfBooleanValue(encryptDict.entries.EncryptMetadata) ?? true, cryptography);
             if (result) return result;
         }
         return null;
@@ -121,8 +121,8 @@ export function buildPdfStandardAes256Entries(fileKey: Buffer, userPassword: str
     const credential = (password: string, existingUserKey: Buffer<ArrayBuffer> | undefined) => {
         const salt = cryptography.randomBytes(16);
         const prepared = preparePdfPassword(password);
-        const hash = aes256PasswordHash(6, prepared, salt.subarray(0, 8), existingUserKey!, cryptography);
-        const wrappingKey = aes256PasswordHash(6, prepared, salt.subarray(8), existingUserKey!, cryptography);
+        const hash = aes256PasswordHash(6, prepared, salt.subarray(0, 8), existingUserKey ?? null, cryptography);
+        const wrappingKey = aes256PasswordHash(6, prepared, salt.subarray(8), existingUserKey ?? null, cryptography);
         try {
             return { hash: Buffer.concat([hash, salt]), key: aesCbcNoPadding('aes-256-cbc', wrappingKey, fileKey, true, cryptography) };
         } finally { wrappingKey.fill(0); prepared.fill(0); hash.fill(0) }

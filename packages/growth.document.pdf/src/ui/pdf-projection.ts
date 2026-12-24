@@ -1,6 +1,7 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { readDocumentAsset } from '@mokrew/document/ui/document-results';
 import type { createPdfActivity } from './pdf-activity.js';
-import { numeric as number, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { numbers, numeric as number, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountPdfReader } from './pdf-reader.js';
@@ -201,8 +202,8 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
           ? tools.addAnnotation(change) : session.apply(change) : undefined,
         moveAnnotation: (pageNumber,annotation,placement) => {
           const geometry={x:placement.x,y:placement.y};
-          if (annotation.subtype==='FreeText' && Array.isArray(annotation.rect)) {
-            const [left,bottom,right,top]=annotation.rect as [number,number,number,number];
+          if (annotation.subtype==='FreeText' && isBox(annotation.rect)) {
+            const [left,bottom,right,top]=annotation.rect;
             const width=number(placement.width),height=number(placement.height);
             if (annotation.calloutBox || Math.abs(width-(right-left))>.001 || Math.abs(height-(top-bottom))>.001) {
               return session.apply({operation:'updateFreeTextAnnotation',pageNumber,annotationId:annotation.id,...geometry,width,height});
@@ -212,13 +213,13 @@ export function createPdfProjection(session: PdfSession, pane: ProjectionPane, e
             return session.apply({operation:'moveAnnotation',pageNumber,annotationId:annotation.id,...geometry,
               width:placement.width,height:placement.height});
           }
-          if (annotation.subtype!=='Link' || !Array.isArray(annotation.rect)) {
+          if (annotation.subtype!=='Link' || !isBox(annotation.rect)) {
             return session.apply({operation:'moveAnnotation',pageNumber,annotationId:annotation.id,...geometry});
           }
-          const [left,bottom,right,top]=annotation.rect as [number,number,number,number];
+          const [left,bottom,right,top]=annotation.rect;
           const width=number(placement.width),height=number(placement.height);
           const quads=annotation.quadPoints;
-          const quadPoints=Array.isArray(quads) && quads.length ? quads.map((coordinate,index)=>index%2
+          const quadPoints=numbers(quads) && quads.length ? quads.map((coordinate,index)=>index%2
             ? number(placement.y)+(coordinate-bottom)*height/(top-bottom)
             : number(placement.x)+(coordinate-left)*width/(right-left)) : undefined;
           return session.apply({operation:'updateLinkAnnotation',pageNumber,annotationId:annotation.id,...geometry,width,height,quadPoints});

@@ -1,3 +1,4 @@
+import { type PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { scanPageLayout } from '@mokrew/contracts/scan-layout';
 import type { ScanImage, ScanPdfEngine, ScanPdfOptions } from '@mokrew/contracts/document-engine';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
@@ -195,7 +196,7 @@ export async function createScanPdfAst(
     if (pdfBytes > maxPdfBytes) throw new RangeError('The resulting scan PDF exceeds 100 MiB');
     objects.push({ ref, value });
   };
-  const children = [];
+  const children: PdfRefValue[] = [];
   for (const source of sources) {
     const input = await loadSource(source, drawing, signal);
     const image = pdfImage(input, drawing);

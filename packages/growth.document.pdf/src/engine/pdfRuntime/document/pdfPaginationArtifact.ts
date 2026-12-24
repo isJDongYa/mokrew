@@ -10,8 +10,8 @@ import type {PdfDocumentModel} from './pdfDocumentModel.js';
 // describes a pagination artifact, independent of StructElem /A.
 export function pdfBatesPropertyList(properties:unknown,objects:PdfDocumentModel['objects']) {
     if (!isPdfDict(properties)) return;
-    const {entries}=properties as {entries:Record<string,unknown>};
-    const read=(key:string)=>resolvePdfValue(objects,entries[key] as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined);
+    const {entries}=properties;
+    const read=(key:string)=>resolvePdfValue(objects,entries[key]);
     const subtype=pdfNameValue(read('Subtype'));
     const type=pdfNameValue(read('Type'));
     if(subtype!=='BatesN' && type!=='BatesN') return;
@@ -24,7 +24,7 @@ export function pdfBatesPropertyList(properties:unknown,objects:PdfDocumentModel
 }
 export function pdfBatesDeclared(model:PdfDocumentModel) {
     return effectivePdfVersion(model)==='1.7' && pdfExtensionDeclarations(model).some(e=>
-        e.prefix==='ADBE' && e.baseVersion==='1.7' && [3,5,8].includes(e.level as number) && e.versionMatches);
+        e.prefix==='ADBE' && e.baseVersion==='1.7' && [3,5,8].includes(e.level) && e.versionMatches);
 }
 
 type Op={nodeId?:string;operator:string;operands:readonly unknown[]};
