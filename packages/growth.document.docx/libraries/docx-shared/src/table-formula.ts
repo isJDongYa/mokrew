@@ -103,7 +103,7 @@ class InvalidFormula extends Error {
 function fail(code:FormulaError):never { throw new InvalidFormula(code); }
 function finite(value:number) { return Number.isFinite(value) ? value : fail('#NUM!'); }
 function scalar(value:Result) {
-  if (!Array.isArray(value)) return value;
+  if (!isList(value)) return value;
   return value.length===1 && value[0]!==undefined ? value[0] : fail('#VALUE!');
 }
 function numeric(text:string) {
@@ -196,7 +196,7 @@ export type FormulaCell={address:string;kind:'blank'|'number'|'text'|'error'};
 export type FormulaDetails = {target:string;range:string;numeric:number;blank:number;text:number;result?:string};
 type Evaluation = { cells?:FormulaCell[]; syntax?:WordFormulaSyntax; unsupportedFormat?:boolean; details?:FormulaDetails; error?:FormulaError; paragraphs:Set<string>; bookmarks:Set<string> };
 export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,instruction:string,context:Context={}):Evaluation {
-  const answer:Evaluation={paragraphs:new Set(),bookmarks:new Set()};
+  const answer:Evaluation={paragraphs:new Set<string>(),bookmarks:new Set<string>()};
   if (!/^\s*=/u.test(instruction) || instruction.length>8192) return answer;
   const source=instruction.slice(instruction.indexOf('=')+1);
   const firstSwitch=source.indexOf('\\');

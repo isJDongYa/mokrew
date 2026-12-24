@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import { nextDocumentGuid as uid } from './wordIdentifiers.js';
 import { wordNodes, type NativeElement } from '../../ast/wordNodes.js';
 import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
@@ -10,7 +10,7 @@ const styleId='urn:microsoft.com/office/officeart/2005/8/quickstyle/simple1';
 const colorId='urn:microsoft.com/office/officeart/2005/8/colors/accent1_2';
 
 export function localDiagramParts(kind:LocalDiagramKind,items:Entry[],drawingId:string,drawingml:string,width:number,height:number){
-  if(!['process','flow','mind'].includes(kind)||!Array.isArray(items)||items.length<2||items.length>18)
+  if(!['process','flow','mind'].includes(kind)||!isList(items)||items.length<2||items.length>18)
     throw new Error('图示需要 2 至 18 个节点');
   const columns:number[]=[],parents:number[]=[],orders:number[]=[];
   for(const [i,item] of items.entries()){

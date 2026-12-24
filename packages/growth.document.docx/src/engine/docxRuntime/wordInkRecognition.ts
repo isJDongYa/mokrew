@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { INKML_NAMESPACE as ink } from '@mokrew/document/opc/ooxml/ink-ml';
@@ -103,9 +103,9 @@ export function removeInkRecognition(root:Element,request:Recognition) {
   const target=targets(root).find(({detail:d})=>d.interpretationId===request?.interpretationId);
   if (!target || target.detail.type!==request.type || target.detail.id!==request.id ||
       target.detail.groupId!==request.groupId || target.detail.shapeName!==request.shapeName ||
-      !Array.isArray(request.alternatives) || target.detail.alternatives.length!==request.alternatives.length ||
+      !isList(request.alternatives) || target.detail.alternatives.length!==request.alternatives.length ||
       !target.detail.alternatives.every((v,i)=>v===request.alternatives[i]) ||
-      !Array.isArray(request.properties) || target.detail.properties.length!==request.properties.length ||
+      !isList(request.properties) || target.detail.properties.length!==request.properties.length ||
       !target.detail.properties.every((p,i)=>p.type===request.properties[i]?.type && p.bytes===request.properties[i]?.bytes)) {
     throw new Error('墨迹识别结果已更改，或无法单独移除');
   }

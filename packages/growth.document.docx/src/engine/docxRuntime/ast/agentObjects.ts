@@ -113,8 +113,8 @@ function summarizeControl(control: Control) {
   return {
     id: control.contentControlId, text: excerpt(control.text),
     ...compact(control, ['sourcePartPath', 'title', 'tag', 'type', 'lock', 'formattingAllowed', 'level', 'parentContentControlId', 'paragraphId', 'tableId', 'rowId', 'cellId', 'checked', 'selectedValue', 'showingPlaceholder', 'placeholderDocumentPart']),
-    ...(control.buildingBlock ? {buildingBlock:compact(control.buildingBlock as Fields,['gallery','category','unique'])} : {}),
-    ...(control.webExtension ? {webExtension:compact(control.webExtension as Fields,['created','linked','state'])} : {}),
+    ...(control.buildingBlock ? {buildingBlock:compact(object(control.buildingBlock),['gallery','category','unique'])} : {}),
+    ...(control.webExtension ? {webExtension:compact(object(control.webExtension),['created','linked','state'])} : {}),
     choiceCount: control.listItems?.length ?? 0,
   };
 }

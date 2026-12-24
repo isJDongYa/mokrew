@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationNamespaces, PresentationTheme, TextScene, TextStyle } from '../presentationTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -40,7 +41,7 @@ export function patchPptxTextEffect(properties: OoxmlXmlElement, change: TextSty
 }
 
 export function pptxTextEffectList(effects: TextStyle['textEffects'], profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
-  if (!Array.isArray(effects)) return;
+  if (!isList(effects)) return;
   const list: NonNullable<TextStyle['textEffects']> = effects;
   const known = effectOrder.filter(kind => editableEffects.has(kind)).flatMap(kind => {
     const effect = list.find(item => item.type === kind);
@@ -63,7 +64,7 @@ export function patchPptxTextScene(layout: OoxmlXmlElement, field: string, value
   const name = isCamera ? 'scene3d' : 'sp3d';
   const current = child(layout, name, profile);
   if (value === null) { if (current) removeNode(layout, current); return Boolean(current); }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('PPTX Text 3D settings must be an object');
+  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('PPTX Text 3D settings must be an object');
   if (isCamera) {
     if (!value.camera || !cameras.includes(value.camera)) throw new TypeError('Unsupported PPTX 3D text camera');
     const normalize = (key: 'x' | 'y' | 'z') => Math.round((checked(value[key], -360, 360, 'camera rotation') + 360) % 360 * 60_000);

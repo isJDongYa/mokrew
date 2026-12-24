@@ -214,7 +214,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     const author = scope && 'author' in scope && typeof scope.author === 'string';
     const range = scope && 'range' in scope && typeof scope.range === 'object' && scope.range !== null;
     const selected = scope && 'ids' in scope;
-    if (!scope || selected && !Array.isArray(scope.ids)) throw new TypeError('Invalid DOCX revision scope');
+    if (!scope || selected && !isList(scope.ids)) throw new TypeError('Invalid DOCX revision scope');
     if ([author,range,selected].filter(Boolean).length!==1 || !['accept', 'reject'].includes(command.resolution)) {
       throw new TypeError('DOCX revision batch requires an author or a source range and a resolution');
     }

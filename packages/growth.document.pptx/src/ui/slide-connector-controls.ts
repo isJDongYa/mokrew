@@ -1,3 +1,4 @@
+import { isSlideGeometrySource } from './slide-geometry-source.js';
 import { fitDrawingLine, isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import type { SlideDrawingLocations } from './slide-selection-transform.js';
 import { pointInParent } from '@mokrew/pptx-shared/drawing-frame';
@@ -35,7 +36,7 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
   const { resolveDrawingShapeGeometry } = await import('@mokrew/document/drawing/shape-geometry-core');
   if (signal.aborted) return;
 
-  const model = object(shape.geometry) as DrawingGeometrySource;
+  const model: DrawingGeometrySource = isSlideGeometrySource(shape.geometry) ? shape.geometry : { kind: 'preset', adjustments: [] };
   const bounds = slideShapeBounds(shape);
   const inverted = model.preset === 'lineInv';
   const connector = shape.type === 'connector';
@@ -77,8 +78,8 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
     const authored = object(target.geometry);
     const draft = drafts?.get(box)?.bounds;
     const before = draft && slideShapeBounds(target);
-    const geometrySources = draft && before && (draft.width !== before.width || draft.height !== before.height)
-      ? object(resolveDrawingShapeGeometry(authored as DrawingGeometrySource, draft.width, draft.height)) : authored;
+    const geometrySources: Fields = draft && before && isSlideGeometrySource(authored) && (draft.width !== before.width || draft.height !== before.height)
+      ? object(resolveDrawingShapeGeometry(authored, draft.width, draft.height)) : authored;
     return records(geometrySources.connections).flatMap((at, index) => only === undefined || only === index
       ? [{ reference: { shapeId: id, index }, position: new DOMPoint(numeric(at.x), numeric(at.y)), shape: box, vector: geometry }] : []);
   }
@@ -144,7 +145,7 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
       const last = (end && screenSite(end)) ?? endpointAt('end', draft);
       if (first && last) paint(first, last, draft);
     };
-    const set = followers.get(canvas) ?? new Set();
+    const set = followers.get(canvas) ?? new Set<ConnectorPreview>();
     set.add(update);
     followers.set(canvas, set);
     signal.addEventListener('abort', () => { set.delete(update); restore() }, { once: true });

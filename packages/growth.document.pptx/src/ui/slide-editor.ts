@@ -1324,7 +1324,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
   const cursor: SlideEditorCursor = {
     slide: Math.max(0, Number(localStorage.getItem(savedSlide)) || 0), shapes: [], pageChoice: 0, selectionChoice: 0,
     app, ribbon, shortcutPrefix, documentRoot, lifetime, currentSlide, currentSlideSurface, currentSlideInlineEditor, activeSlideCell,
-    cellEditors: slideCellEditors, inlineEditors: slideInlineEditors, thumbnails: { ids: new Set() },
+    cellEditors: slideCellEditors, inlineEditors: slideInlineEditors, thumbnails: { ids: new Set<string>() },
     capture: captureSlideOverlay, thumbnail: slideAreas.clipboardSlideThumbnail,
     inheritedFormat: node => slideTextPreviews.get(node)?.inheritedFormat,
     read: get, reload: load, commitInput, openPage: view.navigate, selectShape: selectSlideShape,

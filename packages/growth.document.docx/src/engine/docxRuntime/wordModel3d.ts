@@ -61,7 +61,7 @@ export function modelTiming(model:Node,drawing:string){
 }
 
 type Json=Record<string,unknown>;
-const record=(value:unknown):value is Json=>!!value && typeof value==='object' && !Array.isArray(value);
+const record=(value:unknown):value is Json=>!!value && typeof value==='object' && !isList(value);
 const array=(value:unknown):unknown[]=>isList(value)?value:[];
 const at=(list:unknown[],i:unknown)=>{
   const result=typeof i==='number' && Number.isInteger(i) && i>=0 ? list[i] : undefined;
@@ -94,7 +94,7 @@ function modelClips(bytes:Uint8Array) {
     if (!record(decoded)) return;
     model=decoded;
   } catch {return}
-  if(!record(model.asset)||model.asset.version!=='2.0' || model.animations!==undefined && !Array.isArray(model.animations))return;
+  if(!record(model.asset)||model.asset.version!=='2.0' || model.animations!==undefined && !isList(model.animations))return;
   const buffer=at(array(model.buffers),0);
   const local=buffer && buffer.uri===undefined && typeof buffer.byteLength==='number' && Number.isSafeInteger(buffer.byteLength)
     && buffer.byteLength>0 && bin>=buffer.byteLength && bin-buffer.byteLength<4 ? buffer.byteLength:0;

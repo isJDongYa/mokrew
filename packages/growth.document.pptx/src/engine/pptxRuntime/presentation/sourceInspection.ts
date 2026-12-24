@@ -9,7 +9,7 @@ type Child = Element | { kind: string };
 type Span = { start: number; end: number };
 type AttributeSpan = { start: number; valueStart: number; valueEnd: number };
 type Value = string | number | boolean | undefined;
-type Result = { key: string; detail: Record<string, Value> };
+type Result = { key: string; detail: Record<string, Value> & { position: number } };
 type SourceOffsets = { raw?: unknown; decoded?: unknown };
 type AttributeSelection = { name: string; path: string; offsets: SourceOffsets };
 
@@ -111,7 +111,7 @@ export function inspectPresentationXmlSource(bytes: Uint8Array, part: string, se
         : fields.some(value => value.includes(term.value ?? '')))) continue;
     }
     if (total >= offset && rows.length < pageSize) {
-      rows.push({ ...row, detail: { ...row.detail, ...coordinate(lines, row.detail.position as number) } });
+      rows.push({ ...row, detail: { ...row.detail, ...coordinate(lines, row.detail.position) } });
     }
     total++;
   }

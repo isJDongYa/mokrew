@@ -431,9 +431,9 @@ function replaceEffect(context: AnimationContext,timing: OoxmlXmlElement | undef
     spare.includes(pptxTimingNodeReference(node,context.inspection.profile.presentationml)))) {
     throw new Error('PPTX secondary motion behavior is referenced by another timing condition');
   }
-  for (const key of ['presetID','presetClass','presetSubtype']) {
+  for (const key of ['presetID','presetClass','presetSubtype'] as const) {
     const field=key==='presetID'?'presetId':key;
-    setOoxmlAttribute(animation,ooxmlName('',key,''),String((definition as Record<string, unknown>)[field]??0));
+    setOoxmlAttribute(animation,ooxmlName('',key,''),String(definition[field]??0));
   }
   if(!attribute(animation,'dur'))setOoxmlAttribute(animation,ooxmlName('','dur',''),String(previous.durationMs??0));
   for(const item of items)removeNode(behaviors,item);
@@ -572,7 +572,7 @@ function sharesBuild(timing: OoxmlXmlElement | undefined, effect: OoxmlXmlElemen
     descendants(node, 'cBhvr').some(behavior => attribute(behaviorTarget(behavior), 'spid') === shapeId));
 }
 
-function setAnimationTextBuild(context: AnimationContext, timing: OoxmlXmlElement | undefined, effect: OoxmlXmlElement, shapeId: string, build: string | number | boolean | undefined | null) {
+function setAnimationTextBuild(context: AnimationContext, timing: OoxmlXmlElement | undefined, effect: OoxmlXmlElement, shapeId: string, build: EffectSettings['paragraphBuild']) {
   if (build === undefined) return;
   const p = context.inspection.profile.presentationml;
   const linked = attribute(effect, 'grpId');
@@ -609,7 +609,7 @@ function setAnimationTextBuild(context: AnimationContext, timing: OoxmlXmlElemen
     { name: ooxmlName('', 'spid', ''), value: shapeId },
     { name: ooxmlName('', 'grpId', ''), value: id },
   ]);
-  setOoxmlAttribute(paragraph, ooxmlName('', 'build', ''), build as string);
+  setOoxmlAttribute(paragraph, ooxmlName('', 'build', ''), build);
   setOoxmlAttribute(effect, ooxmlName('', 'grpId', ''), id);
   if (!previous) buildList.children.push(paragraph);
 }
@@ -690,7 +690,7 @@ function updateAnimation(context: AnimationContext, command: PresentationEdit, p
   if (settings.color && colorBehavior) {
     const paint = firstChild(colorBehavior, 'to') ?? ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'to', context.inspection.profile.presentationml));
     for (const child of elementChildren(paint)) removeNode(paint, child);
-    paint.children.push(animationColor(context, settings.color as string));
+    paint.children.push(animationColor(context, settings.color));
     if (!firstChild(colorBehavior, 'to')) colorBehavior.children.push(paint);
   }
 }

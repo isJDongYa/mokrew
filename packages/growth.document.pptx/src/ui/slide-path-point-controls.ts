@@ -1,3 +1,4 @@
+import { isSlideGeometrySource } from './slide-geometry-source.js';
 import { canDeleteDrawingPathPoint, drawingPathControls, drawingPathPointMode, editDrawingCustomPath,
   resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import type { DrawingGeometrySource, DrawingPathEdit } from '@mokrew/document/drawing/shape-geometry-core';
@@ -44,7 +45,9 @@ function sampleSegment(points: DOMPoint[], at: number): DOMPoint {
 export function mountSlidePathPoints(app: Workbench, node: HTMLElement, vector: SVGSVGElement, shape: Fields,
   signal: AbortSignal, options: PathOptions): void {
   const { width, height } = slideShapeBounds(shape);
-  const model = object(shape.geometry) as DrawingGeometrySource;
+  const source = shape.geometry;
+  if (!isSlideGeometrySource(source)) return;
+  const model = source;
   if (!(width > 0 && height > 0 && model.kind === 'custom' && model.source) || object(shape.locks).noEditPoints === true
     || node.querySelector(':scope > .office-slide-path-points')) return;
   const resolved = resolveDrawingShapeGeometry(model, width, height);

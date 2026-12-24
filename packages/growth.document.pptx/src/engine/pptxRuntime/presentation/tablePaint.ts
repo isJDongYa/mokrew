@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationEdit } from '../presentationTypes.js';
 import { normalizeSlideBackground } from './slideBackground.js';
 
@@ -166,7 +166,7 @@ function normalizedColor(color: unknown) {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
+  return !!value && typeof value === 'object' && !isList(value);
 }
 
 function requiredObject(value: unknown, name: string) {

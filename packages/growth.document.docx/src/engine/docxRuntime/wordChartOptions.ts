@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { NativeElement as Element } from './ast/wordNodes.js';
@@ -229,7 +230,7 @@ export function wordChartOptions(root:Element):Option[] {
 // Resolve all targets before the first mutation. A mismatched expected value
 // or ambiguous/unknown scope must not partially change a different series.
 export function setWordChartOptions(root:Element,options:unknown) {
-  if (!Array.isArray(options) || !options.length || options.length>256) throw new TypeError('Specify 1–256 chart options');
+  if (!isList(options) || !options.length || options.length>256) throw new TypeError('Specify 1–256 chart options');
   const scoped=new Map<string,Binding|undefined>();
   for(const item of bindings(root)) scoped.set(item.key,scoped.has(item.key)?undefined:item);
   const used=new Set<string>();

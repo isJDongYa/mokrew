@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { setNativeParagraphId } from './wordAttributeNames.js';
@@ -376,7 +376,7 @@ function insertTextBox(context: WordAstContext, command: WordCommand<'word.inser
     if (command.insets !== undefined) {
         const values = command.insets;
         const sides = {left:'lIns', top:'tIns', right:'rIns', bottom:'bIns'};
-        if (shape || art || !values || typeof values !== 'object' || Array.isArray(values)
+        if (shape || art || !values || typeof values !== 'object' || isList(values)
             || Object.keys(values).some(k => !Object.hasOwn(sides,k))) throw new TypeError('Choose text box insets in points');
         for (const side of ['left','top','right','bottom'] as const) {
             const key = sides[side];

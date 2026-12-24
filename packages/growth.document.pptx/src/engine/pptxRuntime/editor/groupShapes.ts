@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -66,7 +67,7 @@ export function editPptxShapeGroups(ast: PresentationSnapshot, command: Presenta
 
 function groupDrawings(ast: PresentationSnapshot, slide: PresentationSlide, command: PresentationEdit) {
   const requested = command.shapeIds;
-  if (!Array.isArray(requested) || requested.length < 2) throw new TypeError('PPTX grouping requires at least two shape identities');
+  if (!isList(requested) || requested.length < 2) throw new TypeError('PPTX grouping requires at least two shape identities');
   const ids = new Set(requested.map((value: string) => drawingId(value)));
   if (ids.size !== requested.length) throw new TypeError('PPTX grouping shape identities must be unique');
   const first = locate(slide.elements, ids.values().next().value);

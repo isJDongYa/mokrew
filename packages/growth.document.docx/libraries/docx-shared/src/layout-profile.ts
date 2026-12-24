@@ -1,11 +1,12 @@
+import { isList } from './fields.js';
 import { docxLayoutProfiles, implicitDigitWrap, type DocxLayoutProfile } from './compatibility/layout.js';
 
 type Fields = Record<string,unknown>;
 function isObject(value: unknown): value is Fields {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  return value !== null && typeof value === 'object' && !isList(value);
 }
 function items(value: unknown): readonly unknown[] {
-  return Array.isArray(value) ? value : [];
+  return isList(value) ? value : [];
 }
 
 

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { bindPartInventory } from '../ast/preservation.js';
 import { docxStage } from '../diagnostics.js';
 import type { DocxArchiveReader, DocxXmlPart } from '../ast/xmlPart.js';
@@ -20,7 +21,7 @@ type ParseOptions = {
 };
 
 export function parseDocxDocumentAst(entries: DocxArchiveReader, filePath: string, options: ParseOptions = {}) {
-  if (!options || typeof options !== 'object' || Array.isArray(options))
+  if (!options || typeof options !== 'object' || isList(options))
     throw new TypeError('Expected named DOCX parsing options');
   const { xmlParts = [], source, embeddedWorkbooks = source?.embeddedWorkbooks ?? [], signal } = options;
   signal?.throwIfAborted();

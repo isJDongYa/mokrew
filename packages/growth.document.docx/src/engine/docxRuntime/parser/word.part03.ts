@@ -862,7 +862,7 @@ function onOffAnyAttribute(element: OoxmlXmlElement, localName: string) {
 
 function registerBookmarks(paragraph: OoxmlXmlElement, paragraphId: string, context: ParseContext) {
     const offsets = bookmarkOffsetsInParagraph(paragraph);
-    if (offsets.size) (context.paragraphBookmarks ??= new WeakMap()).set(paragraph,offsets);
+    if (offsets.size) (context.paragraphBookmarks ??= new WeakMap<OoxmlXmlElement, Map<OoxmlXmlElement, number>>()).set(paragraph,offsets);
 }
 
 function bookmarkOffsetsInParagraph(paragraph: OoxmlXmlElement, markerNames = ['bookmarkStart', 'bookmarkEnd']) {

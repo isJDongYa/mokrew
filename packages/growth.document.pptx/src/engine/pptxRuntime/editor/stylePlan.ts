@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { isDeepStrictEqual } from 'node:util';
 import { effectivePptxRun } from '../ast/textCascade.js';
 
@@ -64,7 +65,7 @@ export function stylePlan(presentation: PresentationSnapshot['presentation'], op
   const pageId = selected?.id ?? slideId;
   if (pageId !== undefined && presentation.slides.filter(s => s.id === pageId).length !== 1 ||
     shapeId !== undefined && pageId === undefined) throw new Error('请使用唯一的幻灯片和对象 ID。');
-  if (options.exceptions !== undefined && !Array.isArray(options.exceptions) || exceptions.length > 500 || exceptions.some(e => !e ||
+  if (options.exceptions !== undefined && !isList(options.exceptions) || exceptions.length > 500 || exceptions.some(e => !e ||
     typeof e.slideId !== 'string' || typeof e.shapeId !== 'string')) throw new Error('例外项需要幻灯片和对象 ID。');
   const exempt = new Set(exceptions.map(e => JSON.stringify([e.slideId,e.shapeId])));
   const candidates: Candidate[] = [], skipped: {slideId:string;shapeId?:string;reason:string;fields?:StyleKey[]}[] = [], commands: PresentationEdit[] = [];

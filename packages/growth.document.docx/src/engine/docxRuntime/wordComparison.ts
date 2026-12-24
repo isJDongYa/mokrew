@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { itemAt, object as field, records } from '@mokrew/contracts/field-values';
 import { wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 type Field = Record<string, unknown>;
 type Block = Field & { type: string; id?: string; text?: string };
@@ -24,10 +24,10 @@ type Counterpart = { settings?:unknown; editableRanges?:unknown; blocks?: unknow
 type Token = Span & { text: string };
 type Match = [number, number];
 
-const field = (value: unknown): Field => value && typeof value === 'object' && !Array.isArray(value) ? value as Field : {};
-const records = (value: unknown): Field[] => Array.isArray(value) ? value : [];
-const blocks = (value: unknown): Block[] => records(value).filter(node => typeof node.type === 'string') as Block[];
-const string = (value: unknown) => typeof value === 'string' ? value : '';
+const blocks = (value: unknown): Block[] => records(value).filter((node): node is Block =>
+  typeof node.type === 'string' && (node.id === undefined || typeof node.id === 'string')
+  && (node.text === undefined || typeof node.text === 'string'));
+const string = (value: unknown): string => typeof value === 'string' ? value : '';
 const chars = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const words = new Intl.Segmenter(undefined, { granularity: 'word' });
 const runFormatKeys = ['bold', 'italic', 'strike', 'underlineStyle', 'color', 'fontFamily', 'fontSize',

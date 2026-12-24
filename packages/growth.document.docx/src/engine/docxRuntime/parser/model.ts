@@ -13,7 +13,8 @@ export type { WordDiagnostic, StyleProperties, ListPicture, ListLevel, ListInsta
 export type WordTheme = ReturnType<typeof parseThemeFonts> & ReturnType<typeof parseWordThemePalette>;
 export type WordRelationships = ReadonlyMap<string, Relationship>;
 export type AddResource = (partPath: string) => string;
-export type SourceNodes = WeakMap<OoxmlXmlElement, { source: OoxmlXmlElement; span?: { start: number; end: number }; index?: number }>;
+export type SourceLocation = { source: OoxmlXmlElement; span?: { start: number; end: number }; index?: number };
+export type SourceNodes = WeakMap<OoxmlXmlElement, SourceLocation>;
 export type TableLook = NonNullable<TableProperties['look']>;
 export type TableStyle = {
     table: TableProperties;

@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 export const pptxSeriesColors = Object.freeze(['4279B5','D27645','408370','8A63A1','B79C46','6890A1']);
 export const chartTypes = ['bar', 'line', 'pie', 'scatter', 'area', 'doughnut', 'radar', 'bubble', 'surface', 'stock'] as const;
 type ChartValue = number | '';
@@ -6,10 +7,10 @@ type DataSeries = Readonly<{
 }>;
 type Input = Record<string, unknown>;
 function inputRecord(value: unknown): value is Input {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
+  return !!value && typeof value === 'object' && !isList(value);
 }
 function inputList(value: unknown): value is readonly unknown[] {
-  return Array.isArray(value);
+  return isList(value);
 }
 const defaultBands = ['37659F','5DA3BA','84BA95','F2C45D','D77145'];
 

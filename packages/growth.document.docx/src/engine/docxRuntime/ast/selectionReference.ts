@@ -2,10 +2,8 @@ import type { OfficeAnchor } from '@mokrew/contracts/references';
 import type { DocxReadAst } from './agentView.js';
 import { graphemeBoundary, graphemePageEnd } from './textPositions.js';
 
-type Fields = Record<string, unknown>;
+import { object as fields, records as list, type Fields } from '@mokrew/contracts/field-values';
 type Anchor = Extract<OfficeAnchor, { format:'docx' }>;
-const fields = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
-const list = (value: unknown): Fields[] => Array.isArray(value) ? value.map(fields) : [];
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
 const unavailable = () => new Error('文档选区已失效，请重新选择');
 

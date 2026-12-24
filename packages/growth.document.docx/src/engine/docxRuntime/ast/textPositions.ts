@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { findParagraphLocation } from './documentTree.js';
 import type { WordPositionChange as Step } from '@mokrew/docx-shared/positions';
 export { mapWordPoint } from '@mokrew/docx-shared/positions';
@@ -39,8 +40,8 @@ export function checkTextTarget(word: Word, command: Command) {
   const { kind, startOffset: start, endOffset: end, target, expectedText } = command;
   if (kind === 'word.replaceFoundRanges') {
     if (word.trackChanges) throw new Error('Stop tracking changes before replacing DOCX search results');
-    const isList = Array.isArray(command.ranges);
-    if (!command.ranges || !isList || command.ranges.length > 20_000) throw new TypeError('Invalid Word replacement preview');
+    const list = isList(command.ranges);
+    if (!command.ranges || !list || command.ranges.length > 20_000) throw new TypeError('Invalid Word replacement preview');
     for (const range of command.ranges) {
       if (!range || typeof range !== 'object') throw new TypeError('Invalid Word replacement range');
       if (range.replacementCandidate === false) throw new Error('This DOCX search result is read-only');
@@ -64,7 +65,7 @@ export function checkTextTarget(word: Word, command: Command) {
   if (!found) throw new Error('Word paragraph was not found');
   const text: string = found.paragraph.text;
   if (target !== undefined) {
-    if (!target || typeof target !== 'object' || Array.isArray(target)) throw new TypeError('Invalid Word target');
+    if (!target || typeof target !== 'object' || isList(target)) throw new TypeError('Invalid Word target');
     const actual: Record<string, string | undefined> = { kind: 'paragraph', storyId: 'word:story:body', tableId: found.tableId, rowId: found.rowId, cellId: found.cellId };
     for (const [key, value] of Object.entries(target)) {
       if (!Object.hasOwn(actual, key) || value !== actual[key]) throw new Error('Word edit target changed');

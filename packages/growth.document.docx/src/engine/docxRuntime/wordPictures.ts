@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PictureCrop, PictureGeometry, WordPictureStyle } from './wordCommandInputs.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
@@ -253,7 +254,7 @@ export function readWordPictureCrop(fill: OoxmlXmlElement|undefined): PictureCro
 }
 
 export function writeWordPictureCrop({ fill, blip }: PictureTarget, crop: PictureCrop) {
-  if (!crop || typeof crop !== 'object' || Array.isArray(crop)) throw new TypeError('Invalid DOCX picture crop');
+  if (!crop || typeof crop !== 'object' || isList(crop)) throw new TypeError('Invalid DOCX picture crop');
   function offset(side: keyof PictureCrop) {
     const value = crop[side];
     if (!Number.isFinite(value) || value < -100 || value > 100) throw new TypeError(`Invalid DOCX picture crop ${side}`);

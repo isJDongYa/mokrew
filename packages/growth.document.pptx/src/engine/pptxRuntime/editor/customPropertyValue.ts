@@ -117,8 +117,8 @@ export function customPropertyChange(command: Fields): {name:string;mutation:Cha
   }
   const {name} = normalizeOoxmlCustomPropertyCommand({...command,remove:true});
   const value = command.value;
-  const fields = value && typeof value==='object' && !Array.isArray(value)
-    ? value as Fields : (type==='empty'||type==='null') && value==null ? {} : {text:value};
+  const fields = isObject(value)
+    ? value : (type==='empty'||type==='null') && value==null ? {} : {text:value};
   if ('type' in fields && fields.type!==type) invalid();
   const typedValue = build({...fields,type},0);
   return {name,mutation:{type,typedValue,value:propertyScalar(typedValue)}};

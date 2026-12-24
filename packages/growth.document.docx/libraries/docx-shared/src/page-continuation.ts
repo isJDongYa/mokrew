@@ -1,3 +1,4 @@
+import { isList, object } from './fields.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 
 // Only logical addresses and resolved metrics cross the device boundary.
@@ -38,11 +39,12 @@ export function docxCheckpointIdentity(word:unknown, revision:number, environmen
 function matchesCursorValue(input: unknown, parsed: unknown): boolean {
   if (input === parsed) return true;
   if (!input || !parsed || typeof input !== 'object' || typeof parsed !== 'object') return false;
-  if (Array.isArray(input) !== Array.isArray(parsed)) return false;
-  const source: [string, unknown][] = Object.entries(input);
-  const target = new Map<string, unknown>(Object.entries(parsed));
+  if (isList(input) !== isList(parsed)) return false;
+  const entries = (value: object) => isList(value) ? Object.entries(value) : Object.entries(object(value));
+  const source = entries(input);
+  const target = new Map(entries(parsed));
   for (const [key, value] of source) {
-    if (value === undefined && !Array.isArray(input)) continue;
+    if (value === undefined && !isList(input)) continue;
     if (!target.has(key) || !matchesCursorValue(value, target.get(key))) return false;
     target.delete(key);
   }

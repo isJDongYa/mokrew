@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -23,7 +24,7 @@ export function editPptxAstMediaProperties(ast: PresentationSnapshot, command: P
       if (command.fade === null) fade = undefined;
       else {
         const {inMs = 0, outMs = 0} = command.fade;
-        if (typeof command.fade !== 'object' || Array.isArray(command.fade)
+        if (typeof command.fade !== 'object' || isList(command.fade)
             || ![inMs,outMs].every(ms=>Number.isSafeInteger(ms)&&ms>=0))
           throw new TypeError('PPTX fades require nonnegative integer milliseconds');
         fade = inMs || outMs ? Object.freeze({inMs,outMs}) : undefined;
@@ -109,7 +110,7 @@ function mediaContext(ast: PresentationSnapshot, slideId: string | undefined, sh
 
 function validatedTrim(value: PresentationEdit['trim']) {
   if (value === null) return undefined;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object' || isList(value)) {
     throw new TypeError('PPTX media trim must be an object or null');
   }
   for (const field of ['startMs', 'endMs'] as const) {
@@ -121,11 +122,11 @@ function validatedTrim(value: PresentationEdit['trim']) {
 }
 
 function validatedBookmarks(value: PresentationEdit['bookmarks'], slide: PresentationSlide, mediaShapeId: string) {
-  if (!Array.isArray(value)) throw new TypeError('PPTX media bookmarks must be an array');
+  if (!isList(value)) throw new TypeError('PPTX media bookmarks must be an array');
   if (value.length > 1_000) throw new RangeError('PPTX media cannot have more than 1,000 bookmarks');
   const entries: NonNullable<PresentationEdit['bookmarks']> = value;
   const bookmarks = Object.freeze(entries.map((bookmark, index) => {
-    if (!bookmark || typeof bookmark !== 'object' || Array.isArray(bookmark)) {
+    if (!bookmark || typeof bookmark !== 'object' || isList(bookmark)) {
       throw new TypeError(`PPTX media bookmark ${index + 1} must be an object`);
     }
     if (typeof bookmark.name !== 'string' || bookmark.name.length === 0) {
@@ -155,7 +156,7 @@ function validatedBookmarks(value: PresentationEdit['bookmarks'], slide: Present
 
 function validatedPlayback(command: PresentationEdit, media: PresentationDrawing) {
   if (command.playback === null) return undefined;
-  const input = command.playback && typeof command.playback === 'object' && !Array.isArray(command.playback)
+  const input = command.playback && typeof command.playback === 'object' && !isList(command.playback)
     ? command.playback
     : command;
   const fields = ['volume', 'muted', 'playAcrossSlides', 'showWhenStopped', 'loop', 'rewind', 'fullScreen', 'narration', 'autoplay', 'startDelayMs'] as const;

@@ -119,7 +119,7 @@ export function changedPptxPagesInPlace(before: Snapshot, after: Snapshot, verif
     seen.add(slide.id);
     if (old[index] !== slide) {
       if (verifyShapes && itemAt(old, index).elements !== slide.elements &&
-          !matchingShapes(itemAt(old, index).elements, slide.elements, new Set())) return;
+          !matchingShapes(itemAt(old, index).elements, slide.elements, new Set<string>())) return;
       changed.push(slide.id);
     }
   }

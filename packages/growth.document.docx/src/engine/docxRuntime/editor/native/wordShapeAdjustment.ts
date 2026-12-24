@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { isList, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlQualifiedName, OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { wordShapeTextNode } from '../../ast/shapeLabel.js';
 import { drawingShapeHandleAxes, readDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
@@ -132,7 +132,7 @@ function patchWordConnectorAttachment(context: ShapeContext, drawing: OoxmlXmlEl
 
 export function setWordShapeAdjustment(drawing: OoxmlXmlElement, adjustment: ShapeAdjustment) {
   const { handle, values } = adjustment ?? {};
-  if (!Number.isSafeInteger(handle) || handle < 0 || !values || typeof values !== 'object' || Array.isArray(values)) {
+  if (!Number.isSafeInteger(handle) || handle < 0 || !values || typeof values !== 'object' || isList(values)) {
     throw new TypeError('Invalid DOCX shape adjustment');
   }
   const shape = descendantElementsByLocalName(drawing, 'wsp')[0];

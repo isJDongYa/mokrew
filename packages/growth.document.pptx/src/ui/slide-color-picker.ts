@@ -1,5 +1,5 @@
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { isList, numeric, object, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -34,7 +34,7 @@ export function slidePaletteCss(paint: SlideColor): string {
 function recentSlideColors(app: Workbench): string[] {
   try {
     const entries: unknown = JSON.parse(localStorage.getItem(app.storage(':pptx-recent-colors')) ?? '[]');
-    return Array.isArray(entries) ? entries.map(solidColor).filter(Boolean).slice(0, 10) : [];
+    return isList(entries) ? entries.map(solidColor).filter(Boolean).slice(0, 10) : [];
   } catch { return [] }
 }
 

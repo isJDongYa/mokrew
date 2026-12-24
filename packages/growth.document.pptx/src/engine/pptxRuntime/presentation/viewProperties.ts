@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationNamespaces, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import path from 'node:path';
@@ -265,7 +266,7 @@ export function validatePptxViewProperties(command: PresentationEdit) {
   if (!['sldView','sldMasterView','notesView','handoutView','notesMasterView','outlineView','sldSorterView','sldThumbnailView'].includes(lastView)) {
     throw new RangeError('Invalid PPTX lastView');
   }
-  if (!grid || typeof grid !== 'object' || Array.isArray(grid)) throw new TypeError('PPTX gridSpacing must be an object');
+  if (!grid || typeof grid !== 'object' || isList(grid)) throw new TypeError('PPTX gridSpacing must be an object');
   return {
     lastView,
     readOnlyRecommended: requiredBoolean(command.readOnlyRecommended === undefined ? false : command.readOnlyRecommended, 'readOnlyRecommended'),

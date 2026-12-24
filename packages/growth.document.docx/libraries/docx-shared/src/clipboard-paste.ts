@@ -1,9 +1,10 @@
+import { isList } from './fields.js';
 import { allowedFormat, clipboardHref, type ClipboardRun } from '@mokrew/document/clipboard';
 
 // Pure DOCX fragment planning. The editor supplies random paragraph IDs;
 // command sessions supply snapshot-scoped IDs. Never import the source OPC IDs.
 type Fields = Record<string, unknown>;
-const isObject = (value: unknown): value is Fields => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isObject = (value: unknown): value is Fields => value !== null && typeof value === 'object' && !isList(value);
 const object = (value: unknown): Fields => isObject(value) ? value : {};
 const stringValue = (value: unknown): string => ['number', 'boolean', 'string'].includes(typeof value) ? String(value) : '';
 
@@ -48,7 +49,7 @@ export function serializeList(block:Fields | undefined) {
   const level = object(block.numberingDefinition);
   const format = object(level.paragraphFormat);
   const raw = object(block.listMarker).fieldCounters;
-  const counters: readonly unknown[] = Array.isArray(raw) ? raw : [];
+  const counters: readonly unknown[] = isList(raw) ? raw : [];
   const visible = block.listValue ?? counters[Number(block.numberingLevel??0)];
   return JSON.stringify({group:block.numberingId, level:block.numberingLevel ?? 0,
     format:level.format, pattern:level.levelText, start:visible??level.start, suffix:level.suffix,
@@ -174,10 +175,10 @@ function imageType(value: string): value is 'image/png'|'image/jpeg'|'image/gif'
 export function planWordFragment(fragment:Fragment,mode:'source'|'destination',selection:SelectedWordRange,
   styles:WordClipboardStyle[],hasSuffix:boolean,bookmarkNames:string[],paragraphId:()=>string,numberedTarget=false){
   const {paragraphs,tables,images,marks}=fragment;
-  if(!Array.isArray(paragraphs)||!paragraphs.length||paragraphs.length>129||!Array.isArray(images)||!Array.isArray(marks)
-      ||!Array.isArray(tables)||images.length+marks.length+tables.length>1000) throw new TypeError('Invalid DOCX clipboard fragment');
+  if(!isList(paragraphs)||!paragraphs.length||paragraphs.length>129||!isList(images)||!isList(marks)
+      ||!isList(tables)||images.length+marks.length+tables.length>1000) throw new TypeError('Invalid DOCX clipboard fragment');
   const lengths=paragraphs.map(p=>{
-    if(!Array.isArray(p.runs)) throw new TypeError('Missing DOCX clipboard runs');
+    if(!isList(p.runs)) throw new TypeError('Missing DOCX clipboard runs');
     return p.runs.reduce((sum,r)=>{
       if(typeof r.text!=='string') throw new TypeError('Invalid DOCX clipboard text');
       return sum+r.text.length;

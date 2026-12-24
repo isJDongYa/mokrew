@@ -191,7 +191,7 @@ export function cleanInspectionParts(source:Source,input:ReadonlyMap<string,Uint
     });
     if(!relevant)continue;
     const draft=createDocxXmlPartDraft(part);
-    if(cleanStory(draft.tree,links??new Set()))parts.set(part.path,draft.commit());
+    if(cleanStory(draft.tree,links??new Set<string>()))parts.set(part.path,draft.commit());
   }
   return {entries,parts:[...parts.values()]};
 }

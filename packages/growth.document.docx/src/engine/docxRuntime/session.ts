@@ -563,7 +563,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       if (applied) {
         // A preview prepared against the previous metadata cannot be
         // confirmed without reverting the newly committed save time.
-        plans=new WeakMap();
+        plans=new WeakMap<object, DocxTransaction & { operation: WordDocumentEditCommand }>();
         retireDocxLayouts(documentAst);
         stateIds.set(applied.ast,stateId);
         restore(applied);
@@ -1077,7 +1077,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       if (!documentAst) return;
       for(const cancel of childEditors)cancel();
       documentAst = undefined;
-      plans=new WeakMap();
+      plans=new WeakMap<object, DocxTransaction & { operation: WordDocumentEditCommand }>();
       lifetime.abort(Object.assign(new Error('DOCX session is closed'),{code:'docx-closed'}));
       importCache.clear();
       originalBytes = undefined; originalAst = undefined; originals = undefined; compressed.clear();

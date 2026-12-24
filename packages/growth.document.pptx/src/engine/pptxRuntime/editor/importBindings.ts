@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 
 // Rebind path-valued AST fields only. In particular a title, formula or run
@@ -36,7 +37,7 @@ export function bindImportedPresentation(donor: Donor, edit: Import, paths: Read
     function visit(node:unknown, field = '') {
       if (!record(node) || seen.has(node)) return;
       seen.add(node);
-      const list = Array.isArray(node);
+      const list = isList(node);
       for (const [key, item] of Object.entries(node)) {
         const role = list ? field : key;
         if (typeof item === 'string') node[key] = remap(item,role);

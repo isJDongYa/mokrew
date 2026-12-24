@@ -1,7 +1,7 @@
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
-import { capturePptxOpaqueMarkup, inactivePptxBranches, needsPptxAttributeLocations, type PptxOpaqueMarkup } from '../ast/opaqueMarkup.js';
+import { capturePptxOpaqueMarkup, inactivePptxBranches, needsPptxAttributeLocations, type PptxOpaqueMarkup, type MarkupAttribute, type AttributeRange } from '../ast/opaqueMarkup.js';
 export type { PptxOpaqueMarkup } from '../ast/opaqueMarkup.js';
 import { matchedAlternative,type ChoiceInfo } from '../ast/slideAlternatives.js';
 import type { DrawingNode } from '../ast/drawingExtensions.js';
@@ -63,7 +63,7 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
   try {
     if (!bytes) throw new Error(`PPTX markup part is missing: ${partPath}`);
     const raw = decodeOoxmlXmlSource(bytes);
-    const attributeLocations: Parameters<typeof capturePptxOpaqueMarkup>[4] = new WeakMap();
+    const attributeLocations = new WeakMap<MarkupAttribute, AttributeRange>();
     const inactive = new WeakSet<MarkupNode>();
     const choices = new WeakMap<MarkupNode, ChoiceInfo>();
     const saveInactive=inactivePptxBranches(inactive);

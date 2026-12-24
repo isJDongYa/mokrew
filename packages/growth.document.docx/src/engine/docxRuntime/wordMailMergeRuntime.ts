@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { WordDocumentEditCommand, WordSessionSnapshot } from './wordTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { basename, extname } from 'node:path';
@@ -25,14 +26,14 @@ export function wordMailMergeSelection(ast: WordSessionSnapshot, request: WordMa
 function answersForRecord(ast: WordSessionSnapshot, supplied: WordMailMergeOptions['fillInAnswers'], count: number, index: number) {
   const answers = new Map<string, string>();
   if (supplied === undefined) return answers;
-  if (!supplied || typeof supplied !== 'object' || Array.isArray(supplied))
+  if (!supplied || typeof supplied !== 'object' || isList(supplied))
     throw new TypeError('Invalid DOCX mail merge answers');
   for (const field of ast.word.fields) {
     const prompt = field.interactive;
     if (field.sourcePartPath !== ast.container.documentPart || prompt?.kind !== 'fill' ||
         field.locked || field.hiddenByParent || field.preserveReason || field.nestedFieldIds?.length) continue;
     const values = supplied[field.id];
-    if (!Object.hasOwn(supplied,field.id) || !Array.isArray(values) || values.length !== (prompt.once ? 1 : count))
+    if (!Object.hasOwn(supplied,field.id) || !isList(values) || values.length !== (prompt.once ? 1 : count))
       throw new Error('Missing or inconsistent DOCX mail merge answers');
     const value = values[prompt.once ? 0 : index];
     answers.set(field.id,validatedWordFieldAnswer(value,prompt.defaultValue ?? field.result));

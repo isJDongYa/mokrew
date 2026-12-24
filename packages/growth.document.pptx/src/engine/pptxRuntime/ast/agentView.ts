@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { isObject, itemAt, isList } from '@mokrew/contracts/field-values';
 import { playbackVisibility } from './agentPlayback.js';
 import { chartSharing } from './chartSharing.js';
 import type { CustomXmlItem } from './customXml.js';
@@ -182,8 +182,8 @@ export type Presentation = {
 type LocatedShape = { shape: Shape; parentShapeId?: string; groupPath: readonly string[]; position: number };
 
 function record(value: unknown): Fields {
-  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('请选择有效的 PPTX AST 查询范围。');
-  return value as Fields;
+  if (!isObject(value)) throw new TypeError('请选择有效的 PPTX AST 查询范围。');
+  return value;
 }
 
 function integer(value: unknown, fallback: number, label: string, minimum = 0): number {

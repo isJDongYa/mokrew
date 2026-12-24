@@ -14,7 +14,7 @@ function clock(value: unknown): number {
 }
 
 function isEventRecord(value: unknown): value is Fields {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
+  return !!value && typeof value === 'object' && !isList(value);
 }
 
 function triggerHistory(events: unknown, at: number, branches: ReadonlySet<string>) {

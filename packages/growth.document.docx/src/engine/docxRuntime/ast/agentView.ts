@@ -69,7 +69,7 @@ const textProperties = ['bold', 'italic', 'strike', 'underline', 'underlineStyle
   'color', 'themeColor', 'themeShade', 'themeTint', 'highlight', 'highlightName', 'styleId', 'href', 'linkTip', 'linkHistory', 'fieldId',
   'verticalAlign', 'complexBold', 'complexItalic', 'complexScript', 'hidden', 'capitalization', 'snapToGrid',
   'language', 'eastAsiaLanguage', 'bidiLanguage', 'characterSpacing', 'characterScale', 'position', 'kerning', 'openType', 'openTypeEnabled',
-  'scaling', 'fitWidth', 'border', 'eastAsianLayout', 'emphasis', 'doubleStrike', 'glyphFill', 'glyphOutline', 'glyphShadow', 'glyphReflection', 'glyphGlow', 'glyphDepth'];
+  'scaling', 'fitWidth', 'border', 'eastAsianLayout', 'emphasis', 'doubleStrike', 'glyphFill', 'glyphOutline', 'glyphShadow', 'glyphReflection', 'glyphGlow', 'glyphDepth'] as const;
 
 function pickProperties(record: Fields | undefined, keys: readonly string[]): Fields {
   return Object.fromEntries(keys.flatMap(key => record?.[key] === undefined ? [] : [[key, record[key]]]));
@@ -268,7 +268,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
   }
   let endOffset = graphemePageEnd(text,offset,offset+limit);
   type RunSummary = Pick<Run,'text'> & Partial<Pick<Run,
-    'directFormat' | 'fontReferences' | 'language' | 'fieldId' | 'noteReference' | 'break' | 'symbol' | 'revision'>> & {
+    typeof textProperties[number] | 'directFormat' | 'fontReferences' | 'noteReference' | 'break' | 'symbol' | 'revision'>> & {
     runIndex?: number; startOffset: number; endOffset: number; drawingId?: string; ruby?: ReturnType<typeof rubySummary>;
     formatSources?: ReturnType<typeof wordFormatSources> };
   const runs: RunSummary[] = [];
@@ -619,7 +619,7 @@ function digest(ast: DocxReadAst,signal?:AbortSignal) {
   }
   const hash = (value: unknown) => sha256Hex(JSON.stringify(value,
     (name, item: unknown) => ['meta','sourceSpan'].includes(name) ? undefined : item));
-  const { styleSheet, ...word } = ast.word as Fields;
+  const { styleSheet, ...word } = ast.word;
   let styleHash = '';
   if (styleSheet && typeof styleSheet === 'object') {
     styleHash = styleHashes.get(styleSheet) ?? hash(styleSheet);
@@ -697,7 +697,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
         ...pickProperties(range,['id','group','start','end','colFirst','colLast']), editor:brief(range.editor,255),
       })),
     } : {}),
-    logicalRevisionCount: wordLogicalRevisions((word.revisions ?? []) as Fields[]).length,
+    logicalRevisionCount: wordLogicalRevisions(word.revisions ?? []).length,
     ...arrayPage(word.sections, offset, limit, (section, index) => summarizeSection(access?{...section,headers:[],footers:[]}:section, sectionEnd(word, index))),
   };
   if (scope === 'body') return arrayPage(word.blocks, offset, limit, summarizeBlock);
@@ -734,11 +734,11 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
       };
       const common:Fields={},mixed:string[]=[];
       for(const key of textProperties) {
-        const values=new Set(slice.runs.map(run=>(run as Fields)[key]));
+        const values=new Set(slice.runs.map(run=>run[key]));
         if(values.size>1)mixed.push(key);
         else if(!values.has(undefined) && values.size)common[key]=values.values().next().value;
       }
-      const characters=Array.from(new Set(slice.runs.map(run=>(run as Fields).styleId).filter(Boolean)),path);
+      const characters=Array.from(new Set(slice.runs.map(run=>run.styleId).filter(Boolean)),path);
       const owners=wordFormatOwners(entry.node,entry.location.partPath??ast.container.documentPart,word.styleSheet,slice);
       return {...entry.location,...slice,format:{paragraph:path(entry.node.styleId),characters,common,mixed,owners,
         numbering:listSources(word.numbering,entry.node)}};

@@ -10,7 +10,7 @@ export function docxArchiveView(resources: DocxArchiveReader, parts: ReadonlyMap
   return {
     size: resources.size + added.length,
     peekXmlTree: path => path === undefined ? undefined : parts.get(path)?.tree,
-    *[Symbol.iterator]() {
+    *[Symbol.iterator](): Generator<readonly [string, Uint8Array], void, void> {
       for (const path of this.keys()) {
         const bytes = this.get(path);
         if (bytes) yield [path, bytes] as const;
