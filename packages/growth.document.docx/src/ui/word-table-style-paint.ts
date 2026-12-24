@@ -1,6 +1,6 @@
 import { element } from '@mokrew/workbench/ui/elements';
 import type { WordSelection } from './word-workbench.js';
-import { type Fields, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, type Fields, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { wordTableMergeTarget } from './word-table-tools.js';
@@ -52,7 +52,7 @@ export function openWordCellBorders(tools:OfficeTools,target:WordSelection,ancho
       return commands.length?changes(commands):undefined;
     },
   });
-  const cell=cells[0]!;
+  const cell=itemAt(cells, 0);
   const source={...cell,borders:{...object(cell.tableStyleBorders),...object(cell.borders)}};
   openWordSurfaceBorders(tools,anchor,[scope('cell',['单元格','Cell'],source,cells),
     scope('table',['表格','Table'],table,records(table.rows).flatMap(r=>records(r.cells)).filter(c=>c.verticalMerge!=='continue'))],

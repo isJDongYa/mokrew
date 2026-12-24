@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -26,7 +27,7 @@ export function pptxChartStyleChoice(root: Xml): Choice | undefined {
   if (!carriers.length) return undefined;
   const ambiguous: Choice = { alternateStyle: Object.freeze({ source: 'unresolved', issue: 'ambiguous-structure' }) };
   if (carriers.length !== 1 || children.some(node => node.name.localName === 'style')) return ambiguous;
-  const carrier = carriers[0]!;
+  const carrier = itemAt(carriers, 0);
   const selections: Selection[] = [];
   try {
     processMarkupCompatibility({ children: [{ ...root, children: [carrier as OoxmlXmlNode] } as OoxmlXmlNode] } as import('@mokrew/document/opc/ooxml/index').OoxmlXmlDocument, supported, {
@@ -43,7 +44,7 @@ export function pptxChartStyleChoice(root: Xml): Choice | undefined {
   const fallbackBranch = elements(carrier).find(node => named(node, ns.markupCompatibility, 'Fallback'));
   const one = (branch: Xml | undefined, namespace: string) => {
     const nodes = branch ? elements(branch) : [];
-    return nodes.length === 1 && named(nodes[0]!, namespace, 'style') ? nodes[0] : undefined;
+    return nodes.length === 1 && named(itemAt(nodes, 0), namespace, 'style') ? nodes[0] : undefined;
   };
   const fallback = one(fallbackBranch, root.name.namespaceUri);
   const legacy = numberOf(fallback);

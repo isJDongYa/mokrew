@@ -3,7 +3,7 @@ import { wordFieldTarget } from '@mokrew/docx-shared/bookmark-fields';
 import { captionReferenceParts, referenceNumber } from '@mokrew/docx-shared/reference-number';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordMissingReferences } from './word-formatting-marks.js';
-import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { changes, flag, openWordSettings, opt, type Values } from './word-settings.js';
@@ -41,7 +41,7 @@ export function wordPictureCaptionDialog(tools:OfficeTools,anchor:HTMLElement,wo
     return [{id:block.id,placement:step<0?'before':'after',value,label:prefix[1],number}];
   });
   if(matches.length!==1)return insert();
-  const existing=matches[0]!;
+  const existing=itemAt(matches, 0);
   const dialog=openWordSettings(tools,anchor,['题注','Caption'],[{name:['已有题注','Existing caption'],fields:[
     {key:'label',title:['标签','Label'],value:existing.label,disabled:()=>true},
     {key:'number',title:['编号','Number'],value:existing.number,disabled:()=>true},
@@ -75,7 +75,7 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
   const labels=[...new Set([...categories,tools.label(['图表','Chart']),...custom,...blocks.map(captionLabel)
     .filter((s):s is string=>!!s && !removed.has(normalize(s)))])];
   const numbers=['ARABIC','ROMAN','roman','ALPHABETIC','alphabetic'].map((v,i):OfficeOption=>
-    [v,labelOf(['1, 2, 3','I, II, III','i, ii, iii','A, B, C','a, b, c'][i]!)]);
+    [v,labelOf(itemAt(['1, 2, 3','I, II, III','i, ii, iii','A, B, C','a, b, c'], i))]);
   const invalid=()=>new Error(tools.label(['标签须以字母或下划线开头，最多 40 个字符，不能包含空格。','Use up to 40 letters, digits, underscores or hyphens. Start with a letter or underscore.']));
   const actual=(d:Values)=>d.label||d.custom?.trim()||'';
   const dialog=openWordSettings(tools,anchor,['题注','Insert caption'],[{name:['题注','Caption'],fields:[
@@ -144,7 +144,7 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
     custom.delete(name);
     removed.add(normalize(name));
     select.remove(select.selectedIndex);
-    set(select,categories[table?1:target.objectKind==='equation'?2:0]!);
+    set(select,itemAt(categories, table?1:target.objectKind==='equation'?2:0));
   });
   const syncDelete=()=>{remove.disabled=!select.value||builtins.has(normalize(select.value))};
   select.addEventListener('input',syncDelete);
@@ -258,7 +258,7 @@ export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,loc
   const controls:HTMLElement[]=[];
   if (missing.length && locate) {
     const label=['定位失效引用','Find missing reference'] as const;
-    controls.push(missing.length===1 ? tools.action(label,'map-pin',()=>locate(stringValue(missing[0]!.id))) :
+    controls.push(missing.length===1 ? tools.action(label,'map-pin',()=>locate(stringValue(itemAt(missing, 0).id))) :
       tools.menu(label,'map-pin',missing.map((field,index)=>({
         label:(index+1)+' · '+stringValue(field.result).slice(0,60)+' · '+stringValue(field.instruction),
         run:()=>locate(stringValue(field.id)),
@@ -386,7 +386,7 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
     const name=stringValue(item.name),id=stringValue(item.startParagraphId);
     const first=paragraphIndex.get(id),last=paragraphIndex.get(stringValue(item.endParagraphId));
     if (!name || id===paragraphId || first===undefined || last===undefined || last<first || item.endOffset===undefined) continue;
-    const fragment=(index:number)=>stringValue(ordered[index]!.text).slice(
+    const fragment=(index:number)=>stringValue(itemAt(ordered, index).text).slice(
       index===first?numeric(item.startOffset):0,index===last?numeric(item.endOffset):undefined);
     // Do not allocate a whole multi-page selection for each menu item.
     let excerpt='';

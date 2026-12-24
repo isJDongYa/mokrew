@@ -1,5 +1,5 @@
 import { drawingTextWarpPaths } from '@mokrew/document/drawing/shape-geometry-core';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { shapePaint } from './slide-shape-geometry.js';
@@ -143,7 +143,7 @@ async function wordArtHit(vector: SVGSVGElement, output: SVGGElement, signal: Ab
   for (let row = 0; row < height; row++) {
     let start = -1;
     for (let col = 0; col <= width; col++) {
-      const ink = col < width && pixels[(row * width + col) * 4 + 3]! > 0;
+      const ink = col < width && itemAt(pixels, (row * width + col) * 4 + 3) > 0;
       if (ink && start < 0) start = col;
       if (!ink && start >= 0) {
         runs.push('M' + start + ' ' + row + 'h' + (col - start) + 'v1H' + start + 'Z');
@@ -187,7 +187,7 @@ export function slideWordArt(body: Fields, layout: Fields, paragraphs: Fields[],
     const group = Math.min(groupCount - 1, Math.floor(index * groupCount / lines.length + (lines.length === 1 ? (groupCount - 1) / 2 : 0)));
     const glyphs = svg('text', { id: 'slide-word-glyphs-' + crypto.randomUUID(), 'xml:space': 'preserve' });
     glyphs.style.whiteSpace = 'pre';
-    const path = useBaseline ? svg('textPath', { href: '#' + paths[group]!.id, startOffset: '50%' }) : undefined;
+    const path = useBaseline ? svg('textPath', { href: '#' + itemAt(paths, group).id, startOffset: '50%' }) : undefined;
     appendRuns(path ?? glyphs, paragraph, familyFor, fallbackColor, height * (useBaseline ? .55 : 1), defs, width, height, resource);
     if (path) {
       glyphs.setAttribute('text-anchor', 'middle');
@@ -200,10 +200,10 @@ export function slideWordArt(body: Fields, layout: Fields, paragraphs: Fields[],
     if (!vector.isConnected) return;
     for (const [index, { group, glyphs, path }] of sourceLines.entries()) {
       if (path) {
-        const length = glyphs.getComputedTextLength(), available = paths[group]!.getTotalLength();
+        const length = glyphs.getComputedTextLength(), available = itemAt(paths, group).getTotalLength();
         if (length > available * .96) path.setAttribute('textLength', String(available * .96));
         const siblings = sourceLines.filter(line => line.group === group);
-        const position = siblings.indexOf(sourceLines[index]!);
+        const position = siblings.indexOf(itemAt(sourceLines, index));
         if (position) glyphs.setAttribute('dy', String(position * Math.min(height / lines.length, 42)));
       } else {
         const rect = glyphs.getBBox();
@@ -211,7 +211,7 @@ export function slideWordArt(body: Fields, layout: Fields, paragraphs: Fields[],
         const band = 1 / siblings.length;
         defs.append(glyphs);
         const first = group * 2;
-        warpText(output, defs, glyphs, paths[first]!, paths[first + 1]!, siblings.indexOf(sourceLines[index]!) * band, band, rect);
+        warpText(output, defs, glyphs, itemAt(paths, first), itemAt(paths, first + 1), siblings.indexOf(itemAt(sourceLines, index)) * band, band, rect);
       }
     }
     if (output.childNodes.length) {

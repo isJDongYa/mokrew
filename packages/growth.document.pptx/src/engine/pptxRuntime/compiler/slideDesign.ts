@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { posix as path } from 'node:path';
@@ -490,7 +490,7 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
         const members = new Map(ordered.filter(node => targets.has(key(node))).map(node => [key(node), node]));
         if (members.size !== targets.size) throw new Error('PPTX planned layout order no longer names the same declarations');
         const positions = ordered.filter(node => members.has(key(node))).map(node => list.children.indexOf(node));
-        for (const [index, id] of plan.layoutOrder.entries()) list.children[positions[index]!] = members.get(id)!;
+        for (const [index, id] of plan.layoutOrder.entries()) list.children[itemAt(positions, index)] = members.get(id)!;
         save(master.partPath, masterDocument);
         record('move', part);
       } else if (current !== destination) {

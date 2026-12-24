@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -39,7 +40,7 @@ export function moveWordChapter(context: WordAstContext, command: WordCommand<'w
   const rawIndex = (index: number) => blocks[index] ? body.children.indexOf(blocks[index]) : body.children.length;
   const startIndex = rawIndex(start), stopIndex = rawIndex(stop);
   const destination = blocks[insert];
-  if (inlineSection && (stop === limit || insert === limit)) removeNode(directWordChild(blocks[end]!, 'pPr')!, inlineSection);
+  if (inlineSection && (stop === limit || insert === limit)) removeNode(directWordChild(itemAt(blocks, end), 'pPr')!, inlineSection);
   const chapter = body.children.splice(startIndex, stopIndex - startIndex);
   body.children.splice(destination ? body.children.indexOf(destination) : body.children.length, 0, ...chapter);
   if (inlineSection && (stop === limit || insert === limit)) {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { needsStripePrefix, selectorBands } from '../../compatibility/tableBands.js';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import type { NativeElement as Element } from '../../ast/wordNodes.js';
@@ -68,8 +69,8 @@ function selections(context: Context, table: Element) {
         };
         const rowMask = select();
         result.set(row,{properties:'trPr',mask:rowMask});
-        let column = rowGrids[index]!.before;
-        for (const cell of rowGrids[index]!.cells) {
+        let column = itemAt(rowGrids, index).before;
+        for (const cell of itemAt(rowGrids, index).cells) {
             const span = wordTableCellSpan(cell);
             const all = select(column,span);
             column += span;
@@ -113,7 +114,7 @@ function sync(context: Context, before: Map<Element,Selection>, table: Element, 
             setOoxmlAttribute(node,wordName(context as Parameters<typeof wordName>[0],'val'),mask);
         if (!old || value(old,'firstRow') !== undefined) {
             regionFlags.forEach((key,index) => {
-                if (prior?.[index] !== mask[index] || !old) setOoxmlAttribute(node,wordName(context as Parameters<typeof wordName>[0],key),mask[index]!);
+                if (prior?.[index] !== mask[index] || !old) setOoxmlAttribute(node,wordName(context as Parameters<typeof wordName>[0],key),mask.charAt(index));
             });
         }
     }

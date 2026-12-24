@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { readAvailability, readOcr } from './word-action-results.js';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -112,7 +113,7 @@ const whole=():Region=>({x:0,y:0,width:image.naturalWidth,height:image.naturalHe
       (modified()?t(' · 已校正',' · Edited'):''):'';
     for(const [index,item] of pages.entries()){
       const status=item.original===undefined?'':item.edited===item.original?t(' · 已识别',' · Recognized'):t(' · 已校正',' · Edited');
-      queue.options[index]!.textContent=(index+1)+' / '+pages.length+' · '+item.file.name+status;
+      itemAt(queue.options, index).textContent=(index+1)+' / '+pages.length+' · '+item.file.name+status;
     }
   }
   function draw(area:Region){

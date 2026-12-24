@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type StyleBase = { type: string|undefined; basedOn?: string };
 
 export function effectiveWordStyleParent(styles: ReadonlyMap<string, StyleBase>, id: string): string | undefined {
@@ -17,7 +18,7 @@ export function wordStyleInheritanceCycles(styles: ReadonlyMap<string, StyleBase
       const previous = index.get(cursor);
       if (previous !== undefined) {
         const cycle = chain.slice(previous);
-        const first = cycle.indexOf([...cycle].sort()[0]!);
+        const first = cycle.indexOf(itemAt([...cycle].sort(), 0));
         cycles.push([...cycle.slice(first), ...cycle.slice(0, first)]);
         break;
       }
@@ -27,5 +28,5 @@ export function wordStyleInheritanceCycles(styles: ReadonlyMap<string, StyleBase
     }
     for (const id of chain) complete.add(id);
   }
-  return cycles.sort((a, b) => a[0]!.localeCompare(b[0]!));
+  return cycles.sort((a, b) => itemAt(a, 0).localeCompare(itemAt(b, 0)));
 }

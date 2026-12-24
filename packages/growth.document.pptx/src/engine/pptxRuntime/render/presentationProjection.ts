@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { chartSharing } from '../ast/chartSharing.js';
 import { staticModelPreview, type PptxModel3d } from '../ast/model3d.js';
 import { projectZoom,type PptxZoom } from '../ast/slideAlternatives.js';
@@ -61,7 +62,7 @@ function renderShapes(deck:ProjectablePresentation,shapes: readonly ProjectableS
     const model = shape.type === 'image' && shape.id ? models?.get(shape.id) : undefined;
     const modelPreview = model && staticModelPreview(model, shape.resourceId);
     const groupCompensation = shape.type === 'group' && children?.length === 1
-      ? pptxGroupCompensationReason(shape, children[0]!) : undefined;
+      ? pptxGroupCompensationReason(shape, itemAt(children, 0)) : undefined;
     if (!('workbookAst' in shape) && !('pictureEffectMarkup' in shape) && !('pictureFillMarkup' in shape)
       && !shape.zoom && !('diagramMarkup' in shape) && !groupCompensation && !modelPreview && children === shape.children) return shape;
     const { workbookAst: _book, pictureEffectMarkup: _effects, pictureFillMarkup: _picture,

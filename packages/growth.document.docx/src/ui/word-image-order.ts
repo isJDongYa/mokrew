@@ -1,5 +1,6 @@
 
 // The local recognizer reports normalized rectangles with the origin at bottom left.
+import { itemAt } from '@mokrew/contracts/field-values';
 export type WordImageLine={text:string;rect:[number,number,number,number];confidence:number};
 type Row=WordImageLine[];
 const middle=(line:WordImageLine)=>(line.rect[1]+line.rect[3])/2;
@@ -11,7 +12,7 @@ function splitAt(rows:Row[],aspect:number) {
   // Only a recurring wide gutter supports reading down a column.
   const events:{at:number;delta:number}[]=[];
   for(const row of rows) for(let i=1;i<row.length;i++){
-    const a=row[i-1]!,b=row[i]!;
+    const a=itemAt(row, i-1),b=itemAt(row, i);
     const space=b.rect[0]-a.rect[2];
     if(space<.04 || space*aspect<1.5*Math.min(height(a),height(b)))continue;
     events.push({at:a.rect[2],delta:1},{at:b.rect[0],delta:-1});

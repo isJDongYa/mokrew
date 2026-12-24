@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type Point = readonly [number, number];
 type Space = Readonly<{ x: number; y: number; width: number; height: number }>;
 
@@ -56,11 +57,11 @@ export function readVmlClipPaths(value: string, space: Space): string[] | undefi
     if (values.length < count || values.length % count) return;
     if (cmd === 'qb') {
       const points: Point[] = [];
-      for (let i = 0; i < values.length; i += 2) points.push(point(values[i]!, values[i + 1]!));
+      for (let i = 0; i < values.length; i += 2) points.push(point(itemAt(values, i), itemAt(values, i + 1)));
       if (points.length < 2) return;
       if (!path.length) go('M', points.at(-1)!);
       for (let i = 0; i < points.length - 1; i++) {
-        const a = points[i]!, b = points[i + 1]!;
+        const a = itemAt(points, i), b = itemAt(points, i + 1);
         cursor = i === points.length - 2 ? b : point((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
         path.push(`Q ${text(a)} ${text(cursor)}`);
       }

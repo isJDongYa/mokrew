@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   WordAstContext, WordAstView, WordDocumentEditCommand, WordMoveRange, WordPartChanges, WordSettingsPart,
   WordTextRunEdit,
@@ -74,7 +74,7 @@ function resolveWordRevision(context: WordAstView, revisionId: string, resolutio
     let matches = 0;
     const resolveChildren = (parent: OoxmlXmlParent, ancestors: OoxmlXmlParent[] = []) => {
         for (let index = 0; index < parent.children.length; index += 1) {
-            const child = parent.children[index]!;
+            const child = itemAt(parent.children, index);
             if (child.kind !== 'element')
                 continue;
             const revisionKind = wordRevisionContainerKind(child);
@@ -180,7 +180,7 @@ function resolveWordTableStructureRevision(context: WordAstView, revisionId: str
     const kinds = new Set(matches.map(({ kind }) => kind));
     if (kinds.size !== 1)
         throw new Error(`DOCX structure revision ${revisionId} mixes incompatible operations`);
-    const kind = matches[0]!.kind;
+    const kind = itemAt(matches, 0).kind;
     const removesStructure = resolution === 'accept'
         ? kind === 'row-delete' || kind === 'cell-delete'
         : kind === 'row-insert' || kind === 'cell-insert';
@@ -201,7 +201,7 @@ function resolveWordTableStructureRevision(context: WordAstView, revisionId: str
         }
         return true;
     }
-    const firstCell = matches[0]!.owner;
+    const firstCell = itemAt(matches, 0).owner;
     const firstRow = tableMemberOwner(context.root, firstCell);
     const table = firstRow && tableMemberOwner(context.root, firstRow);
     if (!firstRow || !isWord(firstRow, 'tr') || !table || !isWord(table, 'tbl')) {
@@ -246,7 +246,7 @@ function unwrapWordMoveRange(context: WordAstView, parent: OoxmlXmlParent, start
 
 function unwrapWordMoveRevisions(context: WordAstView, parent: OoxmlXmlParent, revisionIds: ReadonlySet<string>): void {
     for (let index = 0; index < parent.children.length; index += 1) {
-        const child = parent.children[index]!;
+        const child = itemAt(parent.children, index);
         if (child.kind !== 'element')
             continue;
         const isMove = wordNamespaces.has(child.name.namespaceUri)

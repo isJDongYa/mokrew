@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { cloneOoxmlNode, findOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { findRelatedWordPart } from './wordDocumentEditor.part03.js';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
@@ -33,7 +34,7 @@ export function sliceWordPages(context:DraftContext, range:WordPageSlice) {
     const {id,offset=0}=point;
     const matches=nodes.filter((p,i)=>paragraphId(p,i)===id);
     if(matches.length!==1 || !Number.isSafeInteger(offset) || offset<0)throw new Error('无法定位分页边界，请刷新文档。');
-    const p=matches[0]!;
+    const p=itemAt(matches, 0);
     let node=p,row:Element|undefined;
     while(parents.get(node)&&parents.get(node)!==body){
       if(isWord(node,'tr'))row=node;
@@ -75,7 +76,7 @@ export function sliceWordPages(context:DraftContext, range:WordPageSlice) {
   if(stop?.offset && (!first?.offset || first.p!==stop.p))trimParagraph(stop.p,0,stop.offset);
   const pageBreak=(p:Element) => isWord(p,'p') && !section(p) && within(p,'br').some(n=>attr(n,'type')==='page')
     && !within(p,'t').length && !within(p,'drawing').length;
-  while(chosen.length && pageBreak(chosen[0]!))chosen.shift();
+  while(chosen.length && pageBreak(itemAt(chosen, 0)))chosen.shift();
   while(chosen.length && pageBreak(chosen.at(-1)!))chosen.pop();
   if(!chosen.length)throw new Error('此范围只有空白分页，请选择包含正文的页段。');
   const last=chosen.at(-1)!;

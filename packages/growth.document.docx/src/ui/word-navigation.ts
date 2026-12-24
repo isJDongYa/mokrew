@@ -1,4 +1,4 @@
-import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { chapterMoves } from '@mokrew/docx-shared/chapter-move';
 import { bookmarkActions } from './word-bookmark-controls.js';
 import { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -157,11 +157,11 @@ export function createWordNavigation(options: WordNavigationHost) {
         },
       } : undefined);
       headings.append(tree.tree);
-      markHeadingPage = page => tree.select(rows.findLast(heading => heading.page <= page)?.id ?? rows[0]!.id);
+      markHeadingPage = page => tree.select(rows.findLast(heading => heading.page <= page)?.id ?? itemAt(rows, 0).id);
       if (web) {
         const positions = new Map(list(word.blocks).map((block, index) => [text(block.id), index]));
         const at = positions.get(options.paragraphId()) ?? 0;
-        tree.select(rows.findLast(heading => (positions.get(heading.id) ?? Infinity) <= at)?.id ?? rows[0]!.id);
+        tree.select(rows.findLast(heading => (positions.get(heading.id) ?? Infinity) <= at)?.id ?? itemAt(rows, 0).id);
       } else markHeadingPage(wordPage);
     }
     const namedBookmarks = bookmarks.filter(item => !text(item.name).startsWith('_'));

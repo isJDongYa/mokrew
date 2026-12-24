@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { posix } from 'node:path';
@@ -16,7 +17,7 @@ const attachmentLimit = 20 * 1024 * 1024;
 export function addPptxAstAttachment(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries) {
   const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const { fileName } = command;
   if (!fileName || !command.base64) throw new TypeError('PPTX attachment requires a file name and base64 data');
   const attachment = attachmentBytes(fileName, command.base64);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns, childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
 type Node = Parameters<typeof childOoxmlElements>[0];
@@ -75,8 +76,8 @@ export function readWordVmlAnchor(shape: Node, style: ReadonlyMap<string,string>
   if (coords.length >= 6 && coords.length % 2 === 0 && coords.every(Number.isFinite)
     && dims.length === 2 && dims.every(value=>Number.isFinite(value) && value>0) && origin.length===2 && origin.every(Number.isFinite)) {
     for (let index=0; index<coords.length; index+=2) {
-      const x=(coords[index]! - origin[0]!) * 21600 / dims[0]!;
-      const y=(coords[index+1]! - origin[1]!) * 21600 / dims[1]!;
+      const x=(itemAt(coords, index) - itemAt(origin, 0)) * 21600 / itemAt(dims, 0);
+      const y=(itemAt(coords, index+1) - itemAt(origin, 1)) * 21600 / itemAt(dims, 1);
       if (Number.isFinite(x) && Number.isFinite(y)) points.push({ x,y });
     }
   }

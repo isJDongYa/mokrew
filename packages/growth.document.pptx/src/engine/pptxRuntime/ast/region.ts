@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingBounds, DrawingFrame, DrawingPoint as Point } from '@mokrew/pptx-shared/drawing-frame';
 import type { Presentation, Shape, Slide } from './agentView.js';
@@ -68,7 +68,7 @@ export function inspectPptxRegion(slide: Slide, size: Size, value: unknown, offs
         if (polygon.length !== 4) { unresolved++; return }
         const intersection = clipToRectangle(polygon, mask);
         if (Math.abs(area(intersection)) < 1) {
-          if (Math.abs(area(polygon)) >= 1 || !lineIntersects(relative(polygon[0]!), relative(polygon[2]!), rect)) return;
+          if (Math.abs(area(polygon)) >= 1 || !lineIntersects(relative(itemAt(polygon, 0)), relative(itemAt(polygon, 2)), rect)) return;
         }
         const text = cell ? cell.text : shape.text;
         hits.push({ shapeId: shape.id, nodeId: 'pptx:shape:' + slide.id + ':' + shape.id, layer, groupPath,
@@ -104,7 +104,7 @@ export function inspectPptxRegion(slide: Slide, size: Size, value: unknown, offs
     let truncated = false;
     for (let j = 0; j < offset + i; j++) {
       if (tested++ >= 100_000 || framesAbove.length >= 16) { truncated = true; break }
-      const upper = hits[j]!;
+      const upper = itemAt(hits, j);
       if (hit.layer === upper.layer || Math.abs(area(upper.intersection)) < 1) continue;
       const a=hit.bounds, b=upper.bounds;
       if (a.x+a.width<b.x || b.x+b.width<a.x || a.y+a.height<b.y || b.y+b.height<a.y) continue;

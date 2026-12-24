@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
@@ -24,7 +25,7 @@ import { copyNamespaces, directShapes, identityNodes, partTypes, partsComparison
 export function pastePptxAstShapes(ast: PresentationSnapshot, command: PresentationEdit, sourceEntries: OoxmlArchiveEntries, drawingFragment?: import('../parser/shapeClipboard.js').DrawingFragment) {
   const slideIndex = ast.presentation.slides.findIndex((item: PresentationSlide) => item.id === command.slideId);
   if (slideIndex < 0) throw new Error('PPTX slide was not found: ' + command.slideId);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const data = decodePptxShapeClipboard(command.dataBase64, drawingFragment);
   const { source, manifest } = data;
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);

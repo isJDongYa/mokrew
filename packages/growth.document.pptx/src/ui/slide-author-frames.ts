@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 type Line = { start:number; end:number; paragraph:number; x:number; y:number; width:number };
 export type SlideFrame = {scale:number;displayScale?:number;clipped:boolean;exhausted:boolean;lines:Line[]};
 
@@ -40,7 +40,7 @@ export function slideFramePainter(box:HTMLElement, shape:HTMLElement, frame:Slid
       if (!runs.length || parent.childNodes.length!==runs.length ||
           !runs.every((run): run is HTMLSpanElement=>run instanceof HTMLSpanElement && !run.childElementCount && !!run.textContent) ||
           lines[0]?.start!==offset || lines.at(-1)?.end!==offset+parent.textContent.length ||
-          lines.some((l,i)=>l.end<=l.start || i>0 && l.start!==lines[i-1]!.end)) return false;
+          lines.some((l,i)=>l.end<=l.start || i>0 && l.start!==itemAt(lines, i-1).end)) return false;
       jobs.push({parent,runs,lines});
       offset+=parent.textContent.length+1;
     }
@@ -48,11 +48,11 @@ export function slideFramePainter(box:HTMLElement, shape:HTMLElement, frame:Slid
     for (const {parent,runs,lines} of jobs) {
       const parts:HTMLElement[]=[];
       original.push({parent,runs,parts});
-      let index=0,offset=lines[0]!.start;
+      let index=0,offset=itemAt(lines, 0).start;
       for (const line of lines) {
         const pieces:HTMLElement[]=[];
         for (let pos=line.start;pos<line.end;) {
-          const run=runs[index]!;
+          const run=itemAt(runs, index);
           const next=offset+run.textContent.length;
           const end=Math.min(next,line.end);
           const copy=run.cloneNode(false) as HTMLElement;
@@ -65,7 +65,7 @@ export function slideFramePainter(box:HTMLElement, shape:HTMLElement, frame:Slid
           if (end===next) {index++;offset=end}
           pos=end;
         }
-        const part=pieces.length===1?pieces[0]!:box.ownerDocument.createElement('span');
+        const part=pieces.length===1?itemAt(pieces, 0):box.ownerDocument.createElement('span');
         if (pieces.length>1) part.append(...pieces);
         part.dataset.slideLine=String(line.start);
         part.style.left=line.x*100+'%';
@@ -82,7 +82,7 @@ export function slideFramePainter(box:HTMLElement, shape:HTMLElement, frame:Slid
       if (current.length) clear();
       return false;
     }
-    if (current.length && !box.contains(current[0]!.part)) clear();
+    if (current.length && !box.contains(itemAt(current, 0).part)) clear();
     if (!current.length && !build()) return false;
     box.dataset.slideTextOwner='engine';
     box.style.setProperty('--slide-text-scale',String(frame.displayScale??frame.scale));
@@ -97,7 +97,7 @@ export function slideFramePainter(box:HTMLElement, shape:HTMLElement, frame:Slid
     const extent=parseFloat(getComputedStyle(box).width);
     const metrics=probes.map(({part,marker})=>[marker.offsetTop,parseFloat(getComputedStyle(part).width)] as const);
     for (const [i,{part,marker,line}] of probes.entries()) {
-      const [ascent,advance]=metrics[i]!;
+      const [ascent,advance]=itemAt(metrics, i);
       marker.remove();
       part.style.marginTop=-ascent+'px';
       if (advance>0 && extent>0) part.style.transform='scaleX('+line.width*extent/advance+')';

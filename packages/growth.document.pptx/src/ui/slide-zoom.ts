@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { PageZoomControls, ZoomPoint } from '@mokrew/document/ui/document-pages';
 import { button, input } from '@mokrew/workbench/ui/elements';
@@ -65,7 +66,7 @@ export function connectSlideZoom(app: Workbench, viewport: HTMLElement, signal: 
   let pinch: { center: ZoomPoint; distance: number } | undefined;
   const measure = (touches: TouchList) => {
     if (touches.length !== 2) return;
-    const first = touches[0]!, second = touches[1]!;
+    const first = itemAt(touches, 0), second = itemAt(touches, 1);
     return { center: { x: (first.clientX + second.clientX) / 2, y: (first.clientY + second.clientY) / 2 },
       distance: Math.max(1, Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY)) };
   };

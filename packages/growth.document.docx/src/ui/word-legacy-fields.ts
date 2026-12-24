@@ -1,6 +1,6 @@
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { element } from '@mokrew/workbench/ui/elements';
-import { isList, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 
 const kinds: Record<string, Caption> = {
@@ -63,7 +63,7 @@ export function wordLegacyFormTool(tools: OfficeTools, bodyFields: Fields[], edi
       choice!.value = value || fallback || '';
       text.value = isText ? value || stringValue(data.defaultValue) : '';
       const validate = () => {
-        const stale = !isText && (!choice!.selectedOptions.length || choice!.selectedOptions[0]!.disabled);
+        const stale = !isText && (!choice!.selectedOptions.length || itemAt(choice!.selectedOptions, 0).disabled);
         const notes: string[] = [];
         if (stale) notes.push(tools.label(['请重新选择有效项','Select an available entry']));
         if (isText && data.inputType==='number') notes.push(tools.label(['数字','Number']));

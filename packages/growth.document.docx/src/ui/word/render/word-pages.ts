@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { balanceDocxColumns, docxOrphanLines, docxConstraintOrigins, docxFloatFeedback, sameDocxFloatPositions, docxContinuationLimit, type DocxLayoutProfile, exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys, docxCheckpointIdentity, resumeDocxPageCheckpoint, saveDocxPageCheckpoint, type DocxTableCursor } from '@mokrew/docx-shared/reflow';
 import { continueNote, continueParagraph, continueTable, noteCursor, tableCursor, type WordPageState, type WordPageTransfer } from './word-continuation.js';
 import { wordFragmentStart, planWordParagraphSplit } from './word-paragraph-flow.js';
@@ -41,7 +42,7 @@ type WordPageLayout = { papers: Paper[]; checkpoint?:WordPageState; revisedFootn
 // measuring or splitting, including a table cell's outside edges.
 export function applyWordContextSpacing(blocks: Fields[], nodes: HTMLElement[], cell=false) {
   for (let i=0;i<blocks.length;i++) {
-    const block=blocks[i]!;
+    const block=itemAt(blocks, i);
     const node=nodes[i];
     if (block.type!=='paragraph'||!node) continue;
     const style=object(block.paragraphFormat);
@@ -176,7 +177,7 @@ function verticalBands(flow: (PageChunk & {node: HTMLElement})[], probe: HTMLEle
       bands.push(item);
       continue;
     }
-    const wrap = band && used + advances[i]! > width + .05;
+    const wrap = band && used + itemAt(advances, i) > width + .05;
     if (!band || item.before || wrap || direction !== band.dataset.wordVerticalBand) {
       band = element('div', 'word-vertical-band');
       band.dataset.wordVerticalBand = direction;
@@ -188,7 +189,7 @@ function verticalBands(flow: (PageChunk & {node: HTMLElement})[], probe: HTMLEle
     }
     item.node.style.flex = 'none';
     band.append(item.node);
-    used += advances[i]!;
+    used += itemAt(advances, i);
   }
   probe.replaceChildren(...bands.map(item => item.node));
   return bands;
@@ -304,8 +305,8 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
         placements=floatingWordPlacements(papers,viewport,frames);
         const fixed=sameDocxFloatPositions(result.pinned,placements);
         for(const item of placements)if(result.changed.has(item.id)){
-          const node=papers[item.page]!.node;
-          recordWordBreak(node,result.reason,item.id,0,item.height,papers[item.page]!.height-item.y);
+          const node=itemAt(papers, item.page).node;
+          recordWordBreak(node,result.reason,item.id,0,item.height,itemAt(papers, item.page).height-item.y);
           const frame=frames.get(item.id)?.frame;
           if(frame){
             frame.dataset.wordFloatResolution=fixed?'pinned':'limited';
@@ -320,7 +321,7 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
   }
   paintWordPageMargins(word, papers, viewport, borderImage, resume, checkpoint);
   if(checkpoint && transfer?.receive)transfer.receive(saveDocxPageCheckpoint(identity(transfer),checkpoint));
-  if (active && papers.length) papers[0]!.node.dataset.wordReflow=active.finish();
+  if (active && papers.length) itemAt(papers, 0).node.dataset.wordReflow=active.finish();
   else if (reflow && !transfer) {
     reflow.cache.generation = (reflow.cache.generation ?? 0) + 1;
     reflow.cache.last=undefined;
@@ -358,7 +359,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
   const owners=new Map<string,number>();
   if(resume){
     for(const [key,index] of resume.numbering.owners)if(index<resume.section){
-      const source=sections[index]!;
+      const source=itemAt(sections, index);
       countFootnotes({section:source});
       owners.set(key,index);
       if(restartByPage)footnoteSections.set(key,source);
@@ -658,7 +659,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           observed=true;
           if (pass && !remeasured.has(index)) {
             remeasured.add(index);
-            const origin=origins![index]!;
+            const origin=itemAt(origins!, index);
             if (origin < index) {
               const group=dependencies.get(origin)??[];
               group.push(index);
@@ -740,10 +741,10 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     // has consumed any space. Reuse those sheets as the text catches up.
     const tablePages = new Map<number, ReturnType<typeof makeBody> & { page: Paper }>();
     let draftingFloat = false;
-    let body = containers[0]!;
+    let body = itemAt(containers, 0);
     let trailingMargin = 0;
     const remainingNotes: HTMLElement[] = [];
-    const measure = (index: number) => measurements.get(columns[column]!.width)![index]!;
+    const measure = (index: number) => itemAt(measurements.get(itemAt(columns, column).width)!, index);
     function footnotes(nodes: readonly HTMLElement[]): string[] {
       const keys = new Set<string>();
       for (const node of nodes) for (const marker of node.querySelectorAll<HTMLElement>('[data-word-note-ref]')) {
@@ -754,7 +755,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     }
     function noteSpace(keys: readonly string[], anchorHeight: number): number {
       if (!keys.length) return 0;
-      let reserved = page.separator ? 0 : separators[0]!.height;
+      let reserved = page.separator ? 0 : itemAt(separators, 0).height;
       for (const key of keys) {
         const note = notes.get(key)!;
         if (reserved + note.height > capacity - anchorHeight) {
@@ -781,7 +782,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     function fillNotes(allowOversized = false): void {
       try {
         while (remainingNotes.length) {
-          const entry = remainingNotes[0]!;
+          const entry = itemAt(remainingNotes, 0);
           const separator = page.separator ? undefined : separators[entry.hasAttribute('data-word-footnote-continuation') ? 1 : 0];
           const room = capacity - Math.max(tallest, used) - page.reserved - (separator?.height ?? 0);
           const fitted = room > 0 ? fitWordFootnote(entry, room, measureNote) : {};
@@ -809,7 +810,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     const anchor=(index:number)=>String(flow[index]?.block.id??flow[index]?.block.drawingId??'');
     if(start){
       if(start.next.block>flow.length || start.next.id!==anchor(start.next.block) || start.nextColumn!==0 ||
-        start.widths.length!==columns.length || start.widths.some((width,i)=>width!==columns[i]!.width))
+        start.widths.length!==columns.length || start.widths.some((width,i)=>width!==itemAt(columns, i).width))
         throw new Error('续排位置或栏宽已变，请重新分页。');
       for(const saved of start.notes){
         const entry=notes.get(saved.id);
@@ -826,7 +827,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       if (breakKind === 'column' && column < columns.length - 1) {
         tallest = Math.max(tallest, used);
         used = 0;
-        body = containers[++column]!;
+        body = itemAt(containers, ++column);
       } else {
         // A physical break always begins in column zero. Preserve the prior
         // column for diagnostics, and each split cell's own source position.
@@ -850,7 +851,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         offset = column = used = tallest = 0;
         ({ containers, capacity } = staged ?? makeBody(false));
         if (draftingFloat) tablePages.set(pages.length - 1, { page, containers, capacity });
-        body = containers[0]!;
+        body = itemAt(containers, 0);
         if (!draftingFloat) fillNotes(breakKind === 'page' && remainingNotes.length > 0);
       }
     }
@@ -878,7 +879,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         column,required,capacity-page.reserved-used);
     }
     function measureParagraph(node: HTMLElement) {
-      probeBody.style.width = columns[column]!.width + 'px';
+      probeBody.style.width = itemAt(columns, column).width + 'px';
       probeBody.append(node);
       viewport.append(probe);
       try { layoutWordTabs(node); return blockSize(node) } finally { node.remove(); probe.remove() }
@@ -908,7 +909,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         if (obstructions.length) {
           const columnMargin = shared && page === preceding ? paperMargin(layout, settings, completed + pages.length).margin.left : page.margin.left;
           const area = { left: columnMargin + columns.slice(0, column).reduce((x, track) => x + track.width + track.gap, 0),
-            top: page.margin.top + offset + used + measuredSize.before - collapsed, width: columns[column]!.width, height: measuredSize.height };
+            top: page.margin.top + offset + used + measuredSize.before - collapsed, width: itemAt(columns, column).width, height: measuredSize.height };
           viewport.append(probe);
           try { wrapped = planWordWrappedParagraph(node, probeBody, area, obstructions) }
           finally { probe.remove() }
@@ -924,7 +925,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           noteHeight:reserved, collapsed,
         }, style.keepLines === true, delta => {
           const next = index + delta;
-          if (!flow[next] || flow[next].before || object(flow[next - 1]!.block.paragraphFormat).keepWithNext !== true) return;
+          if (!flow[next] || flow[next].before || object(itemAt(flow, next - 1).block.paragraphFormat).keepWithNext !== true) return;
           return measure(next);
         });
         if (relaxed !== undefined) decision('keep-next-relaxed',node,relaxed);
@@ -938,7 +939,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         if (keep) decision(chain > size.height ? 'keep-next' : 'keep-lines',node,chain+reserved);
         if (!keep) {
           if (style.keepLines === true && size.height > emptyPageCapacity) decision('keep-lines-relaxed',node,size.height);
-          const width = columns[column]!.width;
+          const width = itemAt(columns, column).width;
           function fitFragment(noteHeight: number) {
             const room = capacity - used - page.reserved - noteHeight - (size.before - collapsed);
             if (wrapped) return wrapped.prefix(room, minimumLines, canAdvance);
@@ -988,7 +989,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       if(pinned && (pinned.get(String(block.id))??-1)>=pages.length && (used>0||tallest>0||offset>0))advance('page');
       if (node.tagName === 'P') {
         for (const source of dependencies.get(index)??[]) {
-          pass!.dependency(pages.length,identities![index]!,identities![source]!,source-index+1);
+          pass!.dependency(pages.length,itemAt(identities!, index),itemAt(identities!, source),source-index+1);
         }
         // Keep chains depend on the following block. Split, wrapped and
         // note-bearing paragraphs always go through the full fitting path.
@@ -1099,12 +1100,12 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           if (!draftingFloat) spacer = origin;
         } else body.append(table);
         if (repeatHeader) for (let header = 0; header < repeat; header++) {
-          const clone = rows[header]!.cloneNode(true) as HTMLTableRowElement;
+          const clone = itemAt(rows, header).cloneNode(true) as HTMLTableRowElement;
           clone.dataset.wordRepeatedHeader = '';
           restoreWordInlineStyles(clone, measure(index).rowStyles[header] ?? []);
           for (const marker of clone.querySelectorAll<HTMLElement>('[data-word-note-ref][id]')) marker.removeAttribute('id');
           table.append(clone);
-          used += measure(index).rows[header]!;
+          used += itemAt(measure(index).rows, header);
         }
         return table;
       }
@@ -1118,10 +1119,10 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       rowGroups: for (let rowIndex = restoredTable?.row??0; rowIndex < rows.length;) {
         let end = rowIndex === 0 ? Math.min(rows.length, repeat + 1) : rowIndex + 1;
         // A single merged cell must stay with the continuation rows that belong to it.
-        for (let row = rowIndex; row < end; row++) for (const cell of rows[row]!.cells) {
+        for (let row = rowIndex; row < end; row++) for (const cell of itemAt(rows, row).cells) {
           end = Math.min(rows.length, Math.max(end, row + cell.rowSpan));
         }
-        const last = rows[end - 1]!;
+        const last = itemAt(rows, end - 1);
         if(checkpointAfter!==undefined)pendingRow=()=>tableCursor(rows,last.dataset.wordRowFragment==='continuation'?end-1:rowIndex,expansions);
         const individual = end - 1 >= repeat && (end === rowIndex + 1 || rowIndex === 0 && end === repeat + 1)
           && rows.slice(rowIndex, end).every((row, i) => [...row.cells].every(cell =>
@@ -1133,7 +1134,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         const old=canRestoreRows && !expanded.has(last) && checkpoint('r/'+index+'/'+rowIndex,[
           Boolean(table),repeat,end,rowSources.slice(rowIndex,end),
           [...measurements.values()].map(rows=>{
-            const m=rows[index]!;
+            const m=itemAt(rows, index);
             return [m.tableGeometry,m.rows.slice(0,repeat),m.rows.slice(rowIndex,end)];
           }),
         ],true);
@@ -1141,8 +1142,8 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           for(const kind of old.advances) {advance(kind);table=undefined}
           const fragment=openTable(!table && rowIndex>=repeat);
           for(let row=rowIndex;row<end;row++) {
-            restoreWordInlineStyles(rows[row]!,measure(index).rowStyles[row]??[]);
-            fragment.append(rows[row]!);
+            restoreWordInlineStyles(itemAt(rows, row),measure(index).rowStyles[row]??[]);
+            fragment.append(itemAt(rows, row));
           }
           used=old.used;
           trailingMargin=old.trailing;
@@ -1176,7 +1177,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
             if(checkpointAfter!==undefined)expansions.push([rowIndex,end,rowIndex===0?repeat:0]);
             for (const row of group) expanded.add(row);
             pass?.splitRow();
-            decision('merge-split', group[0]!, total + repeated);
+            decision('merge-split', itemAt(group, 0), total + repeated);
             continue rowGroups;
           }
           if (mustBreak && individual && (last.dataset.wordCanSplit !== 'false' || !canAdvance)) {
@@ -1285,12 +1286,12 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         const fit=balanceDocxColumns(sizes,capacity);
         if(fit){
           for(const [i,part] of fit.entries())for(let j=part.start;j<part.end;j++){
-            restoreWordInlineStyles(tail[j]!.node,sizes[i]![j]!.inlineStyles);
-            containers[i]!.append(tail[j]!.node);
+            restoreWordInlineStyles(itemAt(tail, j).node,itemAt(itemAt(sizes, i), j).inlineStyles);
+            itemAt(containers, i).append(itemAt(tail, j).node);
           }
           tallest=Math.max(...fit.map(p=>p.height));
           used=fit.at(-1)!.height;
-          containers[0]!.parentElement!.dataset.wordBalanced=fit.map(item=>item.end).join(',');
+          itemAt(containers, 0).parentElement!.dataset.wordBalanced=fit.map(item=>item.end).join(',');
         }
       }
     }

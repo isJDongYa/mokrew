@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { posix as path } from 'node:path';
 import type { InitialPptxAst } from '../ast/initial.js';
 import { OOXML_NAMESPACE as namespace } from '@mokrew/document/opc/ooxml/namespaces';
@@ -47,7 +48,7 @@ function standardTheme(theme: Design['themes'][number]): string {
 
 export function compileInitialPptx({ presentation: design }: InitialPptxAst): Uint8Array {
   const { partPath: main, slideSize, notesSize, slides, layouts, defaultRun } = design;
-  const master = design.masters[0]!;
+  const master = itemAt(design.masters, 0);
   const theme = master.theme;
   const entries = new Map<string, Uint8Array>();
   const overrides: Record<string, string> = {};

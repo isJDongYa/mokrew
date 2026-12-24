@@ -1,7 +1,7 @@
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
 import { configureHandoutGrid } from './slide-handout-layout.js';
 import { button, cursor, element } from '@mokrew/workbench/ui/elements';
-import { isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -134,7 +134,7 @@ export function mountSlideMasterView(app: Workbench, presentation: Fields, nav: 
     if (index < 0) return;
     const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
     const next = step ? rows[index + step] : event.key === 'Home' ? rows[0] : event.key === 'End' ? rows.at(-1)
-      : event.key === 'ArrowLeft' ? parents.get(row) : event.key === 'ArrowRight' && parents.get(rows[index + 1]!) === row ? rows[index + 1] : undefined;
+      : event.key === 'ArrowLeft' ? parents.get(row) : event.key === 'ArrowRight' && parents.get(itemAt(rows, index + 1)) === row ? rows[index + 1] : undefined;
     if (!next) return;
     event.preventDefault();
     event.stopPropagation();

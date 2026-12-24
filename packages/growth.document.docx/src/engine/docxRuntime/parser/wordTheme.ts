@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { resolveWordThemeColor, wordThemeSlotName } from '@mokrew/docx-shared/theme-tone';
 import { readThemeFormats, type ThemeFormats } from './wordThemeFormats.js';
 import { docxSharedValue } from '../ast/sharedValues.js';
@@ -62,7 +63,7 @@ function themeFamily(root: WordThemeElement) {
   const lists = childOoxmlElements(root,ns,'extLst');
   if (lists.length!==1) return;
   const matches: WordThemeElement[] = [];
-  for (const ext of childOoxmlElements(lists[0]!,ns,'ext')) {
+  for (const ext of childOoxmlElements(itemAt(lists, 0),ns,'ext')) {
     const children = childOoxmlElements(ext,undefined,undefined);
     const uri = getOoxmlAttribute(ext,'','uri')?.trim();
     // Office-authored themes also use a GUID for this same extension slot.
@@ -71,9 +72,9 @@ function themeFamily(root: WordThemeElement) {
     if (node!.name.namespaceUri===themeNamespace && node!.name.localName==='themeFamily') matches.push(node!);
   }
   if (matches.length!==1) return;
-  const family = matches[0]!;
+  const family = itemAt(matches, 0);
   const children = childOoxmlElements(family,undefined,undefined);
-  if (children.length>1 || children.length && (children[0]!.name.namespaceUri!==themeNamespace || children[0]!.name.localName!=='extLst')) return;
+  if (children.length>1 || children.length && (itemAt(children, 0).name.namespaceUri!==themeNamespace || itemAt(children, 0).name.localName!=='extLst')) return;
   const name = getOoxmlAttribute(family,'','name');
   const id = themeGuid(family,'','id'), variantId = themeGuid(family,'','vid');
   if (typeof name==='string' && id && variantId) return {name,id,variantId};

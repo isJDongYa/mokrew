@@ -1,5 +1,5 @@
 import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
   PresentationSnapshot, PresentationTheme, TextStyle, TextSettings, TextBullet,
@@ -545,7 +545,7 @@ function insertBetweenEquations(body: OoxmlXmlElement, element: PresentationDraw
   const index = runs.findIndex((r) => r.math?.ordinal === equation);
   if (index < 0 || !runs[index+1]?.math || runs[index]?.text !== left || runs[index+1]?.text !== right)
     throw new Error('PPTX adjacent equations have changed');
-  const parent = elementChildren(body,'p')[paragraph]!;
+  const parent = itemAt(elementChildren(body,'p'), paragraph);
   const children = elementChildren(parent);
   const boxes = children.filter(n=>n.name.namespaceUri===OOXML_NAMESPACE.drawing2010 && n.name.localName==='m');
   const a = boxes[equation], b = boxes[equation+1];
@@ -614,7 +614,7 @@ export function projectPptxCellTextRange(ast: PresentationSnapshot, paragraphs: 
   return Object.freeze(paragraphs.map((paragraph, index) => !changed[index] ? paragraph
     : Object.freeze(command.kind === 'presentation.setParagraphProperties'
       ? { ...paragraph, ...formatted[index], runs: paragraph.runs }
-      : { ...paragraph, runs: formatted[index]!.runs })));
+      : { ...paragraph, runs: itemAt(formatted, index).runs })));
 }
 
 function editableTextMarkup(native: {syntax?: OoxmlXmlElement} | undefined, element: PresentationDrawing, pending: Set<unknown>, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
@@ -650,7 +650,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
   if (!updateSyntax && !inlineMath && !pptxTextRangeCommands.has(command.kind!)) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const element = findTextShape(slide.elements, command.shapeId);
   if (!element) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (!updateSyntax && element.locks?.noTextEdit) throw new Error(`PPTX text editing is locked for shape ${element.id} (noTextEdit)`);
@@ -810,7 +810,7 @@ function projectTextBodyMarkup(body: OoxmlXmlElement, nativeSlide: Partial<Nativ
   const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_PPTX_NAMESPACES,
     { onElement: sourceNodes && ((source, effective) => { sourceNodes.set(effective, source); }),
       onAlternate: inactive && inactivePptxBranches(inactive) });
-  return firstOoxmlElement(projected.children[0]!, body.name.namespaceUri, 'txBody');
+  return firstOoxmlElement(itemAt(projected.children, 0), body.name.namespaceUri, 'txBody');
 }
 
 export function replaceEditableCharacters(body: OoxmlXmlElement, nativeSlide: Partial<NativeSlide> | undefined, profile: Profile, replacements: PresentationEdit['replacements'], shapeText = false) {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WordTable, WordParagraph, WordChunk, WordDrawing, ParseContext, ParseLocation, PageStory, StoryReference, StoryPart, WordDiagnostic, ScannedField, WordField } from './model.js';
 import type { ParagraphProperties } from './model.js';
 import type { OfficePackage, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
@@ -191,7 +192,9 @@ function mergeInheritedStoryReferences(inherited: PageStory[], explicit: StoryRe
     const byType = new Map(inherited.map((story) => [story.type, { ...story, inherited: true }]));
     for (const story of explicit) {
         // An explicit, broken binding must not reveal a previous section's content.
-        if ('invalid' in story) byType.delete(story.type);
+        if ('invalid' in story) {
+            if (story.type !== undefined) byType.delete(story.type);
+        }
         else byType.set(story.type, { ...story, inherited: false });
     }
     return ['default', 'first', 'even'].flatMap((type) => {
@@ -214,7 +217,7 @@ function parseStoryReferences(section: OoxmlXmlElement, localName: string, relat
         seen.add(variant);
     }
     return refs.flatMap<StoryReference>((reference: OoxmlXmlElement, position) => {
-        const type = variants[position]!;
+        const type = variants[position];
         const relationshipId = getOoxmlAttribute(reference, rel, 'id');
         const role = localName === 'headerReference' ? 'header' : 'footer';
         const link = relationshipId ? relationships.get(relationshipId) : undefined;
@@ -224,7 +227,7 @@ function parseStoryReferences(section: OoxmlXmlElement, localName: string, relat
                 sectionId:'word:section:' + index, variant:type, id:relationshipId, target:partPath ?? link?.target});
             return [{ type, invalid: true as const }];
         };
-        if (!['first','even','default'].includes(type)) return reject('story-variant');
+        if (!type || !['first','even','default'].includes(type)) return reject('story-variant');
         if (duplicate.has(type)) return reject('ambiguous-story-variant');
         if (reference.name.namespaceUri !== ns || !link || link.type !== rel + '/' + role) return reject('story-relationship');
         if (!partPath || !context.pkg.hasPart(partPath)) return reject(partPath ? 'missing-story' : 'external-story');
@@ -680,8 +683,8 @@ function noteBodyText(note: OoxmlXmlElement) {
             return '';
         if (isWord(node,'r') && node.children.length>=3) {
             const parts=childOoxmlElements(node).filter(child=>!isWord(child,'rPr'));
-            if (parts.length===3 && (isWord(parts[1]!,'footnoteRef') || isWord(parts[1]!,'endnoteRef')) &&
-                isWord(parts[0]!,'t') && elementText(parts[0])==='[' && isWord(parts[2]!,'t') && elementText(parts[2])===']') return '';
+            if (parts.length===3 && (isWord(itemAt(parts, 1),'footnoteRef') || isWord(itemAt(parts, 1),'endnoteRef')) &&
+                isWord(itemAt(parts, 0),'t') && elementText(parts[0])==='[' && isWord(itemAt(parts, 2),'t') && elementText(parts[2])===']') return '';
         }
         if (isWord(node, 'footnoteRef') || isWord(node, 'endnoteRef')
             || isWord(node, 'separator') || isWord(node, 'continuationSeparator'))
@@ -1029,7 +1032,7 @@ function parseLegacyFieldForm(data: OoxmlXmlElement | undefined, instruction: st
     const checkBox = directWordChild(data, 'checkBox');
     const dropdown = directWordChild(data, 'ddList');
     // The properties alone do not turn a different field into a form.
-    const opcode = instruction.trim().split(/\s+/u,1)[0]!.toUpperCase();
+    const opcode = itemAt(instruction.trim().split(/\s+/u,1), 0).toUpperCase();
     if (Number(!!textInput) + Number(!!checkBox) + Number(!!dropdown) !== 1 ||
         opcode !== (textInput ? 'FORMTEXT' : checkBox ? 'FORMCHECKBOX' : 'FORMDROPDOWN')) return;
     if (textInput) return { type: 'text' as const, ...common,

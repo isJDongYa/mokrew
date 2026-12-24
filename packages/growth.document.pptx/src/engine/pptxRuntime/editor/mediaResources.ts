@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { localPptxFileAction } from '../ast/drawingAction.js';
 import { randomUUID } from 'node:crypto';
@@ -29,7 +30,7 @@ export function editPptxMediaResource(ast: PresentationSnapshot, command: Presen
   const action = actions[command.kind];
   const index = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (index < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[index]!;
+  const slide = itemAt(ast.presentation.slides, index);
   const inserted = action.type === 'insert';
   const placement = inserted ? pptxContentPlacement(ast, slide, command, action.mediaType) : undefined;
   const placeholder = placement?.placeholder;

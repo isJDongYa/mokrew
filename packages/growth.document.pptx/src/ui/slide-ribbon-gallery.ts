@@ -1,6 +1,6 @@
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { slideTextWarps } from './slide-word-art.js';
-import { object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { slideSvgFile } from './slide-picture-sources.js';
@@ -129,7 +129,7 @@ export function slideIconLibrary(tools: OfficeTools, slideId: string, available:
     empty.setAttribute('role','status');
     panel.setAttribute('role','dialog');panel.setAttribute('aria-label',tools.label(caption));
     grid.setAttribute('role','menu');
-    let selected=iconGroups[0]![1];
+    let selected=itemAt(iconGroups, 0)[1];
     const chips=iconGroups.map(([group,keys])=>button(tools.label(group),()=>{
       selected=keys;refresh();
     },undefined,'flat-button'));
@@ -157,7 +157,7 @@ export function slideIconLibrary(tools: OfficeTools, slideId: string, available:
     });
     function refresh() {
       const query=search.value.trim().toLowerCase();
-      chips.forEach((control,i)=>control.setAttribute('aria-pressed',String(selected===iconGroups[i]![1])));
+      chips.forEach((control,i)=>control.setAttribute('aria-pressed',String(selected===itemAt(iconGroups, i)[1])));
       const found=tiles.filter(row=>(!selected.length||selected.includes(row.key))&&row.terms.includes(query));
       grid.replaceChildren(...found.map(row=>row.tile));
       empty.hidden=found.length>0;

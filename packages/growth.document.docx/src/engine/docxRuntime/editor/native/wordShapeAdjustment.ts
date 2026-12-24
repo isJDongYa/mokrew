@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlQualifiedName, OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { wordShapeTextNode } from '../../ast/shapeLabel.js';
 import { drawingShapeHandleAxes, readDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
@@ -110,7 +111,7 @@ function patchWordConnectorAttachment(context: ShapeContext, drawing: OoxmlXmlEl
     return;
   }
   const matches = descendantElementsByLocalName(context.root, 'docPr').filter(node => attr(node, 'id') === targetId);
-  const target = matches.length === 1 && findParent(context.root, matches[0]!);
+  const target = matches.length === 1 && findParent(context.root, itemAt(matches, 0));
   const other = target && target !== drawing && descendantElementsByLocalName(target, 'wsp')[0];
   const otherProps = other && childOoxmlElements(other, OOXML_NAMESPACE.wordprocessingShape, 'spPr')[0];
   const extent = target && childOoxmlElements(target, target.name.namespaceUri, 'extent')[0];

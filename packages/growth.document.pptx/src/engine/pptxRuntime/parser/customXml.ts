@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { customXmlNamespaces, type CustomXmlItem } from '../ast/customXml.js';
@@ -46,7 +47,7 @@ export function readPptxCustomXml(entries: Source, model: Model,
   for (const {sourcePart,relationships} of model.relationshipSets) {
     for (const link of relationships) {
       if (link.targetMode !== 'Internal') continue;
-      const target = link.resolvedTarget.split(/[?#]/u,1)[0]!;
+      const target = itemAt(link.resolvedTarget.split(/[?#]/u,1), 0);
       for (const lookup of roles.has(link.type) ? [incoming,customOwners] : [incoming]) {
         let owners = lookup.get(target);
         if (!owners) lookup.set(target,owners = new Set());

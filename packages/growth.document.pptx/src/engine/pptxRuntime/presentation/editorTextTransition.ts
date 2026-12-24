@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SlideEditContext, boundSlideContext } from '../presentation/editorXmlSupport.js';
 import type { EditParagraph, PresentationDrawing, PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type {
@@ -672,7 +672,7 @@ export function applyPptxSlideTransitionEdit(entries: Map<string, Uint8Array>, c
       if (!sameSound) {
         const existingSound = firstChildInNamespace(node, 'sndAc', profile.presentationml);
         if (existingSound) removeNode(node, existingSound);
-        if (sound.length) insertBeforeNamedChildren(node, cloneOoxmlNode(sound[0]!), ['extLst']);
+        if (sound.length) insertBeforeNamedChildren(node, cloneOoxmlNode(itemAt(sound, 0)), ['extLst']);
       }
     }
   } else {

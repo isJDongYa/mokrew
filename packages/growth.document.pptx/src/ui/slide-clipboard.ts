@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { slidePasteModes, type SlideClipboardText, type SlidePasteMode } from './slide-clipboard-text.js';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -84,7 +85,7 @@ export function openSlidePasteOptions(app: Workbench, anchor: HTMLElement, sourc
   }));
   const title = local(['选择性粘贴', 'Paste special']);
   actions.push({ label: title, separated: true, disabled: !enabled.length, run: () => {
-    app.form(anchor, [{ id: 'format', label: local(['粘贴格式', 'Paste format']), value: enabled[0]!.value,
+    app.form(anchor, [{ id: 'format', label: local(['粘贴格式', 'Paste format']), value: itemAt(enabled, 0).value,
       options: enabled.map(({ value, label }) => ({ value, label })) }], async values => {
       const selection = enabled.find(format => format.value === values.format);
       if (selection) await apply(selection.value);

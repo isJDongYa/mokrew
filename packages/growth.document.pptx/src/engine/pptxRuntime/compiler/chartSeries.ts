@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { setOoxmlAttribute, cloneOoxmlNode, ooxmlElement, ooxmlName, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -88,7 +89,7 @@ function insertSeries(plot: OoxmlXmlElement | undefined, edit: Extract<PptxChart
 
 function arrangeSeries(plot: OoxmlXmlElement | undefined, edit:Extract<PptxChartSourceEdit,{kind:'chartSeriesOrder'}>) {
   const members=elementChildren(plot,'ser');
-  const start=plot!.children.indexOf(members[0]!);
+  const start=plot!.children.indexOf(itemAt(members, 0));
   const {prefix,namespaceUri}=plot!.name;
   const c=(name: string,children: OoxmlXmlNode[]=[])=>ooxmlElement(ooxmlName(prefix,name,namespaceUri),[],children);
   const reference=(owner: string,formula: string,values: readonly (string | number)[],numeric=false)=>c(owner,[c(numeric?'numRef':'strRef',[

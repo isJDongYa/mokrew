@@ -1,5 +1,6 @@
 // Domain data only. No document paths, relationship IDs, unrelated styles,
 // hidden text or raw XML should cross the local clipboard boundary.
+import { itemAt } from '@mokrew/contracts/field-values';
 import { findParagraphLocation } from './documentTree.js';
 import type { WordSessionSnapshot } from '../wordTypes.js';
 import type { WordParagraph, WordRun } from './wordModel.js';
@@ -53,7 +54,7 @@ export function docxClipboardFragment(ast:WordSessionSnapshot,range:unknown,reso
             ||p.runs.some(r=>r.hidden||r.image||r.revision||r.fieldId||r.math))return;
           cells.push(p.text);
         }
-        if(cells.length<2||rows.length&&rows[0]!.length!==cells.length)return;
+        if(cells.length<2||rows.length&&itemAt(rows, 0).length!==cells.length)return;
         rows.push(cells);
       }
       if(!rows.length||tables.at(-1)?.after===paragraphs.length-1)return;

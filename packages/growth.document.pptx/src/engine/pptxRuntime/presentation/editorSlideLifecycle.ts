@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationEdit } from '../presentationTypes.js';
 import type { OoxmlPackageModel, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { PPTX_MODERN_COMMENTS_CONTENT_TYPE, PPTX_MODERN_COMMENTS_RELATIONSHIP } from './modernComments.js';
@@ -299,7 +300,7 @@ function audioBytes(command: PresentationEdit) {
   if (bytes.byteLength < 1 || bytes.byteLength > 200 * 1024 * 1024) throw new RangeError('PPTX audio must contain 1 byte to 200 MiB');
   if (command.mimeType === 'audio/mpeg'
     && !startsWithBytes(bytes, [0x49, 0x44, 0x33])
-    && !(bytes.byteLength >= 2 && bytes[0] === 0xFF && (bytes[1]! & 0xE0) === 0xE0)) {
+    && !(bytes.byteLength >= 2 && bytes[0] === 0xFF && (itemAt(bytes, 1) & 0xE0) === 0xE0)) {
     throw new TypeError('PPTX MP3 audio must contain an ID3 or MPEG frame signature');
   }
   if (command.mimeType === 'audio/mp4' && !containsByteSequence(bytes.subarray(0, 64), [0x66, 0x74, 0x79, 0x70], 4)) {

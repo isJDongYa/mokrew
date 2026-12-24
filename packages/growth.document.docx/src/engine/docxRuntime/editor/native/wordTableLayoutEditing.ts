@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand, WordTableBorderEdit } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { nextDocumentIdentifierBytes, reidentifyWordText } from './wordIdentifiers.js';
@@ -100,7 +101,7 @@ function reorderTableBand(context: WordAstContext, table: OoxmlXmlElement, { axi
     }
     return slots;
   });
-  if (byRow && (cells[source]!.cells.some((c) => tableCellVerticalMerge(c) !== 'none') ||
+  if (byRow && (itemAt(cells, source).cells.some((c) => tableCellVerticalMerge(c) !== 'none') ||
       cells[insertion]?.cells.some((c) => tableCellVerticalMerge(c) === 'continue'))) {
     throw new Error('移动行会拆开纵向合并的单元格。');
   }
@@ -291,7 +292,7 @@ function reshapeTable(context: WordAstContext,table: OoxmlXmlElement,{action,cel
     for (const column of right) removeNode(grid,column);
     const next=wordElement(context,'tbl',[],[...(props?[orderTableProperties(context,cloneOoxmlNode(props))]:[]),wordElement(context,'tblGrid',[],right)]);
     for (const [i,row] of rows.entries()) {
-      const rest=matrix[i]!.splice(cuts[i]!);
+      const rest=itemAt(matrix, i).splice(itemAt(cuts, i));
       put(row,matrix[i] as OoxmlXmlElement[] | undefined);
       next.children.push(newRow(row,rest));
     }
@@ -326,7 +327,7 @@ function reshapeTable(context: WordAstContext,table: OoxmlXmlElement,{action,cel
     grid.children=revised;
     for(const row of rows) removeNode(table,row);
     for(let j=0;j<nc;j++) {
-      const row=wordElement(context,'tr',[],matrix.map(cells=>cells[j]!));
+      const row=wordElement(context,'tr',[],matrix.map(cells=>itemAt(cells, j)));
       if (j===0 && repeatHeader===true) {
         const properties=ensureWordChild(context,row,'trPr',0);
         ensureWordChild(context,properties,'tblHeader');
@@ -349,19 +350,19 @@ function reshapeTable(context: WordAstContext,table: OoxmlXmlElement,{action,cel
     rows.push(row);
     table.children.push(row);
     matrix.push(columns.map((_,index)=>fresh(index)));
-    for (let i=nr;i>r;i--) matrix[i]![c]=matrix[i-1]![c] as OoxmlXmlElement;
-    matrix[r]![c]=fresh(c);
+    for (let i=nr;i>r;i--) itemAt(matrix, i)[c]=itemAt(matrix, i-1)[c] as OoxmlXmlElement;
+    itemAt(matrix, r)[c]=fresh(c);
   } else if (action==='deleteLeft' || action==='deleteUp') {
-    visit(matrix[r]![c] as OoxmlXmlElement,node=>{
+    visit(itemAt(matrix, r)[c] as OoxmlXmlElement,node=>{
       if (uniqueBandElements.has(node.name.localName) || isWord(node,'tbl') || tableBandBoundaries.has(node.name.localName))
         throw new Error('请先移除该格中的绘图、嵌套表格或引用对象。');
     });
     if (action==='deleteLeft') {
-      matrix[r]!.splice(c,1);
-      matrix[r]!.push(fresh(nc-1));
+      itemAt(matrix, r).splice(c,1);
+      itemAt(matrix, r).push(fresh(nc-1));
     } else {
-      for (let i=r;i<nr-1;i++) matrix[i]![c]=matrix[i+1]![c] as OoxmlXmlElement;
-      matrix[nr-1]![c]=fresh(c);
+      for (let i=r;i<nr-1;i++) itemAt(matrix, i)[c]=itemAt(matrix, i+1)[c] as OoxmlXmlElement;
+      itemAt(matrix, nr-1)[c]=fresh(c);
     }
   } else throw new Error('Unknown cell shift direction');
   rows.forEach((row,i)=>put(row,matrix[i] as OoxmlXmlElement[] | undefined));
@@ -415,16 +416,16 @@ function resizeTable(context: WordAstContext, table: OoxmlXmlElement, { measured
     || !Array.isArray(measuredColumns) || !Array.isArray(measuredRows)) throw new Error('Invalid DOCX table dimensions');
   const columns = childOoxmlElements(ensureWordTableGrid(context, table)).filter(node => isWord(node, 'gridCol'));
   const widths = measuredColumns.map(value => measurementTwips(value * widthScale));
-  if (widths.length !== columns.length || widths.some(width => width === undefined)) throw new Error('Invalid DOCX table widths');
+  if (widths.length !== columns.length || !widths.every(positiveTwips)) throw new Error('Invalid DOCX table widths');
   if (widthScale !== 1) writeColumnWidths(context, table, columns, widths, 0, columns.length,
-    { type: 'points', value: widths.reduce((sum, width) => sum! + width!, 0)! / 20 });
+    { type: 'points', value: widths.reduce((sum, width) => sum + width, 0) / 20 });
   if (heightScale === 1) return;
   const rows = tableRows(table);
   if (measuredRows.length !== rows.length) throw new Error('Resize the full height of a single-page table');
   for (const { rowId, height } of measuredRows) {
     const index = requireTableRowIndex(table, rowId);
     if (!measurementTwips(height * heightScale)) throw new Error('Invalid DOCX row height');
-    const properties = directWordChild(rows[index]!, 'trPr');
+    const properties = directWordChild(itemAt(rows, index), 'trPr');
     const rule = readValue(properties && directWordChild(properties, 'trHeight'), 'hRule');
     setWordTableRowProperties(context, table, index, { height: height * heightScale, heightRule: rule === 'exact' ? 'exact' : 'at-least' }, false);
   }
@@ -440,11 +441,11 @@ function splitTable(context: WordAstContext, table: OoxmlXmlElement, rowId: stri
   const grid = ensureWordTableGrid(context, table);
   const copies = [properties, grid].filter(Boolean).map(node => cloneOoxmlNode(node!));
   if (properties) {
-    removeDirectWordChild(copies[0]!, 'tblPrChange');
-    orderTableProperties(context,copies[0]!);
+    removeDirectWordChild(itemAt(copies, 0), 'tblPrChange');
+    orderTableProperties(context,itemAt(copies, 0));
   }
   removeDirectWordChild(copies.at(-1)!, 'tblGridChange');
-  const first = rows[index]!;
+  const first = itemAt(rows, index);
   if (!table.children.includes(first)) throw new Error('不能在行容器内部拆分表格。');
   if (wordTableRowGrid(first).cells.some((node) => tableCellVerticalMerge(node) === 'continue'))
     throw new Error('拆分位置穿过纵向合并的单元格。');
@@ -514,16 +515,16 @@ function resizeColumn(context: WordAstContext, table: OoxmlXmlElement, { column,
   }
   const widths = measuredColumns.map(measurementTwips);
   const shift = Math.round(delta * 20);
-  if (widths.some(width => width === undefined) || !Number.isSafeInteger(shift)) {
+  if (!widths.every(positiveTwips) || !Number.isSafeInteger(shift)) {
     throw new TypeError('Invalid DOCX column widths');
   }
   if (!shift) return;
-  widths[column]! += shift;
+  widths[column] = itemAt(widths, column) + shift;
   const outer = column === columns.length - 1 || growTable === true || edge === 'start' && column === 0;
-  if (!outer) widths[column + 1]! -= shift;
+  if (!outer) widths[column + 1] = itemAt(widths, column + 1) - shift;
   if (!widths.every(positiveTwips)) throw new RangeError('The DOCX columns must retain a positive width');
   writeColumnWidths(context, table, columns, widths, 0, columns.length, outer
-    ? { type: 'points', value: widths.reduce((sum, width) => sum! + width!, 0)! / 20 } : undefined);
+    ? { type: 'points', value: widths.reduce((sum, width) => sum + width, 0) / 20 } : undefined);
   if (edge === 'start' && column === 0) {
     const properties = directWordChild(table, 'tblPr');
     const indent = Number(readValue(directWordChild(properties!, 'tblInd'), 'w')) || 0;
@@ -589,7 +590,7 @@ function autoFit(context: WordAstContext, table: OoxmlXmlElement, mode: string, 
       const properties = directWordChild(cell as OoxmlXmlParent, 'tcPr');
       if (proportional && end < edges.length) {
         patchWordTableWidth(context, properties ?? ensureWordChild(context, cell, 'tcPr', 0), 'tcW',
-          { type: 'percent', value: (edges[end]! - edges[index]!) / 50 });
+          { type: 'percent', value: (itemAt(edges, end) - itemAt(edges, index)) / 50 });
       } else if (properties && directWordChild(properties, 'tcW')) {
         patchWordTableWidth(context, properties, 'tcW', { type: 'auto' });
       }
@@ -631,6 +632,6 @@ function outerBorders(context: WordAstContext, table: OoxmlXmlElement, border: W
 }
 
 const readValue = (node: OoxmlXmlElement | undefined, name: string | undefined) => node ? getOoxmlAttribute(node, node.name.namespaceUri, name!) : undefined;
-const positiveTwips = (value: number | undefined) => Number.isSafeInteger(value) && value! > 0 && value! <= 20_000_000;
+const positiveTwips = (value: number | undefined): value is number => value !== undefined && Number.isSafeInteger(value) && value > 0 && value <= 20_000_000;
 const measurementTwips = (point: number | undefined) => typeof point === 'number' && positiveTwips(Math.round(point * 20)) ? Math.round(point * 20) : undefined;
 const authoredTwips = (node: OoxmlXmlElement | undefined) => measurementTwips(wordMeasure(readValue(node, 'w'), 20, { signed: false }));

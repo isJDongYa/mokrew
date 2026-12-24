@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { pptxDictionary } from './dictionary.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { copyCustomXmlOwner, removeCustomXmlOwner } from './customXml.js';
@@ -514,10 +514,10 @@ export function deletePptxAstSlide(ast: PresentationSnapshot, command: Presentat
   }
   const position = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (position < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[position]!;
+  const slide = itemAt(ast.presentation.slides, position);
   const removal = pptxSlideRemoval(ast.presentation, slide);
   if (!removal.allowed) {
-    const first = removal.blocked[0]!;
+    const first = itemAt(removal.blocked, 0);
     throw new Error(`Cannot delete PPTX slide ${slide.id}: ${first.reason} (${first.source} ${first.id}${first.shapeId ? '/' + first.shapeId : ''}, ${removal.blocked.length} blocked)`);
   }
   const {pkg,retired} = removeCustomXmlOwner(ast.presentation.package,slide.partPath,slide.notes?.partPath);

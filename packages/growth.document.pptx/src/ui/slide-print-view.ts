@@ -3,7 +3,7 @@ import { mountSlideGuides } from './slide-canvas-geometry.js';
 import { configureHandoutGrid } from './slide-handout-layout.js';
 import { waitForSlideBackgrounds } from './slide-background.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -386,7 +386,7 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
     const control = element('select', 'office-select');
     control.setAttribute('aria-label', local(caption));
     control.append(...choices.map(([token, label]) => new Option(local(label), token)));
-    control.value = choices.some(([token]) => token === value) ? value : choices[0]![0];
+    control.value = choices.some(([token]) => token === value) ? value : itemAt(choices, 0)[0];
     return control;
   };
   const layout = select(['打印内容', 'Print content'], layouts, stringValue(stored.printWhat));
@@ -479,7 +479,7 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
         image.src = 'data:image/png;base64,' + result.base64;
         await image.decode();
         signal.throwIfAborted();
-        planned[i]!.node.replaceChildren(image);
+        itemAt(planned, i).node.replaceChildren(image);
         for (const issue of result.limitations) issues.add(issue);
       }
       warnings.textContent = issues.size ? local(['部分效果简化', 'Simplified effects']) + ' (' + issues.size + ')' : '';
@@ -548,7 +548,7 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
         const back=sides.value==='back';
         const indexes=pages.flatMap((_,index)=>index%2===(back?1:0)?[index]:[]);
         if (back) indexes.reverse();
-        pages=indexes.map(index=>pages[index]!);
+        pages=indexes.map(index=>itemAt(pages, index));
         bitmapSource=indexes.flatMap(index=>source[index]?[source[index]]:[]);
         viewport.replaceChildren(...pages.map(({node})=>node));
         sides.title=back ? local(['翻转纸叠，移除无背面的末张纸，再按逆序打印背面。','Flip the stack, remove any unpaired last sheet and print backs in reverse.'])

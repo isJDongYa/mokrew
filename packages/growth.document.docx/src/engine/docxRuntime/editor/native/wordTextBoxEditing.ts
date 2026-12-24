@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { setNativeParagraphId } from './wordAttributeNames.js';
@@ -123,7 +124,7 @@ function editTextBox(context: WordAstContext, command: WordCommand<'word.setText
             if (command.color !== undefined) {
                 const color = String(command.color).replace(/^#/u,'');
                 if (!/^[0-9a-f]{6}$/iu.test(color)) throw new TypeError('Enter a hex WordArt color');
-                const paragraph = findOoxmlElements(shapeChild(box,'txbx')!,context.wordNamespace,'p')[0]!;
+                const paragraph = itemAt(findOoxmlElements(shapeChild(box,'txbx')!,context.wordNamespace,'p'), 0);
                 const properties=findOoxmlElements(paragraph,context.wordNamespace,'rPr')[0];
                 const current=properties ? parseRunProperties(properties) : {};
                 const outline=current.glyphOutline;
@@ -196,11 +197,11 @@ function editTextBox(context: WordAstContext, command: WordCommand<'word.setText
 function requireTextBox(context: WordAstContext, id: string) {
     const placement = requireWordDrawing(context, id, 'wsp');
     const shapes = findOoxmlElements(placement, shapeNamespace, 'wsp');
-    if (shapes.length !== 1 || wordShapeTextNode(shapes[0]!)
+    if (shapes.length !== 1 || wordShapeTextNode(itemAt(shapes, 0))
         || !shapeChild(shapes[0], 'txbx') && !shapeChild(shapes[0], 'linkedTxbx')) {
         throw new Error('Select a single native Word text box');
     }
-    const box = shapes[0]!;
+    const box = itemAt(shapes, 0);
     return {box,verify:textBoxAlternatives(context,box,id,{findAncestor,activeWordElements})};
 }
 
@@ -297,7 +298,7 @@ function insertCanvasMember(context: WordAstContext, command: WordCommand<'word.
     if (![horizontalOffset,verticalOffset].every(n => Number.isFinite(n) && n >= 0) ||
         !(x + cx <= Number(attribute(extent,'cx')) && y + cy <= Number(attribute(extent,'cy'))))
         throw new RangeError('请在画布范围内绘制图形');
-    const off = findOoxmlElements(shape,a,'off')[0]!;
+    const off = itemAt(findOoxmlElements(shape,a,'off'), 0);
     setOoxmlAttribute(off,property('x'),String(x));
     setOoxmlAttribute(off,property('y'),String(y));
     const end = childOoxmlElements(canvas, OOXML_NAMESPACE.wordprocessingCanvas, 'extLst')[0];
@@ -382,7 +383,7 @@ function insertTextBox(context: WordAstContext, command: WordCommand<'word.inser
             throw new RangeError('Text box insets leave no room for the story');
     }
     const drawing = drawingGeometry(node,cx,cy,geometry);
-    for (const flag of ['flipH','flipV'] as const) if (command[flag]) setOoxmlAttribute(drawing[0]!,property(flag),'1');
+    for (const flag of ['flipH','flipV'] as const) if (command[flag]) setOoxmlAttribute(itemAt(drawing, 0),property(flag),'1');
     const wsp = node('wsh:wsp',member ? {'xmlns:wsh':shapeNamespace,'xmlns:a':a} : {},[
         ...(member ? [node('wsh:cNvPr',{id,name:title})] : []),
         node('wsh:cNvSpPr',shape ? {} : {txBox:1}),
@@ -393,7 +394,7 @@ function insertTextBox(context: WordAstContext, command: WordCommand<'word.inser
     ]);
     if (member) return insertCanvasMember(context,command,a,wp,wsp,cx,cy);
     const paragraph = place(wsp,shapeNamespace,'wsh');
-    if (!shape) findOoxmlElements(paragraph, context.wordNamespace, 'txbxContent')[0]!.children = art
+    if (!shape) itemAt(findOoxmlElements(paragraph, context.wordNamespace, 'txbxContent'), 0).children = art
         ? [createParagraph(context, [{ text: validatedWordArtText(command.text), bold: true, fontSize: 28, fontFamily: 'Arial', color }], { alignment: 'center' })]
         : storyParagraphs(context, command.text ?? '');
     if (effects) {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pptxDictionary } from '../ast/dictionary.js';
 import { chartWorkbookAstSource, readChartWorkbookSeries, readChartWorkbookValues } from '@mokrew/document/drawing/chart-workbook';
 import type { ChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
@@ -395,7 +396,7 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
       const key = range.sheet.toLowerCase() + '!' + address;
       if (Object.hasOwn(cells, key) && cells[key] !== value) throw new Error('PPTX chart series have conflicting values at ' + address);
       if (numeric && offset < previous.length && (value === '' || previous[offset] === '')) {
-        numericPoints.set(key,previous[offset]!);
+        numericPoints.set(key,itemAt(previous, offset));
       }
       cells[key] = value;
     }
@@ -422,7 +423,7 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
 }
 
 function transposeSeries(chart:ChartDrawing, series:Series[]) {
-  const first=series[0]!;
+  const first=itemAt(series, 0);
   const category=sheetRange(first.categoryFormula??'');
   const count=first.categories.length;
   const appearance=chart.chartAppearance;

@@ -1,5 +1,5 @@
 import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
-import { strings, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, strings, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { SlideEditorCursor, SlideEditorHost } from './slide-editor-host.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
@@ -77,7 +77,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
     const kiosk = settings.mode === 'kiosk' && !options.rehearsal && !options.recording && !options.audience;
     let loop = !options.rehearsal && (kiosk || settings.loop === true);
     const useTimings = settings.useTimings !== false && !options.rehearsal;
-    let current = show === 'current' ? Math.max(0, slides.indexOf(all[cursor.slide]!)) : 0;
+    let current = show === 'current' ? Math.max(0, slides.indexOf(itemAt(all, cursor.slide))) : 0;
     const advanceClock = pptxAdvanceClock({now:()=>performance.now(),
       set:(callback,ms)=>window.setTimeout(callback,ms), clear:id=>window.clearTimeout(id)});
     let blank: '' | 'black' | 'white' = '';
@@ -346,7 +346,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
       preparing?.abort();
       const pending = preparing = new AbortController();
       const index = Math.max(0, Math.min(slides.length - 1, next));
-      const page = slides[index]!;
+      const page = itemAt(slides, index);
       const signal = AbortSignal.any([pending.signal, showSource.signal]);
       let reveal!: () => void;
       const visible = new Promise<void>(resolve => { reveal = resolve });
@@ -385,7 +385,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
               .filter(index=>index>=0&&index!==current);
             if(path.length) {
               if(action.returnToParent===true && visits.length<64)visits.push({parent:current,path});
-              jump(path[0]!);
+              jump(itemAt(path, 0));
             }
           } else {
             const destination = slides.findIndex(item => item.partPath === action.target);
@@ -526,7 +526,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
         previousStart = delay;
         previousEnd = delay + duration * (byParagraph ? targets.length : 1) + interval*(targets.length-1);
         if (byParagraph && (effect.trigger === 'onClick' || effect.trigger === 'clickEffect') && targets.length) {
-          group.push(() => play(targets[0]!, delay));
+          group.push(() => play(itemAt(targets, 0), delay));
           for (const paragraph of targets.slice(1)) {
             group = [() => play(paragraph, authoredDelay)];
             cues.push(group);

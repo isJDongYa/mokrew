@@ -1,4 +1,4 @@
-import { numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
+import { itemAt, numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import type { SelectedWordRange, WordClipboardStyle } from '@mokrew/docx-shared/clipboard-paste';
 import { readOfficeClipboard, type OfficeClipboardData, type OfficePasteMode } from '@mokrew/document/ui/office-clipboard';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -187,7 +187,7 @@ export async function openWordPasteMenu(options: PasteMenu) {
   });
   anchor.setAttribute('aria-haspopup', 'menu');
   preview.parentElement?.querySelectorAll<HTMLElement>('[role=menuitem]').forEach((item, index) => {
-    item.title = hints[index]!;
-    item.setAttribute('aria-description', hints[index]!);
+    item.title = itemAt(hints, index);
+    item.setAttribute('aria-description', itemAt(hints, index));
   });
 }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { visitOoxmlElements, type OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -27,7 +28,7 @@ export function anonymizeReviewers(parts:OoxmlPartDrafts, paths:ReadonlySet<stri
       const initials=item.attributes.find(a=>a.name.namespaceUri===uri&&a.name.localName==='initials');
       if(initials){ setOoxmlAttribute(item,initials.name,undefined); changed=true; }
       if(person) for(let k=item.children.length-1;k>=0;k--){
-        const name=item.children[k]!.name;
+        const name=itemAt(item.children, k).name;
         if(name?.namespaceUri===people&&name.localName==='presenceInfo'){
           item.children.splice(k,1);
           // Removing the element can leave two adjacent indentation nodes.

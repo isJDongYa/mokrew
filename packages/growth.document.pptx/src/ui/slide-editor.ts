@@ -13,7 +13,7 @@ import { element, type Anchor } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openSelectionReview } from '@mokrew/document/ui/office-selection-review';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
-import { isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { chartElementKey, type ChartElement } from '@mokrew/document/drawing/slide-chart-scene';
 import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 import { officeArchive } from '@mokrew/document/ui/office-print';
@@ -1281,7 +1281,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
                   }
                   const only = Object.keys(files);
                   if (only.length === 1) {
-                    const name = only[0]!;
+                    const name = itemAt(only, 0);
                     downloadFile(new Blob([new Uint8Array(files[name]!)], {
                       type: /\.png$/iu.test(name) ? 'image/png' : 'image/jpeg',
                     }), name);
@@ -1531,7 +1531,7 @@ export function createPresentationEditor(session: SlideEditorHost) {
     if (panes.master || cursor.shapes.length !== 1) return;
     const page = currentSlide();
     const matches = slideTargets(list(page.elements)).filter(({shape}) => shape.id === cursor.shapes[0]);
-    if (page.id && matches.length === 1) return text(obj(matches[0]!.shape.meta).nodeId) || 'pptx:shape:' + page.id + ':' + cursor.shapes[0];
+    if (page.id && matches.length === 1) return text(obj(itemAt(matches, 0).shape.meta).nodeId) || 'pptx:shape:' + page.id + ':' + cursor.shapes[0];
   }
   function revealShape(page: number, revision: number, shapeId?: string) {
     view.navigate(page);

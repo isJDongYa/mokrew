@@ -1,6 +1,6 @@
 import { readPath } from './word-action-results.js';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
-import { isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -180,7 +180,7 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
         const commands = checks.filter(([, control]) => control.checked).map(([drawingId]) => ({ kind: 'word.deleteDrawing', drawingId }));
         if (!commands.length || !apply) return;
         dialog.close();
-        app.act(() => apply(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands }));
+        app.act(() => apply(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands }));
       }, 'trash-2');
       remove.disabled = true;
       for (const row of objects) {

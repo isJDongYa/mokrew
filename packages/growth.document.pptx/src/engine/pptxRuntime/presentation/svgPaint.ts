@@ -76,7 +76,7 @@ function appendDeclarations(source: string, declarations: string) {
   let escaped = false;
   const groups: string[] = [];
   for (let index = 0; index < source.length; index++) {
-    const char = source[index]!;
+    const char = source.charAt(index);
     const next = source[index + 1];
     if (comment) {
       if (char === '*' && next === '/') { comment = false; index++; }

@@ -1,4 +1,4 @@
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
 export function slideDesignMenu(view: OfficeView, presentation: Fields, slide?: Fields) {
@@ -40,7 +40,7 @@ export function slideDesignMenu(view: OfficeView, presentation: Fields, slide?: 
           ?? options.find(l => l.type === previous?.type) ?? options.find(l => l.type === 'blank') ?? options[0];
         if (destination) commands.push({ kind: 'presentation.setSlideLayout', slideId, layoutPartPath: destination.partPath });
       }
-      if (commands.length) await tools.dispatch(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands });
+      if (commands.length) await tools.dispatch(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
     }, label(['应用', 'Apply']), undefined, {
       label: reset ? label(['重置为版式背景并显示母版图形', 'Restore layout background and master graphics'])
         : label(['应用本文模板', 'Apply document template']) + ' · ' + masterName(template, masters.indexOf(template)),

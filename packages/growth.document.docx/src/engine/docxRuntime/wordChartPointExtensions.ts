@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import {sheetRange, sheetSeriesCell} from '@mokrew/document/sheet-layout';
 import { getOoxmlAttribute, setOoxmlAttribute, ooxmlName, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
@@ -116,7 +117,7 @@ export function pointExtensions(series:Element,key:string,chart:string):Response
   const used=new Set<string>();
   for(const ext of named(list,chart,'ext')){
     if(getOoxmlAttribute(ext,'','uri')?.toUpperCase()!==filterUri||children(ext).length!==1)continue;
-    const group=children(ext)[0]!,ns=group.name.namespaceUri;
+    const group=itemAt(children(ext), 0),ns=group.name.namespaceUri;
     if(![c15,c16].includes(ns)||keyName(group)!=='categoryFilterExceptions')continue;
     const source=ns===c15?'2012':'2014';
     const entries=named(group,ns,'categoryFilterException');

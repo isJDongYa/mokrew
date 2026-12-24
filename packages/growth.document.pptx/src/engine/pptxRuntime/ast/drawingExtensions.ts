@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { freezePptxTextMarkup } from './textBody.js';
@@ -109,7 +110,7 @@ export function readDrawingExtensions<Fill, Line, Effects, Scene, Format>(
     // The live property wins when a producer leaves stale hidden data in place.
     const recovered = shown ? active : ['hiddenFill','hiddenEffects'].includes(kind)
       ? nodes(marker,a).find(item=>names.includes(item.name.localName))
-      : { ...marker, name:ooxmlName('a',names[0]!,a) };
+      : { ...marker, name:ooxmlName('a',itemAt(names, 0),a) };
     if (!recovered || !visible(recovered,a)) return Object.freeze({summary:Object.freeze({...summary,visible:shown})});
     const exposed=freezePptxTextMarkup(recovered);
     const projection=project({ ...node,children:[recovered] });

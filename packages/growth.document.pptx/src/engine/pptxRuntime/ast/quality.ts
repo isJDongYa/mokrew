@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingFrame, DrawingBounds, DrawingPoint as Point } from '@mokrew/pptx-shared/drawing-frame';
 import { area, clip, clipToRectangle, corners, envelope, lineIntersects } from './frameGeometry.js';
@@ -49,7 +50,7 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
 
   const end = selected === undefined ? presentation.slides.length : selected+1;
   for (let index=selected ?? 0; index<end; index++) {
-    const page = presentation.slides[index]!;
+    const page = itemAt(presentation.slides, index);
     if (!page) continue;
     pages++;
     const location = { page: index + 1, slideId: page.id, nodeId: 'pptx:slide:' + page.id };
@@ -128,7 +129,7 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
         const visibleArea = Math.abs(area(visible));
         if (excess.left || excess.top || excess.right || excess.bottom) {
           const fullArea = visible===points ? visibleArea : Math.abs(area(points));
-          const outside = fullArea < 1 ? !lineIntersects(points[0]!, points[2]!, size) : visibleArea < 1;
+          const outside = fullArea < 1 ? !lineIntersects(itemAt(points, 0), itemAt(points, 2), size) : visibleArea < 1;
           const bleed = !outside && !shape.text?.trim() && (shape.decorative === true ||
             box.x <= 0 && box.y <= 0 && box.width + box.x >= size.width && box.height + box.y >= size.height);
           add({ ...subject, code: outside ? 'outside' : bleed ? 'bleed' : 'overflow',
@@ -145,9 +146,9 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
     // Keep worst-case work bounded even for thousands of coincident labels.
     if (!complete) continue;
     pairs: for (let i = 0; i < texts.length; i++) {
-      const first = texts[i]!;
+      const first = itemAt(texts, i);
       for (let j = i + 1; j < texts.length; j++) {
-        const second = texts[j]!;
+        const second = itemAt(texts, j);
         if (second.box.x >= first.box.x + first.box.width) break;
         if (testedPairs >= 100_000) {
           complete = false;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -32,7 +33,7 @@ export function writePptxDrawingOrder(sourceRoot: Element, edit: OrderEdit): boo
 
   const matching = findSiblingSets(tree, edit.shapeId);
   if (matching.length !== 1) throw new Error(`PPTX shape was not found or duplicated: ${edit.shapeId}`);
-  const siblings = matching[0]!;
+  const siblings = itemAt(matching, 0);
   const byId = new Map(siblings.shapes.map(shape => [drawingId(shape), shape]));
   const oldOrder = siblings.shapes.map(drawingId);
   const order = edit.siblingOrder ?? reposition(oldOrder, edit);
@@ -86,12 +87,12 @@ function permuteDrawingChildren(node: Element, ranks: ReadonlyMap<Element, numbe
   }
   if (!slots.length) return;
   const ordered = slots.slice().sort((a, b) => a.bounds.first - b.bounds.first);
-  const first = ordered[0]!.bounds.first;
+  const first = itemAt(ordered, 0).bounds.first;
   const last = ordered.at(-1)!.bounds.last;
   const count = ordered.reduce((total, { bounds }) => total + bounds.count, 0);
   if (last - first + 1 !== count) {
     throw new Error('PPTX drawing order cannot split the objects of an AlternateContent or extension wrapper');
   }
-  for (const [index, { slot }] of slots.entries()) node.children[slot] = ordered[index]!.child;
+  for (const [index, { slot }] of slots.entries()) node.children[slot] = itemAt(ordered, index).child;
   return { first, last, count };
 }

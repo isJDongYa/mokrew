@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -64,7 +65,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
     if (old) {
       const runs = allDescendants(firstChild(old, 'rich')).filter(node => node.name.localName === 't');
       if (runs.length !== 1) throw new Error('PPTX chart title or label has complex or linked text');
-      setElementText(runs[0]!, text);
+      setElementText(itemAt(runs, 0), text);
       return;
     }
     const dml = context.inspection.profile.drawingml;

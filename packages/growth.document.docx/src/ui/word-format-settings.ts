@@ -4,7 +4,7 @@ import { wordLigatures } from '@mokrew/docx-shared/open-type';
 import { wordTextIndent } from './word/render/word-paragraph-width.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { attachWordFontFields } from './word-font-fields.js';
-import { type Fields, numeric, object, records, stringValue, solidColor } from '@mokrew/contracts/field-values';
+import { itemAt, type Fields, numeric, object, records, stringValue, solidColor } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { type Field, type WordSettingsSwitch, changes, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
@@ -205,7 +205,7 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
           updates.glyphOutline=d.outlineMode==='none'?'none':{color:d.outlineColor,width:Number(d.outlineWidth),
             ...(d.outlineMode==='gradient'?{endColor:d.outlineEnd}:{}),...(Number(d.outlineAlpha)?{transparency:Number(d.outlineAlpha)}:{})};
         } else if(key.startsWith('glyph')) {
-          const parent=key.split('.')[0]!;
+          const parent=itemAt(key.split('.'), 0);
           updates[parent]=parent==='glyphDepth'?v==='true':effectDraft(d,parent as keyof typeof glyphDefaults);
         } else if (['snapToGrid','hidden'].includes(key)) updates[key] = v === 'true';
         else if (key === 'characterSpacing' || key === 'spacingMode') updates.characterSpacing = spacing(d);

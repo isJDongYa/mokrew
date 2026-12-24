@@ -1,5 +1,5 @@
 import { wordTextControlEdit } from './word-control-design.js';
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { replaceRunText, textReplacement } from '@mokrew/document/ui/document-inline';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -233,5 +233,5 @@ export function planWordPaperEdit(context: PaperContext, input: WordPaperInput,
       ...(start.paragraphId === end.paragraphId && end.offset === text(block.text).length ? { followNextStyle: true } : {}) });
     after = wordParagraphSelection(next, 0, 0, start.repeatedOnPage);
   }
-  return { command: commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands }, after };
+  return { command: commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands }, after };
 }

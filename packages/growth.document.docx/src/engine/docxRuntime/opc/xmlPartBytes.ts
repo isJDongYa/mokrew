@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { docxStage } from '../diagnostics.js';
 import { decodeOoxmlXmlSource, encodeOoxmlXmlSource, ooxmlXmlEncoding, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -38,7 +39,7 @@ function sameName(a:Name|undefined,b:Name|undefined) {
 function sameTag(a:XmlNode,b:XmlNode) {
   const attrs=a.attributes??[],rhs=b.attributes??[];
   return a.kind===b.kind && sameName(a.name,b.name) && a.target===b.target && a.value===b.value &&
-    attrs.length===rhs.length && attrs.every((attr,i)=>attr.value===rhs[i]!.value && sameName(attr.name,rhs[i]!.name));
+    attrs.length===rhs.length && attrs.every((attr,i)=>attr.value===itemAt(rhs, i).value && sameName(attr.name,itemAt(rhs, i).name));
 }
 
 // The AST chooses which complete elements to emit. Unchanged siblings,
@@ -57,7 +58,7 @@ function serializeChanges(part:DocxXmlPart,source:DocxXmlPart) {
     if(a===b)return true;
     const old=a.children??[],next=b.children??[];
     const checkpoint=changes.length;
-    if(sameTag(a,b) && old.length===next.length && old.every((item,i)=>visit(item,next[i]!)))return true;
+    if(sameTag(a,b) && old.length===next.length && old.every((item,i)=>visit(item,itemAt(next, i))))return true;
     changes.length=checkpoint;
     const span=locations.get(a);
     if (!span || a.kind!=='element' || b.kind!=='element')return false;

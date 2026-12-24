@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -83,7 +84,7 @@ export function applyPptxCommentEdit(entries: Map<string, Uint8Array>, command: 
         if (textElements.length === 0) {
           comment.children.push(ooxmlElement(ooxmlName(comment.name.prefix, 'text', comment.name.namespaceUri), [], [{ kind: 'text', value: text }]));
         } else {
-          setElementText(textElements[0]!, text);
+          setElementText(itemAt(textElements, 0), text);
           for (const extra of textElements.slice(1)) setElementText(extra, '');
         }
       }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand, WordDonor } from '../../wordTypes.js';
 import type { OoxmlDraftEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { wordAttributePrefix, ensureIgnorableNamespace, setNativeParagraphId } from './wordAttributeNames.js';
@@ -380,7 +381,7 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
       props.children.push(end);
     }else destination.push(wordElement(context,'p',[],[wordElement(context,'pPr',[],[end])]));
     const sections=imported.flatMap(n=>isWord(n,'sectPr')?[n]:descendantElementsByLocalName(n,'sectPr'));
-    const first=sections[0]!;
+    const first=itemAt(sections, 0);
     const type=directWordChild(first,'type');
     if(type)write(type,'val','nextPage');
     else {

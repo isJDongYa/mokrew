@@ -1,5 +1,5 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 export type WordConnectorEnd = 'start' | 'end';
@@ -19,7 +19,7 @@ export function copyWordShapeGeometry(source: ParentNode, clone: ParentNode): vo
   if (!source.querySelector('[data-word-connector]')) return;
   const originals = [...source.querySelectorAll<HTMLElement>('[data-word-native-shape]')];
   clone.querySelectorAll<HTMLElement>('[data-word-native-shape]').forEach((frame, index) => {
-    const original = shapes.get(originals[index]!);
+    const original = shapes.get(itemAt(originals, index));
     const vector = frame.querySelector<SVGSVGElement>(':scope > svg');
     if (original && vector) rememberWordShape(frame, vector, original.drawing);
   });

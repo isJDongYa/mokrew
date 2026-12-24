@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordRulerMargins } from './word-ruler-margins.js';
 import type { WordMarginSide, WordRulerMargin } from './word-ruler-margins.js';
@@ -48,7 +49,7 @@ export function wordRulers(ruler: HTMLElement, center: HTMLElement, viewport: HT
     settings('tabs', tabButton);
   }, { signal });
   const paintTabButton = () => {
-    tabButton.textContent = tabKinds[tabKind]![1];
+    tabButton.textContent = itemAt(tabKinds, tabKind)[1];
     const label = labels.tabType + ' · ' + labels.tabNames[tabKind];
     tabButton.title = label;
     tabButton.setAttribute('aria-label', label);
@@ -246,7 +247,7 @@ export function wordRulers(ruler: HTMLElement, center: HTMLElement, viewport: HT
       movingTab = { handle: marker, target: current, stop, position: stop.position, id: event.pointerId, moved: false, x: event.clientX, y: event.clientY };
     } else {
       const position = fromScreen(event.clientX, current);
-      if (position >= 0 && position <= 1584) current.commit(undefined, { position, alignment: tabKinds[tabKind]![0] });
+      if (position >= 0 && position <= 1584) current.commit(undefined, { position, alignment: itemAt(tabKinds, tabKind)[0] });
     }
   }, { signal });
   const outsideTabs = (y: number, bar = horizontal.getBoundingClientRect()) => y > bar.bottom + 16 || y < bar.top - 16;

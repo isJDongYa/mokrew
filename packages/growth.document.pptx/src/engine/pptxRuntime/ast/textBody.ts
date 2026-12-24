@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {PresentationBodyProperties} from '../presentationTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 
@@ -39,7 +40,7 @@ export function replacePptxDiagramNodes(source: OoxmlXmlDocument, edits: Readonl
     if (!node.children?.length) return node;
     let children: OoxmlXmlNode[] | undefined;
     for (let index = 0; index < node.children.length; index++) {
-      const child = node.children[index]!;
+      const child = itemAt(node.children, index);
       if (child.kind !== 'element') continue;
       const next = visit(child);
       if (next.kind !== 'element' || next === child) continue;

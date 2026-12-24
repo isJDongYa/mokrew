@@ -1,7 +1,7 @@
 import { wordDictionary } from './word-values.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { isWordTextEditable } from './word-format-controls.js';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 export type WordCellRange = { startCellId: string; endCellId: string; gridColumn?: number; gridRowId?: string };
 export type WordTableMetrics = { rows: { rowId: string; height: number }[]; columns: number[]; autoHeights?: Record<string,number> };
@@ -180,7 +180,7 @@ export function wordTableClipboard(root: HTMLElement, table: Fields, range: Word
     lines.push(values);
   }
   if (ids.size || !lines.length) return;
-  const width = lines[0]!.length;
+  const width = itemAt(lines, 0).length;
   const plain = lines.map(row => row.join('\t')).join('\n');
   // Native pasteTable takes rectangular TSV. Avoid interpreting a paragraph
   // break inside a cell or a merged cell as a new row or column.

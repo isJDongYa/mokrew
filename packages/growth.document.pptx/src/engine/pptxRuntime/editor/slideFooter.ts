@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { createPptxSlideFooterMarkup, setPptxSlideFooterText } from '../ast/slideFooter.js';
@@ -16,7 +17,7 @@ export function editPptxSlideFooter(ast: PresentationSnapshot, command: Presenta
     || /[\x00-\x1f]/u.test(date))) throw new TypeError('PPTX footer date must contain 1–128 printable characters');
   if (dateAutomatic !== undefined && (typeof dateAutomatic !== 'boolean' || typeof date !== 'string'))
     throw new TypeError('PPTX automatic date requires a cached date value');
-  const slide = ast.presentation.slides[index]!;
+  const slide = itemAt(ast.presentation.slides, index);
   const layout = ast.presentation.layouts.find((item) => item.partPath === slide.layout?.partPath);
   const master = ast.presentation.masters.find((item) => item.partPath === slide.master?.partPath);
   const { width, height } = ast.presentation.slideSize;

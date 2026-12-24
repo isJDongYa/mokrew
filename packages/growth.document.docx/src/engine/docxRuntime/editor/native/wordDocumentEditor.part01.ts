@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   OpenWordContentControl, WordAltChunkMaterializedBlock, WordAltChunkMaterializedRun,
   WordAltChunkTarget, WordAstContext, WordCommand, WordDocumentEditCommand, WordPartChanges, WordTextRunEdit,
@@ -372,7 +372,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         const table = editableTableGrid(context, command);
         const rowIndex = requireTableRowIndex(table, command.rowId);
         if (trackChanges) {
-            markWordTableRowRevision(context, tableRows(table)[rowIndex]!, 'del', {
+            markWordTableRowRevision(context, itemAt(tableRows(table), rowIndex), 'del', {
                 author: command.revisionAuthor,
                 date: command.revisionDate,
             });
@@ -792,11 +792,11 @@ function createAltChunkMaterializedBlock(context: WordAstContext, block: WordAlt
     const table = createTable(context, Math.max(1, block.rows.length), columnCount);
     const rows = childOoxmlElements(table).filter((element) => isWord(element, 'tr'));
     for (let rowIndex = 0; rowIndex < block.rows.length; rowIndex += 1) {
-        const cells = childOoxmlElements(rows[rowIndex]!).filter((element) => isWord(element, 'tc'));
-        for (let columnIndex = 0; columnIndex < block.rows[rowIndex]!.length; columnIndex += 1) {
-            const paragraph = childOoxmlElements(cells[columnIndex]!).find((element) => isWord(element, 'p'));
+        const cells = childOoxmlElements(itemAt(rows, rowIndex)).filter((element) => isWord(element, 'tc'));
+        for (let columnIndex = 0; columnIndex < itemAt(block.rows, rowIndex).length; columnIndex += 1) {
+            const paragraph = childOoxmlElements(itemAt(cells, columnIndex)).find((element) => isWord(element, 'p'));
             if (paragraph)
-                replaceEditableParagraphContent(context, paragraph, block.rows[rowIndex]![columnIndex]!.map(altChunkRunEdit));
+                replaceEditableParagraphContent(context, paragraph, itemAt(itemAt(block.rows, rowIndex), columnIndex).map(altChunkRunEdit));
         }
     }
     return table;
@@ -1053,7 +1053,7 @@ function unwrapWordControl(context: WordAstContext,command: WordCommand<'word.re
     // Move actual child nodes, including nested controls and their local
     // namespace declarations. Unwrapping does not flatten the displayed text.
     const index=parent.children.indexOf(sdt);
-    const children=controls[0]!.children;
+    const children=itemAt(controls, 0).children;
     for (const node of children) if (node.kind==='element') {
         for (const wrapper of [controls[0],sdt]) for (const attribute of wrapper!.attributes) {
             if ((attribute.name.prefix==='xmlns'||attribute.name.localName==='xmlns')
@@ -1221,7 +1221,7 @@ function contentControlPlaceholder(entries: OoxmlDraftEntries, pkg: OfficePackag
     if (reference && replacement===undefined) {
         const name = getOoxmlAttribute(directWordChild(reference,'docPart'),undefined,'val');
         const matches = items.filter(entry=>name && nameOf(entry)===name);
-        const body = matches.length===1 && directWordChild(matches[0]!,'docPartBody');
+        const body = matches.length===1 && directWordChild(itemAt(matches, 0),'docPartBody');
         return body ? wordVisibleTextValue(body) : undefined;
     }
     const source = directWordChild(target.sdt,'sdtContent');
@@ -1307,7 +1307,7 @@ function replaceMultilineControl(context: WordAstContext, content: OoxmlXmlEleme
         }
         const separator = index + 1 < owners.length ? value.indexOf('\n',offset) : -1;
         const end = separator < 0 ? value.length : separator;
-        writeWordTextSelectionEdit(context, { kind:'word.editTextSelection', startOffset:0, endOffset:texts[index]!.length,
+        writeWordTextSelectionEdit(context, { kind:'word.editTextSelection', startOffset:0, endOffset:itemAt(texts, index).length,
             text:value.slice(offset,end), keepEmptyFormat:true }, owner);
         offset = end + 1;
     }
@@ -1506,7 +1506,7 @@ function prepareRepeatingSectionEdit(target: OpenWordContentControl, command: Wo
 function insertWordRepeatingSectionItem(pkg: ReturnType<typeof officePackageFromArchive>, mainContext: WordAstContext, command: Extract<WordDocumentEditCommand, { kind: 'word.insertRepeatingSectionItem' }>): void {
     const target = openWordContentControl(mainContext, command.contentControlId);
     const { repeating, items, resolved } = prepareRepeatingSectionEdit(target, command, pkg, mainContext);
-    const sourceItem = items[command.itemIndex]!;
+    const sourceItem = itemAt(items, command.itemIndex);
     const clone = cloneOoxmlNode(sourceItem);
     renumberClonedContentControls(target.root, clone);
     visit(clone, node => {
@@ -1532,7 +1532,7 @@ function insertWordRepeatingSectionItem(pkg: ReturnType<typeof officePackageFrom
     const sourceIndex = repeating.content.children.indexOf(sourceItem);
     repeating.content.children.splice(sourceIndex + (command.position === 'after' ? 1 : 0), 0, clone);
     if (resolved) {
-        const sourceSelection = resolved.selections[command.itemIndex]!;
+        const sourceSelection = itemAt(resolved.selections, command.itemIndex);
         const customParent = findWordCustomXmlParent(resolved.store.document, sourceSelection.element);
         if (!customParent)
             throw new Error('DOCX repeating-section custom XML parent is missing');
@@ -1552,10 +1552,10 @@ function deleteWordRepeatingSectionItem(pkg: ReturnType<typeof officePackageFrom
     // Removing the only template would leave an uneditable, disconnected group.
     if (items.length === 1)
         throw new Error('重复区域需要保留一条记录作为模板。可直接修改这条记录，或先添加新记录，再删除原记录。');
-    const item = items[command.itemIndex]!;
+    const item = itemAt(items, command.itemIndex);
     collectWordRemoval(mainContext, item, 'repeating item');
     if (resolved) {
-        const selection = resolved.selections[command.itemIndex]!;
+        const selection = itemAt(resolved.selections, command.itemIndex);
         const customParent = findWordCustomXmlParent(resolved.store.document, selection.element);
         if (!customParent)
             throw new Error('DOCX repeating-section custom XML parent is missing');

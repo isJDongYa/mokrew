@@ -3,7 +3,7 @@ import { sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -326,7 +326,7 @@ function literalChartValues(tools:OfficeTools,panel:HTMLElement,chart:Fields,the
   panel.append(field(title,choice),source,form);
   function display() {
     const plotIndex = choice.selectedIndex;
-    const plot = plots[plotIndex]!;
+    const plot = itemAt(plots, plotIndex);
     const editable = plot.editableValues===true;
     const series = records(plot.series);
     source.textContent = editable ? label(['图表内的数值，不会修改嵌入工作簿','Values stored in the chart. The workbook stays unchanged.'])
@@ -344,7 +344,7 @@ function literalChartValues(tools:OfficeTools,panel:HTMLElement,chart:Fields,the
       const category = [...new Set(categories.map(items=>stringValue(items[row])).filter(Boolean))].join(' / ') || String(row+1);
       tr.append(element('th','',category));
       for(const [column,item] of series.entries()) {
-        const before = values[column]![row];
+        const before = itemAt(values, column)[row];
         const cell = input(stringValue(item.name)+' · '+category,stringValue(before));
         cell.dataset.chartRow = String(row);
         cell.dataset.chartColumn = String(column);
@@ -353,7 +353,7 @@ function literalChartValues(tools:OfficeTools,panel:HTMLElement,chart:Fields,the
         cell.required = !cell.readOnly;
         cell.oninput = () => {
           if (cell.readOnly) return;
-          values[column]![row] = cell.value.trim()?Number(cell.value):NaN;
+          itemAt(values, column)[row] = cell.value.trim()?Number(cell.value):NaN;
           const valid = values.every(group=>group.every(v=>v==='' || Number.isFinite(v)));
           const draft = series.map((s,i)=>({...s,values:values[i]}));
           choice.disabled = series.some((s,i)=>JSON.stringify(s.values)!==JSON.stringify(values[i]));

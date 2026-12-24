@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { ListContext, ParagraphProperties, RunProperties } from './model.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -127,7 +128,7 @@ export function readWordTextBox(drawingElement: OoxmlXmlElement, theme: Record<s
     const shapes = drawingElement.name?.namespaceUri===wsh && drawingElement.name.localName==='wsp'
         ? [drawingElement] : findOoxmlElements(drawingElement, wsh, 'wsp');
     if (shapes.length !== 1) return;
-    const shape = shapes[0]!;
+    const shape = itemAt(shapes, 0);
     const initial = wsp(shape, 'txbx');
     const linked = wsp(shape, 'linkedTxbx');
     if (!initial && !linked) return;

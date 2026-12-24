@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { createPptxTableShape } from '../ast/tableCreation.js';
@@ -8,7 +9,7 @@ import { pptxContentPlacement, putPptxContentDrawing, withoutPptxPlaceholderShap
 export function addPptxAstTable(ast: PresentationSnapshot, command: PresentationEdit) {
   const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const placement = pptxContentPlacement(ast, slide, command, 'table');
   const { id, bounds, placeholder } = placement;
   const name = command.name === undefined ? `Table ${id}` : nonemptyString(command.name, 'name');

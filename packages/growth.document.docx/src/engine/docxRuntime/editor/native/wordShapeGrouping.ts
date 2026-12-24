@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { wordShapeTextNode } from '../../ast/shapeLabel.js';
 import { drawingIdentity } from './wordNativeVersions.js';
@@ -255,7 +256,7 @@ export function bindGroupOrigins(word:{sections:readonly PageSection[];blocks:re
 }
 
 function inCommonSpace(frames:FloatingShape[],command:Command) {
-  const first=frames[0]!;
+  const first=itemAt(frames, 0);
   if(frames.every(f=>f.coordinateSpace===first.coordinateSpace))return frames;
   const [baseX,baseY,wrap,behind]=first.coordinateSpace.split(':');
   const origin=command[groupOrigins]?.get(attr(first.identity,'id')!);
@@ -287,14 +288,14 @@ function editMembers(context:Context,drawings:Xml[],command:Command) {
   const path=command.parentIds??[];
   if(targets.length!==1||!Array.isArray(path)||path.length>64||path.some(id=>!nativeId(id)))
     throw new Error('请选择当前文稿内的单一图形组及其父级路径');
-  let scope=targets[0]!;
+  let scope=itemAt(targets, 0);
   for(const id of [...path,undefined]){
     const locks=child(scope,'cNvGrpSpPr');
     if(locks)checkDrawingLocks(locks,['noSelect',command.operation?.endsWith('clockwise')?'noRot':'noMove']);
     if(id===undefined)break;
     const nested=groupParts(scope).filter(p=>p.name.namespaceUri===wpg&&p.name.localName===(scope.name.namespaceUri===ns.wordprocessingCanvas?'wgp':'grpSp')&&attr(leafIdentity(p),'id')===id);
     if(nested.length!==1)throw new Error('组内父对象已更改，请重新选择');
-    scope=nested[0]!;
+    scope=itemAt(nested, 0);
   }
   transformChildren(groupParts(scope).filter(n=>foreground.has(n.name.namespaceUri)&&drawingTransform(n)),command);
 }
@@ -306,8 +307,8 @@ function transformChildren(parts:Xml[],command:Command) {
   const members=ids.map(id=>{
     const matching=parts.filter(part=>attr(leafIdentity(part),'id')===id);
     if (matching.length!==1) throw new Error('组内对象已更改，请重新选择');
-    checkDrawingLocks(matching[0]!,['noSelect',command.operation?.endsWith('clockwise')?'noRot':'noMove']);
-    const transform=drawingTransform(matching[0]!)!;
+    checkDrawingLocks(itemAt(matching, 0),['noSelect',command.operation?.endsWith('clockwise')?'noRot':'noMove']);
+    const transform=drawingTransform(itemAt(matching, 0))!;
     const [x,y]=point(transform,'off','x','y');
     const [width,height]=point(transform,'ext','cx','cy');
     if (![x,y,width,height].every(Number.isSafeInteger)||width<=0||height<=0) throw new Error('组内对象缺少几何尺寸');
@@ -341,7 +342,7 @@ function transformChildren(parts:Xml[],command:Command) {
   const axis=['left','right','center','distributeX'].includes(operation)?'x':'y';
   const size=axis==='x'?'width':'height';
   members.sort((a,b)=>a[axis]-b[axis]);
-  const first=members[0]![axis], last=Math.max(...members.map(i=>i[axis]+i[size]));
+  const first=itemAt(members, 0)[axis], last=Math.max(...members.map(i=>i[axis]+i[size]));
   const gap=(last-first-members.reduce((sum,i)=>sum+i[size],0))/(members.length-1);
   const scale=operation==='center'||operation==='middle' ? .5 : operation==='right'||operation==='bottom'?1:0;
   let offset=first;
@@ -363,7 +364,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
   const find = (id: string): FloatingShape => {
     const matches = listed.filter(frame=>attr(frame.identity,'id')===id && eligible(context,frame));
     if (matches.length!==1) throw new Error('请选用位置可确定、锚点未锁定的浮动形状或图片');
-    return matches[0]!;
+    return itemAt(matches, 0);
   };
   if (command.kind === grouped) {
     const ids=command.drawingIds;
@@ -372,9 +373,9 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
     }
     const members = inCommonSpace(ids.map(find).sort((first,last)=>first.z-last.z || drawings.indexOf(first.drawing)-drawings.indexOf(last.drawing)),command);
     for(const item of members)checkDrawingLocks(item.shape,['noSelect','noGrp','noMove']);
-    if (members[0]!.coordinateSpace.startsWith('column:paragraph:')) {
+    if (itemAt(members, 0).coordinateSpace.startsWith('column:paragraph:')) {
       const paragraph=(member:FloatingShape)=>findAncestor(context.root,member.drawing as OoxmlXmlNode,(node:Xml)=>isWord(node,'p'));
-      const owner=paragraph(members[0]!);
+      const owner=paragraph(itemAt(members, 0));
       if (!owner || members.some(member=>paragraph(member)!==owner)) {
         throw new Error('相对于栏和段落定位的对象需要锚定到同一段落');
       }
@@ -384,7 +385,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
     const top=Math.min(...members.map(item=>item.position.y));
     const width=Math.max(...members.map(item=>item.position.x+item.position.width))-left;
     const height=Math.max(...members.map(item=>item.position.y+item.position.height))-top;
-    const head=members[0]!;
+    const head=itemAt(members, 0);
     const namespace = head.data.name.namespaceUri;
     const prefix = wordGroupPrefix(context.root);
     ensureIgnorableNamespace(context.root,prefix,wpg);

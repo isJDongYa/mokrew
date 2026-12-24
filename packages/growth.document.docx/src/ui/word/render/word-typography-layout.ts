@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
 
@@ -75,7 +76,7 @@ export function paintWordEastAsianLayout(node: HTMLElement, layout: Fields, vert
   if (layout.combine === true) {
     const split = [...graphemes.segment(content)];
     if (split.length < 2) return;
-    const middle = split[Math.ceil(split.length / 2)]!.index;
+    const middle = itemAt(split, Math.ceil(split.length / 2)).index;
     const text = element('span','word-east-combined-lines');
     text.append(element('span','',content.slice(0,middle)), element('span','',content.slice(middle)));
     const [left,right] = brackets.get(String(layout.combineBrackets)) ?? ['',''];
@@ -111,10 +112,10 @@ export type WordCombinedRun={node:HTMLElement;layout:Fields;size:number};
 // of style. Move the original spans so selections still use real text.
 export function paintWordCombinedRuns(runs:WordCombinedRun[]):void {
   for(let i=0;i<runs.length;){
-    const first=runs[i]!;
+    const first=itemAt(runs, i);
     let end=i+1;
-    while(end<runs.length && runs[end]!.layout.id===first.layout.id
-      && runs[end-1]!.node.nextSibling===runs[end]!.node)end++;
+    while(end<runs.length && itemAt(runs, end).layout.id===first.layout.id
+      && itemAt(runs, end-1).node.nextSibling===itemAt(runs, end).node)end++;
     const group=runs.slice(i,end);
     i=end;
     if(group.length===1){
@@ -132,7 +133,7 @@ export function paintWordCombinedRuns(runs:WordCombinedRun[]):void {
     container.style.fontSize=group.reduce((size,run)=>Math.max(size,run.size),0)+'pt';
     first.node.before(container);
     for(const [index,{node}] of group.entries()){
-      const value=parts[index]!;
+      const value=itemAt(parts, index);
       if(remaining>0 && remaining<value.length){
         const tail=node.cloneNode(false) as HTMLElement;
         node.textContent=value.slice(0,remaining);

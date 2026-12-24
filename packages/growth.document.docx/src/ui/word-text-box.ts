@@ -6,7 +6,7 @@ import { wordShapeOutline } from './word-shape-geometry.js';
 import { wordTextBoxGallery } from './word-text-box-gallery.js';
 import { paintWordParagraphWidth, paintWordRunDirection, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { wordCentimeters } from './word-settings.js';
-import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
@@ -69,7 +69,7 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
       continue;
     }
     if (ordered.length<2)continue;
-    const remaining = textBoxParagraphs(ordered[0]!);
+    const remaining = textBoxParagraphs(itemAt(ordered, 0));
     for (const [index, drawing] of ordered.entries()) {
       if (index === ordered.length - 1) {
         flows.set(boxId(drawing), remaining.slice());
@@ -84,7 +84,7 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
       let room=vertical?x:y;
       const part: TextBoxFragment[] = [];
       while (remaining.length && room > 0 && width > 0) {
-        const current = remaining[0]!;
+        const current = itemAt(remaining, 0);
         const result = fitTextBoxParagraph(painter, current.paragraph, width, room, current.offset>0);
         if (!result.taken) break;
         part.push({ ...current, paragraph: result.taken });
@@ -358,6 +358,6 @@ export function wordTextBoxRibbon(view: WordWorkbench, drawing: Fields, candidat
       kind: 'word.linkTextBoxes', drawingId, targetDrawingId: values.target,
     })),
     tools.command(['断开文本框链接','Unlink text box'],'unlink',readOnly || !drawingId || head.length!==1 ? undefined : {
-      kind:'word.linkTextBoxes',drawingId:head[0]!.drawingId,targetDrawingId:drawingId,unlink:true,
+      kind:'word.linkTextBoxes',drawingId:itemAt(head, 0).drawingId,targetDrawingId:drawingId,unlink:true,
     }))), contextual: true };
 }

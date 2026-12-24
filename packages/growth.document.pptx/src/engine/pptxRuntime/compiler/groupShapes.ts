@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlAttribute, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -124,7 +125,7 @@ function drawingSlot(root: OoxmlXmlElement, parent: OoxmlXmlElement, shape: Ooxm
     const id = attribute(directShapeIdentity(shape), 'id');
     const drawings = elementChildren(alternate).map(branch => {
       const members = elementChildren(branch);
-      const alternateShape = members[0]!;
+      const alternateShape = itemAt(members, 0);
       return members.length === 1 && alternateShape.name.namespaceUri === shape.name.namespaceUri
         && alternateShape.name.localName === shape.name.localName && attribute(directShapeIdentity(alternateShape), 'id') === id
         ? alternateShape : undefined;

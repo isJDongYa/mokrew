@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { officeMathLinearSource, parseOfficeMathElement } from '@mokrew/document/opc/ooxml/office-math';
@@ -66,7 +67,7 @@ export function createPptxMathFallbackIndex(root: Syntax, profile: Profile): Wea
       const math = children(body, profile.drawingml, 'p')
         .flatMap(paragraph => children(paragraph).flatMap(node => pptxOfficeMathRoot(node) ?? []));
       const plainText = body && mathFallbackTextNode(fallbackBody,profile,body);
-      if (body && plainText && math.length === 1 && officeMathLinearSource(math[0]!) === textValue(plainText)) byBody.set(body, fallbackBody);
+      if (body && plainText && math.length === 1 && officeMathLinearSource(itemAt(math, 0)) === textValue(plainText)) byBody.set(body, fallbackBody);
     }
   }
   register(root);
@@ -84,10 +85,10 @@ export function mathFallbackTextNode(body: Syntax | undefined, profile: Profile,
     !(name.namespaceUri === profile.drawingml && ['pPr','endParaRPr'].includes(name.localName)));
   let target: Syntax | undefined;
   for (const [index,original] of source.entries()) {
-    const left = runs(original), right = runs(paragraphs[index]!);
+    const left = runs(original), right = runs(itemAt(paragraphs, index));
     if (left.length !== right.length) return undefined;
     for (const [offset,run] of left.entries()) {
-      const pair = right[offset]!;
+      const pair = itemAt(right, offset);
       const text = children(pair,profile.drawingml,'t')[0];
       if (pptxOfficeMathRoot(run)) {
         if (target || !text || pair.name.namespaceUri !== profile.drawingml || pair.name.localName !== 'r') return undefined;

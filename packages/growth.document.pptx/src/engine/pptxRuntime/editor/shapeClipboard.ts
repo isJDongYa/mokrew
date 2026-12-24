@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlPackageRelationship } from '@mokrew/document/opc/ooxml/index';
 import { writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -176,15 +176,15 @@ export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: Presentatio
   }
   // A brush never needs the source object's text, embedded file or image.
   if (request.native && request.purpose === 'format') {
-    const shape = copied[0]!;
+    const shape = itemAt(copied, 0);
     const style = capturePptxShapeFormat(shape, profile, false, copyNamespaces);
     const properties = pptxDrawingFormatProperties(shape);
     if (!properties) throw new Error('PPTX clipboard source is missing shape properties');
     properties.children = style.properties;
     shape.children = style.style ? [properties, style.style] : [properties];
   } else if (request.native && request.purpose === 'animation') {
-    const shape = copied[0]!;
-    const identity = identityNodes(shape)[0]!;
+    const shape = itemAt(copied, 0);
+    const identity = itemAt(identityNodes(shape), 0);
     identity.children = [];
     identity.attributes = identity.attributes.filter(({ name }) => name.localName === 'id');
     shape.children = [identity];

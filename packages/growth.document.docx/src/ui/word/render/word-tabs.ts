@@ -1,5 +1,5 @@
 import { measureScaledWordText, trimWordLineStarts } from './word-typography-layout.js';
-import { numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
 
 type Stop = { position: number; alignment: string; leader?: string };
 type TabLayout = { stops: Stop[]; distance: number; separator: string };
@@ -42,7 +42,7 @@ export function prepareWordTabs(paragraph: HTMLElement, format: Fields, settings
   }
   for (const token of tokens) {
     const pieces = token.data.split('\t');
-    const children = [document.createTextNode(pieces[0]!) as Node];
+    const children = [document.createTextNode(itemAt(pieces, 0)) as Node];
     for (const piece of pieces.slice(1)) {
       const tab = document.createElement('span');
       tab.textContent = '\t';

@@ -1,4 +1,4 @@
-import { records as list, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records as list, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTypography } from '@mokrew/document/ui/office-typography';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { createWordBlockRenderer, wordPageImage, type WordRender } from './word-block-renderer.js';
@@ -31,7 +31,7 @@ export function renderWordPages(word: Fields, viewport: HTMLElement, wordBlocks:
   const floats = new Map<string, WordFloatingFrame>();
   const render: WordRender = { word, markup, printing, deferredImages, floats, typography: options.typography, textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
   return wordPages(word, viewport, (block, story) => {
-    const node = wordBlocks([block], render, story)[0]!;
+    const node = itemAt(wordBlocks([block], render, story), 0);
     if (!story && block.type === 'table') prepareWordFloatingTable(node, block, floats);
     return node;
   }, !printing && options.editable, floats, mark =>

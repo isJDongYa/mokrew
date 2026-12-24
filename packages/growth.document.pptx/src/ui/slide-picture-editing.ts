@@ -1,5 +1,5 @@
 import { optional, reader, shape, text as isText } from '@mokrew/contracts/response-checks';
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { pictureBitmap } from '@mokrew/workbench/ui/picture';
@@ -125,7 +125,7 @@ export function createSlidePictureEditing(context: SlideEditorCursor, host: Slid
         const commands: Fields[] = [];
         for (const [page,ids] of pages) for (let i=0;i<ids.length;i+=16)
           commands.push({kind:'presentation.processPictures',slideId:page,shapeIds:ids.slice(i,i+16),...adjustment});
-        await context.edit(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands });
+        await context.edit(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
       },
       download: async (items,adjustment) => {
         const { base64, mime, filename } = await render(items, adjustment);
@@ -157,9 +157,9 @@ export function createSlidePictureEditing(context: SlideEditorCursor, host: Slid
     const { signal, revision, check: validate } = sourceFor(slideId,
       ['图片已变化，请重新选择要导出的图片', 'The pictures changed. Select the pictures again.'], false);
     if (settings.local) {
-      const name = shapes.length===1 ? pictureExportNames(shapes.map(shape=>({
+      const name = shapes.length===1 ? itemAt(pictureExportNames(shapes.map(shape=>({
         part:slidePictureResources(shape).resource,name:text(shape.name),
-      })),settings)[0]! : 'slide-pictures.zip';
+      })),settings), 0) : 'slide-pictures.zip';
       openPathPicker(app,{kind:'save',title:local(['另存图片','Save pictures']),accept:app.tr('save'),
         workspace:scope.workspace,path:host.document.path,name,
         async confirm([path]) {

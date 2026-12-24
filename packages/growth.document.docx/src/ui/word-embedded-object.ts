@@ -1,6 +1,6 @@
 import { attachmentThumbnail } from '@mokrew/document/ui/office-attachment-thumbnail';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { wordSplitButton } from './word-split-button.js';
 import type { WordWorkbench } from './word-workbench.js';
@@ -104,7 +104,7 @@ export function wordEmbeddedObjectTools(view: WordWorkbench, word: Fields, after
       await tools.dispatch({ kind: 'word.setEmbeddedObjectPreview', drawingId: id,
         previewImage: { fileName: data.name, mimeType: data.mime, base64: data.base64 } });
     });
-    if (objects.length === 1) pick(stringValue(objects[0]!.drawingId));
+    if (objects.length === 1) pick(stringValue(itemAt(objects, 0).drawingId));
     else tools.app.popups.menu(anchor.getBoundingClientRect(), objects.map(object => ({
       label: stringValue(object.name) || stringValue(object.drawingId),
       run: () => pick(stringValue(object.drawingId)),
@@ -124,7 +124,7 @@ export function wordEmbeddedObjectTools(view: WordWorkbench, word: Fields, after
       await tools.dispatch({kind:'word.replaceFileAttachment',drawingId:target.drawingId,fileName:data.name,base64:data.base64,
         previewImage:filePreview(data,target.drawAspect==='content')});
     });
-    if(attachments.length===1)pick(attachments[0]!);
+    if(attachments.length===1)pick(itemAt(attachments, 0));
     else tools.app.popups.menu(anchor.getBoundingClientRect(),attachments.map(target=>({
       label:stringValue(target.attachmentName),run:()=>pick(target),
     })));

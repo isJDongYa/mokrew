@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { setNativeParagraphId } from './wordAttributeNames.js';
 import { nativeWordIdValue } from '@mokrew/docx-shared/positions';
@@ -70,8 +71,8 @@ export function nextDocumentIdentifierBytes(size:number):Buffer {
     const bytes=createHash('sha256').update(scope.seed!).update(String(++scope.serial)).digest().subarray(0,size);
     if (size === 4) bytes.writeUInt32BE(nativeWordIdValue(bytes.readUInt32BE()));
     if(size===16) {
-      bytes[6]=(bytes[6]! & 0x0f) | 0x40;
-      bytes[8]=(bytes[8]! & 0x3f) | 0x80;
+      bytes[6]=(itemAt(bytes, 6) & 0x0f) | 0x40;
+      bytes[8]=(itemAt(bytes, 8) & 0x3f) | 0x80;
     }
     const id=bytes.toString('hex').toUpperCase();
     if (scope.used.has(id)||/^0+$/u.test(id))continue;

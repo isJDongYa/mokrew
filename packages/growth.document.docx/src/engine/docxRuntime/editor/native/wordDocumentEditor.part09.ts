@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { StableStructureKind, WordAstContext, WordPartChanges } from '../../wordTypes.js';
 import type {
   OoxmlEntrySource, OoxmlQualifiedName, OoxmlXmlAttribute, OoxmlXmlDocument, OoxmlXmlElement,
@@ -39,8 +40,8 @@ function requireWordDrawing(context: WordAstContext, drawingId: string, required
     const placements = descendantElementsByLocalName(context.root, 'docPr')
         .filter((element) => getOoxmlAttribute(element, undefined, 'id') === drawingId)
         .map((element) => findParent(context.root, element))
-        .filter((element) => Boolean(element))
-        .filter((element) => descendantElementsByLocalName(element!, requiredDescendant).some(node =>
+        .filter((element) => element !== undefined)
+        .filter((element) => descendantElementsByLocalName(element, requiredDescendant).some(node =>
             !selectedRelationship || node.attributes.some(a => a.name.localName==='id' && a.value===selectedRelationship &&
                 ([OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes] as readonly string[]).includes(a.name.namespaceUri))));
     if (placements.length !== 1) {
@@ -48,7 +49,7 @@ function requireWordDrawing(context: WordAstContext, drawingId: string, required
             ? `DOCX drawing was not found: ${drawingId}`
             : `DOCX drawingId is not unique: ${drawingId}`);
     }
-    return placements[0]!;
+    return itemAt(placements, 0);
 }
 
 function patchChartSeriesName(series: OoxmlXmlElement, name: string, prefix: string, namespaceUri: string): void {

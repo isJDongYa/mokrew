@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import { wordFieldText, wordFieldValue, type WordFieldElement } from './wordFieldNodes.js';
@@ -91,7 +92,7 @@ export function wordHeadingContentsOptions(instruction: string) {
     const entries = raw.split(/[,;]/u).map(item=>item.trim());
     for (let i=0;i<entries.length;i+=2) {
       if (!entries[i] || !/^[1-9]$/u.test(entries[i+1] ?? '')) return undefined;
-      styles.push({name:entries[i]!, level:Number(entries[i+1])});
+      styles.push({name:itemAt(entries, i), level:Number(entries[i+1])});
     }
   }
   return { levels, omit, ...(entryId?{entryId}:{}),

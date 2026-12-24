@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { freezePptxSnapshot } from './immutable.js';
 
@@ -40,7 +41,7 @@ export function projectPptxDeliveryFormat(report: Report, slides: readonly Slide
     // introduced the error. Do not blame the last unrelated command.
     const matched = origin === 'introduced' ? changes.get(part) ?? [] : [];
     const operation = origin === 'inherited' ? 'opened-package' : origin === 'unclassified' ? 'unknown'
-      : matched.length === 1 ? matched[0]!.kind : matched.length ? 'multiple-edits' : 'serialization';
+      : matched.length === 1 ? itemAt(matched, 0).kind : matched.length ? 'multiple-edits' : 'serialization';
     const diagnosticId = sha256Hex(JSON.stringify([part, relationshipId ?? xpath, reason, issue.detail]));
     return { code: 'package-format', severity: 'error', reason, diagnosticId, target, origin, operation,
       ...locations.get(sourcePart ?? part), ...(matched.length ? { operations: { total: matched.length, items: matched.slice(-16) } } : {}) };

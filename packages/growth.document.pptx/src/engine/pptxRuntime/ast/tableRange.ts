@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPresentationTable, type PresentationCell, type PresentationRow, type PresentationDrawing } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -13,7 +13,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
   const values = validateValues(command.values);
   const start = tableCellPosition(command.startCellId, table.id, table.rows);
   if (start.row + values.length > table.rows.length
-    || start.column + values[0]!.length > table.columns.length) {
+    || start.column + itemAt(values, 0).length > table.columns.length) {
     throw new RangeError('PPTX pasted table range is outside the table');
   }
   const targets: { cell: PresentationCell; row: number; column: number; value: string }[] = [];
@@ -115,7 +115,7 @@ function plainTextParagraphs(paragraphs: readonly import('../presentation/drawin
   if (runCount === 0) {
     const fresh = plainTableParagraphs(value);
     if (!paragraphs.length) return fresh;
-    const first = Object.freeze({ ...paragraphs[0], text: value, runs: fresh[0]!.runs });
+    const first = Object.freeze({ ...paragraphs[0], text: value, runs: itemAt(fresh, 0).runs });
     return Object.freeze([first, ...paragraphs.slice(1)]);
   }
   let runIndex = 0;

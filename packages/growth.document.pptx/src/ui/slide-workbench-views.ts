@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon, textButton } from '@mokrew/workbench/ui/elements';
 import { mountSlidePages } from './slide-pages.js';
 import { planSlideThumbnailDrop, selectSlidePages, slideRosterSignature, slideSectionGroups } from './slide-navigation.js';
@@ -64,7 +65,7 @@ export function openSlideCompanion(app: Workbench, options: {
       initial: start, signal: active, modeKey: options.key + ':companion:mode', defaultMode: 'single',
       slideSize: { width: width / 9525, height: height / 9525 },
       cancelObsoletePages: true,
-      populate: (index, pageSignal) => options.render(index - 1, page => navigate(page), surfaces[index - 1]!, pageSignal),
+      populate: (index, pageSignal) => options.render(index - 1, page => navigate(page), itemAt(surfaces, index - 1), pageSignal),
       select(index) {
         partId = pages[index - 1]?.id;
         dialog.dataset.slideCompanionPage = String(index);
@@ -271,7 +272,7 @@ export function openSlideSorter(app: Workbench, options: {
     observer = painted;
 
     const slideCard = (index: number, sectionId: string | null, sectionName?: string) => {
-      const page = pages[index]!;
+      const page = itemAt(pages, index);
       const item = button(String(index + 1) + ' ' + page.label, event => pick(page.id, event), undefined, 'office-slide-sorter-card');
       item.textContent = '';
       item.setAttribute('role', 'option');
@@ -403,7 +404,7 @@ export function openSlideSorter(app: Workbench, options: {
       const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown';
       let next: HTMLButtonElement | undefined;
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-        const source = items[current]!.getBoundingClientRect();
+        const source = itemAt(items, current).getBoundingClientRect();
         const direction = forward ? 1 : -1;
         next = items.map(item => ({ item, rect: item.getBoundingClientRect() }))
           .filter(({ rect }) => (rect.top - source.top) * direction > 1)

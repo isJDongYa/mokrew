@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationNamespaces } from '../presentationTypes.js';
 import type {
   OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlDocument, OoxmlXmlElement,
@@ -270,8 +271,8 @@ export function* inspectPptxPackageSteps(entries: OoxmlArchiveEntries, inspectSl
       presentation: presentationPart,
       slides: Object.freeze(inspectedSlides),
       slideMasters: Object.freeze(discoveredMasters.map((master, index: number) => Object.freeze({
-        ...master, layoutPartPaths: Object.freeze(masterDependencies[index]!.layouts.map(({ partPath }) => partPath)),
-        layoutDeclarations: masterDependencies[index]!.layouts,
+        ...master, layoutPartPaths: Object.freeze(itemAt(masterDependencies, index).layouts.map(({ partPath }) => partPath)),
+        layoutDeclarations: itemAt(masterDependencies, index).layouts,
       }))),
       slideLayouts: Object.freeze(discoveredLayouts),
       themes: Object.freeze([...themes, ...detachedThemes]),
@@ -409,7 +410,7 @@ function declaredPresentationPart({
       + (expectedKind === 'slide' ? ` (slide ${index + 1}, id ${id})` : ''),
     location: { partPath: sourcePart, relationshipId },
   });
-  const relationship = matches[0]!;
+  const relationship = itemAt(matches, 0);
   const expectedType = `${profile.documentRelationships}/${expectedKind}`;
   if (relationship.type !== expectedType) {
     throw new Error(`PPTX ${label} relationship type is invalid: ${relationship.type}`);
@@ -444,7 +445,7 @@ function optionalRelationshipPart({ entries, relationships, profile, sourcePart,
   const matches = relationships.filter((relationship) => relationship.type === type);
   if (matches.length > 1) throw new Error(`PPTX has multiple ${label} relationships`);
   if (matches.length === 0) return undefined;
-  const relationship = matches[0]!;
+  const relationship = itemAt(matches, 0);
   const partPath = requiredInternalPart(entries, relationship, label, sourcePart);
   const verified = verifiedDependencies?.get(partPath);
   if (!verified || verified.name !== rootLocalName || verified.namespace !== rootNamespace) {

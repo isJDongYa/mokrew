@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { slideTableAppearance } from './slide-table-appearance.js';
 import { alignments } from '@mokrew/document/ui/office-workbench';
@@ -25,7 +25,7 @@ export function tableSelectionTools(tools: OfficeTools, shape: Fields, pivot: st
   const cells = records(shape.rows).flatMap(row => records(row.cells)).filter(item => !item.horizontalMerge && !item.verticalMerge);
   const active = cells.find(item => item.id === pivot);
   const choose = (matches: Fields[]) => {
-    if (matches.length) select(stringValue(matches[0]!.id), stringValue(matches.at(-1)!.id));
+    if (matches.length) select(stringValue(itemAt(matches, 0).id), stringValue(matches.at(-1)!.id));
   };
   const contains = (cell: Fields, key: 'row' | 'column') => numeric(active?.[key]) >= numeric(cell[key])
     && numeric(active?.[key]) < numeric(cell[key]) + Math.max(1, numeric(cell[key + 'Span']));

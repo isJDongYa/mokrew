@@ -1,5 +1,5 @@
 import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { EditParagraph, TextStyle, TextSettings } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -73,7 +73,7 @@ function requiredShape(slideRoot: OoxmlXmlElement, shapeId: string | undefined) 
     },
   });
   if (matches.length !== 1) throw new Error(`PPTX shape was not found or duplicated: ${id}`);
-  return matches[0]!;
+  return itemAt(matches, 0);
 }
 
 function drawingLockContext(shape: OoxmlXmlElement) {
@@ -839,7 +839,7 @@ function distributeText(elements: OoxmlXmlElement[], value: string, originalValu
   let offset = 0;
   for (let index = 0; index < elements.length; index += 1) {
     const take = index === elements.length - 1 ? value.length - offset : Math.min((originalValues[index] ?? '').length, value.length - offset);
-    setElementText(elements[index]!, value.slice(offset, offset + Math.max(0, take)));
+    setElementText(itemAt(elements, index), value.slice(offset, offset + Math.max(0, take)));
     offset += Math.max(0, take);
   }
 }

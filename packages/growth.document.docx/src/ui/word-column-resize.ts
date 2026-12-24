@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -223,7 +224,7 @@ export function wordColumnResize(root: HTMLElement, resize: (command: Fields) =>
       return [{ fragment, left, right, top, bottom, line }];
     });
     const main = shown.findIndex(item => item.fragment === edge.table);
-    if (main > 0) shown.unshift(shown.splice(main, 1)[0]!);
+    if (main > 0) shown.unshift(itemAt(shown.splice(main, 1), 0));
     guide.hidden = shown.length === 0;
     for (const node of continuations.splice(Math.max(0, shown.length - 1))) node.remove();
     for (const [index, entry] of shown.entries()) {

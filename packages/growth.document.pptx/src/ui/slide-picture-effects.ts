@@ -1,4 +1,4 @@
-import { isList, numeric, object } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { shapePaint } from './slide-shape-geometry.js';
 
@@ -48,7 +48,7 @@ function hueAdjustment(effect: Fields): Effect | undefined {
   const lightnessScale = 1 + numeric(effect.luminance) / 100;
   if (tint ? !amount : !hue && saturationScale === 1 && lightnessScale === 1) return undefined;
   return (samples, at) => {
-    const r = samples[at]! / 255, g = samples[at + 1]! / 255, b = samples[at + 2]! / 255;
+    const r = itemAt(samples, at) / 255, g = itemAt(samples, at + 1) / 255, b = itemAt(samples, at + 2) / 255;
     const max = Math.max(r, g, b), min = Math.min(r, g, b), difference = max - min;
     const lightness = (max + min) / 2;
     const saturation = difference === 0 ? 0 : difference / (1 - Math.abs(2 * lightness - 1));
@@ -110,12 +110,12 @@ function prepare(effect: Fields): Effect | undefined {
     case 'tint': return hueAdjustment(effect);
     case 'alphaModFix': {
       const factor = Math.min(100, Math.max(0, numeric(effect.amount))) / 100;
-      return (samples, i) => { samples[i + 3] = byte(samples[i + 3]! * factor) };
+      return (samples, i) => { samples[i + 3] = byte(itemAt(samples, i + 3) * factor) };
     }
     case 'lum': {
       const table = luminanceMap(numeric(effect.brightness), numeric(effect.contrast));
       return (samples, i) => {
-        for (let c = 0; c < 3; c++) samples[i + c] = table[samples[i + c]!]!;
+        for (let c = 0; c < 3; c++) samples[i + c] = itemAt(table, itemAt(samples, i + c));
       };
     }
     case 'clrChange': {
@@ -123,24 +123,24 @@ function prepare(effect: Fields): Effect | undefined {
       if (!from || !to) return undefined;
       const compareAlpha = effect.useAlpha === true;
       return (samples, i) => {
-        const alpha = samples[i + 3]!;
+        const alpha = itemAt(samples, i + 3);
         if (compareAlpha && alpha !== from[3]) return;
         // Canvas RGB may have been rounded when unpremultiplying a translucent pixel.
         const matches = (channel: number) => {
-          const expected = from[channel]!;
+          const expected = itemAt(from, channel);
           return samples[i + channel] === expected || alpha > 0 && alpha < 255
             && samples[i + channel] === byte(Math.round(expected * alpha / 255) * 255 / alpha);
         };
         if (!matches(0) || !matches(1) || !matches(2)) return;
-        for (let c = 0; c < (compareAlpha ? 4 : 3); c++) samples[i + c] = to[c]!;
+        for (let c = 0; c < (compareAlpha ? 4 : 3); c++) samples[i + c] = itemAt(to, c);
       };
     }
     case 'clrRepl': {
       const to = color(effect.to);
       if (!to) return undefined;
       return (samples, i) => {
-        for (let c = 0; c < 3; c++) samples[i + c] = to[c]!;
-        samples[i + 3] = byte(samples[i + 3]! * to[3] / 255);
+        for (let c = 0; c < 3; c++) samples[i + c] = itemAt(to, c);
+        samples[i + 3] = byte(itemAt(samples, i + 3) * to[3] / 255);
       };
     }
     case 'grayscl':
@@ -149,9 +149,9 @@ function prepare(effect: Fields): Effect | undefined {
       const threshold = effect.kind === 'biLevel' ? numeric(effect.threshold) * 255 / 100 : undefined;
       const tones = isList(effect.colors) ? effect.colors.map(color) : [];
       return (samples, i) => {
-        const gray = samples[i]! * .299 + samples[i + 1]! * .587 + samples[i + 2]! * .114;
+        const gray = itemAt(samples, i) * .299 + itemAt(samples, i + 1) * .587 + itemAt(samples, i + 2) * .114;
         if (tones[0] && tones[1]) {
-          for (let c = 0; c < 3; c++) samples[i + c] = byte(tones[0][c]! + (tones[1][c]! - tones[0][c]!) * gray / 255);
+          for (let c = 0; c < 3; c++) samples[i + c] = byte(itemAt(tones[0], c) + (itemAt(tones[1], c) - itemAt(tones[0], c)) * gray / 255);
         } else {
           const shade = threshold === undefined ? byte(gray) : gray >= threshold ? 255 : 0;
           samples[i] = samples[i + 1] = samples[i + 2] = shade;

@@ -1,4 +1,4 @@
-import { isList as isArrayValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList as isArrayValue } from '@mokrew/contracts/field-values';
 import type {
   WordAstContext, WordCommand, WordDocumentEditCommand, WordInkBrushEdit, WordInkTarget, WordInkTraceEdit,
   WordLegacyDrawingTarget, WordPartChanges,
@@ -198,7 +198,7 @@ function updateWordDiagram(documentPartPath: string, context: WordAstContext, co
             throw new Error('Edit one DOCX diagram definition at a time');
         }
         const drawing=requireWordDrawing(context,command.drawingId,'relIds');
-        const reference=descendantElementsByLocalName(drawing,'relIds')[0]!;
+        const reference=itemAt(descendantElementsByLocalName(drawing,'relIds'), 0);
         const changes=context.partChanges;
         const info=diagramReference(drawing,reference,id=>
             partRelationshipById(changes,documentPartPath,id,false)?.type);
@@ -477,7 +477,7 @@ function insertWordInk(entries: OoxmlDraftEntries, documentPartPath: string, con
     ]);
     if (command.placement==='floating') {
         const {node}=wordNodes({wp:wordDrawingNamespace});
-        drawing.children[0]=wordDrawingFrame(node,command,cx,cy,(drawing.children[0]! as OoxmlXmlElement).children.slice(1) as Parameters<typeof wordDrawingFrame>[4]);
+        drawing.children[0]=wordDrawingFrame(node,command,cx,cy,(itemAt(drawing.children, 0) as OoxmlXmlElement).children.slice(1) as Parameters<typeof wordDrawingFrame>[4]);
         const anchor=requireParagraph(context,command.afterParagraphId!);
         anchor.children.push(wordElement(context,'r',[],[drawing]));
     } else {
@@ -550,7 +550,7 @@ function updateWordInk(entries: OoxmlDraftEntries, documentPartPath: string, con
         const targets = descendantElementsByLocalName(root,'trace').filter(n=>n.name.namespaceUri===INKML_NAMESPACE
             && getOoxmlAttribute(n,OOXML_NAMESPACE.xml,'id')===command.traceId);
         if (targets.length!==1) throw new Error('DOCX ink trace is missing or ambiguous');
-        targets[0]!.children=[textNode(inkTraceText(traces[0]!,channels))];
+        itemAt(targets, 0).children=[textNode(inkTraceText(itemAt(traces, 0),channels))];
     } else {
         patchInkMlBrush(root, command.brush);
         patchInkMlTraces(root, command.traces, channels);
@@ -564,7 +564,7 @@ function deleteWordInkDrawing(entries: OoxmlDraftEntries, documentPartPath: stri
         return false;
     if (targets.length > 1)
         throw new Error(`DOCX ink drawingId is not unique: ${drawingId}`);
-    const target = targets[0]!;
+    const target = itemAt(targets, 0);
     const drawing = closestAncestorByLocalName(context.root, target.contentPart, 'drawing') ?? target.contentPart;
     const parent = findParent(context.root, drawing);
     if (!parent)
@@ -584,10 +584,10 @@ export function deleteWordDrawingPlacement(documentPartPath: string, context: Wo
     const matches = descendantElementsByLocalName(context.root, 'docPr')
         .filter(properties => getOoxmlAttribute(properties, undefined, 'id') === drawingId)
         .map(properties => findParent(context.root, properties))
-        .filter(node => node && ['inline', 'anchor'].includes(node.name.localName));
+        .filter(node => node !== undefined).filter(node => ['inline', 'anchor'].includes(node.name.localName));
     if (!matches.length) return false;
     if (matches.length !== 1) throw new Error(`DOCX drawingId is not unique: ${drawingId}`);
-    const placement = matches[0]!;
+    const placement = itemAt(matches, 0);
     const drawing = findParent(context.root, placement);
     if (!drawing || !isWord(drawing, 'drawing')) throw new Error(`DOCX drawing parent does not exist: ${drawingId}`);
     const relations = new Set<string>();
@@ -621,7 +621,7 @@ function requireWordInkTarget(entries: OoxmlEntrySource, documentPartPath: strin
         throw new Error(targets.length === 0
             ? `DOCX ink drawing was not found: ${drawingId}`
             : `DOCX ink drawingId is not unique: ${drawingId}`);
-    return targets[0]!;
+    return itemAt(targets, 0);
 }
 
 function findWordInkTargets(entries: OoxmlEntrySource, documentPartPath: string, context: WordAstContext, drawingId: string): WordInkTarget[] {
@@ -972,7 +972,7 @@ function requireWordLegacyDrawing(context: WordAstContext, drawingId: string): W
     }
     const object = descendantElementsByLocalName(context.root, 'OLEObject').find((element) => (getOoxmlAttribute(element, undefined, 'ShapeID')
         ?? getOoxmlAttribute(element, undefined, 'shapeId')) === drawingId);
-    return { shape: shapes[0]!, ...(object ? { object } : {}) };
+    return { shape: itemAt(shapes, 0), ...(object ? { object } : {}) };
 }
 
 function patchVmlShapeStyle(shape: OoxmlXmlElement, command: Extract<WordDocumentEditCommand, { kind: 'word.updateDrawing' }>, coordinateSpace?: Readonly<{
@@ -1042,8 +1042,8 @@ function vmlGroupCoordinateSpace(root: OoxmlXmlElement, group: OoxmlXmlElement):
         return undefined;
     const coordinates = (getOoxmlAttribute(group, undefined, 'coordsize') ?? '21600,21600')
         .split(/[\s,]+/u).filter(Boolean).map(Number);
-    const coordinateWidth = Number.isFinite(coordinates[0]) && coordinates[0]! > 0 ? coordinates[0]! : 21600;
-    const coordinateHeight = Number.isFinite(coordinates[1]) && coordinates[1]! > 0 ? coordinates[1]! : 21600;
+    const coordinateWidth = Number.isFinite(coordinates[0]) && itemAt(coordinates, 0) > 0 ? itemAt(coordinates, 0) : 21600;
+    const coordinateHeight = Number.isFinite(coordinates[1]) && itemAt(coordinates, 1) > 0 ? itemAt(coordinates, 1) : 21600;
     return { width, height, coordinateWidth, coordinateHeight };
 }
 
@@ -1106,7 +1106,7 @@ function patchVmlTextBoxText(context: WordAstContext, textBox: OoxmlXmlElement, 
     const textNodes = descendantElementsByLocalName(content!, 't')
         .filter((element) => element.name.namespaceUri === context.wordNamespace);
     if (textNodes.length > 0) {
-        setElementText(textNodes[0]!, text);
+        setElementText(itemAt(textNodes, 0), text);
         for (const node of textNodes.slice(1))
             setElementText(node, '');
         return;

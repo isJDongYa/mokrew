@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pptxSeriesColors as colors } from '@mokrew/pptx-shared/pptx-chart-types';
 import { createChartWorkbook } from '@mokrew/document/drawing/chart-creation';
 import { ooxmlName, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -36,9 +37,9 @@ export function compilePptxChartPlot(profile: Profile, spec: PptxNewChart, relat
   if (type === 'pie' || type === 'doughnut') plot.push(val('varyColors', 1));
   if (type === 'surface') plot.push(val('wireframe', 0));
   for (const [index, item] of series.entries()) {
-    const refs = workbook.references[index]!;
+    const refs = itemAt(workbook.references, index);
     const parts = [val('idx', index), val('order', index), ref('tx', refs.name, [item.name], false)];
-    if (type === 'area' || options.radarStyle === 'filled') parts.push(fill(colors[index % colors.length]!));
+    if (type === 'area' || options.radarStyle === 'filled') parts.push(fill(itemAt(colors, index % colors.length)));
     const marker = type === 'scatter' || options.radarStyle === 'marker' ? 'circle' : options.marker;
     if (marker) parts.push(c('marker', [val('symbol', marker), val('size', 6)]));
     parts.push(ref(xy ? 'xVal' : 'cat', refs.categories, item.categories, xy || type === 'stock'),
@@ -64,7 +65,7 @@ export function compilePptxChartPlot(profile: Profile, spec: PptxNewChart, relat
     const scaling = [val('orientation', 'minMax')];
     if (axis.maximum !== undefined) scaling.push(val('max', axis.maximum));
     if (axis.minimum !== undefined) scaling.push(val('min', axis.minimum));
-    const parts = [val('axId', axis.id), c('scaling', scaling), val('delete', 0), val('axPos', axis.position[0]!)];
+    const parts = [val('axId', axis.id), c('scaling', scaling), val('delete', 0), val('axPos', axis.position.charAt(0))];
     if (axis.type === 'date') parts.push(ooxmlElement(ooxmlName('c', 'numFmt', profile.chart),
       [attr('formatCode', 'yyyy-mm-dd'), attr('sourceLinked', 0)]));
     parts.push(val('crossAx', axis.crossAxisId), val('crosses', 'autoZero'));

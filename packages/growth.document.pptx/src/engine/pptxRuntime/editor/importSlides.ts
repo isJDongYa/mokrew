@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationSnapshot, PresentationEdit, PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
 import type { OoxmlPackageRelationship, OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { posix as path } from 'node:path';
@@ -351,7 +351,7 @@ export function importPptxAstSlides(entries: OoxmlArchiveEntries, previousAst: P
         // A missing clrMapOvr inherits the destination layout. The native
         // writer only replaces a present override with masterClrMapping.
         useMasterMapping: !!(page.themeSource?.useMasterMapping || page.themeSource?.mapping), mapping: undefined };
-      const sourceSlide = donor.presentation.slides[i]!;
+      const sourceSlide = itemAt(donor.presentation.slides, i);
       const projected = projectPptxSlideDesign({ ...donor, presentation: live },
         { ...sourceSlide, themeSource }, layout, master,
         donor.presentation.layouts.find((item) => item.partPath === previous),
@@ -469,7 +469,7 @@ function selectSlides<T>(slides: readonly T[], numbers?: readonly number[]) {
       || new Set(numbers).size !== numbers.length) {
     throw new RangeError('PPTX import slide numbers must be unique and within the source presentation');
   }
-  return numbers.map(page => slides[page - 1]!);
+  return numbers.map(page => itemAt(slides, page - 1));
 }
 
 function useDestinationColorMapping(document: OoxmlXmlDocument, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {

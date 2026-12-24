@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { compactPptxFields as compact } from '../ast/dictionary.js';
 import type { PresentationTheme, PresentationDrawing } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -651,13 +651,13 @@ function parsePicture(node: OoxmlXmlElement, context: DrawingContext) {
   }
   const choices=selected?.name.localName==='contentPart' ? context.inkChoices?.get(identity.id) : undefined;
   if(choices?.length===1){
-    const id = choices[0]!.summary.attributes.relationshipId;
+    const id = itemAt(choices, 0).summary.attributes.relationshipId;
     const relation=id ? context.relationshipMap.get(id) : undefined;
     const part=relation?.targetMode==='Internal' && relation.type.endsWith('/customXml') && relation.resolvedTarget;
     if(part && context.entries.has(part)) {
       try {
         const source=parseOoxmlXml(readArchiveText(context.entries,part),part);
-        const extension=actionSummary(choices[0]!,rootElement(source) as Parameters<typeof actionSummary>[1]);
+        const extension=actionSummary(itemAt(choices, 0),rootElement(source) as Parameters<typeof actionSummary>[1]);
         if(extension)identity.drawingExtensions=Object.freeze([...(identity.drawingExtensions ?? []),extension]);
       } catch { /* An unsupported choice must never prevent use of its static fallback. */ }
     }
@@ -1201,12 +1201,12 @@ function extendedPlaceholderType(placeholder: OoxmlXmlElement) {
   if (!definitions.length) return;
   const types = elementChildren(definitions[0]);
   const choices = elementChildren(types[0]);
-  if (definitions.length !== 1 || types.length !== 1 || types[0]!.name.namespaceUri !== ext
-      || types[0]!.name.localName !== 'type' || choices.length !== 1 || choices[0]!.name.namespaceUri !== ext
-      || !['cameo', 'unknown'].includes(choices[0]!.name.localName) || elementChildren(choices[0]).length) {
+  if (definitions.length !== 1 || types.length !== 1 || itemAt(types, 0).name.namespaceUri !== ext
+      || itemAt(types, 0).name.localName !== 'type' || choices.length !== 1 || itemAt(choices, 0).name.namespaceUri !== ext
+      || !['cameo', 'unknown'].includes(itemAt(choices, 0).name.localName) || elementChildren(choices[0]).length) {
     return { extensionIssue: 'invalid-placeholder-type' };
   }
-  return { extendedType: choices[0]!.name.localName };
+  return { extendedType: itemAt(choices, 0).name.localName };
 }
 
 function parsePlaceholder(node: OoxmlXmlElement, context: DrawingContext) {

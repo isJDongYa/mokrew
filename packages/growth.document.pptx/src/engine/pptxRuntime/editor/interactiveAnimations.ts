@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
   PresentationSnapshot,
@@ -121,7 +122,7 @@ export function editPptxAstAnimation(ast: PresentationSnapshot, command: Present
   if (!action) return undefined;
   const slideIndex = ast.presentation.slides.findIndex((item: PresentationSlide) => item.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const before = slide.animations;
   const beforeIndex = before.findIndex(item => item.id === command.animationId);
   const previous = before[beforeIndex];

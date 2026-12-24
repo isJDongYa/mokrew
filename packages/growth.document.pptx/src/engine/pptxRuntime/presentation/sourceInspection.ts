@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlParseLimits } from '@mokrew/document/opc/ooxml/index';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -45,10 +46,10 @@ function coordinate(lines: readonly number[], start: number) {
   let low = 0, high = lines.length;
   while (low + 1 < high) {
     const middle = low + Math.floor((high - low) / 2);
-    if (lines[middle]! <= start) low = middle;
+    if (itemAt(lines, middle) <= start) low = middle;
     else high = middle;
   }
-  return { line: low + 1, column: start - lines[low]! + 1 };
+  return { line: low + 1, column: start - itemAt(lines, low) + 1 };
 }
 
 function* records(nodes: Child[], source: string, locations: WeakMap<Element, Span>,

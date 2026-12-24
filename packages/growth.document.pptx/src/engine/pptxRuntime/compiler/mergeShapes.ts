@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -37,7 +38,7 @@ export function writePptxMergedShapeGeometry(entries: Map<string, Uint8Array>, e
   }
 
   const current = firstChildInNamespace(shape, 'spPr', presentationml);
-  const props = current ? raw.get(current)! : ensureShapeProperties(authored[0]!, context.inspection.profile);
+  const props = current ? raw.get(current)! : ensureShapeProperties(itemAt(authored, 0), context.inspection.profile);
   const transform = transformElement(edit.bounds, context.inspection.profile);
   setOoxmlAttribute(transform, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), drawingml);
   replaceOrInsert(props, current, raw, drawingml, ['xfrm'], transform, transformSuccessors);

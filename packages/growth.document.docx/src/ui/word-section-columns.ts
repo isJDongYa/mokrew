@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 
 type ColumnSize = { width: number; spacing?: number };
@@ -26,8 +27,8 @@ export function mountWordSectionColumns(track: HTMLElement, viewport: HTMLElemen
       ...(index < all.length - 1 ? { spacing: (parseFloat(column.style.marginInlineEnd) || 0) * .75 } : {}) }));
   }
   function adjustment(sizes: ColumnSize[], index: number, change: number): number {
-    const before = sizes[index]!.width;
-    const after = sizes[index + 1]!.width;
+    const before = itemAt(sizes, index).width;
+    const after = itemAt(sizes, index + 1).width;
     return Math.max(Math.min(24, before) - before, Math.min(after - Math.min(24, after), Math.round(change * 2) / 2));
   }
   function apply(band: HTMLElement, sizes: ColumnSize[], index: number, change: number): void {
@@ -72,7 +73,7 @@ export function mountWordSectionColumns(track: HTMLElement, viewport: HTMLElemen
     const rail = track.getBoundingClientRect();
     const columns = content(current);
     for (const [index, column] of columns.slice(0, -1).entries()) {
-      const next = columns[index + 1]!;
+      const next = itemAt(columns, index + 1);
       const left = column.getBoundingClientRect().right;
       const right = next.getBoundingClientRect().left;
       const control = rulerButtons.children[index] as HTMLElement | undefined;
@@ -114,8 +115,8 @@ export function mountWordSectionColumns(track: HTMLElement, viewport: HTMLElemen
     const bottom = Math.min(paper.bottom, view.bottom);
     Object.assign(guide.style, { left: (at.left + at.width / 2 + gesture.delta * 4 / 3 * gesture.scale) + 'px',
       top: top + 'px', height: Math.max(0, bottom - top) + 'px' });
-    const left = gesture.sizes[gesture.index]!.width + gesture.delta;
-    const right = gesture.sizes[gesture.index + 1]!.width - gesture.delta;
+    const left = itemAt(gesture.sizes, gesture.index).width + gesture.delta;
+    const right = itemAt(gesture.sizes, gesture.index + 1).width - gesture.delta;
     value.textContent = left.toFixed(1) + ' pt / ' + right.toFixed(1) + ' pt';
   }
   window.addEventListener('pointermove', event => {

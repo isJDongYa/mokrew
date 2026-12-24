@@ -1,6 +1,6 @@
 import { predefinedWordPageBorder } from './word-page-art-borders.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { isObject, isList, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isObject, isList, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { changes, flag, openWordSettings, opt, unit, type Field, type Values } from './word-settings.js';
@@ -198,7 +198,7 @@ export type SurfaceTarget = {
 export function openWordSurfaceBorders(tools:OfficeTools,owner:HTMLElement,targets:SurfaceTarget[],
   initial:SurfaceTarget['id'],restore?:()=>void) {
   if(!targets.length)return;
-  const scope=targets.some(t=>t.id===initial)?initial:targets[0]!.id;
+  const scope=targets.some(t=>t.id===initial)?initial:itemAt(targets, 0).id;
   const picker=(key:string,other:string):Field=>({key,title:['应用于','Apply to'],value:scope,
     options:targets.map(t=>[t.id,t.name] as const),link:d=>({[other]:d[key]!})});
   const controls:Field[]=[picker('surface','shadeSurface')],fills:Field[]=[picker('shadeSurface','surface')];

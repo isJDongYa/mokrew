@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { wordSearchNeedle, wordSearchRanges, escapeWordSearch } from '@mokrew/docx-shared/search';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -49,7 +50,7 @@ function findExpression(needle: string, options: WordFindOptions) {
   if (!options.wildcard) return new RegExp(escapeWordSearch(needle), flags);
   let pattern = '', star = false;
   for (let i = 0; i < needle.length; i++) {
-    const ch = needle[i]!;
+    const ch = needle.charAt(i);
     if (ch === '?') pattern += '[^\\n\\x00]';
     else if (ch === '*') {
       // A single bounded span prevents nested backtracking on long paragraphs.
@@ -87,9 +88,9 @@ export function wordFindMatches(groups: WordFindGroup[], query: string, options:
     for (const {start,end} of wordSearchRanges(content, matcher, options)) {
       if ((options.wholeWord || options.prefix) && matchedWord(content.slice(Math.max(0,start - 2), start).match(/.$/u)?.[0] ?? '')) continue;
       if ((options.wholeWord || options.suffix) && matchedWord(String.fromCodePoint(content.codePointAt(end) ?? 0))) continue;
-      while (boundaries[index] && boundaries[index]!.end < start) index++;
+      while (boundaries[index] && itemAt(boundaries, index).end < start) index++;
       endIndex = Math.max(index, endIndex);
-      while (boundaries[endIndex] && boundaries[endIndex]!.end < end) endIndex++;
+      while (boundaries[endIndex] && itemAt(boundaries, endIndex).end < end) endIndex++;
       const first = boundaries[index];
       const last = boundaries[endIndex];
       if (!first || !last) continue;
@@ -101,7 +102,7 @@ export function wordFindMatches(groups: WordFindGroup[], query: string, options:
         // against the preceding paragraph, never the first character after it.
         let accepted=true;
         for (let i=index;i<=endIndex;i++) {
-          const row=boundaries[i]!;
+          const row=itemAt(boundaries, i);
           let from=Math.max(0,start-row.start);
           const to=Math.min(end,row.end)-row.start;
           if (from===to && i===endIndex) continue;
@@ -321,7 +322,7 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
     const wrapped = wrapAt >= 0 ? (step > 0 ? index===wrapAt%current.length : (index+1)%current.length===wrapAt%current.length)
       : selected && index!==active+step;
     status.textContent = summary + (wrapped ? ' · '+label(['已越过范围边界，循环查找','Reached the boundary, wrapping around']) : '');
-    activate(current[index]!);
+    activate(itemAt(current, index));
     render(Math.floor(index / 100) * 100);
     matches.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' });
   }
@@ -415,7 +416,7 @@ export function openWordAdvancedFind(app: Workbench, host: HTMLElement, replace:
     }
     const value = decodeWordFindQuery(replacement.value);
     if (value.includes(paragraphBreak)) { app.alert(label(['如需分段，请在正文中按回车。', 'Use Enter in the document to insert a paragraph break.'])); return }
-    const anchor = ranges[0]!;
+    const anchor = itemAt(ranges, 0);
     const nextHit = !multiple && selected && current.length > 1
       ? current[(current.indexOf(selected) + 1) % current.length] : undefined;
     const nextOffset = nextHit && nextHit.first.source.id === anchor.paragraphId && nextHit.first.offset >= anchor.endOffset

@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { pptxSlideSchedule } from '@mokrew/pptx-shared/pptx-timeline';
 import type { Shape, Slide } from './agentView.js';
 
@@ -96,7 +96,7 @@ export function playbackVisibility(slide: Slide, options: Fields, enabled: boole
     else if (state!=='hidden' && cues.some(c=>c.paragraph!==undefined)) {
       paragraphs = shape.textBody?.paragraphs.map((_,index)=>evaluate(cues.filter(c=>
         typeof c.paragraph==='number' && index>=c.paragraph && index<=Number(c.paragraphEnd??c.paragraph))));
-      state = !paragraphs?.length ? 'unknown' : new Set(paragraphs).size>1 ? 'partial' : paragraphs[0]!;
+      state = !paragraphs?.length ? 'unknown' : new Set(paragraphs).size>1 ? 'partial' : itemAt(paragraphs, 0);
     }
     if (inherited && state==='visible') state=inherited;
     if (options.shapeId === undefined || options.shapeId === shape.id)

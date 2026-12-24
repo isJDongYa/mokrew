@@ -2,7 +2,7 @@ import { docxParagraphGap, docxParagraphLeading, docxLineRules } from '@mokrew/d
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { element } from '@mokrew/workbench/ui/elements';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { mountWordPathPoints, type WordPathPoint } from './word-path-points.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { lineMarker, svg } from '@mokrew/document/ui/office-svg';
@@ -195,7 +195,7 @@ async function mountWordShapeAdjustments(frame: HTMLElement, vector: SVGSVGEleme
   }
   for (const [index, grip] of handles.entries()) {
     if (!grip) continue;
-    const point = points[index]!;
+    const point = itemAt(points, index);
     const axes = drawingShapeHandleAxes(geometry, width, height, index);
     const solve = (at: { x: number; y: number }) => solveDrawingShapeHandle(geometry, width, height, index, at);
     const commit = (values: Record<string, number>) => { if (Object.keys(values).length) edit.commit(index, values) };
@@ -240,7 +240,7 @@ async function mountWordShapeAdjustments(frame: HTMLElement, vector: SVGSVGEleme
         if (grip.hasPointerCapture(start.pointerId)) grip.releasePointerCapture(start.pointerId);
         cancelAnimationFrame(queued);
         badge.hidden = true;
-        outlines.forEach((path, at) => path.setAttribute('d', original[at]!));
+        outlines.forEach((path, at) => path.setAttribute('d', itemAt(original, at)));
         place(points);
         if (end && moving) {
           end.preventDefault();

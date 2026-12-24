@@ -1,7 +1,7 @@
 import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { renderOfficeChart, type OfficeChartRegion } from './word-chart-render.js';
-import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
@@ -81,7 +81,7 @@ function chartSeries(values: ChartFields) {
   const data = (values.data ?? '').trim().split(/\r?\n/u).map(line => line.split('\t'));
   if (!values.name?.trim() || data.length > 10_000 ||
       data.some(row => row.length !== 2 || !row[0]?.trim() || !row[1]?.trim() || !Number.isFinite(Number(row[1])))) return;
-  return { name: values.name.trim(), categories: data.map(row => row[0]!.trim()), values: data.map(row => Number(row[1])) };
+  return { name: values.name.trim(), categories: data.map(row => itemAt(row, 0).trim()), values: data.map(row => Number(row[1])) };
 }
 
 // Keep previews entirely local to the dialog. Reuse paper rendering so changes
@@ -175,7 +175,7 @@ export function wordChartRibbon(view: WordWorkbench, drawing: Fields, readOnly: 
       const rows = area?.value.split('\n');
       if (!area || !rows || index >= rows.length) return;
       const from = rows.slice(0, index).reduce((total, line) => total + line.length + 1, 0);
-      const to = from + rows[index]!.length;
+      const to = from + itemAt(rows, index).length;
       queueMicrotask(() => {
         if (!area.isConnected) return;
         area.focus({ preventScroll: true });

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   HtmlNode, InlineFormat, ParsedWordAltChunkSource, WordAltChunkMaterializedBlock,
   WordAltChunkMaterializedRun, WordAltChunkSourceKind,
@@ -71,7 +72,7 @@ export function parseWordAltChunkSource(pkg: OfficePackage, partPath: string): P
     };
 }
 function altChunkSourceKind(contentType: string): WordAltChunkSourceKind {
-    const normalized = contentType.split(';', 1)[0]!.trim().toLowerCase();
+    const normalized = itemAt(contentType.split(';', 1), 0).trim().toLowerCase();
     if (normalized === 'text/html')
         return 'html';
     if (normalized === 'application/xhtml+xml')
@@ -239,10 +240,10 @@ function sameInlineFormat(left: InlineFormat, right: InlineFormat): boolean {
 function trimMaterializedRuns(runs: WordAltChunkMaterializedRun[]): void {
     if (runs.length === 0)
         return;
-    runs[0] = { ...runs[0], text: runs[0]!.text.replace(/^\s+/u, '') };
+    runs[0] = { ...runs[0], text: itemAt(runs, 0).text.replace(/^\s+/u, '') };
     runs[runs.length - 1] = { ...runs.at(-1), text: runs.at(-1)!.text.replace(/\s+$/u, '') };
     for (let index = runs.length - 1; index >= 0; index -= 1)
-        if (!runs[index]!.text)
+        if (!itemAt(runs, index).text)
             runs.splice(index, 1);
 }
 function htmlAttribute(node: HtmlNode, name: string): string | undefined {
@@ -302,7 +303,7 @@ function decodeQuotedPrintable(source: string): string {
             index += 2;
         }
         else {
-            bytes.push(...Buffer.from(unfolded[index]!, 'utf8'));
+            bytes.push(...Buffer.from(unfolded.charAt(index), 'utf8'));
         }
     }
     return Buffer.from(bytes).toString('utf8');
@@ -389,7 +390,7 @@ function parseWordprocessingMlAltChunk(document: OoxmlXmlDocument, contentType: 
         // The part is the base URI. An internal package target cannot be
         // flattened into an external link when replacing the chunk.
         if (link.targetMode !== 'External') {
-            const path = link.target.split(/[?#]/u,1)[0]!;
+            const path = itemAt(link.target.split(/[?#]/u,1), 0);
             if (!pkg.hasPart(path)) throw new Error('DOCX altChunk hyperlink target is missing: '+id);
             materializable = false;
         }

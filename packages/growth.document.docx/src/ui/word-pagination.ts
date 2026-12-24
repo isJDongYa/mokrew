@@ -12,7 +12,7 @@ import { layoutWordTabs } from './word/render/word-tabs.js';
 import { paintWordDropCaps } from './word/render/word-typography-layout.js';
 import { renderWordPages } from './word-paper-renderer.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
-import { object as obj, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { WordEditingContext, createWordEditing } from './word-editing.js';
@@ -324,7 +324,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
         content();
       };
       wordPrefix={revision,pages:pages.length,resume};
-      pages[0]!.dataset.wordLaidOutBlocks=String(boundary??cursor?.state.next.block);
+      itemAt(pages, 0).dataset.wordLaidOutBlocks=String(boundary??cursor?.state.next.block);
       // A blocked transport must not prevent local navigation.
       const fallback=window.setTimeout(()=>resume('idle'),1000);
       signal.addEventListener('abort',()=>window.clearTimeout(fallback),{once:true});
@@ -387,7 +387,7 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
     }) : undefined;
     if (flowMode) {
       wordPageStatus.textContent = local(flowMode === 'web' ? ['网页布局', 'Web layout'] : ['大纲视图', 'Outline view']);
-      mountWordFlow(documentRoot, pages[0]!, signal);
+      mountWordFlow(documentRoot, itemAt(pages, 0), signal);
     }
     setWordBodyCount(countWordBody(word));
     ops.pair.setPrimaryPages(pagesView);
@@ -434,14 +434,14 @@ export function createWordPagination(context: WordEditingContext, wordEditing: R
       if (!(old instanceof HTMLSpanElement && next instanceof HTMLSpanElement) ||
           old.attributes.length!==next.attributes.length || old.childNodes.length!==next.childNodes.length) return false;
       for (const attr of old.attributes) if (next.getAttribute(attr.name)!==attr.value) return false;
-      for (let i=0;i<old.childNodes.length;i++) if (!compare(old.childNodes[i]!,next.childNodes[i]!)) return false;
+      for (let i=0;i<old.childNodes.length;i++) if (!compare(itemAt(old.childNodes, i),itemAt(next.childNodes, i))) return false;
       return true;
     }
     if (paragraph.childNodes.length!==rendered.childNodes.length) return false;
     for (let i=0;i<paragraph.childNodes.length;i++) {
-      const child=paragraph.childNodes[i]!;
+      const child=itemAt(paragraph.childNodes, i);
       if (!(child instanceof HTMLElement && child.classList.contains('word-run')) ||
-          !compare(child,rendered.childNodes[i]!))return false;
+          !compare(child,itemAt(rendered.childNodes, i)))return false;
     }
     for (const {node,value} of edits) node.data=value;
     return true;

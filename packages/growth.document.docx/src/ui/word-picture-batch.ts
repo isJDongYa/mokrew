@@ -2,7 +2,7 @@ import { corrections, comparePictures, retouchPicture, type Correction } from '.
 import { imageOutputs, imageOutputOptions, type ImageOutput } from './word-picture-output.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { WordWorkbench } from './word-workbench.js';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -120,7 +120,7 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
   const range=add(['范围','Range'],option((task==='compress'||task==='remove'||task==='sharpen'||single)&&current?'current':'all',[
     ['current',['当前图片','Current picture']],['all',['正文全部图片','All body pictures']],['custom',['勾选图片','Selected pictures']],
   ]));
-  range.options[0]!.disabled=!current;
+  itemAt(range.options, 0).disabled=!current;
   range.disabled=single;
   const output=exportTask&&imageOutputOptions(exportTask,{label,add,option,number,toggle});
   const auto=toggle(true);
@@ -193,7 +193,7 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
     const size=(w:number,h:number)=>cm(w)+' × '+cm(h)+' cm';
     if(task==='compress'){
       const canvas=clipped(image,discard.checked?old:blank,factor.valueAsNumber/100);
-      const url=canvas.toDataURL(mime,quality.valueAsNumber/100),base64=url.split(',')[1]!;
+      const url=canvas.toDataURL(mime,quality.valueAsNumber/100),base64=itemAt(url.split(','), 1);
       if(!base64)throw new Error(label(['无法生成预览','Cannot prepare preview']));
       const length=bytes(base64);
       const commands:Fields[]=[{kind:'word.replaceImage',drawingId,base64,mimeType:mime,
@@ -275,8 +275,8 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
         }
         const result=preview(row,asset);
         row.thumbnail.src=result.image;
-        row.thumbnail.style.transform='rotate('+numeric(result.commands[0]!.rotation??row.item.rotation)+'deg)';
-        row.thumbnail.style.aspectRatio=task==='size'?numeric(result.commands[0]!.width)+'/'+numeric(result.commands[0]!.height):'';
+        row.thumbnail.style.transform='rotate('+numeric(itemAt(result.commands, 0).rotation??row.item.rotation)+'deg)';
+        row.thumbnail.style.aspectRatio=task==='size'?numeric(itemAt(result.commands, 0).width)+'/'+numeric(itemAt(result.commands, 0).height):'';
         row.description.textContent=result.size;
         original+=asset.bytes;estimate+=result.bytes??0;
         next.push(...result.commands);
@@ -327,7 +327,7 @@ export function wordPictureBatch(tools:OfficeTools,word:Fields,task:WordPictureT
     if(output){dialog.close();host.save(exports,output.single);return}
     busy=true;apply.disabled=true;
     try{
-      await tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+      await tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});
       dialog.close();
     }catch(reason){busy=false;error.textContent=String(reason);apply.disabled=false}
   };

@@ -1,7 +1,7 @@
 import { docxParagraphLeading } from '@mokrew/docx-shared/reflow';
 import { wordDisplayedInsets } from './word/render/word-paragraph-width.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTab, OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -259,7 +259,7 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     const commands = state.storyCommand ? [{...state.storyCommand,paragraphFormat:values}]
       : targets.map(p => ({ kind:'word.setParagraphFormat', paragraphId:p.id, paragraphFormat:values }));
     tools.app.act(async () => {
-      await tools.dispatch(commands.length===1 ? commands[0]! : {kind:'document.batch', commands});
+      await tools.dispatch(commands.length===1 ? itemAt(commands, 0) : {kind:'document.batch', commands});
       schedule();
     });
   };

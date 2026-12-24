@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type {PresentationSnapshot, PresentationEdit} from './presentationTypes.js';
 import { createInitialPptxAst } from './ast/initial.js';
 import { compileInitialPptx } from './compiler/initial.js';
@@ -16,7 +16,7 @@ export function selectPresentationPages(ast: PresentationSnapshot, entries: Sour
   const { slides, sections } = ast.presentation;
   if (!isList(pages) || !pages.length || new Set(pages).size !== pages.length
     || pages.some(p => !Number.isInteger(p) || p < 1 || p > slides.length)) throw new Error('请选择有效的演示文稿页码。');
-  const ids = pages.map(page=>slides[page-1]!.id);
+  const ids = pages.map(page=>itemAt(slides, page-1).id);
   const parts = initial ? entries : pptxClipboardParts(ast,entries,ids);
   const bytes = compilePptxSlideFragment(parts,ids);
   if (bytes.byteLength > maxPptxSlideImportBytes) throw new RangeError('所选页面及依赖超过 20 MiB，请分批导出。');
@@ -29,7 +29,7 @@ export function selectPresentationPages(ast: PresentationSnapshot, entries: Sour
 
 export function assemblePresentation(groups: readonly PageGroup[], signal?: AbortSignal) {
   if (!groups.length) throw new Error('请至少选择一份演示文稿。');
-  const first = Buffer.from(groups[0]!.dataBase64,'base64');
+  const first = Buffer.from(itemAt(groups, 0).dataBase64,'base64');
   const { ast, entries } = parsePptxDocument(first,{ signal });
   let draft: import('./editor/transaction.js').TransactionSnapshot = { ast, sourceEntries:entries, revision:0 };
   const apply = (command: PresentationEdit) => {
@@ -52,7 +52,7 @@ export function assemblePresentation(groups: readonly PageGroup[], signal?: Abor
       let name = base;
       for (let n=2;used.has(name.toLowerCase());n++) name = base+' ('+n+')';
       used.add(name.toLowerCase());
-      const slideIds = section.indexes.map(i=>roster[offset+i]!.id);
+      const slideIds = section.indexes.map(i=>itemAt(roster, offset+i).id);
       apply({kind:'presentation.addSection',name,slideIds});
     }
     offset+=group.count;
@@ -81,8 +81,8 @@ export function picturePresentation(source: PresentationSnapshot, pages: readonl
     apply({kind:'presentation.setSlideSize',width,height,type:'custom'});
   }
   for (const [index,dataBase64] of images.entries()) {
-    apply({kind:'presentation.addSlide',position:index,layoutPartPath:ast.presentation.layouts[0]!.partPath});
-    const slide=draft.ast.presentation.slides[index]!;
+    apply({kind:'presentation.addSlide',position:index,layoutPartPath:itemAt(ast.presentation.layouts, 0).partPath});
+    const slide=itemAt(draft.ast.presentation.slides, index);
     apply({kind:'presentation.setSlideBackgroundImage',slideId:slide.id,
       background:{mimeType:'image/png',dataBase64,mode:'stretch'}});
   }

@@ -1,4 +1,4 @@
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 type Point = { x: number; y: number };
@@ -79,12 +79,12 @@ function colorRamp(stops: Stop[]) {
   let stop = 0;
   for (let sample = 0; sample <= rampSteps; sample++) {
     const offset = sample / rampSteps;
-    while (stop + 1 < colors.length && colors[stop + 1]!.offset <= offset) stop++;
-    const start = colors[stop]!;
+    while (stop + 1 < colors.length && itemAt(colors, stop + 1).offset <= offset) stop++;
+    const start = itemAt(colors, stop);
     const end = colors[stop + 1] ?? start;
     const weight = end.offset > start.offset ? clamp((offset - start.offset) / (end.offset - start.offset)) : 0;
     for (let channel = 0; channel < 4; channel++) {
-      ramp[sample * 4 + channel] = start.channels[channel]! * (1 - weight) + end.channels[channel]! * weight;
+      ramp[sample * 4 + channel] = itemAt(start.channels, channel) * (1 - weight) + itemAt(end.channels, channel) * weight;
     }
   }
   return ramp;
@@ -108,7 +108,7 @@ function contourSegments(outlines: string[], frame: PaintFrame): Segment[] {
     }
     const points = vertices.map(toTile);
     return points.flatMap((a, index) => {
-      const b = points[(index + 1) % points.length]!;
+      const b = itemAt(points, (index + 1) % points.length);
       return a.x === b.x && a.y === b.y ? [] : [{ a, b }];
     });
   }));
@@ -153,11 +153,11 @@ function paintPosition(mode: string, focus: Region, segments: Segment[]): (x: nu
     const localStart = Math.min(dx ? (right - focus.x) / 2 / Math.abs(dx) : Infinity,
       dy ? (bottom - focus.y) / 2 / Math.abs(dy) : Infinity) * distance;
     const ratio = (index: number) => {
-      const hits = rays[(index + rayCount) % rayCount]!;
+      const hits = itemAt(rays, (index + rayCount) % rayCount);
       const edge = hits.findIndex(boundary => boundary >= distance);
-      const exit = edge >= 0 ? hits[edge]! : hits.at(-1);
+      const exit = edge >= 0 ? itemAt(hits, edge) : hits.at(-1);
       if (exit === undefined) return Math.max(horizontal, vertical);
-      const start = Math.max(localStart, edge > 0 ? hits[edge - 1]! : 0);
+      const start = Math.max(localStart, edge > 0 ? itemAt(hits, edge - 1) : 0);
       return (distance - start) / Math.max(exit - start, Number.EPSILON);
     };
     const previous = Math.floor(angle);
@@ -190,7 +190,7 @@ function pathTexture(paint: Fields, stops: Stop[], frame: PaintFrame, tile: Regi
   for (let row = 0; row < height; row++) for (let column = 0; column < width; column++) {
     const sample = Math.round(clamp(position((column + .5) / width, (row + .5) / height)) * rampSteps) * 4;
     const offset = (row * width + column) * 4;
-    for (let channel = 0; channel < 4; channel++) data[offset + channel] = ramp[sample + channel]!;
+    for (let channel = 0; channel < 4; channel++) data[offset + channel] = itemAt(ramp, sample + channel);
   }
   context.putImageData(pixels, 0, 0);
   const url = canvas.toDataURL('image/png');

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -193,7 +194,7 @@ export function mountWordPages(app: Workbench, viewport: HTMLElement, toolbar: H
     // CSS zoom rounds each inline and table row during layout. Reserve
     // the scaled sheet footprint but scale only its painted output.
     for (const [index, page] of pages.entries()) {
-      const paper = papers[index]!;
+      const paper = itemAt(papers, index);
       const paintedScale = scale * (Number(page.style.getPropertyValue('--word-device-scale')) || 1);
       page.style.setProperty('--word-page-zoom', String(scale));
       if (page.hasAttribute('data-document-page')) page.toggleAttribute('data-word-enlarged', scale > 1);

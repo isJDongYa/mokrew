@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { readDrawingShapeGeometry, resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
 import type { GeometryDefinition } from '@mokrew/document/drawing/shape-geometry-core';
 
@@ -17,14 +18,14 @@ function cyclicGuide(source: GeometryDefinition) {
       let edges = consumers.get(dependency);
       if (!edges) consumers.set(dependency, edges = []);
       edges.push(i);
-      remaining[i] = remaining[i]! + 1;
+      remaining[i] = itemAt(remaining, i) + 1;
     }
     if (!remaining[i]) ready.push(i);
     previous.set(name, i);
   }
   for (const guide of ready) {
     for (const dependent of consumers.get(guide) ?? []) {
-      remaining[dependent] = remaining[dependent]! - 1;
+      remaining[dependent] = itemAt(remaining, dependent) - 1;
       if (!remaining[dependent]) ready.push(dependent);
     }
   }
@@ -35,12 +36,12 @@ function cyclicGuide(source: GeometryDefinition) {
   const visited = new Set<number>();
   while (!visited.has(current)) {
     visited.add(current);
-    const next = guides[current]!.formula.trim().split(/\s+/u).slice(1)
+    const next = itemAt(guides, current).formula.trim().split(/\s+/u).slice(1)
       .map(part => first.get(part)).find(i => i !== undefined && remaining[i]);
     if (next === undefined) break;
     current = next;
   }
-  return guides[current]!.name;
+  return itemAt(guides, current).name;
 }
 
 function checked(geometry: ReturnType<typeof readDrawingShapeGeometry>, width:number, height:number) {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pptxEffectPreset } from '@mokrew/pptx-shared/pptx-timeline';
 export const optionalAnimationFields = ['triggerShapeId', 'repeatTimes', 'accelerate', 'decelerate', 'bounceEnd', 'presetBounceEnd', 'autoReverse', 'color', 'motionPath', 'paragraphBuild', 'paragraphStart', 'paragraphEnd', 'textIntervalMs'] as const;
 
@@ -82,10 +83,10 @@ function validPath(value: string): boolean {
   if (tokens[0] !== 'M' || tokens.at(-1) !== 'E') return false;
   const coordinates: Readonly<Record<string, number>> = { M: 2, L: 2, C: 6, Z: 0 };
   for (let index = 0; index < tokens.length - 1;) {
-    const length = coordinates[tokens[index++]!];
+    const length = coordinates[itemAt(tokens, index++)];
     if (length === undefined || index + length >= tokens.length) return false;
     for (let point = 0; point < length; point++) {
-      const token = tokens[index++]!;
+      const token = itemAt(tokens, index++);
       if (!/^[+-]?(?:\d*\.\d+|\d+(?:\.\d*)?)$/u.test(token) || Math.abs(Number(token)) > 10) return false;
     }
   }

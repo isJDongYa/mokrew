@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { TableGridMarkup, TrackChange } from '../ast/tableStructure.js';
 import { tableItem } from '../ast/tableStructure.js';
 import type { PresentationCell, PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
@@ -36,8 +37,8 @@ export function writePptxTableGrid(entries: Map<string, Uint8Array>, edit: Prese
   if (mergeChanged) {
     const matrix = tableCellMatrix(native);
     if (mergedText) writePptxMergedCellParagraphs(native, matrix, mergedText, profile);
-    for (const { row, column } of clearedCells ?? []) clearTableCell(matrix[row]![column], profile);
-    for (const row of table.rows) for (const cell of row.cells) writeMerge(matrix[cell.row]![cell.column], cell);
+    for (const { row, column } of clearedCells ?? []) clearTableCell(itemAt(matrix, row)[column], profile);
+    for (const row of table.rows) for (const cell of row.cells) writeMerge(itemAt(matrix, cell.row)[cell.column], cell);
   }
   if (frameHeight !== undefined) {
     const extent = firstChild(firstChild(frame, 'xfrm'), 'ext');
@@ -85,15 +86,15 @@ function changeTrackMarkup(table: OoxmlXmlElement, grid: OoxmlXmlElement | undef
   const rows = elementChildren(table, 'tr');
   const cells = tableCellMatrix(table);
   for (const { row, column, fromRow, fromColumn } of promotions) {
-    const target = cells[row]![column]!;
-    rows[row]!.children.splice(rows[row]!.children.indexOf(target), 1, cloneOoxmlNode(previousCells[fromRow]![fromColumn]!));
+    const target = itemAt(itemAt(cells, row), column);
+    itemAt(rows, row).children.splice(itemAt(rows, row).children.indexOf(target), 1, cloneOoxmlNode(itemAt(itemAt(previousCells, fromRow), fromColumn)));
   }
 }
 
 function insertAt(container: OoxmlXmlElement | undefined, siblings: OoxmlXmlElement[], position: number, node: OoxmlXmlElement | undefined) {
   const insertion = position === siblings.length
-    ? container!.children.indexOf(siblings[position - 1]!) + 1
-    : container!.children.indexOf(siblings[position]!);
+    ? container!.children.indexOf(itemAt(siblings, position - 1)) + 1
+    : container!.children.indexOf(itemAt(siblings, position));
   container!.children.splice(insertion, 0, node!);
 }
 

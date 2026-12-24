@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -26,7 +27,7 @@ const primaryOwners = new Map([['notesMaster','presentation'],['slideMaster','pr
   ['slide','presentation'],['slideLayout','sldMaster']]);
 const partPath = (link: Link) => link.resolvedTarget.split(/[?#]/u,1)[0]!;
 function accepts(media:string,mime:string) {
-  const type=mime.toLowerCase().split(';')[0]!.trim();
+  const type=itemAt(mime.toLowerCase().split(';'), 0).trim();
   return !!type && media.toLowerCase().split(' ').some(template=>{
     const [start,end]=template.split('*');
     return end===undefined ? type===start : type.startsWith(start!) && type.endsWith(end);

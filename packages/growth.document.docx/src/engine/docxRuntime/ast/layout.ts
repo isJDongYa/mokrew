@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { wordPageFieldText } from '@mokrew/docx-shared/pagination';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { storySource } from './wordStories.js';
@@ -230,7 +230,7 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
       {code:'docx-pagination-pending',retryable:true,laidOutPages:layout.pages.length});
   if (!selected && (!Number.isSafeInteger(page) || page < 1 || page > layout.pages.length))
     throw Object.assign(new RangeError('Word 物理页码超出范围'),{code:'docx-page-out-of-range'});
-  const pages = selected ? layout.pages : [layout.pages[page - 1]!];
+  const pages = selected ? layout.pages : [itemAt(layout.pages, page - 1)];
   const items: { physical: number; label: string; repeated: boolean | undefined; tableId?: string; rowId?: string;
     cellId?: string; paragraphId: string; startOffset: number; endOffset: number; text: string }[] = [];
   let active = !selected, finished = false, count = 0, nextOffset: number | undefined;
@@ -276,16 +276,17 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
     }
   }
   if (selected && nextOffset === undefined && !finished) throw new Error('Word 选区锚点已失效');
+  const sheet = pages[0];
   return { offset, items, nextOffset, paginationComplete:layout.complete, laidOutPages:layout.pages.length,
     ...(layout.complete?{pageCount:layout.pages.length}:{}), environment: layout.environment,
     ...(layout.viewId?{viewId:layout.viewId}:{}), ...(layout.missingFonts?{precision:'font-substitution'}:{}),
     layoutId: layout.fingerprint, layoutSerial:layout.serial, offsetUnit: 'utf-16', interval: 'half-open',
     ...(selected&&layout.glyphs ? {glyphs:layout.glyphs,metricUnit:'css-px'} : {}),
-    ...(selected ? { backward: !!selection?.backward, start:selection?.start, end:selection?.end } : { physical: page, label: pages[0]!.label, sectionId:pages[0]!.sectionId,
-      sectionPage:pages[0]!.sectionPage, sectionPages:pages[0]!.sectionPages, blank:pages[0]!.blank===true,
-      ...(bodyOnly?{}:pageStories(ast,pages[0]!,layout,page)),
-      ...(pages[0]!.metrics ? {metrics:pageMetrics(pages[0]!.metrics)} : {}),
-      ...(pages[0]!.width ? {paper:{width:pages[0]!.width,height:pages[0]!.height,unit:'css-px'}} : {}) }) };
+    ...(selected || !sheet ? { backward: !!selection?.backward, start:selection?.start, end:selection?.end } : { physical: page, label: sheet.label, sectionId:sheet.sectionId,
+      sectionPage:sheet.sectionPage, sectionPages:sheet.sectionPages, blank:sheet.blank===true,
+      ...(bodyOnly?{}:pageStories(ast,sheet,layout,page)),
+      ...(sheet.metrics ? {metrics:pageMetrics(sheet.metrics)} : {}),
+      ...(sheet.width ? {paper:{width:sheet.width,height:sheet.height,unit:'css-px'}} : {}) }) };
 }
 
 // A header field has a single cache in the AST and as many display values

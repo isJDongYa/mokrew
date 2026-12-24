@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SlideEditContext } from '../presentation/editorXmlSupport.js';
 import type { PresentationEdit } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlAttribute, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -287,7 +287,7 @@ function setChartTitle(chart: OoxmlXmlElement | undefined, value: string) {
   const valueElements = descendants(title, 'v');
   const targets = textElements.length > 0 ? textElements : valueElements;
   if (targets.length === 0) throw new Error('PPTX chart title has no editable text source');
-  setElementText(targets[0]!, string(value, 'title'));
+  setElementText(itemAt(targets, 0), string(value, 'title'));
   for (const target of targets.slice(1)) setElementText(target, '');
 }
 

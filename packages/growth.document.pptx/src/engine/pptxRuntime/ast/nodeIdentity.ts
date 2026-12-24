@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 
 // Allocate on copy once. Undo/redo, snapshots and both package writers share this value.
@@ -98,7 +99,7 @@ function matchingNodes(old: Shape, next: Shape, seen: Set<string>): boolean {
 function matchingShapes(old: readonly Shape[], next: readonly Shape[], seen: Set<string>): boolean {
   if (old.length !== next.length) return false;
   for (let index = 0; index < next.length; index++) {
-    if (!matchingNodes(old[index]!, next[index]!, seen)) return false;
+    if (!matchingNodes(itemAt(old, index), itemAt(next, index), seen)) return false;
   }
   return true;
 }
@@ -113,12 +114,12 @@ export function changedPptxPagesInPlace(before: Snapshot, after: Snapshot, verif
   const changed: string[] = [];
   const seen = new Set<string>();
   for (let index = 0; index < next.length; index++) {
-    const slide = next[index]!;
-    if (slide.id !== old[index]!.id || seen.has(slide.id)) return;
+    const slide = itemAt(next, index);
+    if (slide.id !== itemAt(old, index).id || seen.has(slide.id)) return;
     seen.add(slide.id);
     if (old[index] !== slide) {
-      if (verifyShapes && old[index]!.elements !== slide.elements &&
-          !matchingShapes(old[index]!.elements, slide.elements, new Set())) return;
+      if (verifyShapes && itemAt(old, index).elements !== slide.elements &&
+          !matchingShapes(itemAt(old, index).elements, slide.elements, new Set())) return;
       changed.push(slide.id);
     }
   }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pptxOwnerRelationships } from '../ast/sourceGraph.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { PptxPackageInspection } from './package.js';
@@ -134,7 +135,7 @@ function validateRelationshipTargets(entries: OoxmlArchiveEntries, inspection: P
     }
   }
   if (count) {
-    const { sourcePart, partPath, relationshipId, target, resolvedTarget } = missing[0]!;
+    const { sourcePart, partPath, relationshipId, target, resolvedTarget } = itemAt(missing, 0);
     const summary = count > 1 ? ` (missing targets for ${count} relationships)` : '';
     throw new PptxParseError({
       code: 'broken-relationship',

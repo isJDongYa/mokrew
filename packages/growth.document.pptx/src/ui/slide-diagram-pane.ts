@@ -1,5 +1,5 @@
 import { button, cursor, element, input } from '@mokrew/workbench/ui/elements';
-import { isList, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -75,7 +75,7 @@ export function mountSlideDiagramPane(app: Workbench, host: HTMLElement, shape: 
     const placements = options(current);
     if (!placements.length) return;
     app.form(event.currentTarget as HTMLElement, [
-      { id: 'position', label: local(['位置', 'Position']), value: placements[0]!.value, options: placements },
+      { id: 'position', label: local(['位置', 'Position']), value: itemAt(placements, 0).value, options: placements },
       { id: 'text', label: fieldLabel },
     ], values => write('insertDiagramNode', { nodeId, position: values.position, text: values.text }),
     local(['插入', 'Insert']), undefined, { label: local(['插入图示节点', 'Insert SmartArt node']) });

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { decompressMtx } from 'mtx-decompressor';
 
 const signatures = new Map([
@@ -45,7 +46,7 @@ export function readPptxEmbeddedFont(source: Uint8Array): EmbeddedFont | undefin
   }
   if (flags & eotXorEncoded) {
     bytes = Buffer.from(bytes);
-    for (let index = 0; index < bytes.length; index++) bytes[index] = bytes[index]! ^ 0x50;
+    for (let index = 0; index < bytes.length; index++) bytes[index] = itemAt(bytes, index) ^ 0x50;
   }
   mimeType = signatures.get(bytes.subarray(0, 4).toString('hex'));
   if (mimeType) return { bytes, mimeType, encoding: 'eot' };

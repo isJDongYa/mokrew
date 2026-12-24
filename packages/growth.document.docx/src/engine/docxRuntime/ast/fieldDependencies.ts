@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { evaluateWordFormula, type WordFormulaSyntax,type FormulaDetails,type FormulaCell } from '@mokrew/docx-shared/table-formula';
 import { wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
@@ -74,8 +75,8 @@ export function fieldDependencies(word: Projection): Plan {
     const first=positions.get(mark.startParagraphId), last=positions.get(mark.endParagraphId ?? '');
     const ids=new Set<string>();
     if (first!==undefined && last!==undefined) for (let n=first;n<=last;n++) {
-      if (!bookmarkContains(word.blocks,mark,blocks[n]!.id)) continue;
-      for (const f of bookmarkFragments(blocks[n]!,n===first?mark.startOffset:0,n===last?mark.endOffset:undefined)) {
+      if (!bookmarkContains(word.blocks,mark,itemAt(blocks, n).id)) continue;
+      for (const f of bookmarkFragments(itemAt(blocks, n),n===first?mark.startOffset:0,n===last?mark.endOffset:undefined)) {
         if (f.fieldId) ids.add(f.fieldId);
       }
     }
@@ -154,7 +155,7 @@ export function fieldDependencies(word: Projection): Plan {
       for (const id of formula.paragraphs) {
         source('paragraph',id);
         const i=positions.get(id);
-        if (i!==undefined) for (const run of blocks[i]!.runs ?? []) if (run.fieldId) deps.add(run.fieldId);
+        if (i!==undefined) for (const run of itemAt(blocks, i).runs ?? []) if (run.fieldId) deps.add(run.fieldId);
       }
       for (const name of formula.bookmarks) {
         const setter=assignments.get(field.sourcePartPath+'#'+name);
@@ -199,7 +200,7 @@ export function fieldDependencies(word: Projection): Plan {
       if (next!==undefined) {
         const cycle=active.get(next);
         if (cycle!==undefined) {
-          for (let i=cycle;i<stack.length;i++) nodes.get(stack[i]!.id)!.problem='field-cycle';
+          for (let i=cycle;i<stack.length;i++) nodes.get(itemAt(stack, i).id)!.problem='field-cycle';
         } else if (!done.has(next)) stack.push({id:next,index:0});
         continue;
       }

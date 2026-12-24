@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -61,7 +62,7 @@ export function readPptxTransitionalChartProperties(entries: Entries, pkg: Packa
     const suffix = decimal.endsWith('%');
     const parsed = /^(?:[+-]?\d+|[+-]?\d+(?:\.\d+)?%)$/u.test(decimal) ? Number(suffix ? decimal.slice(0,-1) : decimal) : undefined;
     return [Object.freeze({ path: path.join('/'), source,
-      ...(parsed !== undefined && parsed >= bounds[0]! && parsed <= bounds[1]! ? { percentage: parsed } : {}) })];
+      ...(parsed !== undefined && parsed >= itemAt(bounds, 0) && parsed <= itemAt(bounds, 1) ? { percentage: parsed } : {}) })];
   });
   const declaration = child(child(root, 'printSettings'), 'legacyDrawingHF');
   const id = declaration && getOoxmlAttribute(declaration, OOXML_NAMESPACE.relationshipAttributes, 'id');
@@ -96,7 +97,7 @@ export function readPptxChartUserShapes(entries: Entries, pkg: PackageModel, par
   function object(node: XmlElement, depth = 0): Record<string, unknown> | undefined {
     const kind = node.name.localName;
     if (depth >= 64 || !['sp','pic','cxnSp','graphicFrame','grpSp'].includes(kind)) return undefined;
-    const nv = child(node, 'nv' + kind[0]!.toUpperCase() + kind.slice(1) + 'Pr');
+    const nv = child(node, 'nv' + kind.charAt(0).toUpperCase() + kind.slice(1) + 'Pr');
     const props = child(nv, 'cNvPr');
     const id = attribute(props, 'id');
     if (!id) return undefined;

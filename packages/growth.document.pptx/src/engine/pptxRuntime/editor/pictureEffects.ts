@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { snapshotPptxPictureEffect, updatePptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
@@ -45,7 +46,7 @@ export function editPptxPictureEffectMarkup(markup: PictureEffectMarkup, command
   if (command.kind === 'presentation.setImageTransparency') {
     const amount = 100_000 - percent(command.transparency, 'image transparency');
     const existing = effects.filter(({ value }) => value.kind === 'alphaModFix');
-    if (existing.length === 1 && existing[0]!.value.amount === amount / 1000) return markup;
+    if (existing.length === 1 && itemAt(existing, 0).value.amount === amount / 1000) return markup;
     if (!existing.length && amount === 100_000) return markup;
     for (const effect of existing) replacements.set(effect.node, undefined);
     if (amount === 100_000) return updatePptxPictureEffectMarkup(markup, replacements);
@@ -53,7 +54,7 @@ export function editPptxPictureEffectMarkup(markup: PictureEffectMarkup, command
     declareNamespace(node, namespace);
     const effect = snapshotPptxPictureEffect(node, { kind: 'alphaModFix', amount: amount / 1000 });
     if (!existing.length) return updatePptxPictureEffectMarkup(markup, replacements, effect);
-    replacements.set(existing[0]!.node, effect);
+    replacements.set(itemAt(existing, 0).node, effect);
     return updatePptxPictureEffectMarkup(markup, replacements);
   }
 
@@ -70,10 +71,10 @@ export function editPptxPictureEffectMarkup(markup: PictureEffectMarkup, command
     const node = element(namespace, kind, {}, colors.map(color => element(namespace, 'srgbClr', {val:color.slice(1)})));
     declareNamespace(node,namespace);
     const value = colors.length ? {kind,colors:Object.freeze(colors.map(color=>Object.freeze({color})))} : {kind};
-    if (existing.length===1 && JSON.stringify(existing[0]!.value)===JSON.stringify(value)) return markup;
+    if (existing.length===1 && JSON.stringify(itemAt(existing, 0).value)===JSON.stringify(value)) return markup;
     const effect = snapshotPptxPictureEffect(node,value);
     if (!existing.length) return updatePptxPictureEffectMarkup(markup,replacements,effect);
-    replacements.set(existing[0]!.node,effect);
+    replacements.set(itemAt(existing, 0).node,effect);
     return updatePptxPictureEffectMarkup(markup,replacements);
   }
 

@@ -1,7 +1,7 @@
 import { recordWordBreak, recordWordPlacement } from './word-page-metrics.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { measureWordFloatingTable, paintWordFloatingTable } from './word-floating-table.js';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 type Point = { x: number; y: number };
 type Edges = { left: number; top: number; right: number; bottom: number };
@@ -226,7 +226,7 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
 }
 
 function polygonIntervals(outline: readonly Point[], top: number, bottom: number): Interval[] {
-  const edges = outline.map((start, i) => [start, outline[(i + 1) % outline.length]!] as const);
+  const edges = outline.map((start, i) => [start, itemAt(outline, (i + 1) % outline.length)] as const);
   const vertices = outline.map(point => point.y).filter(y => y > top && y < bottom).sort((a, b) => a - b);
   const slices = [top, ...vertices, bottom];
   return mergeIntervals(slices.flatMap((start, i) => {
@@ -260,9 +260,9 @@ export function wordWrapIntervals(placements: readonly WordFloatingPlacement[], 
     if (anchor.wrap === 'top-bottom') return [];
     const shaped = outline.length >= 3 && ['tight', 'through'].includes(stringValue(anchor.wrap));
     let occupied = shaped ? polygonIntervals(outline, row.top - distances.bottom, row.bottom + distances.top) : [[left, right] as const];
-    if (anchor.wrap === 'tight' && occupied.length > 1) occupied = [[occupied[0]![0], occupied.at(-1)![1]]];
+    if (anchor.wrap === 'tight' && occupied.length > 1) occupied = [[itemAt(occupied, 0)[0], occupied.at(-1)![1]]];
     if (!occupied.length) continue;
-    const minimum = occupied[0]![0] - distances.left;
+    const minimum = itemAt(occupied, 0)[0] - distances.left;
     const maximum = occupied.at(-1)![1] + distances.right;
     const side = anchor.side === 'largest' ? minimum - row.left >= row.right - maximum ? 'left' : 'right' : anchor.side;
     if (side === 'left') exclusions.push([minimum, row.right]);

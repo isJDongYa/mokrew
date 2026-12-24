@@ -1,4 +1,4 @@
-import { object, isList } from '@mokrew/contracts/field-values';
+import { itemAt, object, isList } from '@mokrew/contracts/field-values';
 import type { BibliographySource, WordBibliography } from '../wordBibliography.js';
 import { fieldDependencies } from './fieldDependencies.js';
 
@@ -261,7 +261,7 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
       // the requested page. Never allocate to a declared c:ptCount.
       function vector<T>(data:readonly T[] | undefined, indexes?:readonly number[]) {
         let slot = 0;
-        while (indexes && slot < indexes.length && indexes[slot]! < offset) slot++;
+        while (indexes && slot < indexes.length && itemAt(indexes, slot) < offset) slot++;
         return (index:number) => !indexes ? data?.[index] : indexes[slot] === index ? data?.[slot++] : undefined;
       }
       const category = vector(categories, series.categoryIndexes), value = vector(values, series.valueIndexes);

@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   WordAstContext, WordCommand, WordDocumentEditCommand, WordFieldTarget, WordMathExpressionEdit, WordPartChanges,
   WordTextRunEdit,
@@ -37,7 +37,7 @@ function protectedComplexFieldBoundary(context: WordAstContext, children: readon
     const ranges: Array<{ startIndex: number; endIndex: number; startOffset: number; endOffset: number }> = [];
     let visibleOffset = 0;
     for (let index = 0; index < children.length; index += 1) {
-        const child = children[index]!;
+        const child = itemAt(children, index);
         const childLength = textLength(child);
         for (const type of descendantFieldControlTypes(context, child)) {
             if (type === 'begin') {
@@ -147,7 +147,7 @@ function updateWordField(context: WordAstContext, command: import('../../wordCom
     setOptionalWordBooleanAttribute(context, target.begin, 'dirty', command.dirty);
     if (instruction !== undefined) {
         if (target.instructionTexts.length > 0) {
-            setFieldText(target.instructionTexts[0]!, instruction, true);
+            setFieldText(itemAt(target.instructionTexts, 0), instruction, true);
             for (const extra of target.instructionTexts.slice(1))
                 setFieldText(extra, '', true);
         }
@@ -402,15 +402,17 @@ export function applyWordFieldEdits(context: WordAstContext, edits: readonly imp
             }
             updateWordField(context, changes, target);
             if (edit.glossaryRuns) {
-                const updated = fieldTargets(paragraph, activeWordElements(context))[ordinal]!;
+                const updated = itemAt(fieldTargets(paragraph, activeWordElements(context)), ordinal);
                 const texts = new Set(updated.resultTexts);
                 const runs = [...new Set([...texts].map(n => findParent(paragraph, n)))];
-                const parent = runs[0] && findParent(paragraph, runs[0]);
-                if (!parent || runs.some((run, i) => !run || !isWord(run,'r') ||
-                    parent.children[parent.children.indexOf(runs[0]!)+i] !== run ||
+                const first = runs[0];
+            const parent = first && findParent(paragraph, first);
+            const start = first && parent ? parent.children.indexOf(first) : -1;
+                if (!parent || start < 0 || runs.some((run, i) => !run || !isWord(run,'r') ||
+                    parent.children[start+i] !== run ||
                     childOoxmlElements(run).some(n=>!isWord(n,'rPr') && !texts.has(n))))
                     throw new Error('Unable to replace a shared DOCX glossary field result');
-                parent.children.splice(parent.children.indexOf(runs[0]!), runs.length, ...edit.glossaryRuns.map((run: WordTextRunEdit)=>createRun(context,run)));
+                parent.children.splice(start, runs.length, ...edit.glossaryRuns.map((run: WordTextRunEdit)=>createRun(context,run)));
             }
             if (changes.answerBookmark) {
                 const interactive = readWordInteractiveField(instruction);
@@ -823,7 +825,7 @@ function updateWordMathSlot(context: WordAstContext, command: WordCommand<'word.
     const root = editableWordMathRoot(context, command.paragraphId, command.ordinal);
     let target = root;
     for (const index of path) {
-        target = childOoxmlElements(target)[index]!;
+        target = itemAt(childOoxmlElements(target), index);
         if (!target || target.name.namespaceUri !== root.name.namespaceUri)
             throw new Error('DOCX equation slot address no longer exists');
     }
@@ -872,7 +874,7 @@ function updateWordMath(context: WordAstContext, command: Extract<WordDocumentEd
         const equations = childOoxmlElements(target, target.name.namespaceUri, 'oMath');
         if (equations.length !== 1)
             throw new Error('A multi-equation paragraph must be edited one slot at a time');
-        target = equations[0]!;
+        target = itemAt(equations, 0);
     }
     const parent = findParent(context.root, target);
     if (!parent)
@@ -1209,7 +1211,7 @@ function isWordTextElement(element: OoxmlXmlElement): boolean {
 
 function removeWordCommentAnchors(parent: OoxmlXmlParent, wordNamespace: string, id: string): void {
     for (let index = parent.children.length - 1; index >= 0; index -= 1) {
-        const child = parent.children[index]!;
+        const child = itemAt(parent.children, index);
         if (child.kind !== 'element')
             continue;
         const containedTargetReference = child.name.namespaceUri === wordNamespace
@@ -1346,8 +1348,8 @@ function checkInlineMoveRanges(context: WordAstContext, paragraph: OoxmlXmlEleme
 function alignMoveEdge(context: WordAstContext, left: OoxmlXmlNode[], right: OoxmlXmlNode[], fixed: Set<OoxmlXmlElement>) {
     const transferred: OoxmlXmlElement['children'][number][] = [];
     const closed = new Set<string>();
-    for (let i = left.length - 1; i >= 0 && !wordVisibleTextLength(left[i]!); i--) {
-        const node = left[i]!;
+    for (let i = left.length - 1; i >= 0 && !wordVisibleTextLength(itemAt(left, i)); i--) {
+        const node = itemAt(left, i);
         if (node.kind !== 'element') continue;
         const name = node.name.localName;
         if (!['bookmarkStart','bookmarkEnd','commentRangeStart','commentRangeEnd'].includes(name)
@@ -1508,7 +1510,7 @@ function moveWordParagraphs(context: WordAstContext, command: Extract<WordDocume
     if (sourceParagraphs.includes(target)) {
         throw new TypeError('DOCX paragraph move target must not be part of its source range');
     }
-    const parent = findParent(context.root, sourceParagraphs[0]!);
+    const parent = findParent(context.root, itemAt(sourceParagraphs, 0));
     if (!parent
         || sourceParagraphs.some((paragraph) => findParent(context.root, paragraph) !== parent)
         || findParent(context.root, target) !== parent) {
@@ -1516,14 +1518,14 @@ function moveWordParagraphs(context: WordAstContext, command: Extract<WordDocume
     }
     const sourceSet = new Set<OoxmlXmlNode>(sourceParagraphs);
     const sourceIndexes = sourceParagraphs.map((paragraph) => parent.children.indexOf(paragraph)).sort((a, b) => a - b);
-    const firstIndex = sourceIndexes[0]!;
+    const firstIndex = itemAt(sourceIndexes, 0);
     const lastIndex = sourceIndexes.at(-1);
     const interveningBlocks = parent.children.slice(firstIndex, lastIndex! + 1).filter((node): node is OoxmlXmlElement => node.kind === 'element' && !sourceSet.has(node));
     if (interveningBlocks.length > 0) {
         throw new Error('DOCX paragraph move source paragraphs must be contiguous block siblings');
     }
     if (!trackChanges) {
-        const orderedParagraphs = sourceIndexes.map((index) => parent.children[index]!);
+        const orderedParagraphs = sourceIndexes.map((index) => itemAt(parent.children, index));
         for (const paragraph of orderedParagraphs)
             parent.children.splice(parent.children.indexOf(paragraph), 1);
         const targetIndex = parent.children.indexOf(target) + (command.position === 'after' ? 1 : 0);

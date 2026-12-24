@@ -1,6 +1,6 @@
 import { readDocumentAsset } from '@mokrew/document/ui/document-results';
 import { finite, reader, shape, text as isText } from '@mokrew/contracts/response-checks';
-import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { captureDocumentRevision } from '@mokrew/document/ui/document-output';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -92,7 +92,7 @@ export function createSlideOutput(host: SlideEditorHost, cursor: SlideEditorCurs
       name: safeFilename(name.replace(/\.[^.]+$/u, ''), 'slides'), count: pages.length, current: cursor.slide + 1, signal,
       render: async (page, density, transparent) => {
         check();
-        const blob = await rasterSlide(deck, pages[page-1]!, density, transparent);
+        const blob = await rasterSlide(deck, itemAt(pages, page-1), density, transparent);
         check();
         return blob;
       },

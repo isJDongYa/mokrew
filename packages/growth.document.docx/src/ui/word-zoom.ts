@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { wordMenuBranch } from './word-native-menu.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -71,7 +72,7 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
       sample.style.fontSize=(percent??100)*.16+'px';
       ratio.value=valid?percent+'%':label(['请输入 10 到 500 的整数','Enter a whole number from 10 to 500']);
       buttons.forEach((b,i)=>{
-        const checked=!manual && choices[i]![0]===choice;
+        const checked=!manual && itemAt(choices, i)[0]===choice;
         b.setAttribute('aria-checked',String(checked));
         b.tabIndex=checked || manual && i===0?0:-1;
       });
@@ -83,7 +84,7 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
       const i=buttons.indexOf(event.target as HTMLButtonElement);
       if (i<0 || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.key)) return;
       event.preventDefault();
-      const next=buttons[(i+buttons.length+(['ArrowLeft','ArrowUp'].includes(event.key)?-1:1))%buttons.length]!;
+      const next=itemAt(buttons, (i+buttons.length+(['ArrowLeft','ArrowUp'].includes(event.key)?-1:1))%buttons.length);
       next.click();
       next.focus();
     });
@@ -192,7 +193,7 @@ function mountWordZoomStatus(app:OfficeTools['app'],tools:HTMLElement,toolbar:HT
       const i=radios.indexOf(event.target as HTMLButtonElement);
       if(i<0 || !['ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].includes(event.key))return;
       event.preventDefault();
-      const next=radios[(i+(event.key==='ArrowUp'||event.key==='ArrowLeft'?-1:1)+radios.length)%radios.length]!;
+      const next=itemAt(radios, (i+(event.key==='ArrowUp'||event.key==='ArrowLeft'?-1:1)+radios.length)%radios.length);
       next.focus();next.click();
     });
     list.append(...radios);
@@ -286,7 +287,7 @@ export function connectWordZoom(app: OfficeTools['app'], viewport: HTMLElement, 
   let distance = 0;
   const pinch = (event: TouchEvent) => {
     if (event.touches.length !== 2) { distance = 0; return }
-    const first = event.touches[0]!, second = event.touches[1]!;
+    const first = itemAt(event.touches, 0), second = itemAt(event.touches, 1);
     const next = Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
     if (next < 4) return;
     event.preventDefault();

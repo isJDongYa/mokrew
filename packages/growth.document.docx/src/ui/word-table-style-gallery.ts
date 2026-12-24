@@ -1,7 +1,7 @@
 import { resolveWordThemeColor, type WordThemeColors } from '@mokrew/docx-shared/theme-tone';
 import { tableStylePresets, standardTablePresets, otherTablePresets } from './word-table-presets.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { isList, type Fields, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, type Fields, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Paint = { fill?: string; edge?: string };
@@ -206,7 +206,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
       event.preventDefault();
       event.stopPropagation();
       if (next<0) search.focus();
-      else tiles[Math.min(next,tiles.length-1)]!.focus();
+      else itemAt(tiles, Math.min(next,tiles.length-1)).focus();
     });
     tools.app.popups.open(anchor.getBoundingClientRect(),panel,true,false,'bottom',reset);
     search.focus({preventScroll:true});
@@ -233,7 +233,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     for(let i=0;i<=6;i++){
       const name=tools.label(i?['强调色 '+i,'Accent '+i]:['黑色','Black']);
       const swatch=button(name,()=>{accent=i;refresh()});
-      const bg=accentInk(i)||['#000000','#4F81BD','#C0504D','#9BBB59','#8064A2','#4BACC6','#F79646'][i]!;
+      const bg=accentInk(i)||itemAt(['#000000','#4F81BD','#C0504D','#9BBB59','#8064A2','#4BACC6','#F79646'], i);
       swatch.style.cssText='min-width:22px;width:22px;height:22px;min-height:22px;border:1px solid var(--line);padding:0;border-radius:50%;background:'+bg+';color:white;text-shadow:0 1px 2px #222';
       swatch.dataset.wordTableAccent=String(i);swatch.title=name;
       accentNodes.push(swatch);theme.append(swatch);

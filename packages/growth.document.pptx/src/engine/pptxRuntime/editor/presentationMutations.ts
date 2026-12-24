@@ -1,4 +1,4 @@
-import { isList, isObject } from '@mokrew/contracts/field-values';
+import { itemAt, isList, isObject } from '@mokrew/contracts/field-values';
 import type { PresentationParagraph } from '../presentation/drawingModel.js';
 import { type PresentationCell, type EditParagraph, type PresentationRow, isPresentationTable } from '../presentationTypes.js';
 import { tableItem } from '../ast/tableStructure.js';
@@ -322,7 +322,7 @@ function setSlideVisibility(ast: PresentationSnapshot, command: PresentationEdit
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   if (typeof value !== 'boolean') throw new TypeError(property + ' must be a boolean');
-  const previous = ast.presentation.slides[slideIndex]!;
+  const previous = itemAt(ast.presentation.slides, slideIndex);
   if (previous[property] === value) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
@@ -514,7 +514,7 @@ function setShapeText(ast: PresentationSnapshot, command: PresentationEdit, entr
   if (!command.paragraphSlice && (!isList(command.paragraphs) || !command.paragraphs.length)) {
     throw new TypeError('PPTX paragraphs must be a non-empty array');
   }
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const existing = findElement(slide.elements, command.shapeId);
   if (!existing) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (existing.locks?.noTextEdit === true) {
@@ -1900,7 +1900,7 @@ function setShapeStyle(ast: PresentationSnapshot, command: PresentationEdit) {
 function setNotesText(ast: PresentationSnapshot, command: PresentationEdit, charactersOnly = false) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   if (slide.notes?.bodyIssue) throw new Error('Cannot edit speaker notes: ' + slide.notes.bodyIssue + ' in ' + slide.notes.partPath);
   const previousParagraphs = slide.notes?.paragraphs ?? notesParagraphs(slide.notes);
   const plain = command.paragraphTexts !== undefined;
@@ -1967,7 +1967,7 @@ function setSlideBackground(ast: PresentationSnapshot, command: PresentationEdit
     && (!command.background || typeof command.background !== 'object' || isList(command.background))) {
     throw new TypeError('PPTX slide background must be an object or null');
   }
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const previous = slide.directBackground;
   const imageEdit = command.kind === 'presentation.setSlideBackgroundImage';
   const previousImage = previous?.fill?.kind === 'image' ? previous.fill : undefined;
@@ -2023,7 +2023,7 @@ function setSlideTransition(ast: PresentationSnapshot, command: PresentationEdit
     && (!command.transition || typeof command.transition !== 'object' || isList(command.transition))) {
     throw new TypeError('PPTX slide transition must be an object or null');
   }
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const previous = slide.transition;
   const options = command.patch && command.transition
     ? patchPptxTransition(previous, command.transition)
@@ -2243,7 +2243,7 @@ function rootChange<T extends {kind:string; nodeId:string}, I extends Presentati
 function shapeContext(ast: PresentationSnapshot, slideId: string | undefined, shapeId: string | undefined) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const element = findElement(slide.elements, shapeId);
   if (!element) throw new Error(`PPTX shape was not found: ${shapeId}`);
   return { slideIndex, slide, element, nodeId: `pptx:shape:${slide.id}:${element.id}` };

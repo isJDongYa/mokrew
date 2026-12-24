@@ -2,7 +2,7 @@ import { slideValues } from './slide-inputs.js';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { chartElementOptions } from './slide-chart-element-options.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { renderOfficeChart } from '@mokrew/document/ui/office-chart';
@@ -91,7 +91,7 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
     // to its contents on open, so collapsing the chart would clip the next preview.
     const chartPreview = element('canvas', 'office-chart');
     preview.append(chartPreview, status);
-    const filtered = () => checks.flatMap((box, index) => box.checked ? [] : [series[index]!.index]);
+    const filtered = () => checks.flatMap((box, index) => box.checked ? [] : [itemAt(series, index).index]);
     const submit = button(label(['应用筛选', 'Apply filters']), () => apply('setChartSeriesFilter', { hiddenSeries: filtered() }),
       undefined, 'office-slide-chart-tool-apply');
     const update = () => {

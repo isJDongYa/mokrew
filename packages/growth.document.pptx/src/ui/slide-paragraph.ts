@@ -1,4 +1,4 @@
-import { object as obj, records as list, numeric as number, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, numeric as number, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { paintSlideTypeface, type SlideTypography } from './slide-typography.js';
 import { paintSlideText } from './slide-text-paint.js';
 import { paintSlideTextEffects } from './slide-text-effects.js';
@@ -92,11 +92,11 @@ export function markEditableSlideRun(segment: HTMLElement, value: string, offset
 export function updateSlideRunText(box: HTMLElement, previous: Fields[], next: Fields[]): boolean {
   if (previous.length !== 1 || next.length !== 1 || box.childNodes.length !== 1 ||
       !box.isConnected || !box.hasAttribute('data-slide-inline-editor') || box.hasAttribute('data-slide-text-composing')) return false;
-  const paragraph = previous[0]!;
+  const paragraph = itemAt(previous, 0);
   const runs = list(paragraph.runs);
-  if (runs.length !== 1 || list(next[0]!.runs).length !== 1 || slideRunIsProtected(runs[0]!) ||
+  if (runs.length !== 1 || list(itemAt(next, 0).runs).length !== 1 || slideRunIsProtected(itemAt(runs, 0)) ||
       list(paragraph.tabStops).length || (paragraph.bullet && obj(paragraph.bullet).kind !== 'none')) return false;
-  const before = text(runs[0]!.text), after = text(list(next[0]!.runs)[0]!.text);
+  const before = text(itemAt(runs, 0).text), after = text(itemAt(list(itemAt(next, 0).runs), 0).text);
   if (!before || !after || before === after || /[\t\r\n\v]/u.test(before) || /[\t\r\n\v]/u.test(after)) return false;
   const line = box.firstElementChild;
   const span = line?.firstElementChild;

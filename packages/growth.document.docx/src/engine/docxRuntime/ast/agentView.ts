@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 import { literalWordSearch, wordSearchRanges } from '@mokrew/docx-shared/search';
 import { checkDocxReadScope,type DocxReadAccess } from './access.js';
@@ -119,7 +119,7 @@ function *walkBlock(block: Block, location: Location): Generator<LocatedNode> {
 }
 
 function sectionEnd(word: DocxReadAst['word'], index: number): number {
-  return index === word.sections.length - 1 ? word.blocks.length : word.sections[index]!.endBlockIndex;
+  return index === word.sections.length - 1 ? word.blocks.length : itemAt(word.sections, index).endBlockIndex;
 }
 
 function *walkBody(word: DocxReadAst['word']): Generator<LocatedNode> {
@@ -570,7 +570,7 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
   if (id) {
     const selected = items.filter(item => String(item.id) === id);
     if (selected.length !== 1) throw new Error('Word 对象已失效或标识不唯一');
-    const item=selected[0]!;
+    const item=itemAt(selected, 0);
     const group=item.group as Fields|undefined;
     if(scope==='drawings' && group && isList(group.drawingOptions)) {
       return { item:{...item,group:{...group,drawingOptions:arrayPage(group.drawingOptions,offset,limit,value=>value)}} };

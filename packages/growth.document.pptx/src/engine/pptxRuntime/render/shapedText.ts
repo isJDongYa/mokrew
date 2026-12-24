@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SKRSContext2D } from '@napi-rs/canvas';
 import { pptxGraphemes } from '../ast/textBoundaries.js';
 
@@ -81,7 +81,7 @@ export function visualPositions(ctx:SKRSContext2D,line:Line) {
     let lo=0,hi=offsets.length;
     while(lo+1<hi){
       const m=(lo+hi)>>>1;
-      if(offsets[m]!<=point.start)lo=m;else hi=m;
+      if(itemAt(offsets, m)<=point.start)lo=m;else hi=m;
     }
     if(ordered.at(-1)===lo)continue;
     if(seen.has(lo))return;
@@ -91,7 +91,7 @@ export function visualPositions(ctx:SKRSContext2D,line:Line) {
   const positions:number[]=[];
   let x=line.x;
   for(const index of ordered){
-    const item=line.pieces[index]!;
+    const item=itemAt(line.pieces, index);
     positions[index]=x;
     x+=item.width+(item.gap??0);
   }
@@ -116,8 +116,8 @@ export function shapedClusters(ctx:SKRSContext2D,piece:Piece) {
     groups.set(index,value);
   }
   const edges=[...groups.values()].map(v=>v.x).sort((a,b)=>a-b);
-  if(!groups.has(0)||Math.abs(edges[0]!)>.005||edges.at(-1)!>=piece.width||
-      edges.some((x,i)=>i>0&&x<=edges[i-1]!))return;
+  if(!groups.has(0)||Math.abs(itemAt(edges, 0))>.005||edges.at(-1)!>=piece.width||
+      edges.some((x,i)=>i>0&&x<=itemAt(edges, i-1)))return;
   const widths=new Map(edges.map((x,i)=>[x,(edges[i+1]??piece.width)-x]));
   const indices=[...groups.keys()].sort((a,b)=>a-b);
   return indices.map((index,i)=>{

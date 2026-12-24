@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { BibliographySource, WordBibliography, WordBibliographyStyle } from './wordBibliography.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
@@ -97,7 +98,7 @@ function joinAuthorNames(source: BibliographySource, style: WordBibliographyStyl
   });
   if (!names.length) return '';
   if (style === 'MLA') return names.length > 2 ? names[0] + ', et al.' : names.join(', and ');
-  if (names.length === 1) return names[0]!;
+  if (names.length === 1) return itemAt(names, 0);
   return names.slice(0, -1).join(', ') + ', & ' + names.at(-1);
 }
 

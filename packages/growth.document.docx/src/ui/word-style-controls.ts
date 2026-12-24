@@ -1,6 +1,6 @@
 import { readWordPreference, wordValues } from './word-values.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { isList, object, records, strings, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, records, strings, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeField, OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { alignments } from '@mokrew/document/ui/office-workbench';
@@ -359,7 +359,7 @@ export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
       tile.setAttribute('aria-pressed',String(current(formats)));
       [tools.label(['文档标题','Document title']),...examples].forEach((value,i)=>{
         const span=element('span','',value);
-        span.style.fontSize=Math.min(19,sizes[i+1]!*.85)+'px';span.style.color=color;tile.append(span);
+        span.style.fontSize=Math.min(19,itemAt(sizes, i+1)*.85)+'px';span.style.color=color;tile.append(span);
       });
       tile.append(element('small','',name));
       grid.append(tile);

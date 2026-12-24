@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import { wordFragmentStart, wordSourceOffset } from './word-paragraph-flow.js';
 import { wordWrapIntervals } from './word-floating-layout.js';
@@ -108,7 +109,7 @@ export function planWordWrappedParagraph(paragraph: HTMLElement, probe: HTMLElem
         if (offset >= limit) break;
         let end = fit(offset, limit, to - from);
         if (end === offset && intervalIndex + 1 === free.length && !rowNarrowed) {
-          const token = tokens[offset]!;
+          const token = itemAt(tokens, offset);
           const start = startAt(offset);
           const stop = token.end;
           if (start.node === stop.node && stop.node instanceof Text) {

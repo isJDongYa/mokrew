@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -60,9 +61,9 @@ export function pptxPictureMeasurements(bytes: Uint8Array, mime: string): Measur
     const height = cssLength(attr('height'));
     const box = attr('viewBox')?.trim().split(/[\s,]+/u).map(Number);
     if (width && height) return { width, height };
-    if (box?.length === 4 && box.every(Number.isFinite) && box[2]! > 0 && box[3]! > 0) {
-      const ratio = box[2]! / box[3]!;
-      return { width: width ?? (height ? height * ratio : box[2]!), height: height ?? (width ? width / ratio : box[3]!) };
+    if (box?.length === 4 && box.every(Number.isFinite) && itemAt(box, 2) > 0 && itemAt(box, 3) > 0) {
+      const ratio = itemAt(box, 2) / itemAt(box, 3);
+      return { width: width ?? (height ? height * ratio : itemAt(box, 2)), height: height ?? (width ? width / ratio : itemAt(box, 3)) };
     }
     return undefined;
   }

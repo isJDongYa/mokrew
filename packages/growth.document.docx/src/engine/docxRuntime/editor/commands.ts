@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { WordRun, WordDrawing } from '../ast/wordModel.js';
 import type { WordPageLayout, ParagraphProperties } from '../ast/wordFormatting.js';
 import type { WordFieldChange } from '../wordCommandInputs.js';
@@ -906,11 +906,11 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
         if (typeof value !== 'string') throw new TypeError('Invalid DOCX form value');
         if (form.type === 'checkbox') {
           if (value !== '☒' && value !== '☐') throw new Error('Choose a DOCX checkbox state');
-          edits[0]!.formState = { type:'checkBox', key:'checked', value:value === '☒' ? '1' : '0' };
+          itemAt(edits, 0).formState = { type:'checkBox', key:'checked', value:value === '☒' ? '1' : '0' };
         } else if (form.type === 'dropdown') {
           const index = form.options.indexOf(value);
           if (index < 0 || index !== form.options.lastIndexOf(value)) throw new Error('Choose a unique DOCX dropdown value');
-          edits[0]!.formState = { type:'ddList', key:'result', value:String(index) };
+          itemAt(edits, 0).formState = { type:'ddList', key:'result', value:String(index) };
         } else if (!validFormText(form, value)) throw new Error('Invalid DOCX text form type or length');
         if (form.calcOnExit && field.result !== value) {
           const {writes} = evaluateLegacyFormExit(ast,{

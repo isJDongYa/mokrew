@@ -59,7 +59,7 @@ export type ScannedField = FieldScan['fields'][number];
 type Point = {paragraphId:string;offset:number};
 type CommentRange = {start?:Point;end?:Point;reference?:Point;endBeforeStart?:boolean};
 export type StoryPart = {part:string; items:OoxmlXmlElement[]; links: WordRelationships};
-export type StoryReference = PageStory | {type:string;invalid:true};
+export type StoryReference = PageStory | {type?:string;invalid:true};
 export type ParseLocation = {
     tableId?:string; rowId?:string; cellId?:string; paragraphId?:string; parentContentControlId?:string;
     repeatingSectionParentId?:string; repeatingSectionItemIndex?:number; mathRoots?:Map<OoxmlXmlElement,number>;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
   PresentationSnapshot,
@@ -45,7 +46,7 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
   const insertion = command.kind === 'presentation.addImage';
   const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const current = insertion ? undefined : findDrawing(slide.elements, command.shapeId);
   if (!insertion && !painted) validateReplacement(current, command, ast, sourceEntries);
   const placement = insertion ? pptxContentPlacement(ast, slide, command, 'picture') : undefined;
@@ -61,7 +62,7 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
     const bounds = !placement!.placeholder && command.fitImage === true ? fitPptxPicture(slot, asset.dimensions) : slot;
     const crop = placement!.placeholder ? cropPictureToSlot(slot, asset.dimensions) : undefined;
     const blip = ooxmlElement(ooxmlName('a', 'blip', profile.drawingml));
-    writePptxPictureSourceMarkup(blip, profile, sources[0]!.relationshipId, sources[1]?.relationshipId);
+    writePptxPictureSourceMarkup(blip, profile, itemAt(sources, 0).relationshipId, sources[1]?.relationshipId);
     syntax = freezePptxTextMarkup(createPptxPictureMarkup(profile, {
       id, bounds, crop, name: nonemptyString(command.name, 'name'), description: command.alt ? string(command.alt, 'alt') : undefined,
     }, blip));

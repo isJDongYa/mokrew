@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OfficePackage, OfficeWordChartAxis, OfficeWordChartContent,
   OfficeWordChartPlot, OfficeWordChartPlotType, OfficeWordChartSeries,
@@ -97,7 +98,7 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
         const strict=root!.name.namespaceUri===OOXML_NAMESPACE.strictChart;
         const ns=strict?OOXML_NAMESPACE.strictDrawingml:OOXML_NAMESPACE.drawingml;
         const rel=strict?OOXML_NAMESPACE.strictRelationshipAttributes:OOXML_NAMESPACE.relationshipAttributes;
-        const target=overrides[0]!;
+        const target=itemAt(overrides, 0);
         if(target.targetMode!=='External' && target.type===rel+'/themeOverride'
             && target.resolvedTarget && pkg.hasPart(target.resolvedTarget)) {
             try {
@@ -654,7 +655,7 @@ function referenceData(element: OoxmlXmlElement | undefined, kind: 'category' | 
     const values: (number | string)[] = [], positions: number[] = [];
     for (const [i, raw] of rawValues.entries()) {
         if (numeric && (!raw.trim() || !Number.isFinite(Number(raw)))) continue;
-        positions.push(indexes[i]!);
+        positions.push(itemAt(indexes, i));
         values.push(numeric ? Number(raw) : raw);
     }
     const count = Math.max(integerValue(firstChild(cache, 'ptCount')) ?? 0, (positions.at(-1) ?? -1) + 1);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon, input, resourceIcon } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { wordFolderCaption } from './word-open-document.js';
@@ -63,7 +64,7 @@ export function openWordTabList(app:Workbench, anchor:HTMLElement, rows:WordTabR
       event.preventDefault();
       const index=shown.findIndex(item=>item.line.contains(document.activeElement));
       const next=event.key==='ArrowDown'?index+1:index<0?shown.length-1:index-1;
-      shown[(next+shown.length)%shown.length]!.pick.focus();
+      itemAt(shown, (next+shown.length)%shown.length).pick.focus();
     }else return;
     event.stopPropagation();
   });

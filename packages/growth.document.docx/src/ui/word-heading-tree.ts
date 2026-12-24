@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
@@ -16,7 +17,7 @@ export function wordHeadingTree(headings: readonly WordHeading[], collapsed: Set
   let roving = 0;
   const levels: number[] = [];
   const entries = headings.map((heading, index) => {
-    while (levels.length && headings[levels.at(-1)!]!.level >= heading.level) levels.pop();
+    while (levels.length && itemAt(headings, levels.at(-1)!).level >= heading.level) levels.pop();
     const ancestors = [...levels];
     levels.push(index);
     const row = element('div', 'word-heading-row');
@@ -43,7 +44,7 @@ export function wordHeadingTree(headings: readonly WordHeading[], collapsed: Set
   function sync() {
     for (const [index, entry] of entries.entries()) {
       const { heading, row, control, arrow, expandable, ancestors } = entry;
-      row.hidden = ancestors.some(parent => collapsed.has(headings[parent]!.id));
+      row.hidden = ancestors.some(parent => collapsed.has(itemAt(headings, parent).id));
       control.tabIndex = index === roving && !row.hidden ? 0 : -1;
       if (!expandable) continue;
       const expanded = String(!collapsed.has(heading.id));
@@ -53,7 +54,7 @@ export function wordHeadingTree(headings: readonly WordHeading[], collapsed: Set
     }
   }
   function toggle(index: number) {
-    const { expandable, heading } = entries[index]!;
+    const { expandable, heading } = itemAt(entries, index);
     if (!expandable) return;
     if (!collapsed.delete(heading.id)) collapsed.add(heading.id);
     if (entries[roving]?.ancestors.includes(index)) roving = index;
@@ -74,7 +75,7 @@ export function wordHeadingTree(headings: readonly WordHeading[], collapsed: Set
   tree.addEventListener('keydown', event => {
     const index = entries.findIndex(entry => entry.control === event.target);
     if (index < 0 || event.isComposing) return;
-    const entry = entries[index]!;
+    const entry = itemAt(entries, index);
     const shown = entries.map((item, index) => item.row.hidden ? -1 : index).filter(index => index >= 0);
     const current = shown.indexOf(index);
     switch (event.key) {

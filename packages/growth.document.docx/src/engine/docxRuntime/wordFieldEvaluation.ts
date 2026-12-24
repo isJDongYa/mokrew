@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { wordSymbolField } from './wordIntrinsicFields.js';
 import { metadataFields, namedProperties } from './wordPropertyFields.js';
 import { wordStatistics } from '@mokrew/docx-shared/word-statistics';
@@ -229,7 +230,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     let uncertain = false;
     let previous: NoteSection | undefined;
     for (const [top, owner] of ast.word.blocks.entries()) {
-      while (index < sections.length && top >= sections[index]!.endBlockIndex) index++;
+      while (index < sections.length && top >= itemAt(sections, index).endBlockIndex) index++;
       const section = sections[index] ?? fallback;
       const restart = section.noteNumbering?.[type]?.restart ?? ast.word.noteNumbering?.[type]?.restart;
       for (const block of paragraphs([owner])) {
@@ -360,7 +361,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
       return bookmark && referenceNote(bookmark);
     }
     if (command === 'SET' && name && args.length === 2) {
-      assigned.set(name, args[1]!);
+      assigned.set(name, itemAt(args, 1));
       return '';
     }
     if (command === 'SEQ' && name && location !== undefined) {
@@ -384,7 +385,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
         ?? blocks.slice(location + 1).find(block => block.styleId === style))?.text;
     }
     if (command === 'COMPARE' && args.length === 3 || command === 'IF' && args.length === 5) {
-      const matched = compareFieldOperands(args[0]!, args[1]!, args[2]!);
+      const matched = compareFieldOperands(itemAt(args, 0), itemAt(args, 1), itemAt(args, 2));
       if (matched === undefined) return undefined;
       return command === 'COMPARE' ? matched ? 1 : 0 : args[matched ? 3 : 4];
     }
@@ -474,7 +475,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
       paragraph(id,text) {
         const index=positions.get(id);
         if (index===undefined) return text;
-        return bookmarkFragments(blocks[index]!).map(part=>{
+        return bookmarkFragments(itemAt(blocks, index)).map(part=>{
           const upstream=part.fieldId && byId.get(part.fieldId);
           return part.whole && upstream && (!chosen || chosen.has(upstream.id)) && part.text===upstream.result
             ? results.get(upstream.id) ?? part.text : part.text;

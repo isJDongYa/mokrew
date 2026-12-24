@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { allocatePptxTableTrackId } from '../presentation/tableTracks.js';
 
 export function tableTrackJournal(replay?: readonly number[]) {
@@ -45,7 +46,7 @@ export function trackKeys(tracks: readonly Track[]) {
 
 export function identifyTracks<T extends Track>(tracks: readonly T[]) {
   const keys = trackKeys(tracks);
-  return tracks.map((track, index) => track.nativeId === undefined ? { ...track, nativeId: keys[index]! } : track);
+  return tracks.map((track, index) => track.nativeId === undefined ? { ...track, nativeId: itemAt(keys, index) } : track);
 }
 
 export const isCellKey = (value: unknown): value is string => typeof value === 'string' && value.startsWith('pptx:cell:');

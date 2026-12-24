@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button } from '@mokrew/workbench/ui/elements';
 import { copyWordShapeGeometry } from './word-shape-connections.js';
@@ -94,7 +95,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     }
     const page=owners.get(paper.node)!;
     if(!fresh[page-1]?.childNodes.length)fresh=projection!.compose();
-    return fresh[page-1]!;
+    return itemAt(fresh, page-1);
   }
   const paragraphs=(node:ParentNode)=>Array.from(node.querySelectorAll<HTMLElement>('p[data-paragraph]'));
   function replace(paper:Paper,old:HTMLElement[],updated:HTMLElement[]){
@@ -102,7 +103,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     for(const [ordinal,p]of old.entries()){
       const list=projection!.paragraphs.get(p.dataset.paragraph!);
       const index=list?.indexOf(p)??-1;
-      if(index>=0)list![index]=updated[ordinal]!;
+      if(index>=0)list![index]=itemAt(updated, ordinal);
       retired.set(p,{page,ordinal});
     }
   }
@@ -146,7 +147,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
   function resolve(node:HTMLElement) {
     const point=retired.get(node);
     if(!point)return node;
-    const paper=papers[point.page-1]!;
+    const paper=itemAt(papers, point.page-1);
     hydrate(paper);
     return paragraphs(rootAt(paper))[point.ordinal]??node;
   }
@@ -251,7 +252,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
       visible.add(current);
       for (const direction of [-1, 1]) {
         for (let index = current + direction; index >= 1 && index <= papers.length; index += direction) {
-          const node = papers[index - 1]!.node;
+          const node = itemAt(papers, index - 1).node;
           if (node.hidden || node.parentElement?.hidden) break;
           const rect = node.getBoundingClientRect();
           if ((direction < 0 && rect.bottom <= bounds.top) || (direction > 0 && rect.top >= bounds.bottom)) break;
@@ -265,13 +266,13 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     }
     if (heldRange) for (let index = heldRange[0]; index <= heldRange[1]; index++) wanted.add(index);
     for (const index of mounted) if (!wanted.has(index)) {
-      release(papers[index - 1]!);
+      release(itemAt(papers, index - 1));
       mounted.delete(index);
     }
     for (const index of [...wanted].sort((a, b) => Math.abs(a - current) - Math.abs(b - current))) {
       if (mounted.has(index)) continue;
       mounted.add(index);
-      load(papers[index - 1]!);
+      load(itemAt(papers, index - 1));
     }
   }
 
@@ -331,7 +332,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
         await Promise.all(indices.map(index => {
           let pending = prepared.get(index);
           if (!pending) {
-            pending = Promise.all(imagesIn(pages[index - 1]!).map(image => loadImage(image, printSignal, read, false)))
+            pending = Promise.all(imagesIn(itemAt(pages, index - 1)).map(image => loadImage(image, printSignal, read, false)))
               .then(() => undefined)
               .catch((error: unknown) => { prepared.delete(index); throw error });
             prepared.set(index, pending);
@@ -342,7 +343,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     };
   }
   signal.addEventListener('abort', () => {
-    for (const index of mounted) release(papers[index - 1]!);
+    for (const index of mounted) release(itemAt(papers, index - 1));
     printReaders.clear();
     if (windowed) for (const face of faces) document.fonts.delete(face);
   }, { once: true });

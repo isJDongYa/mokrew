@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
@@ -47,7 +48,7 @@ export type WordPlacement = OoxmlXmlElement & { formerAnchor?: StoredAnchor };
 function relativeSize(anchor: OoxmlXmlElement, suffix: string) {
   const groups=childOoxmlElements(anchor,wp14,'sizeRel'+suffix);
   if (groups.length!==1) return;
-  const container=groups[0]!, relativeFrom=attr(container,'relativeFrom');
+  const container=itemAt(groups, 0), relativeFrom=attr(container,'relativeFrom');
   const sides=suffix==='H'?['leftMargin','rightMargin']:['topMargin','bottomMargin'];
   if(!['margin','page','insideMargin','outsideMargin',...sides].includes(relativeFrom!))return;
   const values=childOoxmlElements(container,wp14,suffix==='H'?'pctWidth':'pctHeight');

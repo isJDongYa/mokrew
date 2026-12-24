@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pptxInsertAudioPauses, pptxVideoTime, type PptxPause } from '@mokrew/pptx-shared/pptx-timeline';
 import { element } from '@mokrew/workbench/ui/elements';
 
@@ -73,7 +74,7 @@ async function narration(cues: AudioCue[], duration: number, signal: AbortSignal
     }
     await encoder.flush();
     if (failure) throw failure;
-    if (!packets.length || packets.some((p, i) => i && p.start <= packets[i - 1]!.start))
+    if (!packets.length || packets.some((p, i) => i && p.start <= itemAt(packets, i - 1).start))
       throw new Error('音轨缺失或时间戳重复。');
     return packets;
   } finally { if (encoder.state !== 'closed') encoder.close() }

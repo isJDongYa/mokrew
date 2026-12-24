@@ -1,7 +1,7 @@
 import { wordResultSwitch } from '@mokrew/docx-shared/table-formula';
 import { wordPageFieldText } from '@mokrew/docx-shared/pagination';
 import { wordMenuBranch } from './word-native-menu.js';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools, OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import { openWordSettings, flag } from './word-settings.js';
@@ -36,7 +36,7 @@ const englishMasks=['MM/dd/yyyy','M/d/yyyy','yyyy-MM-dd','MM/dd/yyyy HH:mm','HH:
 export function wordDate(mask:string,date=new Date()) {
   const parts:Record<string,number>={yyyy:date.getFullYear(),M:date.getMonth()+1,d:date.getDate(),
     H:date.getHours(),m:date.getMinutes(),s:date.getSeconds()};
-  return mask.replace(/yyyy|MM?|dd?|HH|mm|ss/gu,part=>String(parts[part==='yyyy'?part:part[0]!]!).padStart(part.length,'0'));
+  return mask.replace(/yyyy|MM?|dd?|HH|mm|ss/gu,part=>String(parts[part==='yyyy'?part:part.charAt(0)]!).padStart(part.length,'0'));
 }
 
 function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:number},disabled:boolean,layout:()=>unknown) {
@@ -70,7 +70,7 @@ function wordInsertField(tools:OfficeTools,at:{paragraphId:string;offset:number}
     openWordSettings(tools,anchor,['域','Field'],[{name:['插入域','Insert field'],fields:[
       {key:'category',title:['类别','Category'],value:'dates',options:[
         ['pages',['编号','Numbering']],['dates',['日期和时间','Date and time']],['custom',['自定义','Custom']]],
-        link:v=>selection(byGroup[v.category!]![0]!)},
+        link:v=>selection(itemAt(byGroup[v.category!]!, 0))},
       {key:'fieldName',title:['域名','Field name'],value:'DATE',choices:v=>literals(byGroup[v.category!]!),
         link:v=>selection(v.fieldName!)},
       {key:'numberFormat',title:['数字格式','Number format'],value:'',visible:v=>v.category==='pages',

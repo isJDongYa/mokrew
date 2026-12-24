@@ -1,7 +1,7 @@
 import { button } from '@mokrew/workbench/ui/elements';
 import { defaultWordNoteFormat, pageNumberText } from '@mokrew/docx-shared/note-numbering';
 import {wordFragmentStart,wordSourceOffset} from './word/render/word-paragraph-flow.js';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {changes,flag,openWordSettings,opt,unit,wordLauncher,type Field,type Values} from './word-settings.js';
@@ -79,7 +79,7 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
         return tools.label(title(t==='footnote'))+' '+(d[t+'Brackets']==='true'?'['+mark+']':mark)+' · '+(d[t+'separator']||'────');
       }).join('     ');
     },undefined,undefined,(d,dirty,index)=>{
-      const noteType=types[index]!;
+      const noteType=itemAt(types, index);
       return changes([...rules(d,dirty),{kind:'word.insertNote',paragraphId,offset,noteType,customMark:d[noteType+'Mark'],
         brackets:d[noteType+'Brackets']==='true',text:''}]);
     });
@@ -115,7 +115,7 @@ export function wordNoteTools(tools:OfficeTools,word:Fields,sectionId:string,par
     openWordSettings(tools,anchor,['脚注和尾注分隔线','Footnote and endnote separators'],types.map(type=>({
       name:title(type==='footnote'),requireChanges:true,fields:kinds.map((kind,index)=>{
         const story=records(word.noteSpecialStories).find(s=>s.noteType===type&&s.kind===kind);
-        return {key:type+kind,title:captions[index]!,value:records(story?.blocks).map(b=>stringValue(b.text)).join('')};
+        return {key:type+kind,title:itemAt(captions, index),value:records(story?.blocks).map(b=>stringValue(b.text)).join('')};
       }),
     })),(d,dirty)=>{
       const commands=types.flatMap(type=>kinds.filter(kind=>dirty.has(type+kind))

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {childOoxmlElements, getOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {docxXmlPartLocations, type DocxXmlPart} from './xmlPart.js';
@@ -138,7 +139,7 @@ export function docxPropertyView(part:DocxXmlPart,family:Family,contentType:stri
       });
     }
     const scalar=(type:string)=>{
-      if(nodes.length)problem('unexpected-child',nodes[0]!.name.localName,childPath(nodes[0]!,0));
+      if(nodes.length)problem('unexpected-child',itemAt(nodes, 0).name.localName,childPath(itemAt(nodes, 0),0));
       if(!matches(type,text))problem('invalid-'+type,text);
       item.length=text.length;
       if(!binary.has(type))item.text=text.slice(0,4096);
@@ -246,7 +247,7 @@ export function checkDocxPropertyTarget(part:DocxXmlPart|undefined,command:{name
   const name=command.name.trim();
   const target=children(root).filter(c=>c.name.localName==='property'&&attr(c,'name')===name);
   if(!target.length)return;
-  const node=target[0]!,values=children(node),value=values[0];
+  const node=itemAt(target, 0),values=children(node),value=values[0];
   const family=root.name.namespaceUri===ns.customProperties?'transitional':'strict';
   const v=vocabulary(family);
   const pid=attr(node,'pid');

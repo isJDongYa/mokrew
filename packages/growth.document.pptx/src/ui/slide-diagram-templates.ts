@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
@@ -44,7 +45,7 @@ export function slideDrawingTemplate(kind:Kind, slideId:string, nextId:string, a
   });
   for(let i=1;i<nodes.length;i++){
     const source=flow?i-1:0;
-    const a=nodes[source]!.bounds,b=nodes[i]!.bounds;
+    const a=itemAt(nodes, source).bounds,b=itemAt(nodes, i).bounds;
     const left=b.x<a.x;
     const x1=a.x+(left?0:a.width),x2=b.x+(left?b.width:0);
     const y1=a.y+Math.round(a.height/2),y2=b.y+Math.round(b.height/2);

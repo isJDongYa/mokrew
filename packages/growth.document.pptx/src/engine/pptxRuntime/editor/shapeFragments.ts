@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { Path2D as NativePath } from '@napi-rs/canvas';
 
 type Canvas = Pick<typeof import('@napi-rs/canvas'), 'Path2D' | 'PathOp'>;
@@ -21,16 +22,16 @@ function islands(canvas: Canvas, path: NativePath): NativePath[] {
   const bounds = paths.map(item => item.computeTightBounds());
   const containers = paths.map((part,index) => paths.flatMap((candidate,other) => {
     if (index === other) return [];
-    const [x,y,r,b] = bounds[index]!, [left,top,right,bottom] = bounds[other]!;
+    const [x,y,r,b] = itemAt(bounds, index), [left,top,right,bottom] = itemAt(bounds, other);
     if (x < left || y < top || r > right || b > bottom) return [];
     return filled(new canvas.Path2D(part).op(candidate,canvas.PathOp.Difference)) ? [] : [other];
   }));
   return paths.flatMap((part,index) => {
-    const depth = containers[index]!.length;
+    const depth = itemAt(containers, index).length;
     if (depth%2) return [];
     const island = new canvas.Path2D(part);
     for (const [n,parents] of containers.entries()) {
-      if (parents.length===depth+1 && parents.includes(index)) island.op(paths[n]!,canvas.PathOp.Difference);
+      if (parents.length===depth+1 && parents.includes(index)) island.op(itemAt(paths, n),canvas.PathOp.Difference);
     }
     return [island.asWinding()];
   });

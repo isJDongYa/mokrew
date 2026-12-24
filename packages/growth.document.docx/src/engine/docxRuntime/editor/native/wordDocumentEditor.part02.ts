@@ -1,4 +1,4 @@
-import { isList as isArrayValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList as isArrayValue } from '@mokrew/contracts/field-values';
 import type {
   CommentsExtendedPart, CommentsIdsPart, DocumentTasksPart, WordAstContext, WordCommentTaskUserEdit,
   WordCommand, WordDocumentEditCommand, WordPartChanges,
@@ -274,7 +274,7 @@ function deleteWordBookmark(context: WordAstContext, bookmarkId: string, rename?
             const target=wordFieldBookmark(code);
             return target?.name.toLowerCase()===previous?.toLowerCase()?target:undefined;
         };
-        setOoxmlAttribute(starts[0]!,wordName(context,'name'),name);
+        setOoxmlAttribute(itemAt(starts, 0),wordName(context,'name'),name);
         for(const [kind,key] of [['hyperlink','anchor'],['fldSimple','instr']]) {
             for(const element of findOoxmlElements(context.root,ns,kind!)) {
                 const value=getOoxmlAttribute(element,ns,key!);
@@ -376,7 +376,7 @@ function updateCommentText(context: WordAstContext, comment: OoxmlXmlParent, tex
     }
     for (const [index, nodes] of lines.entries()) {
         const before = nodes.map(wordVisibleTextValue).join('');
-        const after = segments[index * 2]!;
+        const after = itemAt(segments, index * 2);
         if (before === after) continue;
         const {prefix, suffix} = commonTextAffixes(before, after);
         const end = before.length - suffix;
@@ -1045,7 +1045,7 @@ function evaluateDocumentTaskState(task: OoxmlXmlElement): {
 function undoneDocumentTaskEventIds(events: readonly OoxmlXmlElement[]): Set<string> {
     const undone = new Set<string>();
     for (let index = events.length - 1; index >= 0; index -= 1) {
-        const event = events[index]!;
+        const event = itemAt(events, index);
         const id = getOoxmlAttribute(event, undefined, 'id');
         if (!id || undone.has(id))
             continue;

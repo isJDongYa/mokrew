@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationEdit } from '../presentationTypes.js';
 import { normalizeSlideBackground } from './slideBackground.js';
 
@@ -90,14 +91,14 @@ export function pptxTablePaintRegion(matrix: TableMatrix, row: number, column: n
 function borderRangeSlots(matrix: TableMatrix, row: number, column: number, target: string, range: BorderRange, rtl: boolean) {
   const { firstRow: top, lastRow: bottom, firstColumn: first, lastColumn: last } = range;
   if (![top, bottom, first, last].every(Number.isInteger) || top < 0 || bottom >= matrix.length
-      || first < 0 || last >= matrix[0]!.length || row < top || row > bottom || column < first || column > last
+      || first < 0 || last >= itemAt(matrix, 0).length || row < top || row > bottom || column < first || column > last
       || !matrix[row]?.[column] || matrix[row]?.[column]?.horizontalMerge || matrix[row]?.[column]?.verticalMerge) {
     throw new RangeError('Invalid PPTX table border bounds');
   }
   const slots = new Map<number,TableSlot>();
   const mark = (r: number, c: number, side: string) => {
     if (!matrix[r]?.[c]) return;
-    const key = r * matrix[0]!.length + c;
+    const key = r * itemAt(matrix, 0).length + c;
     const slot = slots.get(key);
     if (slot) slot.sides.push(side);
     else slots.set(key, {row:r, column:c, sides:[side]});

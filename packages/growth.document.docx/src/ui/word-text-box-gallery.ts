@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry-core';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { svg } from '@mokrew/document/ui/office-svg';
@@ -35,13 +36,13 @@ const catalog=colors.flatMap(([color,fill,border],index)=>designs.map(design=>({
   ...design,color,index,fill:design.key==='wire'?'#FFFFFF':fill,border,
 })));
 type Preset=typeof catalog[number];
-const featured=[0,9,17,25,33,41,43,49,58,66,74,82,5,13,21].map(index=>catalog[index]!);
+const featured=[0,9,17,25,33,41,43,49,58,66,74,82,5,13,21].map(index=>itemAt(catalog, index));
 
 function filter(tab:number,group:number) {
   if(tab===0)return group===0?featured:catalog.filter(item=>item.group===group);
   if(tab===1)return catalog.filter(item=>Math.floor(item.index/4)===group && item.key!=='wire');
   if(tab===2)return catalog.filter(item=>item.use===group);
-  const schemes=[[2,4,3],[1,0,9],[8,10,0],[11,7,10]][group]!;
+  const schemes=itemAt([[2,4,3],[1,0,9],[8,10,0],[11,7,10]], group);
   return schemes.flatMap(index=>catalog.filter(item=>item.index===index && item.key!=='wire'));
 }
 
@@ -100,14 +101,14 @@ function directionFilter(tools:OfficeTools,select:(vertical:boolean)=>void){
       event.stopPropagation();event.preventDefault();
       if(event.key==='Tab'){tools.app.popups.close(true);return}
       const end=event.key==='End'||event.key!=='Home'&&document.activeElement===options[0];
-      options[end?1:0]!.focus();
+      itemAt(options, end?1:0).focus();
     });
     control.setAttribute('aria-expanded','true');
     tools.app.popups.open(control,menu,false,false,'bottom',()=>control.setAttribute('aria-expanded','false'));
-    options[selected]!.focus();
+    itemAt(options, selected).focus();
   });
   const update=()=>{
-    const name=tools.label(directions[selected]!);
+    const name=tools.label(itemAt(directions, selected));
     control.replaceChildren(element('span','',name),icon('chevron-down'));
     control.setAttribute('aria-description',name);
   };
@@ -126,7 +127,7 @@ export function wordTextBoxGallery(tools:OfficeTools,anchor:HTMLElement,afterPar
     const label=tools.label(option);
     const btn=button(label,()=>{tools.app.popups.close();place(index===1)});
     btn.setAttribute('role','menuitem');
-    btn.prepend(icon(['align-left','arrow-down','rows-3'][index]!));
+    btn.prepend(icon(itemAt(['align-left','arrow-down','rows-3'], index)));
     return btn;
   });
   commands.append(...actions);
@@ -146,7 +147,7 @@ export function wordTextBoxGallery(tools:OfficeTools,anchor:HTMLElement,afterPar
     render();
   });
   const filters=()=>{
-    const row=galleryTabs(tools.label(groups[tab]![0]),groups[tab]![1].map(name=>tools.label(name)),index=>{
+    const row=galleryTabs(tools.label(itemAt(groups, tab)[0]),itemAt(groups, tab)[1].map(name=>tools.label(name)),index=>{
       group=index;search.value='';render();
     }).row;
     row.classList.add('word-box-filters');return row;

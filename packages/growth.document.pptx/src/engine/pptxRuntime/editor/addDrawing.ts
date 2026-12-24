@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { validateBounds } from '../presentation/editorXmlSupport.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -29,7 +29,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
   if (!makeMarkup && command.kind !== 'presentation.insertMath') return undefined;
   const slideIndex = ast.presentation.slides.findIndex((slide: PresentationSlide) => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   // OCR stays a disposable draft. A confirmed conversion is a normal
   // text creation edit, guarded by the original picture's current identity.
   if (command.fromPicture !== undefined) {

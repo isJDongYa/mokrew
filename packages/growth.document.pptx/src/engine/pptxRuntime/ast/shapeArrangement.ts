@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
@@ -19,7 +19,7 @@ export function arrangePptxAstShapes(ast: PresentationSnapshot, command: Present
   if (!isPptxShapeArrangement(command.kind!)) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const alignToSlide = command.kind === 'presentation.alignShapes' && command.relativeTo === 'slide';
   const minimum = alignToSlide ? 1 : command.kind === 'presentation.distributeShapes' ? 3 : 2;
   const ids = validatedIds(command.shapeIds, minimum);

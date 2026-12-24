@@ -1,5 +1,5 @@
 import { button, cursor, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideGroupTarget, slideSelectionRoots, slideShapeBounds, slideTargets, suppressSlideGestureClick } from './slide-canvas-controls.js';
@@ -301,7 +301,7 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
             const [start, end] = spacingBand(key, selectedEdges, offset[cross], match.neighbors);
             const position = (start + end) / 2;
             for (const [index, { arrow, label }] of overlays.entries()) {
-              const [a, b] = match.gaps[index]!;
+              const [a, b] = itemAt(match.gaps, index);
               arrow.style[along] = percent(a, key);
               arrow.style[across] = percent(position, cross);
               arrow.style[length] = percent(b - a, key);
@@ -318,8 +318,8 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
           const extent = edge ? [Math.min(low, edge[0]), Math.max(high, edge[2])]
             : match.source === 'grid' ? [low, high] : [Math.min(0, low), Math.max(limits[cross], high)];
           line.style[along] = percent(match.at, key);
-          line.style[across] = percent(extent[0]!, cross);
-          line.style[depth] = percent(extent[1]! - extent[0]!, cross);
+          line.style[across] = percent(itemAt(extent, 0), cross);
+          line.style[depth] = percent(itemAt(extent, 1) - itemAt(extent, 0), cross);
           line.dataset.slideSnap = match.source;
           const guide = match.source === 'reference' ? fixed.find(item =>
             item.orientation === (key === 'x' ? 'vertical' : 'horizontal') && numeric(item.position) === match.at) : undefined;
@@ -503,7 +503,7 @@ export function mountSlideGrid(surface: HTMLElement, view: Fields, size: Size, s
   function paint(width: number, height: number): void {
     const dimensions = [width, height];
     grid.style.backgroundSize = fractions.map((fraction, axis) => {
-      const pixels = fraction * dimensions[axis]!;
+      const pixels = fraction * itemAt(dimensions, axis);
       const step = pixels > 0 ? Math.max(1, Math.ceil(7 / pixels)) : 1;
       return fraction * step * 100 + '%';
     }).join(' ');

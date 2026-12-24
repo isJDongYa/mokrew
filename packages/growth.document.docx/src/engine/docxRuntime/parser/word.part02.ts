@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { ParseContext, InlineContext, ParseLocation, WordRelationships, RunProperties, InlineResult, InlineState, Mark, WordField, WordDrawing, WordControl, WordRun } from './model.js';
 import type { TableLook, TableProperties, TableStyle } from './model.js';
 import type { OfficePackage, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
@@ -208,7 +209,7 @@ function parseRun(run: OoxmlXmlParent, state: InlineState, context: InlineContex
     const marked=run.children.length>=3 && run.children.some(child=>child.kind==='element' &&
         ['footnoteReference','endnoteReference','footnoteRef','endnoteRef'].includes(child.name.localName))
         ? childOoxmlElements(run).filter(child=>!isWord(child,'rPr')) : undefined;
-    const brackets=marked?.length===3 && isWord(marked[0]!,'t') && isWord(marked[2]!,'t') &&
+    const brackets=marked?.length===3 && isWord(itemAt(marked, 0),'t') && isWord(itemAt(marked, 2),'t') &&
         elementText(marked[0])==='[' && elementText(marked[2])===']' && !wordAttribute(marked[1],'customMarkFollows');
     for (const child of run.children) {
         if (child.kind !== 'element' || child === customMarkNode || brackets && (child===marked[0] || child===marked[2]))

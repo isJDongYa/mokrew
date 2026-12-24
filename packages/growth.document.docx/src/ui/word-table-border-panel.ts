@@ -1,6 +1,6 @@
 import { wordSplitButton } from './word-split-button.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -75,7 +75,7 @@ export function wordTableBorderSplit(tools: OfficeTools, table: Fields, cells: F
     const commands = wordTableBorderCommands(table,cells,id,pen.border??{style:'single',size:.5,color:'#000000'});
     if (!commands.length) return;
     pen.preset = id;
-    tools.app.act(()=>tools.dispatch(commands.length===1 ? commands[0]! : {kind:'document.batch',commands}));
+    tools.app.act(()=>tools.dispatch(commands.length===1 ? itemAt(commands, 0) : {kind:'document.batch',commands}));
   }
   const main = tools.action(['边框','Borders'],'grid-2x2',()=>apply(current),{compact:true,disabled:!enabled(current)});
   main.dataset.hint = tools.label(presets.find(([id])=>id===current)![1]);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SlidePanelState } from './slide-editor-host.js';
 
 type SlideFocusHost = {
@@ -55,8 +56,8 @@ export function mountSlideFocus(host: SlideFocusHost) {
     const origin = regions[index];
     if (origin) recentSlideFocus.set(origin.area, target);
     const step = event.shiftKey ? -1 : 1;
-    const destination = regions[index < 0 ? event.shiftKey ? regions.length - 1 : 0
-      : (index + step + regions.length) % regions.length]!;
+    const destination = itemAt(regions, index < 0 ? event.shiftKey ? regions.length - 1 : 0
+      : (index + step + regions.length) % regions.length);
     const prior = recentSlideFocus.get(destination.area);
     const label = prior?.getAttribute('aria-label');
     const remembered = !prior || visible(prior) || !label || destination.area === documentRoot ? prior

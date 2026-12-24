@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import {findOoxmlElements, getOoxmlAttribute, setOoxmlAttribute, OOXML_NAMESPACE} from '@mokrew/document/opc/ooxml/index';
 import {originalDocxXmlPartBytes, type DocxXmlPart} from './ast/xmlPart.js';
@@ -61,7 +62,7 @@ export function checkStoreChecksums(controls:BindingControl[],readPart:(path:str
     if(!values)continue;
     const valid=matchingEncodings(values,bound.storeItemChecksum);
     bound.checksumStatus=valid.length?'match':'mismatch';
-    if(valid.length===1)bound.checksumEncoding=valid[0]![0];
+    if(valid.length===1)bound.checksumEncoding=itemAt(valid, 0)[0];
   }
 }
 
@@ -85,7 +86,7 @@ export function refreshStoreChecksums(controls:readonly BindingControl[]|undefin
       if(result.incremental)encoded.set(result.incremental.tree,values.after);
     }
     const valid=matchingEncodings(values.before,bound.storeItemChecksum);
-    const next=valid.length===1 ? values.after.get(valid[0]![0]) : undefined;
+    const next=valid.length===1 ? values.after.get(itemAt(valid, 0)[0]) : undefined;
     if(next===bound.storeItemChecksum)continue;
     const updates=byPart.get(sourcePartPath)??new Map<string,string|undefined>();
     updates.set(bound.storeItemId.toUpperCase()+':'+bound.storeItemChecksum,next);

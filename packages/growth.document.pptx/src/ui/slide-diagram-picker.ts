@@ -1,7 +1,7 @@
 import { isPptxDiagramComposite, pptxDiagramComposite, pptxDiagramComposites,
   type PptxDiagramComposite } from '@mokrew/pptx-shared/pptx-diagram-layouts';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -110,7 +110,7 @@ export function openSlideDiagramPicker(tools:OfficeTools, anchor:HTMLElement, pi
   const initial=(i:number)=>title(['节点 '+(i+1),'Node '+(i+1)]);
   const picturesReady=pictures.length>=2 && pictures.length<=12;
   const captions=picturesReady?pictures.map(pic=>stringValue(pic.description || pic.title || pic.name)):[initial(0),initial(1)];
-  let active=entries[0]!;
+  let active=itemAt(entries, 0);
   const values=()=>active.kind==='picture'?captions:(drafts.get(active.kind)??[]).map(entry=>entry.value.trim());
   function paint() {
     const labels=values();
@@ -162,7 +162,7 @@ export function openSlideDiagramPicker(tools:OfficeTools, anchor:HTMLElement, pi
       tile.prepend(preview(entry.kind,Array<string>(entry.count).fill(''),accent));
       tiles.append(tile);
     }
-    choose(choices[0]!);
+    choose(itemAt(choices, 0));
   }
   const all={kind:'all',group:['全部','All'] as Caption};
   for(const {kind,group} of [all,...entries]) {

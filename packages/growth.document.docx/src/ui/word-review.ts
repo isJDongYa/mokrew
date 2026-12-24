@@ -3,7 +3,7 @@ import { wordReviewBalloons } from './word-review-balloons.js';
 import { wordRevisionAuthors, wordRevisionForMember, wordRevisionMembers, wordLogicalRevisions } from '@mokrew/docx-shared/revision-selection';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { stringValue, records, object, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, stringValue, records, object, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export const wordReviewModes = [
@@ -100,7 +100,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     let color = colors.get(author);
     if (!color) {
       const occupied = new Set(colors.values());
-      color = fallbackAuthors.find(candidate => !occupied.has(candidate)) ?? fallbackAuthors[colors.size % fallbackAuthors.length]!;
+      color = fallbackAuthors.find(candidate => !occupied.has(candidate)) ?? itemAt(fallbackAuthors, colors.size % fallbackAuthors.length);
       colors.set(author, color);
       save();
     }
@@ -174,7 +174,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
 
   function showTrackingOptions(anchor: HTMLElement) {
     const author = localStorage.getItem(app.storage(':word-revision-author')) || 'mokrew';
-    const color = colors.get(author) ?? fallbackAuthors[0]!;
+    const color = colors.get(author) ?? itemAt(fallbackAuthors, 0);
     app.form(anchor, [
       {id:'color',label:label(['本机作者的修订颜色','Local revision color']),type:'color',value:color},
       {id:'display',label:label(['修订显示方式','Display for review']),value:mode,

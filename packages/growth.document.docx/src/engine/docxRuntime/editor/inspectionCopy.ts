@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns, visitOoxmlElements, updateOoxmlContentTypes, updateOoxmlRelationships,
   type OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/index';
 import { scanWordParagraphFields, wordFieldText, wordFieldValue } from '../wordFieldNodes.js';
@@ -80,7 +80,7 @@ export function checkInspectionCopy(source:Source,cold:Source,clean:boolean){
       before.length!==after.length||after.some(item=>'initials' in item && item.initials || 'presence' in item && item.presence ||!/^Reviewer [1-9]\d*$/u.test(item.author??'')))throw incomplete();
   const aliases=new Map<string,string>();
   for(const [i,item] of before.entries()){
-    const id=item.author??'',name=after[i]!.author!;
+    const id=item.author??'',name=itemAt(after, i).author!;
     if(aliases.has(id)&&aliases.get(id)!==name)throw incomplete();
     aliases.set(id,name);
   }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -25,7 +26,7 @@ function tableResizeMeasurement(table: HTMLTableElement, metrics: WordTableMetri
   let contentHeight = 0;
   return (widthScale: number, heightScale: number) => {
     sample.style.width = width * widthScale + 'pt';
-    columns.forEach((col, index) => { col.style.width = metrics.columns[index]! * widthScale + 'pt' });
+    columns.forEach((col, index) => { col.style.width = itemAt(metrics.columns, index) * widthScale + 'pt' });
     parent.append(probe);
     try {
       if (widthScale !== previousWidth) {

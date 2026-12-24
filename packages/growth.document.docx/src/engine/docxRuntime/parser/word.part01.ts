@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WordPackage, ParseContext, ParseLocation, SourceNodes, LegacyRevision, Revision, WordBlock, WordRun, WordRelationships, ParagraphInput, InlineLiteral } from './model.js';
 import type { AddResource, ParagraphProperties, RunProperties, CellProperties, ListAbstract, ListContext, ListInstance, ListLevel, ListPicture, StyleProperties, TableProperties, TableStyle, WordDiagnostic, WordStyle, WordTheme } from './model.js';
 import type { OfficeWordInfrastructureElement, OfficePackage, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
@@ -82,9 +83,9 @@ function wordMainBody(document: OoxmlXmlDocument, part: string, pkg: OfficePacka
         throw Object.assign(new Error('DOCX ' + reason + ': ' + part), { code, part });
     };
     const roots = childOoxmlElements(document);
-    if (roots.length !== 1 || roots[0]!.name.localName !== 'document')
+    if (roots.length !== 1 || itemAt(roots, 0).name.localName !== 'document')
         fail('docx-invalid-main-root', 'XML root is missing or ambiguous for document');
-    const root = roots[0]!;
+    const root = itemAt(roots, 0);
     if (!isWord(root, 'document'))
         fail('docx-invalid-main-root', 'main document has an invalid namespace');
     const bodies = directWordChildren(root, 'body');
@@ -143,12 +144,12 @@ function wordDefinitionReader(pkg: OfficePackage, owner: string, links: Relation
         }
         const document = parsePart(pkg, path, families);
         const elements = childOoxmlElements(document);
-        if (elements.length !== 1 || !isWord(elements[0]!, rootName)) {
+        if (elements.length !== 1 || !isWord(itemAt(elements, 0), rootName)) {
             diagnose(role, 'definition-root', link, { expected: rootName });
             return {};
         }
-        if (role === 'webSettings' && webSettingsNamespace(ownerNamespace!, link!.type) !== elements[0]!.name.namespaceUri) {
-            diagnose(role, 'definition-family', link, { expected: ownerNamespace, namespace: elements[0]!.name.namespaceUri });
+        if (role === 'webSettings' && webSettingsNamespace(ownerNamespace!, link!.type) !== itemAt(elements, 0).name.namespaceUri) {
+            diagnose(role, 'definition-family', link, { expected: ownerNamespace, namespace: itemAt(elements, 0).name.namespaceUri });
             return {};
         }
         return { path, document, root:elements[0], link };
@@ -1378,7 +1379,7 @@ function parseWordBlocks(nodes: OoxmlXmlNode[], relationships: ReadonlyMap<strin
                 if (control.type === 'repeating-section') {
                     const items = directWordChildren(content, 'sdt');
                     for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
-                        blocks.push(...parseWordBlocks([items[itemIndex]!], relationships, context, tableTextStyle, sourcePartPath, {
+                        blocks.push(...parseWordBlocks([itemAt(items, itemIndex)], relationships, context, tableTextStyle, sourcePartPath, {
                             ...location,
                             parentContentControlId: control.contentControlId,
                             repeatingSectionParentId: control.contentControlId,

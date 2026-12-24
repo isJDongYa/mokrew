@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PresentationDrawing, PresentationEdit, PresentationSnapshot } from '../presentationTypes.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { relativePptxShapePosition } from '../presentation/shapeOrder.js';
@@ -20,7 +21,7 @@ export function editPptxAstShapeTreeStructure(ast: PresentationSnapshot, command
   if (command.kind !== 'presentation.reorderShape') return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const reordered = reorderShape(slide.elements, command);
   if (!reordered.found) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (reordered.previousPosition === reordered.position) return noChange(ast);
@@ -64,7 +65,7 @@ export function editPptxAstShapeTreeStructure(ast: PresentationSnapshot, command
 function setConnectorConnections(ast: PresentationSnapshot, command: PresentationEdit) {
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
-  const slide = ast.presentation.slides[slideIndex]!;
+  const slide = itemAt(ast.presentation.slides, slideIndex);
   const connector = findElement(slide.elements, command.shapeId);
   if (!connector) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (connector.type !== 'connector') {

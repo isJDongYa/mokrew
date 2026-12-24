@@ -1,7 +1,7 @@
 import { wordLocalChecks, type WordCheck } from './word-proofing-rules.js';
 import type { WordPaperRange } from './word-paper-input.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
@@ -500,7 +500,7 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
   const unavailable=new Set<string>();
   function render() {
     while(index<issues.length) {
-      const candidate=issues[index]!;
+      const candidate=itemAt(issues, index);
       if(!ignored.has(candidate.language,candidate.word,candidate.paragraphId,candidate.start,mode)) break;
       index++;
     }
@@ -582,7 +582,7 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
           let pos=0;
           for(const match of text.matchAll(wordToken)) {
             const value=match[0],start=match.index,end=start+value.length;
-            while(pos<runs.length&&runs[pos]!.end<=start) pos++;
+            while(pos<runs.length&&itemAt(runs, pos).end<=start) pos++;
             const first=runs[pos];
             if(start<from||end>to||value.length>128||!first||first.skip||first.end<end&&runs.some(r=>r.end>start&&r.start<end&&(r.skip||r.locale!==first.locale)))continue;
             const locale=language.value || languages.get(first.locale) || wordProofingLanguage(first.locale);

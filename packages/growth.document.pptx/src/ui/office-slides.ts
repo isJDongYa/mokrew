@@ -37,7 +37,7 @@ import { slideTextOutlineWidth } from './slide-text-paint.js';
 import { slideShapeOutline } from './slide-shape-outline.js';
 import { type SlideColor } from './slide-color-picker.js';
 import { pptxPlaceholderContent, type PptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
-import { isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import { encodeBase64, type Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
@@ -79,7 +79,7 @@ const fontSizeValue = (value: string) => {
 
 function sharedValue<T extends string | boolean>(items: Fields[], read: (item: Fields) => T): T | null | undefined {
   if (!items.length) return undefined;
-  const first = read(items[0]!);
+  const first = read(itemAt(items, 0));
   return items.every(item => read(item) === first) ? first : null;
 }
 
@@ -875,7 +875,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
           };
           return slideCommand('addImage',{ bounds:frame,name,mimeType:mime,dataBase64:base64,fitImage:true });
         });
-        await tools.dispatch(commands.length === 1 ? commands[0]! : {kind:'document.batch',commands});
+        await tools.dispatch(commands.length === 1 ? itemAt(commands, 0) : {kind:'document.batch',commands});
       },anchor),{disabled:!slideId});
     }
     return tools.action(caption, icon, anchor => openSlideContentPicker(view, anchor, kind, command => {
@@ -1200,7 +1200,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         preview.setAttribute('aria-hidden','true');
         const show = (index:number) => {
           preview.replaceChildren(...[1,2,3].map(n=>{
-            const glyph = ordered ? slideNumberLabel(numberingOptions[index]![0],n) : choices[index]!.label;
+            const glyph = ordered ? slideNumberLabel(itemAt(numberingOptions, index)[0],n) : itemAt(choices, index).label;
             return element('span','',glyph);
           }));
         };
@@ -1525,7 +1525,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       rememberSlideColor(tools.app, paint);
       stop();
       if (!dock) tools.app.popups.close();
-      tools.app.act(() => tools.dispatch(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands }));
+      tools.app.act(() => tools.dispatch(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands }));
     });
     panel.append(form);
     if (dock) {
@@ -1568,7 +1568,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         if (!pages.length || canvas.currentSlide().id !== slideId) return;
         const background = { mode, mimeType: data.mime, dataBase64: data.base64 };
         const commands = pages.map(slideId => ({ kind: 'presentation.setSlideBackgroundImage', slideId, background }));
-        await tools.dispatch(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands });
+        await tools.dispatch(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
       }),
     { disabled: !slideId });
   };
@@ -1713,8 +1713,8 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
             ],async values=>{
               const patch:Fields={index};
               const offset=decimal(values.position),alpha=decimal(values.transparency);
-              const low=index ? numeric(shapeGradientStops[index-1]!.position) : 0;
-              const high=index+1<shapeGradientStops.length ? numeric(shapeGradientStops[index+1]!.position) : 100;
+              const low=index ? numeric(itemAt(shapeGradientStops, index-1).position) : 0;
+              const high=index+1<shapeGradientStops.length ? numeric(itemAt(shapeGradientStops, index+1).position) : 100;
               if (!(low<=offset && offset<=high)) throw new Error(tools.label([
                 '色标位置范围为 '+low+'% 至 '+high+'%','Stop position must be between '+low+'% and '+high+'%']));
               if (!(0<=alpha && alpha<=100)) throw new Error(tools.label(['透明度范围为 0% 至 100%','Transparency must be 0% to 100%']));
@@ -1975,9 +1975,9 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         const { slideChineseEdits } = await import('./slide-chinese-engine.js');
         if (!slide) return;
         const blocks = reviewBlocks(slide,keys.length ? target.shapes : undefined,tableRange?.cells ?? (textCell?[textCell]:undefined));
-        if (blocks.length===1 && target.editorParagraphs) blocks[0]!.paragraphs=target.editorParagraphs;
+        if (blocks.length===1 && target.editorParagraphs) itemAt(blocks, 0).paragraphs=target.editorParagraphs;
         const commands = slideChineseEdits(blocks, linkRange, toTraditional);
-        if (commands.length) await tools.dispatch(commands.length===1 ? commands[0]! : {kind:'document.batch',commands});
+        if (commands.length) await tools.dispatch(commands.length===1 ? itemAt(commands, 0) : {kind:'document.batch',commands});
       }), { disabled: !slideId || markedFinal || Boolean(target.placedText)
         || (keys.length>0 && !reviewBlocks(slide??{},target.shapes).length) });
     control.dataset.hint += tools.label(linkRange ? [' · 所选文字', ' · Selected text'] :
@@ -2582,7 +2582,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       }
     }
     tabs.push({ ...shapeTools, contextual: true });
-    const textGroups = tabs[0]!.groups.filter(group => [tools.label(['字体', 'Font']), tools.label(['段落', 'Paragraph']),
+    const textGroups = itemAt(tabs, 0).groups.filter(group => [tools.label(['字体', 'Font']), tools.label(['段落', 'Paragraph']),
       tools.label(['字符', 'Characters']), tools.label(['文本框', 'Text box'])].includes(group.caption));
     if (shape?.type === 'shape' && keys.length === 1 && hasTextBody) {
       tabs.push({ ...tools.tab('text', ['文本工具', 'Text tools'], ...textGroups.slice(0, 2),
@@ -2685,7 +2685,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         canCrop ? values => {
           const crop = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, decimal(value)]));
           const commands = target.shapes.map(item => slideCommand('setImageCrop', { shapeId: item.id, crop }));
-          return single ? commands[0]! : { kind: 'document.batch', commands };
+          return single ? itemAt(commands, 0) : { kind: 'document.batch', commands };
         } : undefined, 'position');
       const outline = tools.form(['图片边框', 'Picture border'], 'square', [
         field('color', ['边框颜色', 'Border color'], solidColor(border.color) || '#243f54', 'color'),
@@ -3400,7 +3400,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       const choose=(node:Fields)=>view.file(replace,anchor,['png','jpg','jpeg','gif'],file=>
         tools.dispatch(slideCommand('replaceImage',{shapeId:stringValue(shape.id),nodeId:stringValue(node.id),
           name:file.name,mimeType:file.mime,dataBase64:file.base64})));
-      if(pictures.length===1) return choose(pictures[0]!);
+      if(pictures.length===1) return choose(itemAt(pictures, 0));
       tools.app.popups.menu(anchor,pictures.map((node,i)=>({
         label:(i+1)+' · '+stringValue(node.text),run:()=>choose(node),
       })));

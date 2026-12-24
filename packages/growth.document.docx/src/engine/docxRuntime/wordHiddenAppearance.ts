@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { cloneOoxmlNode, getOoxmlAttribute, OOXML_NAMESPACE, ooxmlName } from '@mokrew/document/opc/ooxml/index';
 import type { NativeElement as Node } from './ast/wordNodes.js';
 
@@ -30,11 +31,11 @@ const validSlot=(node:Node,ns:string,p:Property)=>{
 function find(properties:Node,property:Property) {
     const lists=elements(properties).filter(c=>supported(c.name.namespaceUri)&&c.name.localName==='extLst');
     if(lists.length!==1)return;
-    const list=lists[0]!, ns=list.name.namespaceUri;
+    const list=itemAt(lists, 0), ns=list.name.namespaceUri;
     const slots=direct(list,ns,'ext').flatMap(ext=>{
         const payload=elements(ext);
         return payload.length===1 && getOoxmlAttribute(ext,'','uri')?.trim() &&
-            known(payload[0]!,OOXML_NAMESPACE.drawing2010,key(property)) ? payload : [];
+            known(itemAt(payload, 0),OOXML_NAMESPACE.drawing2010,key(property)) ? payload : [];
     });
     const slot=slots[0];
     if(slots.length!==1 || !slot || !validSlot(slot,ns,property))return;
@@ -96,9 +97,9 @@ export function changeShapeVisibility(shape:Node|undefined,request:{property:Pro
     let replacement:Node|undefined;
     if(request.visible) {
         replacement=compound(property)
-            ? {...node(names[property][0]!),attributes:slot.attributes.filter(a=>!namespace(a)).map(a=>({...a})),
+            ? {...node(itemAt(names[property], 0)),attributes:slot.attributes.filter(a=>!namespace(a)).map(a=>({...a})),
                 children:slot.children.map(n=>cloneOoxmlNode(n))}
-            : cloneOoxmlNode(elements(slot)[0]!);
+            : cloneOoxmlNode(itemAt(elements(slot), 0));
     } else if(current) {
         if(compound(property)) {
             slot.attributes=[...slot.attributes.filter(namespace),...current.attributes.filter(a=>!namespace(a))];

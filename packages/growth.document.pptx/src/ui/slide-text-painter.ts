@@ -1,5 +1,5 @@
 import { element, icon } from '@mokrew/workbench/ui/elements';
-import { object as obj, numeric as number, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, numeric as number, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { SlideTabLayout } from './slide-tabs.js';
 import type { SlideTypography } from './slide-typography.js';
@@ -416,8 +416,8 @@ export function paintSlideTable(page: SlideTextPage, drawing: Shape & { inherite
     const totalWidth = columnWidths.reduce((sum, value) => sum + value, 0);
     const totalHeight = rowHeights.reduce((sum, value) => sum + value, 0);
     for (const [index, col] of [...structure.children].entries())
-      (col as HTMLElement).style.width = columnWidths[index]! / totalWidth * 100 + '%';
-    for (const [index, row] of [...table.rows].entries()) row.style.height = rowHeights[index]! / totalHeight * 100 + '%';
+      (col as HTMLElement).style.width = itemAt(columnWidths, index) / totalWidth * 100 + '%';
+    for (const [index, row] of [...table.rows].entries()) row.style.height = itemAt(rowHeights, index) / totalHeight * 100 + '%';
     appearance.setTracks(columnWidths, rowHeights);
   }
   return { table, resize };

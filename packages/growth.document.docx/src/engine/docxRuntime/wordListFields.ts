@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { formatListCounter } from '@mokrew/docx-shared/list-numbering';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 
@@ -62,7 +63,7 @@ export function createWordListFieldCounter(numbering: FieldNumbering | undefined
     if (name) {
       const definitions = definitionsByName.get(name);
       if (definitions?.length === 1) {
-        const definition = definitions[0]!;
+        const definition = itemAt(definitions, 0);
         const instance = nearest?.numberingId ? instances.get(nearest.numberingId) : undefined;
         list = instance?.abstractId === definition.id ? { id: 'instance:' + instance.id, levels: instance.levels }
           : { id: 'definition:' + definition.id, levels: definition.levels };

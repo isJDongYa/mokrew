@@ -7,7 +7,7 @@ import type { QuickAction } from '@mokrew/document/ui/office-ribbon';
 import { button, element, field, icon, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-import { isList, object } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object } from '@mokrew/contracts/field-values';
 
 type Preferences = {order:string[]; names:boolean; center:boolean; auto:boolean};
 
@@ -84,7 +84,7 @@ export function wordQuickAccess(app:Workbench, ribbon:HTMLElement, firstPin:HTML
     function move(by:number){
       const at=chosen.selectedIndex;
       if(at<0||!order[at+by])return;
-      const item=order.splice(at,1)[0]!;
+      const item=itemAt(order.splice(at,1), 0);
       order.splice(at+by,0,item);
       refresh(at+by);
     }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { ParseContext, WordBlock } from './model.js';
 import type { ListContext, SourceNodes, WordTheme } from './model.js';
 import type { OfficePackage, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
@@ -680,7 +681,7 @@ function vmlSurface(shape: OoxmlXmlElement, coordinateSpace?: ReturnType<typeof 
     const style = parseVmlStyle(getOoxmlAttribute(shape, undefined, 'style'));
     const placement = vmlPlacement(style);
     const shapeId = getOoxmlAttribute(shape, undefined, 'id');
-    const textBox = directVmlChildren(shape, 'textbox')[0]!;
+    const textBox = itemAt(directVmlChildren(shape, 'textbox'), 0);
     const story = textBox && directWordChild(textBox, 'txbxContent');
     const group = shape.name.localName === 'group';
     const shapeType = getOoxmlAttribute(shape, '', 'type');
@@ -812,8 +813,8 @@ function vmlCoordinateSpace(shape: OoxmlXmlElement, width: number, height: numbe
     return {
         width,
         height,
-        coordinateWidth: Number.isFinite(values[0]) && values[0]! > 0 ? values[0]! : 21600,
-        coordinateHeight: Number.isFinite(values[1]) && values[1]! > 0 ? values[1]! : 21600,
+        coordinateWidth: Number.isFinite(values[0]) && itemAt(values, 0) > 0 ? itemAt(values, 0) : 21600,
+        coordinateHeight: Number.isFinite(values[1]) && itemAt(values, 1) > 0 ? itemAt(values, 1) : 21600,
     };
 }
 

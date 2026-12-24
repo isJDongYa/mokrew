@@ -1,5 +1,5 @@
 import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { picturePlacementElement } from './pictureFillMarkup.js';
@@ -82,7 +82,7 @@ export function applyPptxImageFillModeEdit(entries: Map<string, Uint8Array>, com
   const blipFill = firstChild(picture, 'blipFill');
   if (!blipFill) throw new Error(`PPTX image has no blipFill: ${command.shapeId}`);
   const existingModes = elementChildren(blipFill).filter(({ name }) => name.localName === 'tile' || name.localName === 'stretch');
-  const firstExistingIndex = existingModes.length > 0 ? blipFill.children.indexOf(existingModes[0]!) : -1;
+  const firstExistingIndex = existingModes.length > 0 ? blipFill.children.indexOf(itemAt(existingModes, 0)) : -1;
   for (const existing of existingModes) removeNode(blipFill, existing);
   const fillMode = picturePlacementElement(context.inspection.profile,command.fillMode==='tile' ? command.tile : undefined);
   if (firstExistingIndex >= 0) blipFill.children.splice(Math.min(firstExistingIndex, blipFill.children.length), 0, fillMode as OoxmlXmlNode);
@@ -138,7 +138,7 @@ export function applyPptxTableCellStyleEdit(entries: Map<string, Uint8Array>, co
   if (!table) throw new TypeError(`PPTX graphic frame is not a table: ${command.shapeId}`);
   const matrix = tableCellMatrix(table);
   const position = tableCellPosition(command.cellId, command.shapeId, matrix);
-  const cell = matrix[position.row]![position.column]!;
+  const cell = itemAt(itemAt(matrix, position.row), position.column);
   const fields = ['marginLeft', 'marginRight', 'marginTop', 'marginBottom', 'verticalAlignment', 'textDirection', 'fill'] as const;
   if (!fields.some((field) => command[field] !== undefined)) {
     throw new TypeError('PPTX table-cell style edit must contain at least one property');
@@ -186,11 +186,11 @@ export function applyPptxTableRangeEdit(entries: Map<string, Uint8Array>, comman
   const matrix = tableCellMatrix(table);
   const start = tableCellPosition(command.startCellId, command.shapeId, matrix);
   const values = validateTablePasteValues(command.values);
-  if (start.row + values.length > matrix.length || start.column + values[0]!.length > matrix[0]!.length) {
+  if (start.row + values.length > matrix.length || start.column + itemAt(values, 0).length > itemAt(matrix, 0).length) {
     throw new RangeError('PPTX pasted table range is outside the table');
   }
   const targets = values.flatMap((rowValues, rowOffset) => rowValues.map((value, columnOffset) => ({
-    value, cell: matrix[start.row + rowOffset]![start.column + columnOffset],
+    value, cell: itemAt(matrix, start.row + rowOffset)[start.column + columnOffset],
   })));
   if (targets.some(({ cell }) => tableCellIsMerged(cell))) throw new Error('PPTX pasted table range overlaps a merged cell');
   for (const { cell, value } of targets) setTableCellPlainText(cell, value, context.inspection.profile);
@@ -242,7 +242,7 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
     return ooxmlElement(name('solidFill'), [], [ooxmlElement(name('schemeClr'), [prop('val', fill.scheme)], transforms)]);
   };
   for (const { row, column, fill, borders } of cells) {
-    const cell = matrix[row]![column]!;
+    const cell = itemAt(itemAt(matrix, row), column);
     const lines = Object.entries(borders);
     let properties = firstChildInNamespace(cell, 'tcPr', drawing);
     if (!properties) {
@@ -339,7 +339,7 @@ export function applyPptxTableStyleEdit(entries: Map<string, Uint8Array>, comman
 export function writePptxMergedCellParagraphs(table: OoxmlXmlElement, matrix: OoxmlXmlElement[][], change: NonNullable<PresentationEdit['mergedText']>, profile: PresentationNamespaces) {
   const tableRows = elementChildren(table, 'tr');
   const paragraphs = change.donors.flatMap(({ row, column }) => {
-    const cell = matrix[row]![column];
+    const cell = itemAt(matrix, row)[column];
     const body = firstChild(cell, 'txBody');
     return elementChildren(body, 'p').map(paragraph => {
       const copy = cloneOoxmlNode(paragraph);
@@ -352,7 +352,7 @@ export function writePptxMergedCellParagraphs(table: OoxmlXmlElement, matrix: Oo
       return copy;
     });
   });
-  const body = ensureCellTextBody(matrix[change.row]![change.column]!, profile);
+  const body = ensureCellTextBody(itemAt(itemAt(matrix, change.row), change.column), profile);
   const firstParagraph = elementChildren(body, 'p')[0];
   const insertion = firstParagraph ? body.children.indexOf(firstParagraph) : body.children.length;
   body.children = body.children.filter(node => !originalParagraph(node));

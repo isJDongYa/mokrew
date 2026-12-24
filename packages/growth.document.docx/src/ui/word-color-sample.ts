@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -15,7 +16,7 @@ function sampledRgb(canvas:HTMLCanvasElement,x:number,y:number,hit:Element,page:
   const match=/^rgb\((\d+), (\d+), (\d+)\)$/u.exec(style.backgroundColor);
   if(!match)return rgb;
   const fill=match.slice(1).map(Number);
-  if(rgb.every((value,i)=>value===fill[i]) || rgb.some((value,i)=>Math.abs(value-fill[i]!)>1))return rgb;
+  if(rgb.every((value,i)=>value===fill[i]) || rgb.some((value,i)=>Math.abs(value-itemAt(fill, i))>1))return rgb;
   const area=g.getImageData(x-1,y-1,3,3).data;
   return area.every((value,i)=>value===(i%4===3?255:rgb[i%4])) ? fill : rgb;
 }

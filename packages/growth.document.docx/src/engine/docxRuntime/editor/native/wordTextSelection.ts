@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand, WordTextRunEdit } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { isDeepStrictEqual } from 'node:util';
@@ -176,7 +176,7 @@ function split(context: WordAstContext, paragraph: OoxmlXmlElement, start: numbe
     const picture = requireWordDrawing(context, beforeInlinePictureId, 'pic');
     const at = source.findIndex(node => node.kind === 'element' && (node === picture || containsNode(node, picture)));
     const before = source.slice(0, at);
-    if (picture.name.localName !== 'inline' || at < 0 || wordVisibleTextLength(source[at]!) !== 0
+    if (picture.name.localName !== 'inline' || at < 0 || wordVisibleTextLength(itemAt(source, at)) !== 0
       || before.reduce((total, node) => total + wordVisibleTextLength(node), 0) !== start) {
       throw new Error('The inline picture no longer matches the text insertion point');
     }
@@ -274,8 +274,8 @@ function spliceSingleText(paragraph: OoxmlXmlElement, range: ReturnType<typeof s
     if (interiorOnly && (start === 0 || end === length)) return false;
     if (payload[0] && !isDeepStrictEqual(directWordChild(run, 'rPr'), directWordChild(payload[0], 'rPr'))) return false;
     const content = run.children.filter(child => child.kind !== 'element' || !isWord(child, 'rPr'));
-    if (content.length !== 1 || content[0]!.kind !== 'element' || !isWord(content[0]!,'t')) return false;
-    const t = content[0]!;
+    const t = content[0];
+    if (content.length !== 1 || t?.kind !== 'element' || !isWord(t, 't')) return false;
     const child = t.children[0];
     if (t.children.length !== 1 || child?.kind !== 'text') return false;
     const prior = child.value;
@@ -770,13 +770,13 @@ export function moveWordParagraphRange(context: WordAstContext, command: WordCom
   }
   const at = splitWordChildrenAtOffset(context, runs(target), offset);
   const tailProps = props(target);
-  target.children = [...props(offset === 0 ? first : target), ...at.before, ...selected[0]!.map(cloneOoxmlNode)];
+  target.children = [...props(offset === 0 ? first : target), ...at.before, ...itemAt(selected, 0).map(cloneOoxmlNode)];
   let previous = target;
   for (let i = 1; i < selected.length; i++) {
     const p = createParagraph(context, [], undefined, ids[i - 1]);
     const tail = i === selected.length - 1;
     p.children.push(...(tail && (end === 0 || at.after.length) ? tailProps : props(paragraphs[i])),
-      ...selected[i]!.map(cloneOoxmlNode), ...(tail ? at.after : []));
+      ...itemAt(selected, i).map(cloneOoxmlNode), ...(tail ? at.after : []));
     insertAfter(parent, previous, p);
     previous = p;
   }

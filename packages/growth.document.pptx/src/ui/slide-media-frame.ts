@@ -1,5 +1,5 @@
 import { element, button, icon } from '@mokrew/workbench/ui/elements';
-import { object as obj, records as list, stringValue as text, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, stringValue as text, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
@@ -46,7 +46,7 @@ export function createPresentationMedia(host: PresentationMediaHost) {
   function selectedMediaFrame() {
     const shapeIds = host.selection();
     return shapeIds.length === 1 ? currentSlideSurface()?.querySelector<HTMLElement>(
-      '[data-slide-shape="' + CSS.escape(shapeIds[0]!) + '"] > .office-slide-media-frame') : undefined;
+      '[data-slide-shape="' + CSS.escape(itemAt(shapeIds, 0)) + '"] > .office-slide-media-frame') : undefined;
   }
 
   function syncSlideMediaButton() {

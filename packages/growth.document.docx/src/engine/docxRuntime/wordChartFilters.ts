@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 
@@ -97,10 +98,10 @@ export function restoreChartFilter(chart: Node, query: {plotIndex:number;index:n
     if (query.kind==='series') {
         const matches = filteredChartSeries(plot).filter(item=>position(item.node,ns,'idx')===query.index);
         if (selected.length || matches.length!==1) throw new Error('Missing or ambiguous DOCX filtered series');
-        const match = matches[0]!;
+        const match = itemAt(matches, 0);
         const order = position(match.node,ns,'order');
         const orders=visible.map(ser=>position(ser,ns,'order'));
-        if (orders.some((v,i)=>v===order || i>0 && v<=orders[i-1]!)) throw new Error('Ambiguous DOCX chart series order');
+        if (orders.some((v,i)=>v===order || i>0 && v<=itemAt(orders, i-1))) throw new Error('Ambiguous DOCX chart series order');
         const next = visible.find(ser=>position(ser,ns,'order')>order);
         const last = visible.at(-1) ?? elements(plot).filter(item=>item!.name.namespaceUri===ns &&
             ['grouping','varyColors','barDir','scatterStyle','radarStyle'].includes(item!.name.localName)).at(-1);
@@ -116,5 +117,5 @@ export function restoreChartFilter(chart: Node, query: {plotIndex:number;index:n
         throw new Error('DOCX scatter and bubble charts have no category data');
     const next = elements(series).find(item=>item!.name.namespaceUri===ns && (key==='tx'
         ? !['idx','order'].includes(item!.name.localName) : ['val','shape','smooth','extLst'].includes(item!.name.localName)));
-    promote(series,matches[0]!,key,next?series.children.indexOf(next):series.children.length);
+    promote(series,itemAt(matches, 0),key,next?series.children.indexOf(next):series.children.length);
 }

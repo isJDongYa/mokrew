@@ -1,4 +1,4 @@
-import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { captureDocumentRevision, type OutputHost } from '@mokrew/document/ui/document-output';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -206,7 +206,7 @@ async function showImport(host: SlideFileHost, file: OfficeFile, check: () => vo
       }),
       signal,
       render: (index, frame, signal) => {
-        const item = pages[index]!;
+        const item = itemAt(pages, index);
         const work = host.assets(signal, revision, undefined, resource(signal));
         const paper = host.render(base, item, work);
         paper.setAttribute('aria-hidden', 'true');

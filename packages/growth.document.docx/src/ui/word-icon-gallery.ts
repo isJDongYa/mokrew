@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { readWordPreference, wordValues } from './word-values.js';
 import { svgNamespace } from '@mokrew/docx-shared/static-svg';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -151,14 +152,14 @@ export function wordIconGallery(tools:OfficeTools,anchor:HTMLElement,quick:Categ
   panel.insertBefore(shortcuts,footer);
   function render(){
     const query=search.value.trim().toLowerCase();
-    const list=onlyFavorites?all.filter(([name])=>favorites.has(name)):query?all:categories[category]![1];
+    const list=onlyFavorites?all.filter(([name])=>favorites.has(name)):query?all:itemAt(categories, category)[1];
     const items=list.filter(([key,caption])=>[key,...caption].some(value=>value.toLowerCase().includes(query)));
     shortcuts.hidden=onlyFavorites||!!query;
     tabs.mark(onlyFavorites||query?-1:category);
-    tabs.row.querySelectorAll('button')[category]!.tabIndex=0;
+    itemAt(tabs.row.querySelectorAll('button'), category).tabIndex=0;
     active.textContent='';
     gallery.show(items.map(item=>choice(item)),onlyFavorites&&!query?['暂无收藏','No favorites yet']:
-      ['未找到匹配的图标','No matching icons'],i=>{active.textContent=tools.label(items[i]![1])},(tile,i)=>iconCell(tile,items[i]!));
+      ['未找到匹配的图标','No matching icons'],i=>{active.textContent=tools.label(itemAt(items, i)[1])},(tile,i)=>iconCell(tile,itemAt(items, i)));
   }
   search.addEventListener('input',render);
   render();gallery.open();

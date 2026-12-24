@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPresentationTable } from '../presentationTypes.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import { refreshPptxSlideNumbers } from './textRange.js';
@@ -369,14 +369,14 @@ function verifyTarget(ast: PresentationSnapshot, command: PresentationEdit) {
       locator.shapeId !== shapeId || !isList(locator.groupPath) || typeof locator.nodeId !== 'string') return mismatch();
   const pages = ast.presentation.slides.filter((s: PresentationSlide) => s.id === slideId);
   if (pages.length !== 1) mismatch();
-  let children = pages[0]!.elements;
+  let children = itemAt(pages, 0).elements;
   for (const id of locator.groupPath) {
     const group = children.filter((s) => s.id === id);
-    if (group.length !== 1 || !isList(group[0]!.children)) mismatch();
-    children = group[0]!.children!;
+    if (group.length !== 1 || !isList(itemAt(group, 0).children)) mismatch();
+    children = itemAt(group, 0).children!;
   }
   const found = children.filter((s) => s.id === shapeId);
-  if (found.length !== 1 || locator.nodeId !== (found[0]!.meta?.nodeId ?? 'pptx:shape:' + slideId + ':' + shapeId)) mismatch();
+  if (found.length !== 1 || locator.nodeId !== (itemAt(found, 0).meta?.nodeId ?? 'pptx:shape:' + slideId + ':' + shapeId)) mismatch();
 }
 
 function validateDocumentBatch(command: PresentationEdit): readonly PresentationEdit[] {

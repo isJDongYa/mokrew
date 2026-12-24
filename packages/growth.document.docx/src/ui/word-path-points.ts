@@ -1,6 +1,6 @@
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { trackPointer } from '@mokrew/workbench/ui/pointer-gesture';
@@ -177,7 +177,7 @@ export async function mountWordPathPoints(frame: HTMLElement, vector: SVGSVGElem
             const restored = structuredClone(source);
             applyWordConnectedEndpoints(frame, restored);
             project(restored);
-          } else paths.forEach((path, at) => path.setAttribute('d', original[at]!));
+          } else paths.forEach((path, at) => path.setAttribute('d', itemAt(original, at)));
           place(at);
           if (active && done) {
             const nearby = attachment(done);

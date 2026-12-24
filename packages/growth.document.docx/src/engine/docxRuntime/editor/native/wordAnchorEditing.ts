@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { forgetPlacementEdit } from './wordNativeVersions.js';
@@ -68,7 +68,7 @@ function patchWordDrawingWrap(placement: OoxmlXmlElement, command: import('../..
       const emu = Math.round(unit * 12700);
       if (!Number.isFinite(unit) || (effect ? !coord(emu) : unit < 0 || emu > 4294967295))
         throw new TypeError('Invalid DOCX drawing ' + field + ' in points');
-      const key = 'ltrb'[i]!;
+      const key = 'ltrb'.charAt(i);
       if (effect) flag(effect, key, emu);
       else {
         const attr = 'dist' + key.toUpperCase();
@@ -163,7 +163,7 @@ export function patchWordAnchorOptions(anchor: OoxmlXmlElement, command: Omit<Wo
     if (matches.length > 1) throw new Error('Ambiguous DOCX drawing position');
     const child = ooxmlElement(name(align === undefined ? 'posOffset' : 'align'), [],
       [{ kind: 'text', value: value === undefined ? String(align) : String(pointsToSignedEmu(value)) }]);
-    if (matches.length) position.children[position.children.indexOf(matches[0]!)] = child;
+    if (matches.length) position.children[position.children.indexOf(itemAt(matches, 0))] = child;
     else position.children.push(child);
     setOoxmlAttribute(anchor, ooxmlName('', 'simplePos', ''), '0');
   }
@@ -191,7 +191,7 @@ export function moveWordPictureAnchor(context: WordAstContext, command: WordComm
          const children=childOoxmlElements(branch);
          return branch.name.namespaceUri===OOXML_NAMESPACE.markupCompatibility &&
            ['Choice','Fallback'].includes(branch.name.localName) && children.length===1 &&
-           (isWord(children[0]!,'drawing')||isWord(children[0]!,'pict'));
+           (isWord(itemAt(children, 0),'drawing')||isWord(itemAt(children, 0),'pict'));
        }))throw new Error('Cannot move a compound DOCX picture alternative');
     drawing=alternate;
     run=findParent(source,drawing);
@@ -245,7 +245,7 @@ export function shiftWordPictureLayer(context: WordAstContext, command: WordComm
   const adjacent = peers[position + (command.direction === 'forward' ? 1 : -1)];
   if (!adjacent) return;
   const setLayer = (item: { node: OoxmlXmlElement }, value: number|string) => setOoxmlAttribute(item.node, ooxmlName('', 'relativeHeight', ''), String(value));
-  const selected = peers[position]!;
+  const selected = itemAt(peers, position);
   if (adjacent.anchor!.relativeHeight !== selected.anchor!.relativeHeight) {
     setLayer(adjacent, selected.anchor!.relativeHeight);
     setLayer(selected, adjacent.anchor!.relativeHeight);
@@ -253,7 +253,7 @@ export function shiftWordPictureLayer(context: WordAstContext, command: WordComm
   }
   const first = candidates.indexOf(selected);
   const second = candidates.indexOf(adjacent);
-  [candidates[first], candidates[second]] = [candidates[second]!, candidates[first]!];
+  [candidates[first], candidates[second]] = [itemAt(candidates, second), itemAt(candidates, first)];
   for (const [index, item] of candidates.entries()) setLayer(item, index);
 }
 

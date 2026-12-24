@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { wordFieldText, wordFieldValue, type WordFieldElement as Element } from './wordFieldNodes.js';
 import type { WordIndexRow } from '@mokrew/docx-shared/reference-entries';
 
@@ -65,8 +66,8 @@ export function readWordIndexCache(body:Element, start:Element, instruction:stri
       }
       if (!word(r,'r')) return;
       const parts=content(r,'rPr');
-      if (parts.length!==1 || children(parts[0]!).length) return;
-      const part=parts[0]!;
+      if (parts.length!==1 || children(itemAt(parts, 0)).length) return;
+      const part=itemAt(parts, 0);
       const type=word(part,'fldChar') ? wordFieldValue(part,'fldCharType') : undefined;
       if (p===start) {
         if (!begin) {
@@ -98,15 +99,15 @@ export function matchWordIndexRows(saved:readonly string[][], computed:readonly 
   if (!saved.length || saved.length!==computed.length) return;
   const edits:WordIndexPatch[]=[], lines:string[]=[];
   for (const [row,old] of saved.entries()) {
-    const {indent,label,suffix}=computed[row]!;
-    const title=indent && old[0]!.startsWith(indent) ? indent+label : label;
+    const {indent,label,suffix}=itemAt(computed, row);
+    const title=indent && itemAt(old, 0).startsWith(indent) ? indent+label : label;
     const line=title+suffix.join('');
     if (/[\x00-\x1f]/u.test(line)) return;
     const next=old.length===1 ? [line] : old.length===2 ? [title,suffix.join('')] : [title,...suffix];
     if (old.length!==next.length || next.some(part=>!part)) return;
     if (old.length>1 && old[0]!==title) return;
     for (const [run,from] of old.entries()) {
-      const to=next[run]!;
+      const to=itemAt(next, run);
       if (from!==to) edits.push(Object.freeze({row,run,from,to}));
     }
     lines.push(line);

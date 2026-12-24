@@ -1,4 +1,4 @@
-import { numbers } from '@mokrew/contracts/field-values';
+import { itemAt, numbers } from '@mokrew/contracts/field-values';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
 import type { WordMailMergeSource } from './ast/mailMerge.js';
 
@@ -129,7 +129,7 @@ export function createWordMailMergeCursor(source: WordMailMergeSource | undefine
     evaluate(instruction: Instruction): string | number | undefined {
       const { command, args } = instruction;
       if (command === 'MERGEFIELD' && args.length === 1) {
-        const column = args[0]!;
+        const column = itemAt(args, 0);
         const data = cell(resolveColumn(column,instruction.switches.has('m')));
         if (data === undefined) return undefined;
         if (!data) return '';
@@ -140,7 +140,7 @@ export function createWordMailMergeCursor(source: WordMailMergeSource | undefine
       if (command === 'MERGESEQ' && !args.length) return sequence;
       if (command === 'NEXT' && !args.length) { position++; return ''; }
       if ((command === 'NEXTIF' || command === 'SKIPIF') && args.length === 3) {
-        const matched = compare(args[0]!, args[1]!, args[2]!);
+        const matched = compare(itemAt(args, 0), itemAt(args, 1), itemAt(args, 2));
         if (matched === undefined) return undefined;
         if (matched && command === 'NEXTIF') position++;
         if (matched && command === 'SKIPIF') skip = true;

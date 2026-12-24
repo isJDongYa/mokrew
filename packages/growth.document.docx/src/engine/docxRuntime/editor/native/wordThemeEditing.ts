@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { itemAt, isObject } from '@mokrew/contracts/field-values';
 import type { WordCommand, WordPartChanges } from '../../wordTypes.js';
 import { editThemeDrawingOptions } from '../../wordDrawingOptions.js';
 import { wordNodes } from '../../ast/wordNodes.js';
@@ -58,10 +58,10 @@ function replaceEffects(elements:WordThemeElement, key:EffectStyle) {
     return node;
   }
   for(const [i,width] of preset.width.entries()) {
-    const style=effects[i]!;
+    const style=itemAt(effects, i);
     if(firstOoxmlElement(style,ns,'effectDag'))
       throw new Error('主题含有效果图，无法安全替换阴影。请单独修改配色或字体。');
-    setOoxmlAttribute(lines[i]!,raw('w'),String(width));
+    setOoxmlAttribute(itemAt(lines, i),raw('w'),String(width));
     let list=firstOoxmlElement(style,ns,'effectLst');
     if(!list&&preset.depth){
       list=create(style,'effectLst');

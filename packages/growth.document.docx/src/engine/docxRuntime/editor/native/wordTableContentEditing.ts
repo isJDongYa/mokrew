@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -50,7 +50,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
             const ordered = [...paragraphs.slice(0,skip), ...sortBy(paragraphs.slice(skip), wordVisibleTextValue, command)];
             let next = 0;
             for (let index = start; index <= end; index++) {
-                if (context.body.children[index]!.kind === 'element') context.body.children[index] = ordered[next++]!;
+                if (itemAt(context.body.children, index).kind === 'element') context.body.children[index] = itemAt(ordered, next++);
             }
             return;
         }
@@ -104,7 +104,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
         while (headers < rows.length && on(child(child(rows[headers], 'trPr'), 'tblHeader')!)) headers++;
         if (command.headers === 'first') headers = 1;
         if (command.headers === 'none') headers = 0;
-        const keys = new Map(rows.map((row, index) => [row, cells[index]![column]!.children.map(wordVisibleTextValue).join('\n')]));
+        const keys = new Map(rows.map((row, index) => [row, itemAt(itemAt(cells, index), column).children.map(wordVisibleTextValue).join('\n')]));
         const ordered = [...rows.slice(0, headers), ...sortBy(rows.slice(headers), node => keys.get(node) ?? '', command)];
         let next = 0;
         table.children = table.children.map(node => isWord(node as OoxmlXmlElement, 'tr') ? ordered[next++] : node) as OoxmlXmlNode[];
@@ -328,7 +328,7 @@ function sortBy(values: OoxmlXmlElement[], key: (element:OoxmlXmlElement) => str
     });
     return decorated.sort((a,b) => {
         for (let i=0; i<keys.length; i++) {
-            const order = keys[i]!.compare(a.keys[i]!,b.keys[i]!);
+            const order = itemAt(keys, i).compare(itemAt(a.keys, i),itemAt(b.keys, i));
             if (order) return order;
         }
         return 0;

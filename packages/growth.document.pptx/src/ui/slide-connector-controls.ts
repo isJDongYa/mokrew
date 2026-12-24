@@ -4,7 +4,7 @@ import { pointInParent } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingTransform } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideShapeBounds, suppressSlideGestureClick } from './slide-canvas-controls.js';
@@ -206,7 +206,7 @@ export async function mountSlideConnectorHandles(app: Workbench, node: HTMLEleme
         candidates.forEach((site, index) => {
           const at = screenSite(site);
           if (!at) return;
-          const dot = dots[index]!;
+          const dot = itemAt(dots, index);
           dot.style.left = (at.x - paper.left) / paper.width * 100 + '%';
           dot.style.top = (at.y - paper.top) / paper.height * 100 + '%';
           const distance = Math.hypot(free.x - at.x, free.y - at.y);

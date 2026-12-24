@@ -2,7 +2,7 @@ import { pictureExportNames } from '@mokrew/document/drawing/picture-export';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { pictureBitmap, pictureSurface } from '@mokrew/workbench/ui/picture';
 import { slideTargets } from './slide-canvas-controls.js';
 import { slidePictureResources } from './slide-picture-sources.js';
@@ -258,7 +258,7 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
       name: stringValue(item.shape.name), part: item.resource,
     })), {});
     const files = Object.fromEntries(selected.map((item, i) => [
-      names[i]!, decodeBase64((item.result ?? item.original!).url.split(',')[1]!),
+      itemAt(names, i), decodeBase64((item.result ?? item.original!).url.split(',')[1]!),
     ]));
     download.disabled = true;
     try { await exportImages(files) } finally { render() }

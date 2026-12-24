@@ -1,4 +1,4 @@
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeGroupTrigger } from '@mokrew/document/ui/office-ribbon';
 import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -42,7 +42,7 @@ export function createSlideClipboardSelection(host: SlideEditorCursor, operation
       return [{ kind: 'presentation.setTableCellText', slideId: currentSlide().id,
         shapeId: table.id, cellId: cell.id, paragraphs: slideAuthoredParagraphs(empty) }];
     });
-    if (commands.length) await host.edit(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands });
+    if (commands.length) await host.edit(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
   }
 
   function openClipboardCell(): SlideInlineEditor | undefined {

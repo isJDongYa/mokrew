@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { mapPptxDiagramSlots } from '../ast/diagramCreation.js';
 import type { PresentationDrawing, PresentationEdit, PresentationSlide, PresentationSnapshot } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
@@ -39,7 +39,7 @@ export function createPptxAstDiagram(ast: PresentationSnapshot, command: Present
     || shape.bounds.width <= 0 || shape.bounds.height <= 0)) {
     throw new Error('SmartArt conversion requires editable top-level objects with native bounds');
   }
-  const anchor = selected[0]!;
+  const anchor = itemAt(selected, 0);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   const cards = placement && command.labels ? command.labels.map((text: string) => ({ label:label(text), level:0 })) : picture ? selected.map((shape: PresentationDrawing) => ({
     label:label(shape.description || shape.title || shape.name || ''), size:shape.bounds,

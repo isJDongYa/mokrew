@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -123,7 +123,7 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
     let restored = false;
     if (direction) {
       for (let index = historyIndex + direction; index >= 0 && index < history.length; index += direction) {
-        const snapshot = history[index]!;
+        const snapshot = itemAt(history, index);
         if (snapshot.text !== value) continue;
         // The textarea's history only restores characters. Restore hard paragraph breaks too.
         active.text = snapshot.text;

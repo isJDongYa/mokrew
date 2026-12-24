@@ -1,5 +1,5 @@
 import { pptxTransitionDuration, pptxTransitionPlayback, type PptxTextMatch } from '@mokrew/pptx-shared/pptx-transition';
-import { numeric, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 const playing = new WeakMap<HTMLElement, () => void>();
@@ -15,7 +15,7 @@ export function playSlideTransition(surface: HTMLElement, authored: Fields, fall
   const transition = plan.transition;
   const requested = stringValue(transition.type);
   const randomChoices = ['wipe', 'blinds', 'wheel', 'comb', 'checker', 'wedge', 'randomBar'];
-  const type = requested === 'random' ? randomChoices[Math.floor(Math.random() * randomChoices.length)]! : requested;
+  const type = requested === 'random' ? itemAt(randomChoices, Math.floor(Math.random() * randomChoices.length)) : requested;
   if (!type || type === 'none' || (type === 'cut' && transition.throughBlack !== true)
       || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const duration = pptxTransitionDuration(transition);
@@ -147,7 +147,7 @@ function animateTextMatches(source: HTMLElement, target: HTMLElement, matches: P
   // also work when the presentation view is scaled to fit its window.
   const bounds = tokens.map(({span}) => span.getBoundingClientRect());
   tokens.forEach(({span,origin:a}, i) => {
-    const b = bounds[i]!;
+    const b = itemAt(bounds, i);
     if (!b.width || !b.height) return;
     const x = (a.x + (a.width-b.width)/2 - b.x)*100/b.width;
     const y = (a.y + (a.height-b.height)/2 - b.y)*100/b.height;
@@ -353,7 +353,7 @@ function dissolveMasks(): Keyframe[] {
   }
   dissolveFrames = Array.from({ length: 17 }, (_, step) => {
     for (let i = 0; i < noise.length; i++) {
-      if ((noise[i]! >> 4) === step - 1) context.fillRect(i % canvas.width, Math.floor(i / canvas.width), 1, 1);
+      if ((itemAt(noise, i) >> 4) === step - 1) context.fillRect(i % canvas.width, Math.floor(i / canvas.width), 1, 1);
     }
     return { maskImage: 'url("' + canvas.toDataURL() + '")', maskSize: '100% 100%' };
   });

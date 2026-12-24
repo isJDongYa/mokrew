@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { WordDirectRunPatch } from '../../wordCommandInputs.js';
 import type {
   WordAstContext, WordAstView, WordCommand, WordMathAstNodeEdit, WordShadingEdit, WordTableBordersEdit, WordTableCellMarginsEdit,
@@ -580,7 +580,7 @@ function setWordTableRowProperties(context: WordAstContext, table: OoxmlXmlEleme
     let row = rowOrIndex;
     if (typeof rowOrIndex === 'number') {
         const rows = tableRows(table);
-        row = rows[validatedStructureIndex(rowOrIndex, rows.length, false, 'rowIndex')]!;
+        row = itemAt(rows, validatedStructureIndex(rowOrIndex, rows.length, false, 'rowIndex'));
     }
     patchTrackedWordProperties(context, row as OoxmlXmlElement, 'trPr', 'trPrChange', 0, trackChanges, metadata!, 'row format', (properties) => patchWordTableRowProperties(context, properties, edit));
 }
@@ -1064,7 +1064,7 @@ function deleteWordTableRow(context: WordAstView, table: OoxmlXmlElement, rowInd
         };
         const next = matching(1, 'continue');
         if (merge === 'restart' && next) {
-            checkNeighbour(rows[index + 1]!, next);
+            checkNeighbour(itemAt(rows, index + 1), next);
             const properties = directWordChild(next, 'tcPr')!;
             const bottom = directWordChild(directWordChild(properties, 'tcBorders')! ?? properties, 'bottom');
             inheritTableCellAppearance(context, next, cell);
@@ -1078,7 +1078,7 @@ function deleteWordTableRow(context: WordAstView, table: OoxmlXmlElement, rowInd
             // content. Do not turn that placeholder into a visible blank line
             // when promoting it. Preserve formatted runs and any other markup.
             const tail = next.children.filter(node => node !== properties);
-            const blank = tail.length === 1 && tail[0]!.kind === 'element' && isWord(tail[0]!, 'p') ? tail[0] : undefined;
+            const blank = tail.length === 1 && tail[0]?.kind === 'element' && isWord(tail[0], 'p') ? tail[0] : undefined;
             if (blank && blank.attributes.every(({ name }: { name: OoxmlQualifiedName }) => name.namespaceUri === OOXML_NAMESPACE.word2010 && name.localName === 'paraId')
                 && blank.children.length <= 1 && blank.children.every(run => run.kind === 'element' && isWord(run, 'r')
                     && !run.attributes.length && !run.children.length)
@@ -1091,13 +1091,13 @@ function deleteWordTableRow(context: WordAstView, table: OoxmlXmlElement, rowInd
         } else if (merge === 'continue' && !next) {
             const previous = matching(-1, 'restart');
             if (previous) {
-                checkNeighbour(rows[index - 1]!, previous);
+                checkNeighbour(itemAt(rows, index - 1), previous);
                 setTableCellVerticalMerge(context, previous, undefined);
             }
         }
     }
-    collectWordTableRemoval(context, rows[index]!, transferred);
-    removeNode(table, rows[index]!);
+    collectWordTableRemoval(context, itemAt(rows, index), transferred);
+    removeNode(table, itemAt(rows, index));
 }
 
 function insertWordTableColumn(context: WordAstContext, table: OoxmlXmlElement, columnIndex: number, referenceIndex: number): OoxmlXmlElement[] {
@@ -1109,7 +1109,7 @@ function insertWordTableColumn(context: WordAstContext, table: OoxmlXmlElement, 
         ? getOoxmlAttribute(reference, context.wordNamespace, 'w') ?? '2400'
         : '2400';
     const gridInsertion = index < columns.length
-        ? grid.children.indexOf(columns[index]!)
+        ? grid.children.indexOf(itemAt(columns, index))
         : grid.children.length;
     grid.children.splice(gridInsertion, 0, wordElement(context, 'gridCol', [wordAttribute(context, 'w', width)]));
     const insertedCells: OoxmlXmlElement[] = [];
@@ -1132,7 +1132,7 @@ function deleteWordTableColumn(context: WordAstView, table: OoxmlXmlElement, col
         throw new Error('A DOCX table must retain at least one column');
     const index = validatedStructureIndex(columnIndex, columns.length, false, 'columnIndex');
     const width = getOoxmlAttribute(columns[index], context.wordNamespace, 'w') ?? '2400';
-    grid.children.splice(grid.children.indexOf(columns[index]!), 1);
+    grid.children.splice(grid.children.indexOf(itemAt(columns, index)), 1);
     for (const row of tableRows(table)) {
         deleteWordTableCellAtGridColumn(context, row, index, width, columns.length);
     }
@@ -1256,7 +1256,7 @@ function mergeWordTableCells(context: WordAstContext, table: OoxmlXmlElement, st
         row,
         cells: tableCellsForExactGridRange(row, firstColumn, lastColumn, columnCount),
     }));
-    if (ranges[0]!.cells.some(cell => tableCellVerticalMerge(cell) === 'continue')) {
+    if (itemAt(ranges, 0).cells.some(cell => tableCellVerticalMerge(cell) === 'continue')) {
         throw new Error('Expand the selection to include the entire vertically merged DOCX cell');
     }
     const next = rows[lastRow + 1];
@@ -1270,14 +1270,14 @@ function mergeWordTableCells(context: WordAstContext, table: OoxmlXmlElement, st
             }
         }
     }
-    const primary = ranges[0]!.cells[0]!;
+    const primary = itemAt(itemAt(ranges, 0).cells, 0);
     const collectedContent = ranges.flatMap(({ cells }) => cells).flatMap((cell) => cell.children.filter((node) => !(node.kind === 'element' && isWord(node, 'tcPr'))));
     const span = lastColumn - firstColumn + 1;
     const widths = childOoxmlElements(grid).filter(element => isWord(element, 'gridCol'));
     const width = widths.slice(firstColumn, lastColumn + 1).reduce((sum, column) => sum + Number(getOoxmlAttribute(column, context.wordNamespace, 'w') ?? '2400'), 0);
     for (let rowOffset = 0; rowOffset < ranges.length; rowOffset += 1) {
-        const { row, cells } = ranges[rowOffset]!;
-        const target = cells[0]!;
+        const { row, cells } = itemAt(ranges, rowOffset);
+        const target = itemAt(cells, 0);
         if (cells.length > 1) {
             replaceTableCellEdge(context, target, 'right', tableCellEdge(cells.at(-1)!, 'right'));
             // A single edge cannot hold several segment styles. Keep the
@@ -1362,19 +1362,19 @@ function splitWordTableCell(context: WordAstContext, table: OoxmlXmlElement, row
     const edges = [0];
     for (const col of columns.slice(logicalColumn, logicalColumn+span)) {
         const w = Number(getOoxmlAttribute(col, context.wordNamespace, 'w'));
-        edges.push(edges.at(-1)! + (Number.isSafeInteger(w) && w > 0 ? w : 2400));
+        edges.push(itemAt(edges, edges.length - 1) + (Number.isSafeInteger(w) && w > 0 ? w : 2400));
     }
-    const total = edges.at(-1)!;
+    const total = itemAt(edges, edges.length - 1);
     if (total < columnCount) throw new RangeError('拆分后的列宽过小。');
     const boundaries = Array.from({length:columnCount+1}, (_, i) => span % columnCount === 0
-        ? edges[i*span/columnCount] : Math.round(i * total / columnCount));
+        ? itemAt(edges, i * span / columnCount) : Math.round(i * total / columnCount));
     // Refine only the tracks cut by a new boundary. Cells on unaffected rows span
     // the refined tracks and retain their original physical width.
-    const refined = [...new Set([...edges, ...boundaries])].sort((a,b) => a!-b!);
+    const refined = [...new Set([...edges, ...boundaries])].sort((a,b) => a - b);
     if (refined.length !== edges.length) {
         const updated = tableRows(table);
         const shift = (pos: number) => pos <= logicalColumn ? 0 : pos >= logicalColumn+span
-            ? refined.length-edges.length : refined.indexOf(edges[pos-logicalColumn]) - (pos-logicalColumn);
+            ? refined.length-edges.length : refined.indexOf(itemAt(edges, pos - logicalColumn)) - (pos-logicalColumn);
         for (const row of updated) {
             const shape = wordTableRowGrid(row, columns.length);
             let cursor = shape.before;
@@ -1388,21 +1388,21 @@ function splitWordTableCell(context: WordAstContext, table: OoxmlXmlElement, row
             if (shape.after && extra) changeWordRowGap(context, row, 'After', shape.after + extra, 0);
         }
         for (let i = 0; i < span; i++) {
-            const col = columns[logicalColumn+i]!;
-            const start = refined.indexOf(edges[i]), end = refined.indexOf(edges[i+1]);
+            const col = itemAt(columns, logicalColumn+i);
+            const start = refined.indexOf(itemAt(edges, i)), end = refined.indexOf(itemAt(edges, i + 1));
             if (end === start+1) continue;
-            setOoxmlAttribute(col, wordName(context,'w'), String(refined[start+1]!-refined[start]!));
+            setOoxmlAttribute(col, wordName(context,'w'), String(itemAt(refined, start + 1) - itemAt(refined, start)));
             const newCols = refined.slice(start+1,end).map((w,k) => wordElement(context,'gridCol',[
-                wordAttribute(context,'w',String(refined[start+2+k]!-w!))]));
+                wordAttribute(context,'w',String(itemAt(refined, start + 2 + k) - w))]));
             grid.children.splice(grid.children.indexOf(col)+1,0,...newCols);
         }
     }
-    const widths = boundaries.slice(1).map((v,i) => v!-boundaries[i]!);
-    const sizes = boundaries.slice(1).map((v,i) => refined.indexOf(v)-refined.indexOf(boundaries[i]));
+    const widths = boundaries.slice(1).map((v,i) => v - itemAt(boundaries, i));
+    const sizes = boundaries.slice(1).map((v,i) => refined.indexOf(v)-refined.indexOf(itemAt(boundaries, i)));
     for (const [index, target] of targets.entries()) {
         const groupSize = rowStarts.get(index);
         const merge = groupSize === 1 ? undefined : groupSize ? 'restart' : 'continue';
-        setTableCellGridSpan(context, target.cell, sizes[0]!);
+        setTableCellGridSpan(context, target.cell, itemAt(sizes, 0));
         setTableCellVerticalMerge(context, target.cell, merge);
         setCellGridWidth(context, target.cell, widths[0]);
         const owner = findParent(target.row, target.cell)!;
@@ -1411,7 +1411,7 @@ function splitWordTableCell(context: WordAstContext, table: OoxmlXmlElement, row
         for (let offset = 1; offset < columnCount; offset += 1) {
             const cell = createTableCell(context, String(widths[offset]));
             inheritTableCellAppearance(context, cell, target.cell);
-            if (sizes[offset]! > 1) setTableCellGridSpan(context, cell, sizes[offset]!);
+            if (itemAt(sizes, offset) > 1) setTableCellGridSpan(context, cell, itemAt(sizes, offset));
             if (merge) setTableCellVerticalMerge(context, cell, merge);
             owner.children.splice(insertionPoint++, 0, cell);
             fragments.push(cell);
@@ -1421,8 +1421,8 @@ function splitWordTableCell(context: WordAstContext, table: OoxmlXmlElement, row
 }
 
 function splitUnmergedWordTableCell(context: WordAstContext, table: OoxmlXmlElement, rows: OoxmlXmlElement[], grid: OoxmlXmlElement, columns: OoxmlXmlElement[], rowIndex: number, target: {cell:OoxmlXmlElement; start:number}, rowCount: number, columnCount: number, ratio?: number) {
-    const row = rows[rowIndex]!;
-    const gridColumn = columns[target.start]!;
+    const row = itemAt(rows, rowIndex);
+    const gridColumn = itemAt(columns, target.start);
     const originalWidth = Number(getOoxmlAttribute(gridColumn, context.wordNamespace, 'w'));
     const width = Number.isInteger(originalWidth) && originalWidth >= columnCount ? originalWidth : 2400;
     const base = Math.floor(width / columnCount);

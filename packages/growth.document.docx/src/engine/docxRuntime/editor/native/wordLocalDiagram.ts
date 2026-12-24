@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { nextDocumentGuid as uid } from './wordIdentifiers.js';
 import { wordNodes, type NativeElement } from '../../ast/wordNodes.js';
 import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
@@ -18,7 +19,7 @@ export function localDiagramParts(kind:LocalDiagramKind,items:Entry[],drawingId:
       !['roundRect','rect','diamond','ellipse'].includes(item.shape))throw new Error('图示的文字、形状或缩进无效');
     const depth=kind==='mind'?item.depth:0;
     if(kind==='mind'&&i>0&&depth===0)throw new Error('思维导图只能有一个中心主题，其余主题请缩进');
-    const parent=depth?columns[depth-1]!: -1;
+    const parent=depth?itemAt(columns, depth-1): -1;
     orders.push(parents.filter(p=>p===parent).length);
     parents.push(parent);columns[depth]=i;columns.length=depth+1;
   }
@@ -62,12 +63,12 @@ export function localDiagramParts(kind:LocalDiagramKind,items:Entry[],drawingId:
     line(mid,end,r.x-mid,16600);
   }
   for(const [i,entry] of items.entries()){
-    const id=nodes[i]!,parent=parents[i]!,link=uid(),par=uid(),sib=uid(),label=uid();
+    const id=itemAt(nodes, i),parent=itemAt(parents, i),link=uid(),par=uid(),sib=uid(),label=uid();
     const attrs={presAssocID:id,presName:'textNode',presStyleLbl:'node1',presStyleIdx:i,presStyleCnt:items.length};
     points.push(n('dgm:pt',{modelId:id},[n('dgm:spPr',{},[n('a:prstGeom',{prst:entry.shape},[n('a:avLst')])]),text('dgm:t',entry.text)]),
       n('dgm:pt',{modelId:par,type:'parTrans',cxnId:link}),n('dgm:pt',{modelId:sib,type:'sibTrans',cxnId:link}),
       n('dgm:pt',{modelId:label,type:'pres'},[n('dgm:prSet',attrs)]));
-    edges.push(edge('parOf',nodes[parent]??root,id,orders[i]!,{modelId:link,parTransId:par,sibTransId:sib}),
+    edges.push(edge('parOf',nodes[parent]??root,id,itemAt(orders, i),{modelId:link,parTransId:par,sibTransId:sib}),
       edge('presOf',id,label,0),edge('presParOf',view,label,modelOrder++));
     let r:Rect;
     if(kind==='mind'){

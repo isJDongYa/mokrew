@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture';
 
@@ -10,12 +11,12 @@ const same = (a: Point, b: Point) => a.x === b.x && a.y === b.y;
 
 function pathSegments(points: readonly Point[], tool: Tool, closed: boolean): Segment[] {
   if (!points.length) return [];
-  const first: Segment = { kind: 'moveTo', points: [points[0]!] };
+  const first: Segment = { kind: 'moveTo', points: [itemAt(points, 0)] };
   if (tool === 'freeform') return [first, ...points.slice(1).map(point => ({ kind: 'lnTo' as const, points: [point] }))];
   const curve: Segment[] = [first];
   for (let index = 0; index < points.length - Number(!closed); index++) {
-    const start = points[index]!;
-    const end = points[(index + 1) % points.length]!;
+    const start = itemAt(points, index);
+    const end = itemAt(points, (index + 1) % points.length);
     const before = points[index - 1] ?? (closed ? points.at(-1)! : start);
     const after = points[(index + 2) % points.length];
     const next = closed ? after! : points[index + 2] ?? end;

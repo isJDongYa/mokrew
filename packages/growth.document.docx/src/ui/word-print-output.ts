@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import type { PrintDeviceSettings, PrintedPage } from '@mokrew/contracts/document-engine';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
@@ -52,13 +53,13 @@ export async function prepareWordPrintPdf(name: string, pages: readonly (Printab
     if(images.length!==plan.length)throw new Error('The PDF raster preview changed page count.');
     const scanned=images.map((image,i)=>{
       const node=element('div','word-print-paper');
-      const paper=plan[i]!;
+      const paper=itemAt(plan, i);
       node.style.inlineSize=paper.width+'px';node.style.blockSize=paper.height+'px';
       const raster=element('img');
       raster.alt='';raster.src='data:image/png;base64,'+image.base64;
       Object.assign(raster.style,{display:'block',width:'100%',height:'100%'});
       node.append(raster);
-      return {...plan[i]!,node};
+      return {...itemAt(plan, i),node};
     });
     signal.throwIfAborted();
     ({base64,plan}=await wordPrintPdfSource(caption,scanned,signal));
@@ -98,7 +99,7 @@ async function prepareWordPdfPictures(pages:readonly (PrintablePage & PrintedPag
       if(!context)continue;
       context.imageSmoothingQuality='high';
       context.drawImage(image,0,0,canvas.width,canvas.height);
-      const copy=copies[index]!;
+      const copy=itemAt(copies, index);
       try{
         const data=canvas.toDataURL('image/png');
         if(!data.startsWith('data:image/'))continue;
@@ -144,7 +145,7 @@ async function wordPageImages(images:PrintedImage[],signal:AbortSignal,output?: 
     if(output.long)resize(Math.max(...sizes.map(s=>s.width)),sizes.reduce((height,s)=>height+s.height,0));
     for (const [i,{base64}] of images.entries()){
       signal.throwIfAborted();
-      const {width,height}=sizes[i]!;
+      const {width,height}=itemAt(sizes, i);
       if(!output.long)resize(width,height);
       const page=await createImageBitmap(new Blob([decodeBase64(base64)],{type:'image/png'}));
       try{
@@ -177,8 +178,8 @@ export async function exportWordPrintImages(name: string, pages: readonly (Print
     const paths=await output.save(entries.map(({name,raster})=>({name:base+'-'+name,raster})),signal);
     return {paths};
   }
-  const download=base+(entries.length===1?'-'+entries[0]!.name:'-pages.zip');
-  if(entries.length===1)downloadPrintedFile(download,'image/png',decodeBase64(entries[0]!.raster));
+  const download=base+(entries.length===1?'-'+itemAt(entries, 0).name:'-pages.zip');
+  if(entries.length===1)downloadPrintedFile(download,'image/png',decodeBase64(itemAt(entries, 0).raster));
   else downloadPrintedFile(download,'application/zip',officeArchive(Object.fromEntries(entries.map(({name,raster})=>[name,decodeBase64(raster)]))));
   return {download};
 }

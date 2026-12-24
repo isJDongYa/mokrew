@@ -2,7 +2,7 @@ import { glyphDefaults } from '@mokrew/document/drawing/glyph-defaults';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
 import { wordArtEffects, wordArtPresets } from '@mokrew/docx-shared/word-art';
 import { element, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeField, OfficeOption, OfficeTab, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { WordWorkbench } from './word-workbench.js';
@@ -23,7 +23,7 @@ export function wordTextEffects(paint:(label:Caption,format:Fields)=>ReturnType<
   const {glyphGlow,glyphReflection,glyphShadow}=glyphDefaults;
   return [
     branch(['艺术字','WordArt'],swatches.map(([color,label],i)=>{
-      const effect=['outlineShadow','reflection','shadow','outline','glow'][i]!;
+      const effect=itemAt(['outlineShadow','reflection','shadow','outline','glow'], i);
       return paint(label,{glyphShadow:false,glyphGlow:false,glyphReflection:false,glyphDepth:false,
         glyphOutline:null,glyphFill:color,...wordArtEffects(effect,color)});
     })),
@@ -54,8 +54,8 @@ const effects:readonly OfficeOption[]=[
 ];
 const insertFields:OfficeField[]=[
   {id:'text',label:['艺术字正文','WordArt text']},
-  {id:'preset',label:['形态','Transform'],options:presets,value:presets[0]![0]},
-  {id:'color',label:['文字颜色','Text color'],type:'color',value:swatches[0]![0]},
+  {id:'preset',label:['形态','Transform'],options:presets,value:itemAt(presets, 0)[0]},
+  {id:'color',label:['文字颜色','Text color'],type:'color',value:itemAt(swatches, 0)[0]},
   {id:'effect',label:['文字效果','Text effects'],options:effects,value:'plain'},
 ];
 

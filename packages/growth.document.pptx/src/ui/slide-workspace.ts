@@ -1,7 +1,7 @@
 import type { OfficeDisplay } from '@mokrew/document/ui/office-workbench';
 import type { SlideEditorDocument as View, SlideEditorCursor, SlideEditorHost, SlidePanelState } from './slide-editor-host.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object as obj, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { mountSlidePages, type SlideViewport } from './slide-pages.js';
 import type { createSlideSelection, SlideNativeSelection } from './slide-selection.js';
 import type { createSlideOperations } from './slide-operations.js';
@@ -175,12 +175,12 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
       source: slideViewSource, active: cursor.slide + 1, workspace, key: savedSlide, parent: lifetime,
       canvas: index => {
         const base = cursor.presentation;
-        return createSlideCanvas(app, base, list(base.slides)[index]!);
+        return createSlideCanvas(app, base, itemAt(list(base.slides), index));
       },
       render: (index, navigate, surface, signal) => {
         if (!session.document) return;
         const base = cursor.presentation;
-        return renderSlidePage(base, list(base.slides)[index]!, 'companion', surface, signal,
+        return renderSlidePage(base, itemAt(list(base.slides), index), 'companion', surface, signal,
           session.document.revision, session.document.astRevision, navigate);
       },
     });
@@ -191,7 +191,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
       source: slideViewSource, active: cursor.slide + 1, parent: lifetime,
       render: index => {
         const base = cursor.presentation;
-        return thumbnail(base, list(base.slides)[index]!);
+        return thumbnail(base, itemAt(list(base.slides), index));
       },
       navigate: view.navigate,
       isCollapsed: id => slideNavigationView?.isCollapsed(id) ?? false,
@@ -239,7 +239,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
       () => cursor.shapes, signal);
     const pagesView = mountSlidePages(app, documentRoot, pageTools, pages, {
       initial: cursor.slide + 1, signal, modeKey: savedSlide + (editable ? ':edit-mode' : ':mode'), defaultMode: editable ? 'single' : 'continuous',
-      populate: (index, signal) => paintPage(slides[index - 1]!, false, pages[index - 1]!, signal),
+      populate: (index, signal) => paintPage(itemAt(slides, index - 1), false, itemAt(pages, index - 1), signal),
       cancelObsoletePages: !editable,
       rememberSlideViewport: true,
       initialSlideViewport: slideModeViewport,
@@ -269,7 +269,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
         if (changed) {
           slideNavigationView?.pageChanged(index);
           selectSlideSection(undefined);
-          restoreSelection(slides[cursor.slide]!, editable);
+          restoreSelection(itemAt(slides, cursor.slide), editable);
           editor.paintSelection(previous, pages[cursor.slide]);
         }
         editor.syncSummary();

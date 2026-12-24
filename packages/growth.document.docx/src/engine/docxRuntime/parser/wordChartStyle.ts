@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { diagramColor, paint, readWordDrawingPartRoot } from './wordDiagramDrawing.js';
 
@@ -60,7 +61,7 @@ export function readWordChartStyle(pkg: Package, relationships: readonly Relatio
   const method = attr(color.root,'meth');
   const total = base.length * Math.max(1,variants.length);
   const cycle = method === 'cycle' ? Array.from({length:Math.min(total,slots)},(_,i) => {
-    const root = base[i % base.length]!;
+    const root = itemAt(base, i % base.length);
     const effects = children(variants[Math.floor(i / base.length)]).filter(e => drawing.has(e.name.namespaceUri));
     return diagramColor({...root,children:[...root.children,...effects]},palette);
   }) : undefined;

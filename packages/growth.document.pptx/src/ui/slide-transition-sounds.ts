@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { encodeBase64, type Caption } from '@mokrew/workbench/ui/values';
@@ -89,7 +90,7 @@ export function openTransitionSounds(tools:OfficeTools, anchor:HTMLElement, curr
       selected = index;
       update();
     },undefined,'office-slide-cue-choice');
-    item.dataset.soundPreset = cues[index]![0];
+    item.dataset.soundPreset = itemAt(cues, index)[0];
     list.append(item);
     return item;
   });
@@ -99,7 +100,7 @@ export function openTransitionSounds(tools:OfficeTools, anchor:HTMLElement, curr
   const cancel = button(label(['取消','Cancel']),()=>close());
   const preview = button(label(['试听','Listen']),()=>{
     stop();
-    url = URL.createObjectURL(new Blob([makeCue(cues[selected]![0])],{type:'audio/wav'}));
+    url = URL.createObjectURL(new Blob([makeCue(itemAt(cues, selected)[0])],{type:'audio/wav'}));
     play.src = url;
     play.loop = loop.checked;
     tools.app.act(async()=>{
@@ -109,7 +110,7 @@ export function openTransitionSounds(tools:OfficeTools, anchor:HTMLElement, curr
   const end = button(label(['停止试听','Stop listening']),stop);
   loop.addEventListener('change',()=>{play.loop=loop.checked});
   const apply = button(label(['确定','OK']),()=>{
-    const bytes = makeCue(cues[selected]![0]);
+    const bytes = makeCue(itemAt(cues, selected)[0]);
     const action = { kind:'start', name:names[selected], mimeType:'audio/wav', dataBase64:encodeBase64(bytes), loop:loop.checked };
     close();
     tools.app.act(()=>save(action));

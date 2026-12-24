@@ -3,7 +3,7 @@ import { openSlideChartPicker } from './slide-chart-picker.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
 import type { PptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
-import { isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -76,7 +76,7 @@ export function openSlideImportPicker(app: Workbench, options: {
     status.textContent = local([`已选择 ${selected.size} 页`, `${selected.size} slides selected`]);
     for (const [index, control] of buttons.entries()) {
       control.setAttribute('aria-pressed', String(selected.has(index + 1)));
-      const page = options.pages[index]!;
+      const page = itemAt(options.pages, index);
       const match = theme.value === 'source' ? page.sourceLayout : page.destinationLayout;
       const description = control.querySelector<HTMLElement>('[data-import-layout]')!;
       description.textContent = match;
