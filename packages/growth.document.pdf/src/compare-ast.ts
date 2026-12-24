@@ -9,7 +9,12 @@ type Ast = ReturnType<typeof createPdfDocumentAst>;
 type Handle = {documentId:string;revision:number;nodeId:string};
 type Entry = {nodeId:string;key:string};
 type Row = Record<string,unknown>;
-type Chunk = {items:Row[];nextOffset?:number;unreadable?:unknown[]};
+type Chunk = {items:Row[];nextOffset?:number | null;unreadable?:unknown[]};
+function isChunk(value:unknown):value is Chunk {
+  return isObject(value) && isList(value.items) && value.items.every(isObject)
+    && (value.nextOffset == null || finite(value.nextOffset))
+    && (value.unreadable === undefined || isList(value.unreadable));
+}
 export type ComparisonPage = {
   page:number; handle:Handle; text:string; words:string[]; textNodes:Entry[]; objects:Entry[];
   content:string; appearance:string; encoding:string; environment:string; size:string;
@@ -36,7 +41,7 @@ export function comparisonPlan(value: unknown): ComparisonPlan {
 
 const hash=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const digest=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
-const nodeIdOf=(row:Row|undefined)=>typeof row?.nodeId==='string'?row.nodeId:undefined;
+const nodeIdOf=(row:unknown)=>isObject(row) && typeof row.nodeId==='string'?row.nodeId:undefined;
 const excluded = new Set(['source','editTarget','handle','nodeId','resourceId','occurrenceId','pageNumber','pageRef','id','ref','documentId','revision','paintIndex']);
 const shape=(v:unknown)=>JSON.stringify(v,(key,value)=>excluded.has(key)?undefined:value);
 
@@ -57,7 +62,8 @@ export async function pdfComparisonPlan(ast:Ast, options:Parameters<typeof readP
       const rows:Row[]=[];
       while(true){
         const chunk=readPdfAgentAst(ast,{scope,page,offset,limit:100,...(scope==='text'?{order:'drawing',fontDiagnostics:true}:{})},
-          {...options,signal}) as Chunk;
+          {...options,signal});
+        if(!isChunk(chunk))throw new Error('PDF 比对读取结果无效');
         if(chunk.unreadable?.length)throw new Error('无法完整比对第 '+page+' 页');
         remaining-=chunk.items.length;
         if(remaining<0)throw new Error('比对对象数超过限制，请改用手动选页比对。');
@@ -69,20 +75,21 @@ export async function pdfComparisonPlan(ast:Ast, options:Parameters<typeof readP
       return rows;
     };
     const runs=collect('text');
-    const textNodes=runs.map(r=>({nodeId:nodeIdOf(r.astSelection as Row)??handle.nodeId,key:hash(r.text)}));
+    const textNodes=runs.map(r=>({nodeId:nodeIdOf(r.astSelection)??handle.nodeId,key:hash(r.text)}));
     const text=hash(runs.map(r=>r.text));
     const words=Array.from(new Set(runs.flatMap(r=>String(r.text).normalize('NFC').match(/[\p{L}\p{N}]+/gu)??[]))).slice(0,128);
-    const environment=hash(runs.map(r=>(r.fontDiagnostics as Row)?.sha256));
+    const environment=hash(runs.map(r=>isObject(r.fontDiagnostics)?r.fontDiagnostics.sha256:undefined));
     const size=hash([entry.cropBox,entry.mediaBox,entry.rotation,entry.userUnit]);
     const layout=runs.map(r=>[r.transform,r.fontSize,r.fontName,r.renderingMode,r.paintsVisibleInk]);
     const objects=collect('objects').map(r=>{
-      const item=r.item as Row;
+      const item=r.item;
+      if(!isObject(item))throw new Error('PDF 比对对象无效');
       const match=typeof item.resourceId==='string' && /^pdf-image:(\d+):(\d+):/u.exec(item.resourceId);
       const image=match && ast.model.objects.get(match[1]+' '+match[2])?.value;
-      return {nodeId:nodeIdOf(item.source as Row)??nodeIdOf(item.editTarget as Row)??handle.nodeId,
+      return {nodeId:nodeIdOf(item.source)??nodeIdOf(item.editTarget)??handle.nodeId,
         key:hash([r.type,shape(item),isPdfStream(image)?digest(image.data):undefined])};
     });
-    for(const r of collect('annotations'))objects.push({nodeId:nodeIdOf(r.handle as Row)??handle.nodeId,key:hash(shape(r.annotation))});
+    for(const r of collect('annotations'))objects.push({nodeId:nodeIdOf(r.handle)??handle.nodeId,key:hash(shape(r.annotation))});
     const programs=[];
     const streams=[];
     const raw=entry.dict.entries.Contents;
@@ -144,7 +151,8 @@ export function alignPdfPages(a:ComparisonPlan,b:ComparisonPlan) {
   const base=[...matches.entries()];
   const fixed=anchors(base);
   let l=-1,r=-1;
-  for(const [endL,endR] of [...base.filter(([i])=>fixed.has(i)),[left.length,right.length] as [number,number]]){
+  const end:[number,number]=[left.length,right.length];
+  for(const [endL,endR] of [...base.filter(([i])=>fixed.has(i)),end]){
     const candidates:number[]=[];
     for(let j=r+1;j<endR;j++)if(!used.has(j))candidates.push(j);
     let cursor=0;

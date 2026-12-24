@@ -1,4 +1,4 @@
-import type { OfficeSpreadsheetCell, OfficeSpreadsheetComment, OfficeSpreadsheetConditionalFormattingRule, OfficeSpreadsheetDataValidation, OfficeSpreadsheetHyperlink, OfficeSpreadsheetMerge, OfficeSpreadsheetSparklineGroup, XlsxSparklineColor, XlsxWorksheetCellModel, XlsxWorksheetModel, XlsxWorksheetDrawing, XlsxCellPresentation, XlsxSharedStringItemModel } from './spreadsheetTypes.js';
+import type { OfficeSpreadsheetCell, OfficeSpreadsheetComment, OfficeSpreadsheetConditionalFormattingRule, OfficeSpreadsheetDataValidation, OfficeSpreadsheetHyperlink, OfficeSpreadsheetSparklineGroup, XlsxSparklineColor, XlsxWorksheetCellModel, XlsxWorksheetModel, XlsxWorksheetDrawing, XlsxCellPresentation, XlsxSharedStringItemModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, Relationship, XmlNode } from '@mokrew/document/opc/ooxml/index';
 import { missingArrayIssue } from './missingArray.js';
 import { xlsxCalendarSystem } from './dateSerial.js';
@@ -84,8 +84,8 @@ export function parseWorksheet(pkg: PreviewPackage, worksheetPartPath: string, o
     const sheetData = options.kind === 'worksheet' ? findDescendant(worksheetDocument, 'sheetData') : undefined;
     const merges = getChildren(findDescendant(worksheetDocument, 'mergeCells'), 'mergeCell')
         .map((mergeNode) => parseSpreadsheetMerge(getAttribute(mergeNode, 'ref') ?? ''))
-        .filter((merge) => Boolean(merge));
-    const mergeByStartCell = new Map(merges.map((merge) => [`${merge!.startRow}:${merge!.startColumn}`, merge]));
+        .filter(merge => merge !== undefined && merge !== null);
+    const mergeByStartCell = new Map(merges.map((merge) => [`${merge.startRow}:${merge.startColumn}`, merge]));
     let maxRow = 0;
     let maxColumn = 0;
     const semanticCells = new Map(options.worksheetModel?.cells.map((cell) => [cell.reference, cell]) ?? []);
@@ -226,8 +226,8 @@ export function parseWorksheet(pkg: PreviewPackage, worksheetPartPath: string, o
         };
     });
     for (const merge of merges) {
-        maxRow = Math.max(maxRow, merge!.endRow);
-        maxColumn = Math.max(maxColumn, merge!.endColumn);
+        maxRow = Math.max(maxRow, merge.endRow);
+        maxColumn = Math.max(maxColumn, merge.endColumn);
     }
     const tables = (options.worksheetModel?.tables ?? []).map(table => ({
         id: table.id, name: table.name, displayName: table.displayName, range: table.range,
@@ -343,7 +343,7 @@ export function parseWorksheet(pkg: PreviewPackage, worksheetPartPath: string, o
             }
             : {}),
         rows,
-        merges: merges as OfficeSpreadsheetMerge[],
+        merges,
         hyperlinks,
         comments,
         dataValidations,
@@ -411,8 +411,8 @@ function readSpreadsheetPaperImages(pkg: PreviewPackage, worksheet: string, work
             section: match[2] === 'H' ? 'header' : 'footer', variant: match[3] === 'E' ? 'even' : match[3] === 'F' ? 'first' : 'odd',
             identity, partPath, imagePartPath: relation.target, resourceId, width, height, consumesPictureToken });
     }
-    for (const [element, legacy] of [['drawingHF', false], ['legacyDrawingHF', true]]) {
-        const reference = findDescendant(worksheetDocument, element as string);
+    for (const [element, legacy] of [['drawingHF', false], ['legacyDrawingHF', true]] as const) {
+        const reference = findDescendant(worksheetDocument, element);
         const relation = relations.get(getRelationshipId(reference)!);
         if (!relation || relation.targetMode === 'External' || relation.type !== namespace+(legacy ? '/vmlDrawing' : '/drawing')) continue;
         const drawn = parseXlsxSemanticPart(pkg, relation.target);
@@ -438,8 +438,8 @@ function readSpreadsheetPaperImages(pkg: PreviewPackage, worksheet: string, work
                 const id = getAttribute(reference, slot);
                 const pic = byId.get(id);
                 if (!pic) continue;
-                const blip = findDescendant(pic as XmlNode | null | undefined, 'blip');
-                const ext = findDescendant(findDescendant(pic as XmlNode | null | undefined, 'xfrm'), 'ext');
+                const blip = findDescendant(pic, 'blip');
+                const ext = findDescendant(findDescendant(pic, 'xfrm'), 'ext');
                 const size = (key: string) => Number(getAttribute(ext, key)) / 9_525 || undefined;
                 append(slot, id, relation.target, imageRelationships, getAttribute(blip, 'embed'), size('cx'), size('cy'), false);
             }
@@ -523,7 +523,7 @@ function parseSpreadsheetCell(cellNode: XmlNode, options: SheetOptions, fallback
     // Deferred output projects current AST cells. Their inherited styles
     // remain valid, but cached display values can precede a pending edit.
     if (options.refreshDateSystem && semanticCell && style) {
-        cellPresentation = {resolvedStyle:style,...xlsxCellDisplayPresentation(model!,style.numberFormat.code,options.refreshDateSystem)};
+        cellPresentation = {resolvedStyle:style,...xlsxCellDisplayPresentation(model,style.numberFormat.code,options.refreshDateSystem)};
     }
     const richSource = model?.kind === 'inlineString' ? model.value
         : model?.kind === 'sharedString' ? options.sharedStrings[model.index] : undefined;
@@ -544,7 +544,7 @@ function parseSpreadsheetCell(cellNode: XmlNode, options: SheetOptions, fallback
     const imageResource = localImage ? options.addResource(localImage.partPath) : undefined;
     // A resolved error has a semantic code and a separate legacy cache.
     // Keep the latter in rawValue without presenting it as the current error.
-    if (type === 'e' && model?.kind === 'error' && (model as typeof model & { fallbackCode: string }).fallbackCode === rawValue)
+    if (type === 'e' && model?.kind === 'error' && model.fallbackCode === rawValue)
         value = model.code;
     else if (richValue)
         value = richValue.displayText ?? fallbackText(richValue) ?? value;
@@ -566,7 +566,7 @@ function parseSpreadsheetCell(cellNode: XmlNode, options: SheetOptions, fallback
         ...(style?.cellControl ? {cellControl:{...style.cellControl,checked:model?.kind==='boolean'?model.value:null}} : {}),
         ...(cellPresentation?.styleDiagnostic ? { styleDiagnostic:cellPresentation.styleDiagnostic } : {}),
         ...(semanticCell?.missingArray ? {calculationIssue:missingArrayIssue(options.name,semanticCell)} : {}),
-        occupied: !!(semanticCell?.missingArray || semanticCell?.formula || formulaNode || model && (model.kind as string) !== 'blank' || getChild(cellNode, 'v') || getChild(cellNode, 'is')),
+        occupied: !!(semanticCell?.missingArray || semanticCell?.formula || formulaNode || model || getChild(cellNode, 'v') || getChild(cellNode, 'is')),
         ...(rawValue ? { rawValue } : {}),
         ...(formula ? { formula } : {}),
         ...(formulaDiagnostic && !formulaDiagnostic.valid ? { formulaDiagnostic } : {}),
