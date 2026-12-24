@@ -1,14 +1,14 @@
 import { editFingerprint } from './document-session.js';
 
 type Fields = Record<string, unknown>;
-type Receipt = { fingerprint: string; result: Promise<unknown>; done: boolean };
+type Receipt = { fingerprint: string; result: Promise<Fields>; done: boolean };
 
 // Per-document receipts, bounded to the last 128 successful requests. Eviction
 // never allows an old write through: the original revision remains mandatory.
 export class WorkbookRequests {
   private readonly documents = new Map<string,Map<string,Receipt>>();
 
-  async apply(id:string, agent:boolean, args:Fields, submit:()=>Promise<unknown>, current:()=>number) {
+  async apply(id:string, agent:boolean, args:Fields, submit:()=>Promise<Fields>, current:()=>number) {
     const key = args.requestId;
     if (typeof key !== 'string' || !key.trim() || key.length > 128 || !Number.isSafeInteger(args.revision)
       || Number(args.revision) < 0) throw new Error('请提交工作簿 revision 和 1 至 128 字符的 requestId');
@@ -21,7 +21,7 @@ export class WorkbookRequests {
     if (previous) {
       if (previous.fingerprint !== fingerprint) throw Object.assign(new Error('工作簿请求 requestId 已用于其他修改'),
         {code:'XLSX_REQUEST_REUSED'});
-      const original = await previous.result as Fields;
+      const original = await previous.result;
       return { ...structuredClone(original), replayed:true, currentRevision:current() };
     }
     const receipt: Receipt = { fingerprint, result:submit(), done:false };

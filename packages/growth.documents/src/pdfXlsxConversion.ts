@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { object as obj, records as list, itemAt, isList } from '@mokrew/contracts/field-values';
 import {randomUUID} from 'node:crypto';
 import type {DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engine';
 
@@ -6,8 +6,6 @@ type Fields=Record<string,unknown>;
 type CellValue=string|number|null;
 type CellMode='display'|'calculate'|'source';
 type Table={mode:CellMode;page:number;lastPage:number;omittedHeaders:number;values:CellValue[][];merges:string[];headers:string[]};
-const obj=(value:unknown):Fields=>value && typeof value==='object' && !Array.isArray(value)?value as Fields:{};
-const list=(value:unknown):Fields[]=>Array.isArray(value)?value.map(obj):[];
 const str=(value:unknown):string=>typeof value==='string'?value:'';
 const num=(value:unknown):number=>typeof value==='number'?value:0;
 const book=(id:string,name:string,bytes:Uint8Array):OpenDocument=>({id,name,bytes,history:[],cursor:0,cleanCursor:0});

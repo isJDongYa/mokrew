@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { object as obj, records as list, itemAt, isList } from '@mokrew/contracts/field-values';
 import { isBox, isMatrix } from '@mokrew/contracts/pdf-values';
 import {randomUUID} from 'node:crypto';
 import type {DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engine';
@@ -6,8 +6,6 @@ import type {DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engin
 type Fields=Record<string,unknown>;
 type Region={page:number;kind:string;reason:string;rect?:unknown;id?:unknown};
 type Source={page:number;block:Fields;spans:Map<string,Fields>};
-const obj=(value:unknown):Fields=>value && typeof value==='object' && !Array.isArray(value)?value as Fields:{};
-const list=(value:unknown):Fields[]=>Array.isArray(value)?value.map(obj):[];
 const str=(value:unknown):string=>typeof value==='string'?value:'';
 const num=(value:unknown):number=>typeof value==='number'?value:0;
 const open=(id:string,name:string,bytes:Uint8Array):OpenDocument=>({id,name,bytes,history:[],cursor:0,cleanCursor:0});
@@ -119,7 +117,7 @@ function ruledTable(page:number,content:Fields,paper:Fields,blocks:Fields[],repo
   const header=top.y-middle.y,body=middle.y-bottom.y;
   if (header<6 || body<2*header || [middle,bottom].some(rule=>rule.edges.length!==top.edges.length ||
       rule.edges.some((x,i)=>Math.abs(x-itemAt(top.edges, i))>.5))) return [];
-  const data=Array.from({length:columns},()=>[] as {block:Fields;y:number}[]);
+  const data:{block:Fields;y:number}[][]=Array.from({length:columns},()=>[]);
   const titles=new Map<number,Fields>();
   const seen=new Set<string>();
   for (const block of blocks){
@@ -203,8 +201,12 @@ export async function convertPdfToDocx(source:DocumentEngine,id:string,target:Do
   const data=new Map(list(layout.pages).map(row=>[num(row.page),row]));
   const chosen=pages.map(page=>data.get(page)??{});
   const stories=runningStories(chosen);
-  const report={mode,paragraphs:0,styledRuns:0,tables:0,cells:0,pictures:0,headings:0,
-    stories,inferred:[] as number[],inferredTables:[] as InferredTable[],rasterized:[] as Region[],omitted:[] as Region[],missingText:[] as Region[],
+  const report: {
+    mode: typeof mode; paragraphs:number; styledRuns:number; tables:number; cells:number; pictures:number; headings:number;
+    stories:typeof stories; inferred:number[]; inferredTables:InferredTable[]; rasterized:Region[]; omitted:Region[]; missingText:Region[];
+    limitations:string[];
+  }={mode,paragraphs:0,styledRuns:0,tables:0,cells:0,pictures:0,headings:0,
+    stories,inferred:[],inferredTables:[],rasterized:[],omitted:[],missingText:[],
     limitations:['non-flow-layout','fonts-may-substitute','annotations-and-controls','interactive-actions']};
   const edit=randomUUID(),reopened=randomUUID();
   let count=0,length=0,totalBytes=0,blankAvailable=true;

@@ -1,4 +1,4 @@
-import { evictOldest, itemAt, isList, isObject, numbers, strings } from '@mokrew/contracts/field-values';
+import { object, evictOldest, itemAt, isList, isObject, numbers, strings } from '@mokrew/contracts/field-values';
 import { labelPrintedPdf } from '@mokrew/document/pdf/printed-pages';
 import { projectDocument, reviewDocument } from './read-projection.js';
 import type { DocumentReviews } from './compatibility/index.js';
@@ -12,7 +12,7 @@ import { commandKind, type DocumentHandlers } from '@mokrew/contracts/document-t
 import type { ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
 import { renderPdfPageOutput } from './pdf-page-output.js';
 import type { Operations } from '@mokrew/contracts/operations';
-import { documentEngine, pdfAccessPermissions } from '@mokrew/contracts/document-engine';
+import { documentEngine, isDocumentAsset, pdfAccessPermissions } from '@mokrew/contracts/document-engine';
 import { pdfCertificateRequiredCode, pdfExternalXrefFileLimit, pdfExternalXrefName,
   pdfExternalXrefRequiredCode } from '@mokrew/contracts/pdf-protection';
 import type { CreateDocxEngine, CreatePdfEngine, CreatePptxEngine, CreateXlsxEngine, DocumentEngine, Format, OpenDocument, PdfAccessPermission, PdfProtectionEngine, PdfProtectionSettings, PdfSigningEngine, PdfSigningRequest, PrintRasterizer, ScanPdfEngine, ScanPdfOptions } from '@mokrew/contracts/document-engine';
@@ -100,7 +100,7 @@ function withWordCommandDates(command: Fields, fromAgent: boolean): Fields {
   };
   if (command.kind !== 'document.batch' || !isList(command.commands)) return stamp(command);
   return { ...command, commands: command.commands.map(operation =>
-    operation && typeof operation === 'object' && !Array.isArray(operation) ? stamp(operation as Fields) : operation) };
+    isObject(operation) ? stamp(operation) : operation) };
 }
 
 function batchedCommands(command:Fields):Fields[] {
@@ -115,6 +115,11 @@ function replayResource(item:unknown, field:PdfReplayResource['field']) {
 }
 
 type RelocatedWorkbook={bytes:Uint8Array;baseline?:Uint8Array;history:Fields[]};
+function isRelocatedWorkbook(value: unknown): value is RelocatedWorkbook {
+  return isObject(value) && value.bytes instanceof Uint8Array &&
+    (value.baseline === undefined || value.baseline instanceof Uint8Array) &&
+    isList(value.history) && value.history.every(isObject);
+}
 type PdfReplayResource={operation:number;field:'dataBase64'|'fontBase64';sha256:string};
 type PdfTransaction = {
   actor:'agent'|'user';
@@ -216,7 +221,7 @@ export interface DocumentEntry {
   version: string;
   history: Fields[];
   docxSelections?: DocxSelection[];
-  docxRecovery?: { source?:string; parts:{part:string; detail:string; retained:true}[] };
+  docxRecovery?: { source?:string; parts:{part?:string; detail:string; retained:true}[] };
   xlsxJournal?: {version:1;digest:string;baseline?:string};
   xlsxAudit?: {revision:number;actor:'agent'|'human';kind:string;time:string;approved:boolean;nodes:number;parts:number}[];
   protectedHistory?: { credential: string; length: number };
@@ -823,8 +828,13 @@ export class Documents {
       try {
         context.signal.throwIfAborted();
         if (format === 'docx') {
-          const parts = await provider.project(id,{view:'word-recovery-parts'},context.signal) as NonNullable<DocumentEntry['docxRecovery']>['parts'];
-          if (Array.isArray(parts) && parts.length) entry.docxRecovery = {source:path,parts};
+          const parts = await provider.project(id,{view:'word-recovery-parts'},context.signal);
+          if (isList(parts) && parts.length) {
+            if (!parts.every((part): part is NonNullable<DocumentEntry['docxRecovery']>['parts'][number] =>
+              isObject(part) && (part.part === undefined || typeof part.part === 'string') &&
+              typeof part.detail === 'string' && part.retained === true)) throw new Error('文档恢复信息无效');
+            entry.docxRecovery = {source:path,parts};
+          }
         }
         const concurrent = this.store.read().documents?.find(sameDocument);
         if (concurrent) {
@@ -1262,7 +1272,7 @@ export class Documents {
     }
     if (xlsxAst && this.get(id).revision !== entry.revision) throw new Error('工作簿版本已更改，请重新读取');
     const source = versionedWord && wordReadSource(entry, 'preview', request.view === 'word-agent-ast'
-      ? (request.selector as Fields | undefined)?.scope ?? 'overview' : request.view ?? 'paper');
+      ? object(request.selector).scope ?? 'overview' : request.view ?? 'paper');
     const view = this.view(entry);
     const clipboardVersion = entry.format==='xlsx' && request.view==='workbench' ? this.selectionVersion(entry) : undefined;
     return { document:clipboardVersion ? {...view,clipboardVersion} : view,content, ...(source ? {source} : {}) };
@@ -1283,7 +1293,7 @@ export class Documents {
         // Retry an unpinned live read only when the very same document
         // advanced during projection. Never retry a scope or session mismatch.
         if (error instanceof Error && 'code' in error && error.code === 'pptx-stale-projection' &&
-            !(request.selector as Fields | undefined)?.snapshot && this.engines.get(id)?.provider === provider &&
+            !object(request.selector).snapshot && this.engines.get(id)?.provider === provider &&
             before.revision !== this.get(id).revision) continue;
         throw error;
       }
@@ -1673,16 +1683,19 @@ export class Documents {
         selector: { snapshot: args.snapshot, page: args.page, slideId: args.slideId, width: args.width, height: args.height,
           compareSaved: args.compareSaved, expectedRegion: args.expectedRegion } } :
         { view: 'pptx-agent-resource', resource: string(args.resource, '图像资源'), selector: { snapshot: args.snapshot },
-          savedSource: revision === undefined }, context.signal) as
-        { bytes: Uint8Array; mimeType: string; snapshot: string; revision: number; resourceId?: string; metadata: Fields };
+          savedSource: revision === undefined }, context.signal);
       context.signal.throwIfAborted();
       check?.();
       if (revision !== undefined && (this.get(id).revision !== revision || this.engines.get(id)?.provider !== provider)) {
         throw new Error('演示文稿版本已更改，请重新读取资源。');
       }
-      if (!asset?.mimeType.startsWith('image/')) throw new Error('所选资源不是图像');
-      if (page) return () => ({ ...this.resources.create(name + '-page-' + asset.metadata.page + '.png', asset.bytes, this.tools.scope(context), asset.mimeType),
-        pptx: { ...asset.metadata, snapshot: asset.snapshot, revision: asset.revision } });
+      if (!isObject(asset) || !isDocumentAsset(asset) || !asset.mimeType.startsWith('image/')) throw new Error('所选资源不是图像');
+      if (typeof asset.snapshot !== 'string' || typeof asset.revision !== 'number') throw new Error('演示文稿快照无效');
+      if (page) {
+        const metadata = record(asset.metadata, '演示文稿页面信息');
+        return () => ({ ...this.resources.create(name + '-page-' + metadata.page + '.png', asset.bytes, this.tools.scope(context), asset.mimeType),
+          pptx: { ...metadata, snapshot: asset.snapshot, revision: asset.revision } });
+      }
       const scope = this.tools.scope(context);
       const active = this.engines.get(id);
       // The provider above still authorizes and reads every request.
@@ -1706,9 +1719,9 @@ export class Documents {
     }
     let resourceLifetime:AbortSignal|undefined;
     if (format === 'pdf') {
-      const policy = await provider.project(id, { view: 'security' }, context.signal) as { encrypted?:boolean; access?: { copy: boolean } };
+      const policy = record(await provider.project(id, { view: 'security' }, context.signal), 'PDF 权限');
       if(policy.encrypted) resourceLifetime=this.engines.get(id)?.pdfAccess?.signal ?? AbortSignal.timeout(30*60_000);
-      if (policy.access?.copy === false) throw new Error('当前 PDF 的用户权限不允许导出图像。');
+      if (policy.access !== undefined && record(policy.access, 'PDF 权限').copy === false) throw new Error('当前 PDF 的用户权限不允许导出图像。');
     }
     const scope={...this.tools.scope(context),...(resourceLifetime?{resourceLifetime}:{})};
     if (args.imageMode!==undefined) {
@@ -1716,11 +1729,13 @@ export class Documents {
       const result=args.pdfPageOutput!==undefined ? await renderPdfPageOutput(id,provider,args,context.signal)
         : await provider.project(id,{view:'pdf-image-export',readOnly:revision===undefined,imageMode:args.imageMode,
         resource:args.resource,occurrenceId:args.occurrenceId,page:args.page,rect:args.rect,dpi:args.dpi,
-        background:args.background},context.signal) as {bytes:Uint8Array;mimeType:string;metadata:Fields};
+        background:args.background},context.signal);
+      if (!isObject(result) || !isDocumentAsset(result)) throw new Error('PDF 图像无效');
+      const metadata = record(result.metadata, 'PDF 图像信息');
       const extension=result.mimeType==='image/png'?'.png':result.mimeType==='image/jpeg'?'.jpg':'.bin';
-      const filename=name+'-'+result.metadata.page+'-'+args.imageMode+extension;
+      const filename=name+'-'+metadata.page+'-'+args.imageMode+extension;
       return () => ({...this.resources.create(filename,Buffer.from(result.bytes),scope,result.mimeType),
-        pdfImage:result.metadata});
+        pdfImage:metadata});
     }
     if ([args.rect,args.dpi,args.background,args.occurrenceId].some(value=>value!==undefined))
       throw new Error('请先指定 PDF 图像提取方式 imageMode');
@@ -1824,7 +1839,8 @@ export class Documents {
     if (this.get(id).format === 'xlsx') {
       const input = structuredClone(args);
       if (input.requestId !== undefined) {
-        return this.workbookRequests.apply(id,fromAgent,input,() => this.changeDocument(id,input,fromAgent,false,signal),() => this.get(id).revision);
+        return this.workbookRequests.apply(id,fromAgent,input,
+          async () => record(await this.changeDocument(id,input,fromAgent,false,signal), '工作簿修改结果'),() => this.get(id).revision);
       }
       return this.changeDocument(id,input,fromAgent,false,signal);
     }
@@ -1946,7 +1962,7 @@ export class Documents {
     if (this.get(id).format === 'xlsx') {
       // The source projection may be waiting on another workbook. Keep the
       // destination editable and check both revisions again before applying.
-      if ((args.command as Fields | undefined)?.kind === 'workbook.copyWorksheetFrom')
+      if (object(args.command).kind === 'workbook.copyWorksheetFrom')
         return this.sessions.snapshot(id, execute);
       return this.sessions.run(id, execute);
     }
@@ -1996,7 +2012,7 @@ export class Documents {
     // DOCX replay commands contain the text and resources of a draft.
     // Keep them out of the workspace database and its write-ahead log.
     let protectHistory = entry.format === 'docx' || entry.format === 'xlsx' ? !!entry.password || !!sealed : entry.format === 'pdf' && (!!sealed || !!entry.password
-      && (await native.project(id, {view:'security'}) as {writable?: boolean}).writable === true);
+      && record(await native.project(id, {view:'security'}), 'PDF 权限').writable === true);
     checkRevision(entry.revision,this.get(id).revision);
     signal?.throwIfAborted();
     let receipt: Fields | undefined;
@@ -2006,7 +2022,7 @@ export class Documents {
     // A PPTX preflight or rejected/no-op command never publishes history.
     // Preserve the other engines' early history validation (including sealed PDF).
     let pendingHistory = entry.format === 'pptx' ? undefined : [...this.history(entry)];
-    let xlsxChange:unknown;
+    let xlsxChange:Fields | undefined;
     let applied = verb === 'undo' ? pendingHistory?.[cursor-1] : pendingHistory?.[cursor];
     let rollback:(()=>boolean)|undefined;
     let pdfChange:Fields|undefined;
@@ -2098,8 +2114,8 @@ export class Documents {
         if (replaceWordPaste) native.redo(id);
         throw error;
       }
-      if (entry.format === 'pptx' && result && typeof result === 'object') {
-        const { changed, changedNodeIds, affectedSlideIds, resourceChanges, transactionId, structuralChanges, quality } = result as Fields;
+      if (entry.format === 'pptx' && isObject(result)) {
+        const { changed, changedNodeIds, affectedSlideIds, resourceChanges, transactionId, structuralChanges, quality } = result;
         // Return semantic locations, never old/new text, undo snapshots or embedded files.
         const changes = (isList(structuralChanges) ? structuralChanges : []).flatMap(item => {
           if (!isObject(item) || typeof item.nodeId !== 'string' || typeof item.kind !== 'string') return [];
@@ -2117,7 +2133,9 @@ export class Documents {
         if (changed === false) return { ...this.view(entry), receipt };
       }
       if (args.dryRun) throw new Error('引擎未返回可用的预检结果。');
-      if (entry.format === 'xlsx' && result && typeof result === 'object' && 'summary' in result) xlsxChange = {...(result.summary as object),status:'status' in result ? result.status : undefined,historyPosition:'revision' in result ? result.revision : cursor};
+      if (entry.format === 'xlsx' && isObject(result) && 'summary' in result) {
+        xlsxChange = {...object(result.summary),status:result.status,historyPosition:'revision' in result ? result.revision : cursor};
+      }
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) {
         if (replaceWordPaste) native.redo(id);
         if (entry.format==='docx' && 'diagnostics' in result && isList(result.diagnostics) && result.diagnostics.length)
@@ -2125,10 +2143,10 @@ export class Documents {
             baseRevision:entry.revision, warnings:result.diagnostics } };
         return xlsxChange ? {...this.view(entry),xlsxChange} : this.view(entry);
       }
-      if (entry.format === 'docx' && result && typeof result === 'object') {
-        const { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup, paragraphUpdate } = result as Fields;
+      if (entry.format === 'docx' && isObject(result)) {
+        const { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup, paragraphUpdate } = result;
         receipt = { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup,
-          ...(isList((result as Fields).diagnostics) ? {warnings:(result as Fields).diagnostics} : {}),
+          ...(isList(result.diagnostics) ? {warnings:result.diagnostics} : {}),
           ...(paragraphUpdate && !fromAgent ? {paragraphUpdate} : {}) };
       }
       if (entry.format === 'docx') {
@@ -2139,8 +2157,8 @@ export class Documents {
           protectHistory = true;
       }
       applied = change;
-      if (entry.format==='pdf' && result && typeof result==='object') {
-        const record=result as Fields;
+      if (entry.format==='pdf' && isObject(result)) {
+        const record=result;
         if(typeof record.rollback==='function') rollback=record.rollback as ()=>boolean;
         pdfChange={changed:record.changed,revision:record.revision,previousRevision:record.previousRevision,
           documentId:record.documentId,changes:record.changes,
@@ -2214,11 +2232,11 @@ export class Documents {
         item.recoveryBase = recoveryBase;
         if (entry.format==='xlsx') {
           item.xlsxJournal={version:1,baseline:recoveryBase,digest:this.xlsxDigest(id,recoveryBase,cursor,history)};
-          const summary=xlsxChange as {nodeCount?:number;partCount?:number}|undefined;
+          const { nodeCount, partCount } = xlsxChange ?? {};
           const action=verb==='undo'||verb==='redo'?verb:String(applied?.kind ?? 'edit');
           const audit= item.xlsxAudit ??= [];
           audit.push({revision:item.revision+1,time:now(),actor:fromAgent?'agent':'human',
-            kind:action,approved:!!applied?.validationApproval,nodes:summary?.nodeCount??0,parts:summary?.partCount??0});
+            kind:action,approved:!!applied?.validationApproval,nodes:typeof nodeCount==='number'?nodeCount:0,parts:typeof partCount==='number'?partCount:0});
           if(audit.length>1024) audit.splice(0,audit.length-1024);
         }
         if (next) item.protectedHistory = next;
@@ -3080,11 +3098,10 @@ export class Documents {
       });
     }
     const relocated = entry.format==='xlsx' && entry.path && dirname(entry.path)!==dirname(path)
-      ? await engine.project(id,{view:'workbook-relocation',destination:path,history:this.history(entry)}) as RelocatedWorkbook|undefined
+      ? await engine.project(id,{view:'workbook-relocation',destination:path,history:this.history(entry)})
       : undefined;
-    if (relocated!==undefined && (!(relocated?.bytes instanceof Uint8Array) || entry.protectedHistory ||
-        relocated.baseline!==undefined && !(relocated.baseline instanceof Uint8Array) ||
-        !Array.isArray(relocated.history) || relocated.history.length!==this.historyLength(entry)))
+    if (relocated!==undefined && (!isRelocatedWorkbook(relocated) || entry.protectedHistory ||
+        relocated.history.length!==this.historyLength(entry)))
       throw new Error('工作簿另存结果无效');
     const session = this.engines.get(id);
     if (!session || session !== binding) throw new Error('当前文档已变更，请重新保存');
@@ -3573,7 +3590,7 @@ export class Documents {
     const withTarget = async <T>(view: ReturnType<typeof target>['view'], execute: () => Promise<T>) => {
       try { return await execute() }
       catch (error) {
-        const failure=error as {code?:unknown;commandIndex?:number;commandKind?:string;sheetId?:string;cell?:string;currentRevision?:number;severity?:string;offset?:number;endOffset?:number;fields?:string[];partPath?:string;range?:string}|undefined;
+        const failure = isObject(error) ? error : undefined;
         const detail=typeof failure?.code==='string' && /^XLSX_[A-Z_]+$/u.test(failure.code)
           ? {code:failure.code,commandIndex:failure.commandIndex,kind:failure.commandKind,sheetId:failure.sheetId,
               cell:failure.cell,currentRevision:failure.currentRevision,severity:failure.severity,
@@ -3711,8 +3728,8 @@ export class Documents {
           return {ok:true,text:JSON.stringify(value),value,views:[view]};
         })};
       }
-      const selector = args.pptx as Fields | undefined;
-      const other = selector?.against === undefined ? undefined : target(selector.against as Fields, context);
+      const selector = args.pptx === undefined ? undefined : record(args.pptx, 'PPTX 选择范围');
+      const other = selector?.against === undefined ? undefined : target(record(selector.against, 'PPTX 比较目标'), context);
       if (other && selector?.scope !== 'comparison') throw new Error('仅 comparison 可选择另一份演示文稿。');
       const readRequest = (format: Format) => {
         if (args.view !== undefined) throw new Error(format.toUpperCase() + ' document_read 请指定 AST 范围');
@@ -3788,14 +3805,14 @@ export class Documents {
                 : await provider.project(id, { ...readRequest(document.format),
                 ...(document.format === 'docx' ? { snapshotKey: JSON.stringify([document.path, document.version]) } : {}) }, context.signal),
             }));
-          if (entry?.format === 'pptx' && (content as {content?:Fields} | undefined)?.content?.kind === 'pptx.ast-selection') {
+          if (entry?.format === 'pptx' && isObject(content) && isObject(content.content) && content.content.kind === 'pptx.ast-selection') {
             return pptxSelectionReply(content,[view]);
           }
           const response = record(content, '文档读取结果');
           const metadata = record(response.document, '文档读取来源');
           const result = metadata.format === 'docx' ? { ...response,
             source: wordReadSource(entry ? {id:entry.id,revision:Number(metadata.revision)}
-              : {path:path,version:String(metadata.version)}, 'document_read', (args.word as Fields | undefined)?.scope ?? 'overview') } : content;
+              : {path:path,version:String(metadata.version)}, 'document_read', object(args.word).scope ?? 'overview') } : content;
           const reply={ ok: true, text: JSON.stringify(result), value: result, views: [view], ...(transientPdf ? {transientPdf:true as const} : {}) };
           return metadata.format==='pdf' && !transientPdf ? withToolResultAccess(reply,pdfReadCheck(context,entry,path)) : reply;
         }),

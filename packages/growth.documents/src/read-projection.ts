@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { compatibilityProtocol, scopedReadProtocol, type DocumentReadAccess, type CompatibilityReport, type DocumentEngine, type ReviewOrigin } from '@mokrew/contracts/document-engine';
 import { reviewRequest } from '@mokrew/contracts/document-review';
@@ -11,9 +12,9 @@ export async function projectDocument(engine:DocumentEngine,id:string,query:Fiel
   if (!access) return engine.project(id,query,signal);
   signal?.throwIfAborted();
   const nonce=randomUUID();
-  const result=await engine.project(id,{view:'document-scoped-read',protocol:scopedReadProtocol,access,query,nonce},signal) as Fields | undefined;
+  const result=await engine.project(id,{view:'document-scoped-read',protocol:scopedReadProtocol,access,query,nonce},signal);
   signal?.throwIfAborted();
-  if (!result || result.protocol!==scopedReadProtocol || result.nonce!==nonce || !('content' in result))
+  if (!isObject(result) || result.protocol!==scopedReadProtocol || result.nonce!==nonce || !('content' in result))
     throw Object.assign(new Error('当前提供者无法按授权范围读取文档'),{code:'DOCUMENT_SCOPE_DENIED'});
   return result.content;
 }

@@ -6,8 +6,8 @@ type Room = { participants: Map<string, Participant>; changes: { revision: numbe
 const lifetime = 12_000;
 
 function point(value: unknown): SheetPosition {
-  const { row, column } = (value ?? {}) as SheetPosition;
-  if (!Number.isInteger(row) || !Number.isInteger(column) || row < 1 || row > 1048576 || column < 1 || column > 16384) {
+  const { row, column } = isObject(value) ? value : {};
+  if (typeof row !== 'number' || typeof column !== 'number' || !Number.isInteger(row) || !Number.isInteger(column) || row < 1 || row > 1048576 || column < 1 || column > 16384) {
     throw new Error('无效的协同选区');
   }
   return { row, column };
@@ -69,7 +69,8 @@ export class WorkbookPresence {
     // share an editor and must not draw one another as extra collaborators.
     const windowGroup=typeof args.windowGroup==='string'&&/^[0-9a-f-]{36}$/iu.test(args.windowGroup)?args.windowGroup:undefined;
     if (args.selection && args.revision === revision) {
-      const { sheet, origin, extent } = args.selection as DocumentFields;
+      if (!isObject(args.selection)) throw new Error('无效的协同选区');
+      const { sheet, origin, extent } = args.selection;
       if (typeof sheet !== 'string' || !sheet || sheet.length > 512) throw new Error('无效的工作表');
       const a = point(origin), b = point(extent);
       const start = { row: Math.min(a.row, b.row), column: Math.min(a.column, b.column) };
