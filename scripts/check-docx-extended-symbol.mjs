@@ -1,6 +1,10 @@
 import { installed } from './document-check.mjs';
 import assert from 'node:assert/strict';
-import {select,xmlPart} from './docx-session-command.mjs';
+import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {strFromU8,strToU8,zipSync,unzipSync} from 'fflate';
+import {select,xmlPart,open,source as fixtures} from './docx-session-command.mjs';
 const { docxClipboardFragment } = await installed('growth.document.docx/dist/engine/docxRuntime/ast/clipboardFragment.js');
 import {source,destination,fixture,legacy,summary,validate,main,glyph,replacement,font} from './docx-extended-symbol.mjs';
 const read=async({w,ui,query})=>{
@@ -41,3 +45,25 @@ for(const choice of [true,false])for(const paste of [true,false]){
       }};
   },bytes=>fixture(bytes,choice));
 }
+
+test('D011 symbol choices with extension metadata retain the original and reject replacement',()=>{
+  const name='docx-04-multilingual-formatting.docx';
+  const base=fixture(readFileSync(join(fixtures,name)),true);
+  for(const [from,to] of [
+    ['<w:t>Wave','<w:t xml:lang="en">Wave'],
+    ['<ext:symEx ','<ext:symEx xmlns:extra="urn:vendor" extra:ref="preserve" '],
+  ]){
+    const parts=unzipSync(base);
+    const xml=strFromU8(parts[main]);
+    assert.ok(xml.includes(from));
+    parts[main]=strToU8(xml.replace(from,to));
+    const input=zipSync(parts),s=open(name,input);
+    try{
+      const before=s.ast();
+      assert.throws(()=>s.apply({kind:'word.updateSymbol',paragraphId:source,offset:1,
+        codePoint:replacement.codePointAt(0),fontFamily:font}),{code:'docx-text-extension-loss',part:main});
+      assert.equal(s.ast(),before);
+      assert.deepEqual(Buffer.from(s.serialize()),Buffer.from(input));
+    }finally{s.close()}
+  }
+});

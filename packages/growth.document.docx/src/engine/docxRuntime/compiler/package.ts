@@ -96,7 +96,8 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
   // Prefer the exact broken relationship or range if a malformed snapshot
   // also lost its projection binding. Neither may reach the archive writer.
   assertDocxProjection(ast);
-  assertTextMarkup(ast, {relationshipSets: model.relationshipSets, parts}, entries, true);
+  assertTextMarkup(ast, {relationshipSets: model.relationshipSets, parts}, entries,
+    {kind:'compiled',encode:mode==='full'?serializeDocxXmlTree:docxXmlPartBytes});
   const expectedSignatures = ast.container.signatureInspection;
   const hasSignatureOrigin = model.relationshipSets.some(({ sourcePart, relationships }) => sourcePart === ''
     && relationships.some(({ type }: { type: string }) =>
