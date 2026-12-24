@@ -8,10 +8,10 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit, SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { choiceSelect } from './sheet-inputs.js';
 import { readSheetLayout } from './sheet-grid-results.js';
 import { sheetRevision } from './sheet-inputs.js';
-import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -91,7 +91,7 @@ export async function planPictureImport(read:Read,sheet:string,files:OfficeFile[
   const {model,verify,expected}=await pin(read,sheet,t),axes=sheetAxes(readSheetLayout(model.layout) ?? {});
   if(object(model.protection).sheet)throw new Error(t('请先取消工作表保护','Unprotect the sheet before inserting pictures'));
   const {warnings,indices}=await matchedFiles(read,sheet,files,options,t);
-  const commands:Fields[]=[],occupied:string[]=[],heights=new Set<number>();
+  const commands:SingleEdit[]=[],occupied:string[]=[],heights=new Set<number>();
   const placements:{file:number;cell:string;caption?:string}[]=[];
   const stride=names==='none'?1:2;
   for(const [i,index] of indices){
@@ -112,8 +112,8 @@ export async function planPictureImport(read:Read,sheet:string,files:OfficeFile[
     else{
       const offset=mode==='stack'?i*8:0;
       const from={row,column,rowOffset:offset,columnOffset:offset};
-      const anchor=mode==='float'?{kind:'twoCell',from,to:{row:row+1,column:column+1,rowOffset:0,columnOffset:0}}:
-        {kind:'oneCell',from,width:Math.max(1,axes.columns.size(column)),height:Math.max(1,rowHeight?rowHeight*4/3:axes.rows.size(row))};
+      const anchor=mode==='float'?{kind:'twoCell' as const,from,to:{row:row+1,column:column+1,rowOffset:0,columnOffset:0}}:
+        {kind:'oneCell' as const,from,width:Math.max(1,axes.columns.size(column)),height:Math.max(1,rowHeight?rowHeight*4/3:axes.rows.size(row))};
       commands.push({kind:'sheet.addImage',...image,name:file.name,anchor});
     }
     if(caption)commands.push({kind:'sheet.setCell',sheet,cell:caption,value:name});
@@ -125,7 +125,7 @@ export async function planPictureImport(read:Read,sheet:string,files:OfficeFile[
     }
   }
   await verify();
-  commands.unshift(...[...heights].map(row=>({kind:'sheet.setRowProperties',sheetId:sheet,row,height:rowHeight})));
+  if(rowHeight!==undefined)commands.unshift(...[...heights].map<SingleEdit>(row=>({kind:'sheet.setRowProperties',sheetId:sheet,row,height:rowHeight})));
   return {placements,commands,occupied,warnings,expected};
 }
 
@@ -181,7 +181,7 @@ export async function renderPictureExport(capture:Capture,options:ExportOptions,
   }finally{img.close()}
 }
 
-type Batch=(commands:Fields[])=>Promise<void>;
+type Batch=(commands:SingleEdit[])=>Promise<void>;
 type PictureAction={mode:'output'}|{mode:'float'|'cell';batch:Batch};
 
 export function pictureRangeLabel(value:string):string {

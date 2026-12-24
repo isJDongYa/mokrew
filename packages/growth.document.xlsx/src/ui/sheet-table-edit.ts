@@ -8,21 +8,22 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { EditOf, SheetTools } from './sheet-workbench.js';
 import {sheetRange,sheetColumn} from '@mokrew/document/sheet-layout';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { numeric, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import {gridPickButton} from './sheet-tool-controls.js';
 import type {RangePicker} from './sheet-page-setup.js';
 
 type TableEdit = {
-  tools: OfficeTools;
+  tools: SheetTools;
   sheets: Fields[];
   sheet: Fields;
   table: Fields;
   definedNames: () => Fields[];
   currentSheet: () => string | undefined;
-  tableCommand: (action:string,properties?:Fields)=>Fields;
+  tableCommand: (action:string,properties?:Omit<EditOf<'sheet.manageStructuredTable'>,'action'|'kind'|'sheetId'>)=>EditOf<'sheet.manageStructuredTable'>;
   pick: RangePicker;
   preview: (range:string)=>(()=>void)|undefined;
 };
@@ -91,7 +92,7 @@ export function tableEditControls({tools,sheets,sheet,table,definedNames,current
     }
     name.readOnly=true;
     app.act(async()=>{
-      try{await tools.dispatch({kind:'sheet.updateTable',sheetId:sheet.id,tableId:table.id,name:value})}
+      try{await tools.dispatch({kind:'sheet.updateTable',sheetId:stringValue(sheet.id),tableId:stringValue(table.id),name:value})}
       finally{name.readOnly=false}
     });
   };

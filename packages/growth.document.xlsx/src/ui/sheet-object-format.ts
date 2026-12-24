@@ -8,21 +8,20 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SheetTools, SheetWorkbench } from './sheet-workbench.js';
 declare global {
   interface Window {
     EyeDropper?: new () => { open(): Promise<{ sRGBHex: string }> };
   }
 }
 
-import type { SheetWorkbench } from './sheet-workbench.js';
 import { element, button, input, field } from '@mokrew/workbench/ui/elements';
 import {sheetFormatPicker} from './sheet-format-pickers.js';
 import { fontSizes, typefaces } from '@mokrew/document/ui/office-workbench';
 import { optionalField, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Edit=(v:Fields)=>void;
-export function objectFonts(tools:OfficeTools,paragraphs:Fields[],range:Fields,disabled:boolean,edit:Edit){
+export function objectFonts(tools:SheetTools,paragraphs:Fields[],range:Fields,disabled:boolean,edit:Edit){
   let offset=0;
   const runs=paragraphs.flatMap(p=>{
     const parts=records(p.runs).filter(r=>{
@@ -46,7 +45,7 @@ export function objectFonts(tools:OfficeTools,paragraphs:Fields[],range:Fields,d
   return [family,sizes];
 }
 
-export function effectMenu(tools:OfficeTools,text:boolean,disabled:boolean,edit:Edit,picture=false,preview?:(value:Fields)=>(active:boolean)=>void){
+export function effectMenu(tools:SheetTools,text:boolean,disabled:boolean,edit:Edit,picture=false,preview?:(value:Fields)=>(active:boolean)=>void){
   const name=picture?tools.label(['图片效果','Picture effects']):text?tools.label(['文字效果','Text effects']):tools.label(['形状效果','Shape effects']);
   const change=(patch:Fields)=>({run:()=>edit(patch),...optionalField('preview', preview?.(patch))});
   const menu=button(name,()=>{
@@ -71,7 +70,7 @@ export function effectMenu(tools:OfficeTools,text:boolean,disabled:boolean,edit:
   return menu;
 }
 const swatches=['#121212','#ffffff','#525252','#e44739','#c96918','#eabb08','#4b955c','#20989b','#4876c9','#824eae','#ec8c99','#7191aa'];
-export function objectPaint(tools:OfficeTools,run:Fields,outline:boolean,disabled:boolean,edit:Edit,file:SheetWorkbench['file']){
+export function objectPaint(tools:SheetTools,run:Fields,outline:boolean,disabled:boolean,edit:Edit,file:SheetWorkbench['file']){
   const l=(zh:string,en:string)=>tools.label([zh,en]);
   return tools.action(outline?['文字轮廓','Text outline']:['文字填充','Text fill'],outline?'pen-line':'paint-bucket',anchor=>{
     const panel=element('div','menu form-popover sheet-letter-paint');

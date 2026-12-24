@@ -26,7 +26,7 @@ function only(node:Element|undefined, uri:string, local?:string) {
 }
 
 // Restrict edits to a single direct shape, outside nested choices and opaque wrappers.
-function activeShape(choice:Element) {
+function activeGraphic(choice:Element) {
   const drawing = elements(choice)[0];
   const w = drawing?.name.namespaceUri;
   if (w!==ns.wordprocessingml && w!==ns.strictWordprocessingml || !only(choice,w,'drawing')) return;
@@ -36,9 +36,29 @@ function activeShape(choice:Element) {
   if (!anchor || !['anchor','inline'].includes(anchor.name.localName)) return;
   const [graphic,extra] = elements(anchor,a,'graphic');
   const data = only(graphic,a,'graphicData');
-  const shape = only(data,ns.wordprocessingShape,'wsp');
-  if (extra || !shape || getOoxmlAttribute(data,'','uri')!==ns.wordprocessingShape) return;
+  if (extra || !data) return;
+  return {anchor,data,w,wp,a};
+}
+
+function activeShape(active:NonNullable<ReturnType<typeof activeGraphic>>) {
+  const {data,w,a}=active;
+  const shape=only(data,ns.wordprocessingShape,'wsp');
+  if (!shape || getOoxmlAttribute(data,'','uri')!==ns.wordprocessingShape) return;
   return {shape,w,a};
+}
+
+// Record the exact active attribute, never an id found by searching the
+// whole wrapper. An inactive choice may also reference that same payload.
+function activeInk(active:NonNullable<ReturnType<typeof activeGraphic>>, ink:WeakMap<object,string>) {
+  const {anchor,data,wp}=active;
+  if (getOoxmlAttribute(data,'','uri')!=='http://schemas.microsoft.com/office/word/2010/wordprocessingInk') return;
+  const content=only(data,ns.word2010,'contentPart');
+  const [identity,duplicate]=elements(anchor,wp,'docPr');
+  const drawingId=getOoxmlAttribute(identity,'','id');
+  if (!content || !drawingId || duplicate) return;
+  const [link,other]=content.attributes.filter(attr=>attr.name.localName==='id' &&
+    (attr.name.namespaceUri===ns.relationshipAttributes || attr.name.namespaceUri===ns.strictRelationshipAttributes));
+  if (link && !other) ink.set(link,drawingId);
 }
 
 function simpleLineFill(node: Element, a: string) {
@@ -88,7 +108,7 @@ function simpleLabel(shape:Element,w:string) {
 // a recognized active shape retain the entire wrapper, the label's formatting,
 // unknown attributes, identity and relationships. Only its text, preservation
 // of spaces and native text revision are managed by the label editor.
-export function labelProjection(part:DocxXmlPart, protectedChoices:ReadonlySet<object>) {
+export function labelProjection(part:DocxXmlPart, protectedChoices:ReadonlySet<object>, ink:WeakMap<object,string>) {
   const projected = new WeakMap<object,object>();
   try {
     // Use the full reader profile. An earlier choice requiring an optional
@@ -100,8 +120,12 @@ export function labelProjection(part:DocxXmlPart, protectedChoices:ReadonlySet<o
         if (typeof selected!=='number') return;
         const required = choices[selected]?.requires;
         const choice = elements(node,ns.markupCompatibility,'Choice')[selected];
-        if (!choice || required?.length!==1 || required[0]?.namespace!==ns.wordprocessingShape) return;
-        const active = activeShape(choice);
+        if (!choice || required?.length!==1) return;
+        const graphic=activeGraphic(choice);
+        if (!graphic) return;
+        if (required[0]?.namespace===ns.word2010) return activeInk(graphic,ink);
+        if (required[0]?.namespace!==ns.wordprocessingShape) return;
+        const active = activeShape(graphic);
         if (!active) return;
         projectOutline(active.shape,active.a,projected);
         const slot = simpleLabel(active.shape,active.w);

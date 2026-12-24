@@ -8,9 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import type { RangePicker } from './sheet-page-setup.js';
-import type { SheetSelection } from './sheet-workbench.js';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -125,7 +125,7 @@ export async function planAdvancedSplit(read:Read,sheet:string,request:SplitRequ
   if(last.row>sheetLimits.rows)throw new Error(t('分列结果超出工作表边界','Split results exceed worksheet limits'));
   if(width*rows.length>50000)throw new Error(t('输出范围超过 50000 格，请分次处理','Limit the output area to 50,000 cells per operation'));
   const existing=await readCells(read,sheet,target,last,t);
-  const commands:Fields[]=[],previous:Cell[]=[];
+  const commands:SingleEdit[]=[],previous:Cell[]=[];
   let occupied=0;
   // Ragged rows must not clear unrelated cells at the right edge of the bounding box.
   for(let i=0;i<rows.length;){
@@ -150,7 +150,7 @@ export async function planAdvancedSplit(read:Read,sheet:string,request:SplitRequ
 }
 type Plan=Awaited<ReturnType<typeof planAdvancedSplit>>;
 
-export function sheetAdvancedSplit(tools:OfficeTools,selected:()=>SheetSelection|undefined,read:Read,batch:(commands:Fields[])=>Promise<void>,pick?:RangePicker):MenuAction {
+export function sheetAdvancedSplit(tools:SheetTools,selected:()=>SheetSelection|undefined,read:Read,batch:(commands:SingleEdit[])=>Promise<void>,pick?:RangePicker):MenuAction {
   const t:Label=(zh,en)=>tools.label([zh,en]);
   const label=t('高级分列','Advanced text to columns');
   return {label,run:()=>tools.app.act(async()=>{

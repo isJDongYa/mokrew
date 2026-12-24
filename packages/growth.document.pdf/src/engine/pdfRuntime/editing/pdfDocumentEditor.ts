@@ -285,6 +285,8 @@ function decodeCommand(input: Selection): Pdf2DocumentEditCommand {
         if (input.kind === 'pdf.setPageGeometry' && input.rotation !== undefined &&
             input.rotation !== 0 && input.rotation !== 90 && input.rotation !== 180 && input.rotation !== 270)
             throw new RangeError('PDF page rotation must be 0, 90, 180, or 270 degrees');
+        if (input.kind === 'pdf.removePageDecoration' || input.kind === 'pdf.removePageWatermark')
+            throw new TypeError('请指定有效的页面装饰类型、页码、组和节点。');
         if (input.kind === 'pdf.setFormAction') throw new RangeError('计算规则无效。');
         if (input.kind === 'pdf.addVectorShape' && (input.fillColor !== undefined || input.strokeColor !== undefined))
             throw new TypeError('PDF vector colors must contain three RGB components between zero and one');

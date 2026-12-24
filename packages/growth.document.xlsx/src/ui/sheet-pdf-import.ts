@@ -8,9 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit, SheetWorkbench } from './sheet-workbench.js';
 import { finite, isObject, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
-import type { SheetWorkbench } from './sheet-workbench.js';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { optionalField, itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -79,7 +79,7 @@ export function pdfTableCommands(tables:Table[],name:string,model:Fields,t:Label
   if(worksheetNameIssue(title) ||
     records(model.sheets).some(s=>stringValue(s.name).toLowerCase()===title.toLowerCase()))
     throw new Error(t('请输入未使用的有效工作表名称','Choose an unused worksheet name'));
-  const commands:Fields[]=[{kind:'workbook.addSheet',name:title}];
+  const commands:SingleEdit[]=[{kind:'workbook.addSheet',name:title}];
   let offset=0;
   for(const table of tables){
     commands.push({kind:'sheet.setRange',sheet:sheetId,startCell:'A'+(offset+1),values:table.values});

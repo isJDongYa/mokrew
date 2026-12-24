@@ -8,21 +8,22 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt } from '@mokrew/contracts/field-values';
+import { choice, reader } from '@mokrew/contracts/response-checks';
+import type { SheetTools } from './sheet-workbench.js';
+import { itemAt, type Fields } from '@mokrew/contracts/field-values';
 import { splitTool } from './sheet-style-actions.js';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
 import { sheetAddress,sheetColumn } from '@mokrew/document/sheet-layout';
 import { worksheetShapeGroups, worksheetWordArt, type ShapeTile } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import type { Fields } from '@mokrew/contracts/field-values';
+
 import { shapePreview } from './sheet-shape-preview.js';
 
 type Host=()=>HTMLElement|undefined;
 type Tool='shape'|'text'|'art'|'control';
 const placements=new WeakMap<HTMLElement,AbortController>();
 
-export function openShapeGallery(tools:OfficeTools,anchor:HTMLElement,onChoose:(item:ShapeTile)=>void,change=false) {
+export function openShapeGallery(tools:SheetTools,anchor:HTMLElement,onChoose:(item:ShapeTile)=>void,change=false) {
   const pane=element('div','menu sheet-shape-gallery');
   pane.setAttribute('role','dialog');
   pane.setAttribute('aria-label',tools.label(['形状','Shapes']));
@@ -55,7 +56,7 @@ export function openShapeGallery(tools:OfficeTools,anchor:HTMLElement,onChoose:(
   choices[0]?.focus();
 }
 
-export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,disabled:boolean,properties?: (anchor:HTMLElement)=>void) {
+export function shapeTools(tools:SheetTools,sheetId:string|undefined,grid:Host,disabled:boolean,properties?: (anchor:HTMLElement)=>void) {
   function place(kind:Tool,tile?:ShapeTile,preset?:string,caption?:string) {
     const surface=grid();
     if (!surface || !sheetId) return;
@@ -117,18 +118,18 @@ export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,
       const click=Math.hypot(dx,dy)<5;
       const width=click?(kind==='shape'?154:264):Math.max(2,Math.round(Math.abs(dx)/scale));
       const height=click?(kind==='shape'?78:92):Math.max(2,Math.round(Math.abs(dy)/scale));
-      const anchor={kind:'oneCell',from,width,height};
+      const anchor={kind:'oneCell' as const,from,width,height};
       if(kind==='control'&&caption) {
         // A form control is stored with two native cell markers. Capture
         // both on the same screen ruler, including zoom and font density.
         const right=atX+Math.max(2,Math.abs(dx)),bottom=atY+Math.max(2,Math.abs(dy));
         const end=click?undefined:underlyingCell(right,bottom);
         const cell=end?.dataset.cell && sheetAddress(end.dataset.cell);
-        const bounds=end && cell ? {kind:'twoCell',from,to:marker(cell,end.getBoundingClientRect(),right,bottom)} : anchor;
+        const bounds=end && cell ? {kind:'twoCell' as const,from,to:marker(cell,end.getBoundingClientRect(),right,bottom)} : anchor;
         const used=new Set(Array.from(surface.querySelectorAll<HTMLElement>('[data-drawing-name]'),n=>n.dataset.drawingName));
         let name=caption;
         for(let i=2;used.has(name);i++) name=caption+' '+i;
-        tools.app.act(()=>tools.dispatch({kind:'sheet.addFormControl',sheetId,controlType:preset,name,
+        tools.app.act(()=>tools.dispatch({kind:'sheet.addFormControl',sheetId,controlType:reader(choice('checkbox','label','group','button','radio','list','combo','scroll','spin'))(preset),name,
           cell:sheetColumn(location.column)+location.row,...(click?{}:{anchor:bounds})}));
         return;
       }
@@ -137,7 +138,7 @@ export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,
       const used=new Set(Array.from(surface.querySelectorAll<HTMLElement>('[data-drawing-name]'),n=>n.dataset.drawingName));
       let name=description;
       for(let i=2;used.has(name);i++) name=description+' '+i;
-      const insert=(props:Fields)=>tools.dispatch({kind:'sheet.'+(wordArt?'addWordArt':box?'addTextBox':'addShape'),sheetId,name,anchor,...props});
+      const insert=(props:Fields)=>tools.dispatch({kind:wordArt?'sheet.addWordArt':box?'sheet.addTextBox':'sheet.addShape',sheetId,name,anchor,...props});
       if (wordArt||box) {
         const title=tools.label(wordArt?['艺术字正文','WordArt text']:['文本框内容','Text box contents']);
         tools.app.form(rect,[{id:'text',label:title,type:wordArt?'text':'textarea',value:''}],

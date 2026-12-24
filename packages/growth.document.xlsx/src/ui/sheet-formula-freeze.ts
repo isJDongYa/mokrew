@@ -8,11 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit } from './sheet-workbench.js';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-type Plan = {id:string;revision:number;skipped:number;values:{cell:string;value:number}[];commands:Record<string,unknown>[]};
+type Plan = {id:string;revision:number;skipped:number;values:{cell:string;value:number}[];commands:SingleEdit[]};
 
 export function openSheetFormulaFreeze(app:Workbench,anchor:HTMLElement,ranges:readonly string[],
     preview:(signal:AbortSignal)=>Promise<Plan>,apply:(plan:Plan)=>Promise<boolean>) {

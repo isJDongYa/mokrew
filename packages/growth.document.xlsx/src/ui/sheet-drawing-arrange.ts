@@ -8,8 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SourceCommand } from './sheet-workbench.js';
 import { sheetAxes, sheetDrawingBox } from '@mokrew/document/sheet-layout';
-import { itemAt, object, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 type Axes=ReturnType<typeof sheetAxes>;
 export const arrangementActions=[
@@ -37,11 +38,11 @@ export function anchorCommand(axes:Axes,sheetId:string) {
     const column=axes.columns.at(x),row=axes.rows.at(y);
     return {row,column,columnOffset:x-axes.columns.offset(column),rowOffset:y-axes.rows.offset(row)};
   };
-  return (o:Fields,x:number,y:number,width:number,height:number)=>{
+  return (o:Fields,x:number,y:number,width:number,height:number): SourceCommand<'sheet.setDrawingAnchor'> =>{
     const kind=object(o.anchor).kind;
-    const anchor=kind==='absolute'?{kind,x,y,width,height}:kind==='twoCell'?{kind,from:marker(x,y),to:marker(x+width,y+height)}
+    const anchor:SourceCommand<'sheet.setDrawingAnchor'>['anchor']=kind==='absolute'?{kind,x,y,width,height}:kind==='twoCell'?{kind,from:marker(x,y),to:marker(x+width,y+height)}
       :{kind:'oneCell',from:marker(x,y),width,height};
-    return {kind:'sheet.setDrawingAnchor',sheetId,drawingId:o.id,anchor};
+    return {kind:'sheet.setDrawingAnchor',sheetId,drawingId:stringValue(o.id),anchor};
   };
 }
 export function arrangeDrawings(axes:Axes,sheetId:string,list:Fields[],action:Arrangement) {

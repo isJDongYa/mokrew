@@ -8,17 +8,17 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import { readSheetLayout } from './sheet-grid-results.js';
-import type { SheetSelection } from './sheet-workbench.js';
 import {sheetAxes,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { optionalField, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import {localPanel,selectField} from './sheet-local-panels.js';
 
 type Vertex={text:string;geometry:string;x:number;y:number;parent?:Vertex};
 const width=112,height=44;
-export function diagramTool(tools:OfficeTools,mind:boolean,sheet:Fields,selected:()=>SheetSelection|undefined,disabled:boolean){
+export function diagramTool(tools:SheetTools,mind:boolean,sheet:Fields,selected:()=>SheetSelection|undefined,disabled:boolean){
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const name=t(mind?'思维导图':'流程图',mind?'Mind map':'Flowchart');
   return tools.action([name,name],mind?'network':'workflow',a=>{
@@ -49,10 +49,10 @@ export function diagramTool(tools:OfficeTools,mind:boolean,sheet:Fields,selected
         const px=axes.columns.offset(origin.start.column)+x,py=axes.rows.offset(origin.start.row)+y;
         if(px+w>axes.columns.total||py+h>axes.rows.total)throw new Error(t('请在边界内放置','Place the diagram within the sheet'));
         const column=axes.columns.at(px),row=axes.rows.at(py);
-        return {kind:'oneCell',from:{row,column,columnOffset:px-axes.columns.offset(column),rowOffset:py-axes.rows.offset(row)},width:w,height:h};
+        return {kind:'oneCell' as const,from:{row,column,columnOffset:px-axes.columns.offset(column),rowOffset:py-axes.rows.offset(row)},width:w,height:h};
       }
-      const base={kind:'sheet.addShape',sheetId:selection.sheet};
-      const commands:Fields[]=links().map(({x,y,toX,toY},i)=>({...base,name:name+' · '+t('连接线','Link')+(i+1),
+      const base={kind:'sheet.addShape' as const,sheetId:selection.sheet};
+      const commands:SingleEdit[]=links().map(({x,y,toX,toY},i)=>({...base,name:name+' · '+t('连接线','Link')+(i+1),
         geometry:'straightConnector1',marker:mind?'line':'arrow',flipV:toY<y,flipH:toX<x,
         anchor:place(Math.min(x,toX),Math.min(y,toY),Math.max(1,Math.abs(toX-x)),Math.max(1,Math.abs(toY-y)))}));
       nodes.forEach((n,i)=>commands.push({...base,name:name+' '+(i+1),geometry:n.geometry,text:n.text,

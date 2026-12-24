@@ -8,12 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { SheetSelection } from './sheet-workbench.js';
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import type {PathEntry,PathListing} from '@mokrew/contracts/paths';
 import {sheetAddress,sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { object, records, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import {annotationObjects} from './sheet-annotation-tools.js';
 
 type Read=(request:Fields)=>Promise<Fields>;
@@ -68,13 +68,13 @@ export async function fileLinksPlan(list:List,path:string,recursive:boolean,full
   const rows=entries.map((item,i)=>({cell:ref(i),target:fileUri(item.path,separator),path:item.path,
     display:full?item.path:item.name,conflict:occupied.has(ref(i))}));
   const commands=rows.flatMap(({cell,target,display})=>[
-    {kind:'sheet.setCell',sheet,cell,value:display},
-    {kind:'sheet.setHyperlink',sheetId:sheet,range:cell,target,display}]);
+    {kind:'sheet.setCell' as const,sheet,cell,value:display},
+    {kind:'sheet.setHyperlink' as const,sheetId:sheet,range:cell,target,display}]);
   return {rows,commands,expected:snapshot.expected,conflicts:occupied.size};
 }
 
-export function sheetFileLinks(tools:OfficeTools,selected:()=>SheetSelection|undefined,read:Read,
-  batch:(commands:Fields[])=>Promise<void>,pick:(next:(path:string)=>void)=>void,list:List):MenuAction {
+export function sheetFileLinks(tools:SheetTools,selected:()=>SheetSelection|undefined,read:Read,
+  batch:(commands:SingleEdit[])=>Promise<void>,pick:(next:(path:string)=>void)=>void,list:List):MenuAction {
   const t:Label=(zh,en)=>tools.label([zh,en]),label=t('创建文件超链接','Create file links');
   return {label,run:()=>{
     const source=selected();

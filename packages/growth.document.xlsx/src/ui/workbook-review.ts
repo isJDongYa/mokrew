@@ -8,12 +8,11 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit, WorkbookContext, SheetSelection } from './sheet-workbench.js';
 import { readSpellingPage } from './sheet-action-results.js';
 import { itemAt, object as obj, records as list } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import type { WorkbookContext } from './sheet-workbench.js';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
-import type { SheetSelection } from './sheet-workbench.js';
 import { openSheetReview, type SheetReviewRequest } from './sheet-review.js';
 import { openSheetRevisionHistory } from './sheet-revision-history.js';
 import { openSheetSpelling } from './sheet-spelling.js';
@@ -41,11 +40,11 @@ export function createWorkbookReview(shared: WorkbookContext) {
       shared.commitInput();
       await shared.pending;
       if (shared.document?.id!==version.id || shared.document.revision!==version.revision || shared.document.mode!=='edit' || shared.remoteRevision>version.revision) throw stale();
-      const commands=corrections.map(correction=>{
+      const commands=corrections.map<SingleEdit>(correction=>{
         const base={sheetId:selection.sheet,cell:correction.cell};
         return correction.commentId
           ?{kind:'sheet.setThreadedCommentText',sheetId:selection.sheet,commentId:correction.commentId,text:correction.text}
-          :correction.noteId?{...base,kind:'sheet.setComment',noteId:correction.noteId,author:correction.author,text:{kind:'plain',text:correction.text}}
+          :correction.noteId?{...base,kind:'sheet.setComment',noteId:correction.noteId,author:correction.author??'',text:{kind:'plain',text:correction.text}}
           :{...base,kind:'sheet.setTypedCell',content:{kind:'inlineString',value:correction.value??{kind:'plain',text:correction.text}}};
       });
       await shared.write(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});

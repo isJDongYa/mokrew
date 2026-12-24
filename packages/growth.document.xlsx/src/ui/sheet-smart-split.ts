@@ -107,11 +107,11 @@ export function smartSplitControls(t:Label,choice:Choice,update:()=>void,onBreak
       if(!manual){
         const sep=detectSeparator(rows);
         if(rows.length>1&&sep)return {delimiters:[sep],qualifier:'"',collapse:sep===' ',joinAfter:preview?[]:[...joined]};
-        return {smart:{mode:'automatic',joined:preview?[]:[...joined]}};
+        return {smart:{mode:'automatic' as const,joined:preview?[]:[...joined]}};
       }
       if(mode===3)return {breaks};
-      if(mode===1)return {smart:{mode:'kind',kinds:kinds.filter(item=>item.control.checked).map(item=>item.id)}};
-      if(mode===2)return {smart:{mode:'keyword',keywords:terms.map(v=>v.value).filter(Boolean),keep:keep.control.checked,before:before.control.checked}};
+      if(mode===1)return {smart:{mode:'kind' as const,kinds:kinds.filter(item=>item.control.checked).map(item=>item.id)}};
+      if(mode===2)return {smart:{mode:'keyword' as const,keywords:terms.map(v=>v.value).filter(Boolean),keep:keep.control.checked,before:before.control.checked}};
       const selected=Array.from(delimiter.value);
       for(const b of quick.querySelectorAll<HTMLElement>('[aria-pressed=true]'))if(b.dataset.separator!==undefined)selected.push(b.dataset.separator);
       const delimiters=[...new Set(selected)];

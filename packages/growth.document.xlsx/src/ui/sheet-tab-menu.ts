@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { SheetWorkbench } from './sheet-workbench.js';
+import type { SpreadsheetEdit, SheetWorkbench } from './sheet-workbench.js';
 import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { omitUndefined, optionalField, itemAt, object, stringValue, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import {standardColors} from './sheet-format-pickers.js';
@@ -26,10 +26,10 @@ export function openTabMenu(options:TabTools,anchor:HTMLElement,item?:Sheet,name
   const {view,commands,order,finalized,theme,copyTo,duplicateName,tabSize,setTabSize}=options;
   const {tools}=view,{app}=tools;
   const t=(zh:string,en:string)=>tools.label([zh,en]);
-  const send=(edit:Fields)=>app.act(()=>tools.dispatch(edit));
+  const send=(edit:SpreadsheetEdit)=>app.act(()=>tools.dispatch(edit));
   const namedSheet=()=>app.form(anchor,[{
     id:'name',label:t('工作表名','Sheet name'),value:duplicateName('Sheet'+(order.length+1)),selectText:true,
-  }],values=>tools.dispatch({kind:'workbook.addSheet',name:values.name}));
+  }],values=>tools.dispatch({kind:'workbook.addSheet',name:values.name??''}));
   if(!item){
     if(!commands)return;
     if(named)return namedSheet();
@@ -48,7 +48,7 @@ export function openTabMenu(options:TabTools,anchor:HTMLElement,item?:Sheet,name
   const lock=protectionAction(view,id,protect,false,protect.sheet===true,anchor);
   const move=(at:number)=>app.act(()=>commands?.move(id,at));
   const duplicate=()=>app.form(anchor,[{id:'name',label:app.tr('name'),value:duplicateName(name),selectText:true}],
-    values=>tools.dispatch({kind:'workbook.copySheet',sheetId:id,name:values.name}));
+    values=>tools.dispatch({kind:'workbook.copySheet',sheetId:id,name:values.name??''}));
   function dialog(title:string,body:HTMLElement,accept:string,apply:()=>Promise<void>,danger=false){
     const panel=element('dialog','sheet-settings sheet-tab-dialog');
     const form=element('form','sheet-local-body'),footer=element('footer','sheet-settings-actions');
@@ -158,7 +158,7 @@ export function openTabMenu(options:TabTools,anchor:HTMLElement,item?:Sheet,name
     {label:t('隐藏工作表','Hide sheet'),icon:'eye-off',separated:true,disabled:lastVisible,
       run:()=>send({kind:'workbook.setSheetState',sheetId:id,state:'hidden'})},
     {label:t('取消隐藏','Unhide'),icon:'eye',disabled:!hidden.length,run:()=>{},
-      children:hidden.map(s=>({label:stringValue(s.name),run:()=>send({kind:'workbook.setSheetState',sheetId:s.id,state:'visible'})}))},
+      children:hidden.map(s=>({label:stringValue(s.name),run:()=>send({kind:'workbook.setSheetState',sheetId:stringValue(s.id),state:'visible'})}))},
     {label:t('向左移动工作表','Move sheet left'),icon:'arrow-left',disabled:position<=0,separated:true,run:()=>move(position-1)},
     {label:t('向右移动工作表','Move sheet right'),icon:'arrow-right',disabled:position>=order.length-1,run:()=>move(position+1)},
     {label:t('复制工作表','Duplicate sheet'),icon:'copy',run:duplicate},

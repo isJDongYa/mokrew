@@ -8,12 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SheetTools, SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { choiceSelect } from './sheet-inputs.js';
-import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import {beautifySheet} from './sheet-beautify.js';
 import { button, element, field, icon, input } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { openLookupEntry } from './sheet-lookup-entry.js';
 import type { RangePicker } from './sheet-page-setup.js';
 
@@ -25,7 +25,7 @@ export function gridValue(cell:Fields):string|number|boolean|null{
   return typeof value==='string'||typeof value==='number'||typeof value==='boolean'?value:null;
 }
 
-export function localPanel(tools:OfficeTools,anchor:HTMLElement,title:string,confirm:string,apply:()=>Promise<void>,enabled=()=>true){
+export function localPanel(tools:SheetTools,anchor:HTMLElement,title:string,confirm:string,apply:()=>Promise<void>,enabled=()=>true){
   const panel=element('div','menu form-popover sheet-local-dialog');
   panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label',title);
@@ -59,7 +59,7 @@ export function localSheetPanels(view:SheetWorkbench,sheets:Fields[],sheet:Field
   const updateMark=(value:string)=>{
     const text=value.trim();
     if(!text||text.length>80)throw new Error(t('请输入 1 至 80 个字符','Enter 1 to 80 characters'));
-    return tools.dispatch(mark?{kind:'sheet.setShapeText',sheetId,drawingId:mark.id,text}:
+    return tools.dispatch(mark?{kind:'sheet.setShapeText',sheetId,drawingId:stringValue(mark.id),text}:
       {kind:'sheet.addWordArt',name:'Mokrew Watermark',sheetId,text,preset:'textSlantUp',color:'#BCC3CC',
         anchor:{kind:'oneCell',from:{row:7,column:3,rowOffset:0,columnOffset:0},width:420,height:144}});
   };
@@ -104,8 +104,8 @@ export function localSheetPanels(view:SheetWorkbench,sheets:Fields[],sheet:Field
       }
       menu.append(element('strong','',custom),add,element('strong','',t('预设水印','Preset watermarks')),presets,
         element('hr','menu-separator'),item(refresh,()=>edit(refresh),true),
-        item(t('删除水印','Remove watermark'),()=>tools.app.act(()=>tools.dispatch({
-          kind:'sheet.deleteDrawing',sheetId,drawingId:mark?.id,
+        item(t('删除水印','Remove watermark'),()=>mark&&tools.app.act(()=>tools.dispatch({
+          kind:'sheet.deleteDrawing',sheetId,drawingId:stringValue(mark.id),
         })),true));
       menu.addEventListener('keydown',event=>{
         const delta=['ArrowDown','ArrowRight'].includes(event.key)?1:['ArrowUp','ArrowLeft'].includes(event.key)?-1:0;

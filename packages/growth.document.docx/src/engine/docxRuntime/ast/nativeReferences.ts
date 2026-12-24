@@ -11,6 +11,7 @@
 import { optionalField } from '@mokrew/contracts/field-values';
 import { type OoxmlXmlElement, type OoxmlXmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns, SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { editableSymbolChoice } from '../wordExtendedSymbol.js';
 import type { DocxXmlPart } from './xmlPart.js';
 
 type LinkSet = {sourcePart:string; relationshipPart?:string; relationships:readonly {id:string; type:string}[]};
@@ -69,6 +70,7 @@ const wordTag=(name:Tag)=>name.namespaceUri===ns.wordprocessingml || name.namesp
 const graphical=(name:Tag)=>wordTag(name) && (name.localName==='drawing'||name.localName==='pict'||name.localName==='object');
 
 function inlineAlternative(node:OoxmlXmlElement) {
+  if (editableSymbolChoice(node)) return false;
   return node.children.some(branch=>branch.kind==='element' && branch.children.some(child=>
     child.kind==='element' && !graphical(child.name)));
 }

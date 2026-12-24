@@ -216,6 +216,73 @@ for(const [name,path] of Object.entries(viewSources))for(const variant of name==
   });
 }
 
+const adviceUri='{1BD7E111-0CB8-44D6-8891-C1BB2F81B7CC}';
+const adviceNs='http://schemas.microsoft.com/office/powerpoint/2017/10/main';
+const adviceFlag='<hint:readonlyRecommended xmlns:hint="'+adviceNs+'" val="true"/>';
+const adviceSlot=(payload,uri=adviceUri)=>'<p:ext uri="'+uri+'">'+payload+'</p:ext>';
+function withRecommendation(replacement,check){
+  const parts=unzipSync(readFileSync(join(fixtures,viewSources.P196)));
+  const source=Buffer.from(parts[colors]).toString();
+  const original=adviceSlot(adviceFlag.replaceAll('hint','p511'));
+  assert.ok(source.includes(original));
+  parts[colors]=Buffer.from(source.replace(original,replacement));
+  const doc=open('recommendation.pptx',zipSync(parts));
+  try{check(doc)}finally{doc.close()}
+}
+const protectedSettings=doc=>doc.ast().source.opaqueMarkup
+  .filter(record=>record.partPath===colors).map(({name,lexical})=>[name,lexical]);
+test('P196 edits only the direct recommendation and retains private attributes, children and lookalikes',()=>{
+  const payload='<v:payload>retain me</v:payload>';
+  const flag=adviceFlag.replace('val="true"/>','xmlns:v="urn:private" v:val="0" v:owner="vendor" val="true">'+payload+'</hint:readonlyRecommended>');
+  const nested='<v:wrapper xmlns:v="urn:private">'+adviceFlag+'</v:wrapper>';
+  const foreign=adviceFlag.replace(adviceNs,'urn:other');
+  const settings=adviceSlot(flag+nested+foreign,adviceUri.toLowerCase())+adviceSlot(adviceFlag,'urn:wrong-slot');
+  withRecommendation(settings,doc=>{
+    const retained=protectedSettings(doc);
+    assert.deepEqual(retained,[
+      ['v:val','v:val="0"'],['v:owner','v:owner="vendor"'],['v:payload',payload],['v:wrapper',nested],
+      ['hint:readonlyRecommended',adviceFlag],['hint:readonlyRecommended',foreign],['hint:readonlyRecommended',adviceFlag],
+    ]);
+    assert.equal(doc.ast().presentation.viewProperties.readOnlyRecommended,true);
+    assert.deepEqual(change(doc,{kind:'presentation.setViewProperties',readOnlyRecommended:false}),[colors]);
+    for(const archiveMode of ['full','incremental']){
+      const cold=open('retained.pptx',doc.serialize({archiveMode}));
+      try{
+        assert.equal(cold.ast().presentation.viewProperties.readOnlyRecommended,false);
+        assert.deepEqual(protectedSettings(cold),retained);
+      }finally{cold.close()}
+    }
+  });
+});
+test('P196 inserts a missing recommendation without repurposing a foreign extension',()=>{
+  withRecommendation(adviceSlot(adviceFlag,'urn:unrelated'),doc=>{
+    const retained=[['hint:readonlyRecommended',adviceFlag]];
+    assert.deepEqual(protectedSettings(doc),retained);
+    assert.equal(doc.ast().presentation.viewProperties.readOnlyRecommended,false);
+    assert.deepEqual(change(doc,{kind:'presentation.setViewProperties',readOnlyRecommended:true}),[colors]);
+    const cold=open('inserted.pptx',doc.serialize({archiveMode:'incremental'}));
+    try{
+      assert.equal(cold.ast().presentation.viewProperties.readOnlyRecommended,true);
+      assert.deepEqual(protectedSettings(cold),retained);
+    }finally{cold.close()}
+  });
+});
+for(const [label,settings] of [
+  ['duplicate lists',adviceSlot(adviceFlag)+'</p:extLst><p:extLst>'+adviceSlot(adviceFlag)],
+  ['duplicate flags',adviceSlot(adviceFlag+adviceFlag)],
+  ['duplicate slots',adviceSlot(adviceFlag)+adviceSlot(adviceFlag,adviceUri.toLowerCase())],
+])test('P196 rejects ambiguous read-only recommendations with '+label+' before mutating the document',()=>{
+  withRecommendation(settings,doc=>{
+    const before=doc.ast();
+    assert.equal(before.presentation.viewProperties.conflictingRecommendation,true);
+    assert.deepEqual(protectedSettings(doc),Array(2).fill(['hint:readonlyRecommended',adviceFlag]));
+    const edit={kind:'presentation.setViewProperties',readOnlyRecommended:false};
+    assert.throws(()=>doc.preflight(edit),/Ambiguous PPTX read-only recommendation/u);
+    assert.throws(()=>doc.apply(edit),/Ambiguous PPTX read-only recommendation/u);
+    assert.strictEqual(doc.ast(),before);
+  });
+});
+
 for(const [type,name,viewer] of [['T','P052','P001'],['S','P084','P171']])test(type+' native declaration probes',()=>{
   const strict=type==='S', label=strict?'Strict':'Transitional',family=strict?'strict':'transitional';
   const options=[{}],env=process.env.MOKREW_OOXML_2026_SCHEMA_DIR;

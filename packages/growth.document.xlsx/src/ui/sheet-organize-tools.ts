@@ -8,14 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import { isOrganization } from './sheet-action-results.js';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { itemAt, type Fields } from '@mokrew/contracts/field-values';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
-import type { SheetSelection } from './sheet-workbench.js';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { sheetAddress,sheetColumn,sheetLimits } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/contracts/field-values';
 
 type Sheet = {
   id:string;name:string;visible:boolean;blank?:boolean;unavailable?:boolean;protectedSheet?:boolean;
@@ -52,7 +51,7 @@ export function renamePlan(sheets:Sheet[],preview:string[],t:Label){
   const current=new Map(sheets.map(s=>[key(s.name),s.id]));
   const pending=new Map<string,Sheet&{target:string}>();
   sheets.forEach((s,i)=>{if(s.name!==preview[i])pending.set(s.id,{...s,target:itemAt(preview, i)})});
-  const commands:Fields[]=[];
+  const commands:SingleEdit[]=[];
   let suffix=0;
   while(pending.size){
     let item=Array.from(pending.values()).find(s=>!current.has(key(s.target))||current.get(key(s.target))===s.id);
@@ -70,7 +69,7 @@ export function renamePlan(sheets:Sheet[],preview:string[],t:Label){
   return commands;
 }
 export function sortPlan(sheets:Sheet[],order:Sheet[]){
-  const current=sheets.map(s=>s.id),commands:Fields[]=[];
+  const current=sheets.map(s=>s.id),commands:SingleEdit[]=[];
   order.forEach(({id},position)=>{
     const index=current.indexOf(id);
     if(index===position)return;
@@ -105,7 +104,7 @@ export function directoryPlan(book:Book,options:Directory,t:Label){
   if(conflicts.length)throw new Error(t('以下位置已占用或受保护，请更换位置','These locations are occupied or protected')+' · '+conflicts.join('、'));
   const ref=(line:number)=>sheetColumn(start.column)+(start.row+line);
   const location=(sheet:string,cell:string)=>"'"+sheet.replaceAll("'","''")+"'!"+cell;
-  const commands:Fields[]=[];
+  const commands:SingleEdit[]=[];
   if(!target)commands.push({kind:'workbook.addSheet',name});
   commands.push({kind:'sheet.setRange',sheet:id,startCell:ref(0),values:[[t('工作表目录','Worksheet directory')],...entries.map(s=>[s.name])]});
   entries.forEach((s,index)=>{
@@ -119,8 +118,8 @@ export function directoryPlan(book:Book,options:Directory,t:Label){
   return commands;
 }
 
-export function sheetOrganizeTools(tools:OfficeTools,active:()=>SheetSelection|undefined,read:(request:Fields)=>Promise<Fields>,
-  batch:(commands:Fields[])=>Promise<void>):MenuAction[]{
+export function sheetOrganizeTools(tools:SheetTools,active:()=>SheetSelection|undefined,read:(request:Fields)=>Promise<Fields>,
+  batch:(commands:SingleEdit[])=>Promise<void>):MenuAction[]{
   const t:Label=(zh,en)=>tools.label([zh,en]);
   const load=async(fields:Fields={})=>{
     const result=await read({view:'sheet-organization',...fields});
@@ -141,7 +140,7 @@ export function sheetOrganizeTools(tools:OfficeTools,active:()=>SheetSelection|u
     const confirm=button(tools.app.tr('confirm'),()=>void submit(),undefined,'primary-button');
     const cancel=button(tools.app.tr('cancel'),()=>dialog.close());
     const preview=element('div');preview.style.maxHeight='32vh';preview.style.overflowY='auto';
-    let commands:Fields[]=[],request=0,busy=false;
+    let commands:SingleEdit[]=[],request=0,busy=false;
     const message=(error:unknown)=>{status.textContent=error instanceof Error?error.message:String(error)};
     async function submit(){
       if(busy||!commands.length)return;
@@ -152,7 +151,7 @@ export function sheetOrganizeTools(tools:OfficeTools,active:()=>SheetSelection|u
       }catch(error){message(error)}
       finally{busy=false;confirm.disabled=cancel.disabled=false;body.inert=false}
     }
-    function plan(build:()=>Fields[],note=''){
+    function plan(build:()=>SingleEdit[],note=''){
       commands=[];confirm.disabled=true;
       try{
         if(book.locked)throw new Error(t('工作簿结构已受保护','Workbook structure is protected'));

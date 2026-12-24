@@ -25,7 +25,7 @@ export type SpillCommand =
     | SourceCommand<'sheet.setRange'>
     | ({kind:'sheet.moveCell'|'sheet.copyCell'; paste?:XlsxCellPasteKind} & XlsxMoveCellEdit)
     | {kind:'sheet.moveRange'|'sheet.copyRange'; range:string; sourceSheetId:string; destinationSheetId:string;
-        destinationCell:string; paste?:XlsxCellPasteKind|'column-widths'}
+        destinationCell:string; paste?:XlsxCellPasteKind|'column-widths'|'comments'}
     | {kind:'sheet.setSharedString'|'sheet.setRichValue'|'sheet.insertCellImage'; sheetId:string; cell:string};
 
 const spillKinds = new Set<string>([

@@ -8,12 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SelectedDrawing, SheetTools } from './sheet-workbench.js';
 import { errorText } from '@mokrew/contracts/schema';
 import {splitTool} from './sheet-style-actions.js';
 import {sheetAddress,sheetColumn} from '@mokrew/document/sheet-layout';
 import { element, input, field, button } from '@mokrew/workbench/ui/elements';
-import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { object, stringValue } from '@mokrew/contracts/field-values';
+
 import {localPanel} from './sheet-local-panels.js';
 
 type Box={width:number;height:number;paint:(x:number,y:number)=>void};
@@ -72,7 +73,7 @@ function typeset(canvas:HTMLCanvasElement,expression:string) {
   return {width,height};
 }
 
-export function mathTool(tools:OfficeTools,sheetId:string|undefined,initial:string,drawing:Fields|undefined,disabled:boolean){
+export function mathTool(tools:SheetTools,sheetId:string|undefined,initial:string,drawing:SelectedDrawing|undefined,disabled:boolean){
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const math=stringValue(drawing?.alt).startsWith(mathTag)?drawing:undefined;
   const open=(a:HTMLElement,initialExpression?:string)=>{
@@ -85,8 +86,8 @@ export function mathTool(tools:OfficeTools,sheetId:string|undefined,initial:stri
       const source=expression.value.trim(),pos=sheetAddress(cell.value.trim().toUpperCase());
       if(!pos||!sheetId)throw new Error(t('请填写有效位置','Choose a valid cell'));
       const size=typeset(canvas,source),alt=mathTag+source;
-      const image={mimeType:'image/png',dataBase64:canvas.toDataURL().split(',')[1]};
-      const place={kind:'oneCell',from:{...pos,rowOffset:0,columnOffset:0},...size};
+      const image={mimeType:'image/png' as const,dataBase64:canvas.toDataURL().replace(/^data:image\/png;base64,/, '')};
+      const place={kind:'oneCell' as const,from:{...pos,rowOffset:0,columnOffset:0},...size};
       if(!math)await tools.dispatch({kind:'sheet.addImage',sheetId,name:t('数学公式','Equation'),alt,...image,anchor:place});
       else{
         const id={sheetId,drawingId:math.id};

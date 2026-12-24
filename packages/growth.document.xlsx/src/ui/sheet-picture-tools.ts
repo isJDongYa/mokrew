@@ -8,8 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { SheetSelection } from './sheet-workbench.js';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
+
 import { sheetAddress,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
@@ -30,8 +30,8 @@ const dimensions=(size:{width:number;height:number})=>size.width+' × '+size.hei
 const dataURL=(file:Encoded)=>'data:'+file.mime+';base64,'+file.base64;
 const message=(e:unknown)=>e instanceof Error?e.message:String(e);
 
-export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|undefined,read:Read,
-  batch:(commands:Fields[])=>Promise<void>,effects:readonly ImageEffect[]=[],
+export function sheetPictureTools(tools:SheetTools,selected:()=>SheetSelection|undefined,read:Read,
+  batch:(commands:SingleEdit[])=>Promise<void>,effects:readonly ImageEffect[]=[],
   save?:(images:(Encoded&{name:string})[])=>Promise<void>,drawingId?:string):MenuAction[]{
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const actions=controls.map(([mode,zh,en])=>action(mode,t(zh,en)));

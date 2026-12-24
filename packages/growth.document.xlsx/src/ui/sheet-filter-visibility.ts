@@ -8,16 +8,16 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SheetTools } from './sheet-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import {localPanel} from './sheet-local-panels.js';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Resolution={manual:number[];filtered:number[]};
 
 // One persisted hidden flag cannot distinguish a manual hide from a failed
 // condition. Ask only when the operation would discard an imported mask.
 // Page the choices to avoid creating a DOM node for every row in a large file.
-export function reviewHiddenRows(tools:OfficeTools,anchor:HTMLElement,indices:number[],commit:(answer:Resolution)=>Promise<void>) {
+export function reviewHiddenRows(tools:SheetTools,anchor:HTMLElement,indices:number[],commit:(answer:Resolution)=>Promise<void>) {
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const hidden=new Set(indices);
   const perPage=48;

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit, SpreadsheetEdit } from './sheet-workbench.js';
 import { finite, flag, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { isStringList, isSheetList, recordsOf, textFields } from './sheet-inputs.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -32,7 +33,7 @@ function pivotPlan(input: Params): input is PivotPlan {
 }
 
 export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:string,range:string,sheets:Source[],
-  read:(query:Params,signal:AbortSignal)=>Promise<Params>,apply:(edit:Params)=>Promise<void>,locate:(sheetId:string,cell:string)=>void,chart=false,setup:SourceOptions={}) {
+  read:(query:Params,signal:AbortSignal)=>Promise<Params>,apply:(edit:SpreadsheetEdit)=>Promise<void>,locate:(sheetId:string,cell:string)=>void,chart=false,setup:SourceOptions={}) {
   const local=(zh:string,en:string)=>app.language.startsWith('zh') ? zh : en;
   const panel=element('div','menu form-popover sheet-data-tool sheet-pivot-tool');
   const title=chart ? local('创建透视图','Create PivotChart') : local('数据透视表','PivotTable');
@@ -108,7 +109,7 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
   }
   panel.append(form);
   let controller:AbortController|undefined;
-  let command:Params|undefined;
+  let command:SpreadsheetEdit|undefined;
   let busy=false;
   let previousFields:PivotField[]=[];
 
@@ -175,8 +176,8 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
       status.textContent=[plan.destination,...plan.blockers,...(plan.collisions.length
         ? [local('已有内容 ','Occupied ')+plan.collisions.join(', ')] : [])].join(' · ');
       if(!plan.collisions.length && !plan.blockers.length) {
-        const create={kind:'sheet.createPivotTable',...selectors};
-        const commands:Params[]=selectors.sheetId===newTarget?[{kind:'workbook.addSheet',name:addedName,position:0},create]:[create];
+        const create:SingleEdit={kind:'sheet.createPivotTable',...selectors};
+        const commands:SingleEdit[]=selectors.sheetId===newTarget?[{kind:'workbook.addSheet',name:addedName,position:0},create]:[create];
         const end=sheetAddress(plan.destination.split(':').at(-1)??'');
         const start=sheetAddress(selectors.destination);
         if(chart && start && end) {

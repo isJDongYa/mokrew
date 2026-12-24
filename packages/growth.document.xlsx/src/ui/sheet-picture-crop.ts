@@ -8,15 +8,16 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SpreadsheetEdit, SheetTools } from './sheet-workbench.js';
 import { readSheetLayout } from './sheet-grid-results.js';
 import {worksheetShapeGroups} from '@mokrew/xlsx-shared/worksheet-shapes';
 import {sheetAxes,sheetDrawingBox} from '@mokrew/document/sheet-layout';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import {shapePreview} from './sheet-shape-preview.js';
 
-export function cropGallery(tools:OfficeTools,sheet:Fields,drawing:Fields,disabled:boolean,grid:()=>HTMLElement|undefined){
+export function cropGallery(tools:SheetTools,sheet:Fields,drawing:Fields,disabled:boolean,grid:()=>HTMLElement|undefined){
   return tools.action(['裁剪选项','Crop options'],'chevron-down',origin=>{
     const title=(zh:string,en:string)=>tools.label([zh,en]);
     const sheetId=stringValue(sheet.id),drawingId=stringValue(drawing.id),target={sheetId,drawingId};
@@ -24,11 +25,11 @@ export function cropGallery(tools:OfficeTools,sheet:Fields,drawing:Fields,disabl
     panel.setAttribute('role','dialog');
     panel.setAttribute('aria-label',title('裁剪选项','Crop options'));
     const slots=element('div','sheet-settings-actions'),body=element('div','sheet-crop-choices');
-    const run=(cmd:Fields)=>{
+    const run=(cmd:SpreadsheetEdit)=>{
       tools.app.popups.closeAll();
       tools.app.act(()=>tools.dispatch(cmd));
     };
-    const geometry=(pictureShape:string)=>({kind:'sheet.setDrawingAppearance',...target,appearance:{pictureShape}});
+    const geometry=(pictureShape:string)=>({kind:'sheet.setDrawingAppearance' as const,...target,appearance:{pictureShape}});
     const select=(shapes:boolean)=>{
       shape.setAttribute('aria-pressed',String(shapes));ratio.setAttribute('aria-pressed',String(!shapes));
       body.replaceChildren();
@@ -57,9 +58,9 @@ export function cropGallery(tools:OfficeTools,sheet:Fields,drawing:Fields,disabl
             const width=Math.min(box.width,box.height*ratio),height=width/ratio;
             const left=box.start.x+(box.width-width)/2,top=box.start.y+(box.height-height)/2;
             const column=axes.columns.at(left),row=axes.rows.at(top);
-            run({kind:'document.batch',commands:[
-              {kind:'sheet.setDrawingCrop',...target,crop:{left:x,top:y,right:x,bottom:y}},
-              {kind:'sheet.setDrawingAnchor',...target,anchor:{kind:'oneCell',width,height,from:{row,column,
+            run({kind:'document.batch' as const,commands:[
+              {kind:'sheet.setDrawingCrop' as const,...target,crop:{left:x,top:y,right:x,bottom:y}},
+              {kind:'sheet.setDrawingAnchor' as const,...target,anchor:{kind:'oneCell',width,height,from:{row,column,
                 rowOffset:top-axes.rows.offset(row),columnOffset:left-axes.columns.offset(column)}}},
             ]});
           });
@@ -70,8 +71,8 @@ export function cropGallery(tools:OfficeTools,sheet:Fields,drawing:Fields,disabl
     };
     const shape=button(title('按形状裁剪','Crop to shape'),()=>select(true));
     const ratio=button(title('按比例裁剪','Aspect ratio'),()=>select(false));
-    const clear=button(title('重置裁剪','Reset crop'),()=>run({kind:'document.batch',commands:[
-      geometry('rect'),{kind:'sheet.setDrawingCrop',...target,crop:{left:0,top:0,right:0,bottom:0}},
+    const clear=button(title('重置裁剪','Reset crop'),()=>run({kind:'document.batch' as const,commands:[
+      geometry('rect'),{kind:'sheet.setDrawingCrop' as const,...target,crop:{left:0,top:0,right:0,bottom:0}},
     ]}));
     const current=object(drawing.tree).shape;
     clear.disabled=!drawing.crop&&(!current||current==='rect');

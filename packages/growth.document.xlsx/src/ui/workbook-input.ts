@@ -8,14 +8,14 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { OfficeView } from '@mokrew/document/ui/office-workbench';
+import type { SheetOfficeView, WorkbookContext } from './sheet-workbench.js';
+
 import { sheetFontToggle, sheetSelectionStyle } from './sheet-edit-controls.js';
 import type { createSheetSearch } from './sheet-search.js';
 import type { createSheetSelectionActions } from './sheet-selection-actions.js';
-import type { WorkbookContext } from './sheet-workbench.js';
 import { workbookFinalized } from './workbook-view.js';
 
-type Host = { properties: HTMLElement; inspector: HTMLElement; mode: HTMLElement; view: OfficeView };
+type Host = { properties: HTMLElement; inspector: HTMLElement; mode: HTMLElement; view: SheetOfficeView };
 
 export function createWorkbookInput(shared: WorkbookContext, actions: ReturnType<typeof createSheetSelectionActions>,
   search: ReturnType<typeof createSheetSearch>, { properties, inspector, mode, view }: Host) {

@@ -8,10 +8,10 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit, SpreadsheetEdit } from './sheet-workbench.js';
 import { either, finite, flag, list, nullable, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { itemAt, type Fields } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Card={rowField:number;columnField:number|null;valueField:number;subtotal:string;values:(string|number|boolean|null)[][];
@@ -27,7 +27,7 @@ const readRecommendations=reader(shape({
 }), 'pivot recommendations');
 
 export function openTableRecommendations(app:Workbench,host:HTMLElement,source:Source,names:string[],
-  read:(request:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields,name:string)=>Promise<void>,
+  read:(request:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:SpreadsheetEdit,name:string)=>Promise<void>,
   manual:()=>void){
   const label=(cn:string,en:string)=>app.language.startsWith('zh')?cn:en;
   const dialog=element('dialog','sheet-pivot-recommend');
@@ -64,7 +64,7 @@ export function openTableRecommendations(app:Workbench,host:HTMLElement,source:S
     if(busy||!card)return;
     const {rowField,columnField,valueField,subtotal}=card;
     const sheetId='@new:'+target;
-    const commands:Fields[]=[{kind:'workbook.addSheet',name:target,position:0},
+    const commands:SingleEdit[]=[{kind:'workbook.addSheet',name:target,position:0},
       {kind:'sheet.createPivotTable',sheetId,name:'',...source,destination:'A3',rowField,columnField,valueField,subtotal}];
     if(check.checked)commands.push({kind:'sheet.createPivotChart',sheetId,cell:'A3',name:caption(card),title:caption(card),
       chartType:'bar',anchor:{kind:'oneCell',width:320,height:204,from:{row:3,column:card.columns+2,rowOffset:0,columnOffset:0}}});

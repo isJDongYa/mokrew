@@ -8,20 +8,20 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
-import type { OfficeTools, OfficeOption } from '@mokrew/document/ui/office-ribbon';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import type { SelectedDrawing, SpreadsheetEdit, SourceCommand, SheetTools } from './sheet-workbench.js';
+import { optionalField, itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { type MenuAction } from '@mokrew/workbench/ui/elements';
 
-export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,grid:()=>HTMLElement|undefined,
+export function chartControls(tools:SheetTools,sheetId:string,drawing:SelectedDrawing,grid:()=>HTMLElement|undefined,
   open:(anchor:HTMLElement,mode:'layout'|'format'|'data'|'styles')=>void,locked=false){
   const chart=object(drawing.chart),plots=records(chart.plots),axes=records(chart.axes);
   const series=plots.flatMap(p=>records(p.series)),line=plots.find(p=>p.type==='line');
   const active=series.find(s=>s.index===drawing.seriesIndex)??series[0];
   const kind=stringValue(drawing.partKind)||'chart';
   const label=(zh:string,en:string)=>tools.label([zh,en]);
-  const edit=(kind:string,fields:Fields)=>({kind:'sheet.'+kind,sheetId,drawingId:drawing.id,...fields});
-  const elementEdit=(fields:Fields)=>edit('setChartElements',fields);
+  const edit=<K extends string, const Payload extends object>(kind:K,fields:Payload)=>({kind:`sheet.${kind}` as const,sheetId,drawingId:drawing.id,...fields});
+  const elementEdit=(fields:Omit<SourceCommand<'sheet.setChartElements'>,'kind'|'sheetId'|'drawingId'>)=>edit('setChartElements',fields);
   const toggle=(zh:string,en:string,key:string,value:unknown,disabled=false):MenuAction=>({
     ...tools.item([zh,en],disabled?undefined:elementEdit({[key]:!value})),checked:!!value,
   });
@@ -31,7 +31,7 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
   const vertical=axes.find(a=>a.position==='left'||a.position==='right');
   let control:HTMLButtonElement;
   type Input=Parameters<typeof tools.app.form>[1][number];
-  const form=(fields:Input[],change:(v:Record<string,string>)=>Fields,anchor:HTMLElement=control)=>
+  const form=(fields:Input[],change:(v:Record<string,string>)=>SpreadsheetEdit,anchor:HTMLElement=control)=>
     tools.app.form(anchor.getBoundingClientRect(),fields,v=>tools.dispatch(change(v)));
   const input=(id:string,zh:string,en:string,v:unknown,type='text'):Input=>({id,label:label(zh,en),value:stringValue(v),type});
   const choices=(id:string,zh:string,en:string,v:string,options:[string,string,string][]):Input=>({
@@ -53,17 +53,17 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
   const canFit=plots.some(p=>['bar','line','area','scatter'].includes(String(p.type))&&p.direction!=='bar');
   const dataTable:[string,string,string][]=[['none','无','None'],['keys','显示图例项标示','With legend keys'],['plain','无图例项标示','Without legend keys']];
   const table=(id:string)=>elementEdit({dataTable:id!=='none',dataTableKeys:id==='keys'});
-  const error=(errorType:string,amount=1)=>edit('setChartErrorBars',{seriesIndex:active?.index,errorType,amount,endCaps:true});
-  const fit=(trendType:string,settings:Fields={})=>edit('setChartTrendline',{seriesIndex:active?.index,trendType,...settings,displayEquation:false});
+  const error=(errorType:string,amount=1)=>edit('setChartErrorBars',{seriesIndex:Number(active?.index),errorType,amount,endCaps:true});
+  const fit=(trendType:string,settings:Fields={})=>edit('setChartTrendline',{seriesIndex:Number(active?.index),trendType,...settings,displayEquation:false});
   const caption=stringValue(chart.title);
-  const title=(overlay:boolean)=>{
+  const title=(overlay:boolean):SpreadsheetEdit=>{
     const place=elementEdit({titleOverlay:overlay});
     return caption?place:{kind:'document.batch',commands:[edit('setChartTitle',{title:label('图表标题','Chart title')}),place]};
   };
   const legend=(position:string)=>edit('setChartLegend',{position});
-  const labels=(position:string,category=false)=>({kind:'document.batch',commands:
+  const labels=(position:string,category=false):SpreadsheetEdit=>({kind:'document.batch',commands:
     (['series','point'].includes(kind)&&active?[active]:series).map(s=>edit('setChartDataLabels',{
-      ...(kind==='point'?{pointIndex:drawing.pointIndex}:{}),seriesIndex:s.index,showValue:position!=='none',showCategory:category,position:position==='none'?'ctr':position,
+      ...(kind==='point'?{pointIndex:Number(drawing.pointIndex)}:{}),seriesIndex:Number(s.index),showValue:position!=='none',showCategory:category,position:position==='none'?'ctr':position,
     }))});
   const positions:[string,string,string][]=[['none','无','None'],['ctr','居中','Center'],['l','左侧','Left'],['r','右侧','Right'],['t','上方','Above'],['b','下方','Below']];
   control=tools.menu(['添加图表元素','Add chart element'],'list-plus',[
@@ -79,7 +79,7 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
     menu('图表标题','Chart title',[
       tools.item(['无','None'],edit('setChartTitle',{title:''})),
       tools.item(['图表上方','Above chart'],title(false)),tools.item(['居中覆盖','Centered overlay'],title(true)),
-      more(()=>form([input('title','图表标题','Chart title',caption)],v=>edit('setChartTitle',v)))]),
+      more(()=>form([input('title','图表标题','Chart title',caption)],v=>edit('setChartTitle',{title:v.title??''})))]),
     menu('数据标签','Data labels',[...positions.map(([p,zh,en])=>tools.item([zh,en],labels(p))),
       more(()=>form([choices('position','标签位置','Label position','ctr',positions),flag('category','类别名称','Category names',false)],
         v=>labels(v.position??'',v.category==='1'&&v.position!=='none')))],
@@ -88,7 +88,7 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
       more(()=>form([choices('table','数据表','Data table',chart.dataTable?chart.dataTableKeys?'keys':'plain':'none',dataTable)],v=>table(v.table??'')))],
       !canFit||plots.some(p=>p.type==='scatter')),
     menu('误差线','Error bars',[
-      tools.item(['无','None'],elementEdit({seriesIndex:active?.index,remove:'errBars'})),
+      tools.item(['无','None'],elementEdit({seriesIndex:Number(active?.index),remove:'errBars'})),
       tools.item(['标准误差','Standard error'],error('stdErr')),tools.item(['百分比','Percentage'],error('percentage',5)),
       tools.item(['标准偏差','Standard deviation'],error('stdDev')),more(()=>form([
         choices('type','误差量','Error amount','fixedVal',[['fixedVal','固定值','Fixed value'],['percentage','百分比','Percentage'],['stdDev','标准偏差','Standard deviation']]),
@@ -101,7 +101,7 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
     menu('线条','Lines',[tools.item(['无','None'],elementEdit({dropLines:false,hiLowLines:false})),
       toggle('垂直线','Drop lines','dropLines',line?.dropLines),toggle('高低点连线','High-low lines','hiLowLines',line?.hiLowLines,!multi)],!line),
     menu('趋势线','Trendline',[
-      tools.item(['无','None'],elementEdit({seriesIndex:active?.index,remove:'trendline'})),
+      tools.item(['无','None'],elementEdit({seriesIndex:Number(active?.index),remove:'trendline'})),
       tools.item(['线性','Linear'],fit('linear',{forward:0})),tools.item(['指数','Exponential'],fit('exp')),
       tools.item(['线性预测','Linear forecast'],fit('linear',{forward:2})),tools.item(['移动平均','Moving average'],fit('movingAvg',{period:2})),
       more(()=>form([choices('type','趋势线类型','Trendline type','movingAvg',[['linear','线性预测','Linear forecast'],['movingAvg','移动平均','Moving average']]),
@@ -139,12 +139,12 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
   }
   const point=tools.select(['系列数据点','Series point'],kind==='point'?String(drawing.visiblePoint):'',points,
     value=>choose(value===''?'series:'+active?.index:'point:'+active?.index+':'+value));
-  const stroke=(axisLine:string|null)=>elementEdit({axisId:axis?.id,grid:kind==='grid',axisLine});
+  const stroke=(axisLine:string|null)=>elementEdit({...optionalField('axisId',typeof axis?.id==='string'?axis.id:undefined),grid:kind==='grid',axisLine});
   const reset=tools.command(['重置所选元素样式','Reset selected element'],'rotate-ccw',locked?undefined:axis?stroke(null):
     kind==='chart'?{kind:'document.batch',commands:[
       ...['chart','plot',...(chart.title?['title']:[]),...(chart.legend?['legend']:[])].map(element=>edit('setChartAppearance',{element,reset:true})),
-      ...series.map(s=>edit('setChartAppearance',{seriesIndex:s.index,reset:true}))]}:
-    edit('setChartAppearance',{reset:true,...(kind==='series'||kind==='point'?{seriesIndex:active?.index,pointIndex:drawing.pointIndex}:{element:kind})}));
+      ...series.map(s=>edit('setChartAppearance',{seriesIndex:Number(s.index),reset:true}))]}:
+    edit('setChartAppearance',{reset:true,...(kind==='series'||kind==='point'?{seriesIndex:Number(active?.index),pointIndex:Number(drawing.pointIndex)}:{element:kind})}));
   const format=tools.action(['设置所选内容格式','Format selection'],'palette',a=>{
     if(!axis){open(a,'format');return}
     form([input('stroke','线条颜色','Line color',axis[kind==='grid'?'gridColor':'lineColor']??'#64748b','color')],v=>stroke(v.stroke??''),a);

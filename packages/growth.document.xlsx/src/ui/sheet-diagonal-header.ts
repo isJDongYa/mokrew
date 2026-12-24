@@ -8,17 +8,17 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import { readSheetLayout } from './sheet-grid-results.js';
-import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumnWidth, sheetRange, sheetRowPoints } from '@mokrew/document/sheet-layout';
 import { sheetTextFont } from '@mokrew/xlsx-shared/text-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { applySheetCell, diagonalHeaderLabels } from './sheet-cell.js';
 
-export function sheetDiagonalHeader(tools:OfficeTools, selected:()=>SheetSelection|undefined,
-  read:(request:Fields)=>Promise<Fields>, batch:(commands:Fields[])=>Promise<void>):MenuAction {
+export function sheetDiagonalHeader(tools:SheetTools, selected:()=>SheetSelection|undefined,
+  read:(request:Fields)=>Promise<Fields>, batch:(commands:SingleEdit[])=>Promise<void>):MenuAction {
   const label=(zh:string,en:string)=>tools.label([zh,en]);
   const title=label('插入斜线表头','Insert diagonal header');
   const rowCaption=label('行标题','Row title'),columnCaption=label('列标题','Column title');
@@ -105,8 +105,8 @@ export function sheetDiagonalHeader(tools:OfficeTools, selected:()=>SheetSelecti
       const text=parts.map(r=>r.text).join('');
       if(text.length>32767)throw new Error(label('标题超出单元格字符限制','The titles exceed the cell text limit.'));
       if(labels&&a===labels.row&&b===labels.column)return;
-      const commands:Fields[]=[{kind:'sheet.setTypedCell',sheetId,cell,
-        content:{kind:'inlineString',value:{kind:'rich',text,runs:parts}}}];
+      const commands:SingleEdit[]=[{kind:'sheet.setTypedCell',sheetId,cell,
+        content:{kind:'inlineString',value:{kind:'rich',runs:parts}}}];
       if(!labels){
         commands.push({kind:'sheet.setRangeStyle',sheetId,range:cell,style:{
           border:{diagonalUp:false,diagonalDown:true,diagonal:{style:'thin',color:{kind:'rgb',rgb:'FF000000'}}},

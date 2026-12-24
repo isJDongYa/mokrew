@@ -8,9 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import type { SpreadsheetEdit, SingleEdit, SheetWorkbench, SheetSelection } from './sheet-workbench.js';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
-import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 import { xlsxSerialToDateTime } from '@mokrew/xlsx-shared/date-serial';
@@ -332,8 +332,8 @@ function showImport(view: SheetWorkbench, bytes: Uint8Array, filename: string, s
       status.textContent = local(['请输入唯一且有效的工作表名','Enter a unique valid worksheet name']);
       return;
     }
-    const write = { kind:'sheet.setRange',sheet:selection.sheet,startCell:start,values:matrix,
-      delimitedTarget:{targetDigest,allowOverwrite:overwrite.checked} };
+    const write: SingleEdit = { kind:'sheet.setRange',sheet:selection.sheet,startCell:start,values:matrix,
+      delimitedTarget:{...optionalField('targetDigest',targetDigest),allowOverwrite:overwrite.checked} };
     const firstDataRow = point.row + Number(headerRow.checked);
     const lastDataRow = point.row + matrix.length - 1;
     const dateRanges = firstDataRow>lastDataRow ? [] : types.flatMap((type,index) => {
@@ -342,7 +342,7 @@ function showImport(view: SheetWorkbench, bytes: Uint8Array, filename: string, s
       return [column+firstDataRow+':'+column+lastDataRow];
     });
     const [range,...additionalRanges] = dateRanges;
-    const command = newSheet ? { kind:'workbook.importDelimitedSheet',name:nameValue,values:matrix,expectedColumns:types.length,
+    const command: SpreadsheetEdit = newSheet ? { kind:'workbook.importDelimitedSheet',name:nameValue,values:matrix,expectedColumns:types.length,
       ...(range ? {dateFormat:{ranges:dateRanges,numberFormat:dateFormat}} : {}) }
       : range ? {kind:'document.batch',commands:[write,
         {kind:'sheet.setRangeStyle',sheetId:selection.sheet,range,additionalRanges,style:{numberFormat:dateFormat}},

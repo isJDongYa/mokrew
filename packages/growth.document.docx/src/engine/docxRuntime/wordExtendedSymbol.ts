@@ -31,6 +31,28 @@ function nodes(node:Node) {
   return {symbol,fallback};
 }
 
+// Only the native symbol and its text-only compatibility copy can be
+// recreated by the clipboard. Any extra markup keeps the whole branch pinned.
+export function editableSymbolChoice(node:Node) {
+  const target=nodes(node);
+  if(!target?.fallback || !extendedSymbol(node))return false;
+  const {symbol,fallback}=target;
+  const [choice]=childrenOf(node);
+  const [text,extra]=childrenOf(fallback);
+  const plainContainer=(part:Node)=>part.children.every(child=>
+    child.kind==='element'||child.kind==='text'&&!child.value.trim());
+  return !!choice && plainContainer(node) && plainContainer(choice) && plainContainer(fallback)
+    && node.attributes.every(attr=>attr.name.namespaceUri===ns.xmlns &&
+      (attr.value===mc&&attr.name.localName===node.name.prefix || attr.value===ext&&attr.name.localName===symbol.name.prefix))
+    && choice.attributes.length===1 && choice.attributes[0]?.name.namespaceUri===''
+    && choice.attributes[0].name.localName==='Requires'
+    && !symbol.children.length && symbol.attributes.every(attr=>attr.name.namespaceUri===ext &&
+      (attr.name.localName==='font'||attr.name.localName==='char'))
+    && !fallback.attributes.length && !extra && !!text && text.name.localName==='t'
+    && (text.name.namespaceUri===ns.wordprocessingml||text.name.namespaceUri===ns.strictWordprocessingml)
+    && !text.attributes.length && text.children.length===1 && text.children[0]?.kind==='text';
+}
+
 export function extendedSymbol(node:Node){
   const tag=nodes(node)?.symbol;
   if(!tag)return;

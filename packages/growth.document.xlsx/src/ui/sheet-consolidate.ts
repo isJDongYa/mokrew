@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { WorkbookContext } from './sheet-workbench.js';
+import type { EditOf, SpreadsheetEdit, WorkbookContext } from './sheet-workbench.js';
 import { errorText } from '@mokrew/contracts/schema';
 import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { readOpened, readRevision, readPreview } from './sheet-action-results.js';
@@ -53,7 +53,7 @@ const unquote=(name:string)=>name.startsWith("'")&&name.endsWith("'")?name.slice
 const equal=(one:string,two:string)=>one.toLowerCase()===two.toLowerCase();
 
 export function openConsolidation(app:Workbench,sheetId:string,range:string,sheets:Source[],
-    read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,
+    read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:SpreadsheetEdit)=>Promise<void>,
     locate:(cell:string)=>void,context?:ConsolidationContext):void {
   const t=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
   const title=context?.pivotSource?t('合并计算透视来源','Consolidate source for PivotTable'):t('合并计算','Consolidate');
@@ -145,7 +145,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
   const books=new Map<string,Book>();
   let activeBook:Book|undefined;
   let pending:AbortController|undefined;
-  let preview:{command:Fields;report:Report;revision?:number}|undefined;
+  let preview:{command:Omit<EditOf<'sheet.consolidateRanges'>,'kind'>;report:Report;revision?:number}|undefined;
   let applying=false;
   const stale=()=>new Error(t('工作簿已更改，请重新预览。','The workbook changed. Refresh the preview.'));
   function readReference(value:string):Reference {

@@ -8,6 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { readRuleType, readRuleOperator, readVisual } from './sheet-planned-edits.js';
+import { optionalField } from '@mokrew/contracts/field-values';
+import type { SpreadsheetEdit } from './sheet-workbench.js';
 import {conditionalSample} from './sheet-conditional-gallery.js';
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -24,7 +27,7 @@ export type SheetConditionalRule = {
 type Fields = Record<string, unknown>;
 
 export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLElement, sheetId: string, range: string,
-  allRules: readonly SheetConditionalRule[], apply: (command: Fields) => Promise<void>,
+  allRules: readonly SheetConditionalRule[], apply: (command: SpreadsheetEdit) => Promise<void>,
   preview: (rule?: SheetConditionalRule) => void, readScale:()=>Promise<Fields>): void {
   const label = (zh: string, en: string) => app.language.startsWith('zh') ? zh : en;
   let rules=allRules;
@@ -97,8 +100,8 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
   ];
   let scale:Promise<Fields>|undefined,hovered:HTMLElement|undefined;
   for(const {title,visual} of visuals) {
-    const type=visual.kind;
-    const rule={ranges:[range],priority:1,type,visual,formulas:[],stopIfTrue:false};
+    const type=readRuleType(visual.kind);
+    const rule={ranges:[range],priority:1,type,...optionalField('visual',readVisual(visual)),formulas:[],stopIfTrue:false};
     const sample=button(title,()=>run({kind:'sheet.setConditionalFormattingRule',sheetId,...rule}));
     sample.dataset.visualRule=type;
     sample.prepend(element('span','',type==='iconSet'?'● ● ●':''));
@@ -122,6 +125,10 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
   let selected = 0;
   let show = false;
   let pending = false;
+  function editableRule(rule:SheetConditionalRule) {
+    const {type,operator,visual,...rest}=rule;
+    return {...rest,type:readRuleType(type),...optionalField('operator',readRuleOperator(operator)),...optionalField('visual',readVisual(visual))};
+  }
   const describe = (rule: SheetConditionalRule) => {
     if (rule.type === 'expression') return '=' + rule.formulas[0];
     if (rule.type === 'cellIs') return [comparisons[rule.operator ?? '']?.[1] ?? rule.operator, ...rule.formulas].join(' ');
@@ -147,7 +154,7 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
       const left=rule.ranges.flatMap(remainder);
       status.textContent=left.length?label('移除后保留 ','Remaining ranges ')+left.join(' '):label('将移除整条规则。','The entire rule will be removed.');
       editor.replaceChildren(button(label('确认移除','Confirm removal'),()=>run(left.length?
-        {...rule,kind:'sheet.setConditionalFormattingRule',sheetId,ruleId:rule.id,ranges:left}:
+        {...editableRule(rule),kind:'sheet.setConditionalFormattingRule',sheetId,ruleId:rule.id,ranges:left}:
         {kind:'sheet.deleteConditionalFormattingRule',sheetId,ruleId:rule.id})));
     } else run({ kind: 'sheet.deleteConditionalFormattingRule', sheetId, ruleId: rule.id });
   }, 'trash-2');
@@ -213,9 +220,9 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
   function move(direction: number) {
     const rule = rules[selected];
     const neighbor = rules[selected + direction];
-    if (rule && neighbor) run({ ...rule, kind: 'sheet.setConditionalFormattingRule', sheetId, ruleId: rule.id, priority: neighbor.priority });
+    if (rule && neighbor) run({ ...editableRule(rule), kind: 'sheet.setConditionalFormattingRule', sheetId, ruleId: rule.id, priority: neighbor.priority });
   }
-  function run(command: Fields) {
+  function run(command: SpreadsheetEdit) {
     if (pending) return;
     pending = true;
     refresh();
@@ -325,10 +332,10 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
         }
         if (underline.value && underline.value !== originalFont?.underline) format.underline = underline.value;
       }
-      run({ ...rule, kind: 'sheet.setConditionalFormattingRule', sheetId, ...(rule && {ruleId: rule.id}),
-        ranges: addresses, type: type.value, priority: rule?.priority ?? 1,
-        stopIfTrue: options.hidden ? rule?.stopIfTrue : stop.checked,
-        ...(editableType ? { operator: type.value === 'cellIs' ? operator.value : undefined, formulas } : {}),
+      run({ ...(rule&&editableRule(rule)), kind: 'sheet.setConditionalFormattingRule', sheetId, ...(rule && {ruleId: rule.id}),
+        ranges: addresses, type: readRuleType(type.value), priority: rule?.priority ?? 1,
+        ...optionalField('stopIfTrue',options.hidden ? rule?.stopIfTrue : stop.checked),
+        ...(editableType ? { ...optionalField('operator',type.value === 'cellIs' ? readRuleOperator(operator.value) : undefined), formulas } : {}),
         ...(Object.keys(format).length ? { format } : {}),
       });
     });

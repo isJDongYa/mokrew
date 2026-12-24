@@ -8,19 +8,19 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { EditOf, SpreadsheetEdit } from './sheet-workbench.js';
 import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import { button, element, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import { filterConditions } from './sheet-filter-conditions.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
-import type { Fields } from '@mokrew/contracts/field-values';
 
 export type WorksheetFilterValue = { date?:{year:number;month:number;day:number}; key: string; label: string; count: number; selected: boolean };
 type WorksheetFilterMonth = { key:string; year:number; month:number; count:number; selected:boolean };
 export type WorksheetFilterChoices = { header?:string; dateSystem?:'1900'|'1904'|'strict1900'; colors?:{fill:string[];font:string[]};columnType?:'text'|'number'|'date'; choices:readonly WorksheetFilterValue[]; months?: readonly WorksheetFilterMonth[] };
 type FilterEditing = {
   values(signal: AbortSignal): Promise<WorksheetFilterChoices>;
-  dispatch(command: Fields): Promise<void>;
+  dispatch(command: SpreadsheetEdit): Promise<void>;
   sortAllowed: boolean;
   filterAllowed: boolean;
   tableId?: string;
@@ -37,14 +37,14 @@ export type WorksheetAutoFilter = { reference?: string; columns: {
 }[]; sortState?: WorksheetSortState };
 export type WorksheetSortState = { reference:string;columnSort?:boolean;conditions:{reference:string;descending?:boolean}[] };
 
-export function numericFilterCriteria(lower: string | undefined, upper: string | undefined): Fields {
+export function numericFilterCriteria(lower: string | undefined, upper: string | undefined): {kind:'custom';and:true;conditions:{operator:'greaterThanOrEqual'|'lessThanOrEqual';value:string}[]} {
   const min = lower?.trim() || undefined;
   const max = upper?.trim() || undefined;
   if ((!min && !max) || min !== undefined && !Number.isFinite(Number(min))
       || max !== undefined && !Number.isFinite(Number(max)) || min && max && Number(min) > Number(max)) {
     throw new RangeError('请输入有效的数值区间 / Enter a valid numeric range');
   }
-  const conditions: { operator: string; value: string; }[] = [];
+  const conditions: ReturnType<typeof numericFilterCriteria>['conditions'] = [];
   if (min) conditions.push({ operator: 'greaterThanOrEqual', value: min });
   if (max) conditions.push({ operator: 'lessThanOrEqual', value: max });
   return { kind: 'custom', and: true, conditions };
@@ -67,8 +67,8 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
     indicator.title = [caption,sorting].filter(Boolean).join(' · ');
     return indicator;
   }
-  const commit = async (next: Fields | null, color?: string) => edit?.dispatch({
-    kind: 'sheet.setAutoFilterColumn', sheetId, reference: filter.reference, columnId, criteria: next,
+  const commit = async (next: EditOf<'sheet.setAutoFilterColumn'>['criteria'], color?: string) => edit?.dispatch({
+    kind: 'sheet.setAutoFilterColumn', sheetId, ...optionalField('reference', filter.reference), columnId, criteria: next,
     ...(edit.tableId ? {tableId:edit.tableId} : {}),
     ...(color ? { color } : {}),
     ...(next===null ? {clearFilteredRows:true} : {}),
@@ -117,6 +117,7 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
     const actions = element('div','worksheet-filter-actions');
     const sort = (order: 'ascending'|'descending',paint?:{sortBy:'cellColor'|'fontColor';color:string}) => app.act(async () => {
       app.popups.close();
+      if(!filter.reference)return;
       await edit.dispatch({ kind:'sheet.sortRange',sheetId,range:filter.reference,hasHeader:true,keys:[{ column:columnId+1,order,...paint }],
         ...(edit.tableId ? {tableId:edit.tableId} : {}) });
     });
@@ -166,7 +167,7 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
       if (panel.isConnected) app.popups.close();
       if (!changed&&!search.value.trim()) return;
       await commit(state.length === choices.length ? null : {
-        kind:'values',values:state.filter(Boolean),blank:state.includes(''),
+        kind:'values',dateGroups:[],values:state.filter(Boolean),blank:state.includes(''),
       });
     }),undefined,'primary-button');
     const footer = element('div','actions');
@@ -348,7 +349,7 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
           app.popups.close();
           const dateGroups=group?[group.criterion]:undefined;
           await commit({kind:'values',blank:!group&&!first.key,values:group||!first.key?[]:[first.key],
-            ...(dateGroups?{dateGroups,calendarType:'gregorian'}:{})});
+            dateGroups:dateGroups??[],...(dateGroups?{calendarType:'gregorian'}:{})});
         }),undefined,'worksheet-filter-only');
         quick.textContent=label('仅筛选此项','Filter only');
         quick.disabled=only.disabled=!edit?.filterAllowed;
@@ -459,7 +460,7 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
 }
 
 function openMonths(app:Workbench,anchor:HTMLElement,local:(zh:string,en:string)=>string,months:readonly WorksheetFilterMonth[],
-  blank:WorksheetFilterValue|undefined,commit:(criteria:Fields)=>Promise<void>): void {
+  blank:WorksheetFilterValue|undefined,commit:(criteria:EditOf<'sheet.setAutoFilterColumn'>['criteria'])=>Promise<void>): void {
   if (!months.length) return;
   const panel = element('div','menu worksheet-filter-picker worksheet-filter-months');
   const title = local('按月份分组筛选','Filter by month');
@@ -480,7 +481,7 @@ function openMonths(app:Workbench,anchor:HTMLElement,local:(zh:string,en:string)
     return box;
   };
   const apply = button(local('确定','Apply'),()=>app.act(async()=>{
-    const dateGroups = months.flatMap(({year,month},index)=>itemAt(checked, index).checked ? [{year,month,grouping:'month'}] : []);
+    const dateGroups = months.flatMap(({year,month},index)=>itemAt(checked, index).checked ? [{year,month,grouping:'month' as const}] : []);
     app.popups.close();
     await commit({kind:'values',values:[],dateGroups,blank:blankChoice?.checked===true,calendarType:'gregorian'});
   }),undefined,'primary-button');

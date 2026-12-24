@@ -8,17 +8,17 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { SheetSelection } from './sheet-workbench.js';
+import { readFillEdits } from './sheet-planned-edits.js';
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { records, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { type Fields } from '@mokrew/contracts/field-values';
 
 type Operation = 'add' | 'subtract' | 'multiply' | 'divide';
 type Direction = 'above' | 'below' | 'left' | 'right' | 'text';
 type Apply = (options:Fields)=>Promise<void>;
 
-export function sheetFillTools(tools:OfficeTools, active:()=>SheetSelection, read:(request:Fields)=>Promise<Fields>,
-    batch:(commands:Fields[])=>Promise<void>): MenuAction[] {
+export function sheetFillTools(tools:SheetTools, active:()=>SheetSelection, read:(request:Fields)=>Promise<Fields>,
+    batch:(commands:SingleEdit[])=>Promise<void>): MenuAction[] {
   const label=(zh:string,en:string)=>tools.label([zh,en]);
   const selection=()=>{
     const current=active();
@@ -38,7 +38,7 @@ export function sheetFillTools(tools:OfficeTools, active:()=>SheetSelection, rea
       verify();
       const plan=await read({view:'selection-fill',...target,...options});
       verify();
-      const commands=records(plan.commands);
+      const commands=readFillEdits(plan.commands ?? []);
       if (commands.length) await batch(commands);
     };
   };
@@ -61,7 +61,7 @@ export function sheetFillTools(tools:OfficeTools, active:()=>SheetSelection, rea
   ];
 }
 
-function openFillDialog(tools:OfficeTools,apply:Apply,title:string,operation?:Operation,verb?:string) {
+function openFillDialog(tools:SheetTools,apply:Apply,title:string,operation?:Operation,verb?:string) {
   const label=(zh:string,en:string)=>tools.label([zh,en]);
   const dialog=element('dialog','sheet-settings sheet-fill-dialog');
   dialog.setAttribute('aria-label',title);

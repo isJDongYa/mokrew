@@ -8,13 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { readCellEdits, readRecordEdits } from './sheet-planned-edits.js';
+import type { SpreadsheetEdit, SelectedDrawing, WorkbookContext, SheetSelection, SheetWorkbench } from './sheet-workbench.js';
 import { readSolverPlan } from './sheet-action-results.js';
 import { isStringList, booleanFields, textFields, optionalText } from './sheet-inputs.js';
 import { workbookFinalized } from './workbook-view.js';
 import { omitUndefined, optionalField, itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import type { WorkbookContext } from './sheet-workbench.js';
-import type { SheetSelection, SheetWorkbench } from './sheet-workbench.js';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import type { SheetMenuExtras } from './sheet-edit-controls.js';
 import type { createSheetSelectionActions } from './sheet-selection-actions.js';
@@ -99,7 +99,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
     });
   }
 
-  function tabs(drawing: Fields | undefined, bindMenus: (toggle: () => void, menu: SheetMenuExtras) => void) {
+  function tabs(drawing: SelectedDrawing | undefined, bindMenus: (toggle: () => void, menu: SheetMenuExtras) => void) {
     return sheetRibbon(sheetHost, sheets(), () => shared.selection, drawing, obj(shared.workbook.calculation),
         list(shared.workbook.namedStyles), obj(shared.workbook.theme), {...obj(shared.workbook.protection),
           final:workbookFinalized(shared.workbook)},
@@ -131,7 +131,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
             await shared.pending;
             return (await shared.read(fields, signal)).content;
           };
-          const apply = (command: Fields) => shared.dispatch(command);
+          const apply = (command: SpreadsheetEdit) => shared.dispatch(command);
           const locate = (cell: string, end?:string) => { shared.grid?.locate(selection.sheet, cell, end, end!==undefined); };
           if (tool==='appendSheets'||tool==='compareRanges') {
             const book=shared.document?.id;
@@ -144,7 +144,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
               return {...snapshot,revision};
             },async plan=>{
               if(shared.document?.id!==book||shared.document?.revision!==plan.revision||shared.document?.mode!=='edit')throw stale();
-              await apply({kind:'document.batch',commands:plan.commands});
+              await apply({kind:'document.batch',commands:readRecordEdits(plan.commands)});
             },(sheet,ref)=>{if(book===shared.document?.id)shared.grid?.locate(sheet,ref)});
           } else if (tool === 'splitWorksheet') {
             openSheetWorkbookSplit(app,anchor,selection,scope,async()=>{
@@ -191,7 +191,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
             await shared.pending;
             if (shared.document?.id!==plan.id || shared.document.revision!==plan.revision || shared.document.mode!=='edit') throw new Error(local(
               ['工作簿已更改，请重新求解。','The workbook changed. Run Solver again.']));
-            await shared.write({kind:'document.batch',commands:plan.commands});
+            await shared.write({kind:'document.batch',commands:plan.commands??[]});
             return shared.document.revision!==plan.revision;
           });
           else if (tool === 'spelling') checkSheetSpelling(anchor,selection);
@@ -205,7 +205,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
             if (!current || shared.document?.revision!==current.revision || shared.document.id!==current.id) throw new Error(local(
               ['工作簿已更改，请重新预览。','The workbook changed. Preview it again.']));
             return {id:current.id,revision:current.revision,skipped:number(content.skipped),
-              values:list(content.values).map(value=>({cell:text(value.cell),value:number(value.value)})),commands:list(content.commands)};
+              values:list(content.values).map(value=>({cell:text(value.cell),value:number(value.value)})),commands:readCellEdits(content.commands ?? [])};
           },async plan=>{
             if (shared.document?.id!==plan.id || shared.document.revision!==plan.revision || shared.document.mode!=='edit') throw new Error(local(
               ['工作簿已更改，请重新预览。','The workbook changed. Preview it again.']));

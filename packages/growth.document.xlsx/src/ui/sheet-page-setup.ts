@@ -8,12 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { finite, optional, shape, choice as option, reader } from '@mokrew/contracts/response-checks';
+import type { SingleEdit, SpreadsheetEdit } from './sheet-workbench.js';
+import { optionalField, itemAt, isList, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { readSheetSettings } from './sheet-inputs.js';
 import { sheetColumn, sheetRange, isSheetPaperSize, sheetPaperDimensions, sheetPaperSizes } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, stringValue } from '@mokrew/contracts/field-values';
-import type { Fields } from '@mokrew/contracts/field-values';
 import { printHeading, readPrintRuns } from './sheet-print-view.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -22,18 +22,20 @@ export const lastMarginsKey='mokrew:xlsx:last-margins';
 export function saveMargins(values:Fields) {
   try {localStorage.setItem(lastMarginsKey,JSON.stringify(values))} catch { /* Optional preference */ }
 }
-export function previousMargins(): Fields|undefined {
+export function previousMargins() {
   try {
     const stored=readSheetSettings(localStorage.getItem(lastMarginsKey));
-    const pairs=['left','right','top','bottom','header','footer'].map(key=>[key,stored[key]] as const);
-    if(pairs.every(([,value])=>typeof value==='number' && value>=0 && value<=40)) return Object.fromEntries(pairs);
+    const {left,right,top,bottom,header,footer}=stored;
+    const valid=(n:unknown):n is number=>typeof n==='number'&&n>=0&&n<=40;
+    if(valid(left)&&valid(right)&&valid(top)&&valid(bottom)&&valid(header)&&valid(footer))
+      return {left,right,top,bottom,header,footer};
   } catch { /* A stale preference is not a document error. */ }
   return undefined;
 }
 export type RangePicker = (change:(value:string)=>void)=>void|(()=>void);
 
 export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[], selection:string,
-    pick:RangePicker, dispatch:(edit:Fields)=>Promise<void>,
+    pick:RangePicker, dispatch:(edit:SpreadsheetEdit)=>Promise<void>,
     previewTools:{pageHeadings:(fields:Fields)=>Promise<Fields>;pictureUrl:(resource:string)=>Promise<string>},initialPage=0) {
   const t=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
   const data=object(sheet.printSettings);
@@ -346,27 +348,33 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     const pageSetup={blackAndWhite:monochrome.checked,
       ...(Number(quality.value)!==dpi?{horizontalDpi:Number(quality.value),verticalDpi:Number(quality.value),usePrinterDefaults:false}:{}),
       ...(numbered?{useFirstPageNumber:true,firstPageNumber:Number(pageNumber)}:setup.useFirstPageNumber?{useFirstPageNumber:false}:{}),
-      orientation:orientation.value,pageOrder:order.value,errors:errors.value,cellComments:comments.value,
+      orientation:reader(option('default','portrait','landscape'))(orientation.value),
+      pageOrder:reader(option('downThenOver','overThenDown'))(order.value),
+      errors:reader(option('displayed','blank','dash','NA'))(errors.value),
+      cellComments:reader(option('none','asDisplayed','atEnd'))(comments.value),
       // fitToPage selects the active mode. Keep the other mode's settings for switching back.
       ...(scale.disabled ? { fitToWidth: width.valueAsNumber, fitToHeight: height.valueAsNumber } : { scale: scale.valueAsNumber }) };
     const printOptions={horizontalCentered:horizontal.checked,verticalCentered:vertical.checked,headings:headings.checked,gridLines:lines.checked};
-    const pageMargins=Object.fromEntries(cm.map(({key,value})=>[key,value()]));
+    const [top,bottom,left,right,header,foot]=cm.map(side=>side.value());
+    if(top===undefined||bottom===undefined||left===undefined||right===undefined||header===undefined||foot===undefined)return;
+    const pageMargins={top,bottom,left,right,header,footer:foot};
     const headerFooter={...Object.fromEntries(Object.keys(fields).map(key=>[key,bandText(key)])),differentFirst:first.checked,differentOddEven:even.checked};
-    const commands:Fields[]=[];
+    const commands:SingleEdit[]=[];
+    const measure=reader(optional(shape({value:finite,unit:option('mm','cm','in','pt','pc','pi')})),'page dimension');
     for(const target of [sheet,...other.filter(i=>i.item.checked).map(i=>i.s)]) {
       // Leaving an existing vendor code alone must not resubmit it as a new setting.
       const same = target === sheet && (current.custom ? paper.value==='custom' : Number(paper.value)===currentId);
-      const stock = same&&setup.paperSize!==undefined ? {} : paper.value==='custom' ? {paperWidth:setup.paperWidth,paperHeight:setup.paperHeight}
+      const stock = same&&setup.paperSize!==undefined ? {} : paper.value==='custom' ? {...optionalField('paperWidth',measure(setup.paperWidth)),...optionalField('paperHeight',measure(setup.paperHeight))}
         : isSheetPaperSize(Number(paper.value)) ? {paperSize:Number(paper.value),paperWidth:null,paperHeight:null} : {};
-      commands.push({kind:'sheet.setProperties',sheetId:target.id,fitToPage:scale.disabled},
-        {kind:'sheet.setPrintSettings',sheetId:target.id,pageSetup:{...pageSetup,...stock},pageMargins,printOptions,headerFooter});
+      commands.push({kind:'sheet.setProperties',sheetId:stringValue(target.id),fitToPage:scale.disabled},
+        {kind:'sheet.setPrintSettings',sheetId:stringValue(target.id),pageSetup:{...pageSetup,...stock},pageMargins,printOptions,headerFooter});
     }
     function defined(name:string,values:string[],previous:unknown) {
       if(values.join(',')===unqualify(previous).join(','))return;
       const prefix="'"+stringValue(sheet.name).replaceAll("'","''")+"'!";
       const formula=values.map(v=>prefix+v.replaceAll('$','').replace(/([A-Z]+|\d+)/gu,'$$$1')).join(',');
-      commands.push({kind:formula?'workbook.upsertDefinedName':'workbook.deleteDefinedName',name:name==='Print_Bottom_Titles'?name:'_xlnm.'+name,
-        scopeSheetId:sheet.id,...(formula?{formula}:{})});
+      const named={name:name==='Print_Bottom_Titles'?name:'_xlnm.'+name,scopeSheetId:stringValue(sheet.id)};
+        commands.push(formula?{...named,kind:'workbook.upsertDefinedName',formula}:{...named,kind:'workbook.deleteDefinedName'});
     }
     defined('Print_Area',areas,sheet.printArea);
     defined('Print_Titles',[row,col].filter(Boolean),sheet.printTitles);

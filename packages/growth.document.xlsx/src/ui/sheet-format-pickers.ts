@@ -8,15 +8,14 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { optionalField, omitUndefined, itemAt, isList } from '@mokrew/contracts/field-values';
+import type { SheetTools } from './sheet-workbench.js';
+import { optionalField, omitUndefined, itemAt, isList, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { readSheetSettings, isSheetRecord } from './sheet-inputs.js';
 import { sheetInstalledFonts, sheetFontMatch, sheetThemeFonts, sheetPinnedFonts } from './sheet-font-catalog.js';
 import { splitTool } from './sheet-style-actions.js';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
-import { object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { sheetTextFamily } from '@mokrew/xlsx-shared/text-layout';
 import type { Cell } from './sheet-cell.js';
 
@@ -32,7 +31,7 @@ type FormatPicker = {
 };
 let pickerSequence = 0;
 
-export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLButtonElement {
+export function sheetFormatPicker(tools:SheetTools, spec:FormatPicker): HTMLButtonElement {
   const label = tools.label(spec.caption);
   const current = spec.choices.find(choice=>choice.value===spec.value);
   const summary = spec.mixed ? tools.label(['混合','Mixed']) : current?.label || spec.value || label;
@@ -295,7 +294,7 @@ function addSwatch(node:HTMLElement,swatch:string|undefined): void {
   node.prepend(chip);
 }
 
-export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fields, mixed:boolean,
+export function sheetColorPicker(tools:SheetTools, role:'fill'|'font', style:Fields, mixed:boolean,
   palette:SheetPalette, apply?: (source?:Fields)=>void): HTMLElement {
   const fill = role==='fill';
   const label = tools.label(fill ? ['填充颜色','Fill color'] : ['字体颜色','Font color']);

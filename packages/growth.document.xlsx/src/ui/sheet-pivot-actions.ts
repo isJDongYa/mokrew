@@ -8,9 +8,9 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
+import type { EditOf, SheetTools, SheetSelection } from './sheet-workbench.js';
+import { optionalField, itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { isSheetList } from './sheet-inputs.js';
-import type { SheetSelection } from './sheet-workbench.js';
 import {generatePivotReference,togglePivotReference} from './sheet-pivot-reference.js';
 import {gridPickButton} from './sheet-tool-controls.js';
 import type {RangePicker} from './sheet-page-setup.js';
@@ -18,12 +18,11 @@ import {splitTool} from './sheet-style-actions.js';
 import { openFilterConnections } from './sheet-pivot-slicer-editor.js';
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools, OfficeField } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeField } from '@mokrew/document/ui/office-ribbon';
 
 const enabled=new WeakMap<HTMLElement,boolean>();
 const colors=['#65798a','#3679af','#db753a','#7a7e85','#ce9a28','#4489b3','#56865b'];
-export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelection,
+export function pivotActions(tools:SheetTools,sheet:Fields,target:SheetSelection,
   bridge:{read:(fields:Fields)=>Promise<Fields>;locate:(id:string,ref:string)=>void;drawingGrid:()=>HTMLElement|undefined;pick:RangePicker;pickSheet:RangePicker;selectAreas:(refs:string[])=>void},sheets:Fields[]) {
   const table=records(sheet.pivotReports).find(report=>{
     const b=sheetRange(stringValue(report.reference));
@@ -40,11 +39,14 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const group=labels?object(isSheetList(table.hierarchy)?table.hierarchy[target.row-row]:undefined):{};
   const active=labels?group.field??table.rowField:value||table.columnField===null?table.valueField:table.columnField;
   const fieldName=names[Number(active)]??'';
-  const base={sheetId:target.sheet,pivotId:table.id};
-  const edit=(change:Fields)=>({...base,kind:'sheet.setPivotOptions',...change});
-  const revise=(change:Fields,extra:Fields={})=>({...base,kind:'sheet.revisePivotFields',rowField:table.rowField,
-    columnField:table.columnField,valueField:table.valueField,subtotal:table.subtotal,presentation:{...p,...change},...extra});
-  const refresh=(update:Fields={})=>({...base,kind:'sheet.refreshPivotCache',...update});
+  const base={sheetId:target.sheet,pivotId:stringValue(table.id)};
+  const edit=(change:Fields):EditOf<'sheet.setPivotOptions'>=>({...base,kind:'sheet.setPivotOptions',...change});
+  const rowField=typeof table.rowField==='number'?table.rowField:undefined;
+  const revise=(change:Fields,extra:Omit<EditOf<'sheet.revisePivotFields'>,'kind'|'sheetId'|'pivotId'>={}):EditOf<'sheet.revisePivotFields'>=>({...base,kind:'sheet.revisePivotFields',...optionalField('rowField',rowField),
+      ...optionalField('columnField',typeof table.columnField==='number'||table.columnField===null?table.columnField:undefined),
+    ...optionalField('valueField',typeof table.valueField==='number'?table.valueField:undefined),
+    ...optionalField('subtotal',typeof table.subtotal==='string'?table.subtotal:undefined),presentation:{...p,...change},...extra});
+  const refresh=(update:Fields={}):EditOf<'sheet.refreshPivotCache'>=>({...base,kind:'sheet.refreshPivotCache',...update});
   const source=object(table.source);
   const label=(zh:string,en:string)=>tools.label([zh,en]);
   const text=(id:string,zh:string,en:string,v:unknown):OfficeField=>({id,label:[zh,en],value:String(v??'')});
@@ -87,8 +89,8 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const filters=(hide:boolean)=>tools.app.act(async()=>{
     const result=await bridge.read({view:'pivotFieldFilter',...base,cell:target.cell});
     if(result.error)throw new Error(String(result.error));
-    const filters=records(result.fields).filter(f=>!hide||f.index===active).map(f=>({field:f.index,
-      items:records(f.items).filter(item=>!hide||item.selected&&item.label!==target.value).map(i=>i.index)}));
+    const filters=records(result.fields).filter(f=>!hide||f.index===active).map(f=>({field:Number(f.index),
+      items:records(f.items).filter(item=>!hide||item.selected&&item.label!==target.value).map(i=>Number(i.index))}));
     if(filters.length)await tools.dispatch({...base,kind:'sheet.filterPivotField',filters});
   });
   const hide=tools.action(['隐藏当前项','Hide selected item'],'eye-off',()=>{
@@ -136,7 +138,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const hierarchy=isSheetList(table.hierarchy);
   const drill=(collapse:boolean)=>{
     const ready=group.index!==undefined&&group.collapsed===!collapse&&table.showDrill!==false;
-    const command={...base,kind:'sheet.setPivotGroupCollapsed',collapsed:collapse,rowIndex:group.index};
+    const command:EditOf<'sheet.setPivotGroupCollapsed'>={...base,kind:'sheet.setPivotGroupCollapsed',collapsed:collapse,...optionalField('rowIndex',typeof group.index==='number'?group.index:undefined)};
     return collapse?tools.command(['折叠字段','Collapse field'],'minus',ready?command:undefined):
       tools.menu(['展开字段','Expand field'],'plus',[
         tools.item([names[Number(group.child)]||'下一级字段',names[Number(group.child)]||'Next field'],ready?command:undefined)
@@ -147,15 +149,17 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const selection=sheetRange(target.range);
   const selectedRows=isSheetList(table.rowLabels)&&selection&&selection.start.column===b.start.column&&selection.end.column===b.start.column?
     table.rowLabels.slice(Math.max(0,selection.start.row-row),selection.end.row-row+1).filter(x=>x!=null):[];
-  const enabledGroup=labels&&!hierarchy&&!table.grouped&&!table.filtered;
+  const enabledGroup=rowField!==undefined&&labels&&!hierarchy&&!table.grouped&&!table.filtered;
   const groupingItems:MenuAction[]=[
     {label:label('组合选定内容','Group selection'),disabled:!enabledGroup||selectedRows.length<2,run:()=>{
+      if(rowField===undefined)return;
       tools.app.form(grouping,[{id:'name',label:label('组名称','Group name'),value:label('组合1','Group1')}],
-        v=>tools.dispatch(revise({},{grouping:{field:table.rowField,unit:'selection',members:selectedRows.map(String),name:v.name}})));
+        v=>tools.dispatch(revise({},{grouping:{field:rowField,unit:'selection',members:selectedRows.map(String),...optionalField('name',v.name)}})));
     }},
     {label:label('数值分组','Numeric grouping'),disabled:!enabledGroup||!selectedRows.length||selectedRows.some(x=>typeof x!=='number'),run:()=>{
+      if(rowField===undefined)return;
       tools.app.form(grouping,[{id:'step',label:label('步长','Interval'),value:'10',type:'number'}],
-        v=>tools.dispatch(revise({},{grouping:{field:table.rowField,unit:'range',interval:Number(v.step)}})));
+        v=>tools.dispatch(revise({},{grouping:{field:rowField,unit:'range',interval:Number(v.step)}})));
     }},
     tools.item(['取消组合','Ungroup'],table.grouped?revise({},{grouping:null}):undefined),
   ];
@@ -168,9 +172,9 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const connect=tools.action(['筛选器连接','Filter connections'],'link',anchor=>
     openFilterConnections(tools,anchor,target.sheet,table),{disabled:!connections.length});
   const one=tools.command(['刷新','Refresh'],'refresh-cw',refresh());
-  const all=new Map<unknown,Fields>();
+  const all=new Map<string|number,EditOf<'sheet.refreshPivotCache'>>();
   for(const owner of sheets)for(const report of records(owner.pivotReports))
-    if(report.cacheId!=null&&!all.has(report.cacheId))
+    if((typeof report.cacheId==='string'||typeof report.cacheId==='number')&&typeof owner.id==='string'&&typeof report.id==='string'&&!all.has(report.cacheId))
       all.set(report.cacheId,{kind:'sheet.refreshPivotCache',sheetId:owner.id,pivotId:report.id});
   const more=tools.menu(['刷新选项','Refresh options'],'chevron-down',[
     tools.item(['刷新数据','Refresh data'],refresh()),
@@ -284,7 +288,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   return {value,reportGroup,fieldGroup,dataGroup,reportActions,show,layout,styles};
 }
 
-function pivotCalculationMenu(tools:OfficeTools,table:Fields,base:Fields,onMember:boolean){
+function pivotCalculationMenu(tools:SheetTools,table:Fields,base:{sheetId:string;pivotId:string},onMember:boolean){
   const state=object(table.calculations),fields=records(state.fields),items=records(state.items);
   const label=(zh:string,en:string)=>tools.label([zh,en]);
   const names=isList(table.names)?table.names.map(String):[];
@@ -298,10 +302,10 @@ function pivotCalculationMenu(tools:OfficeTools,table:Fields,base:Fields,onMembe
     const apply=button(tools.app.tr('confirm'),()=>tools.app.act(async()=>{
       apply.disabled=true;
       try{
-        const update={...base,kind:'sheet.setPivotCalculation',mode,
-          ...(mode==='order'?{order:ordered.map(v=>v.index)}:{name:name.value,formula:formula.value})};
+        const update:EditOf<'sheet.setPivotCalculation'>={...base,kind:'sheet.setPivotCalculation',mode,
+          ...(mode==='order'?{order:ordered.map(v=>Number(v.index))}:{name:name.value,formula:formula.value})};
         await tools.dispatch(state.canIsolate?{kind:'document.batch',commands:[
-          {...base,kind:'sheet.refreshPivotCache',sourceRange:object(table.source).reference,isolate:true,separateCache:true},update,
+          {...base,kind:'sheet.refreshPivotCache',sourceRange:stringValue(object(table.source).reference),isolate:true,separateCache:true},update,
         ]}:update);
         close();
       }finally{apply.disabled=false}

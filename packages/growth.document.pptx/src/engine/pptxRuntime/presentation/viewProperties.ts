@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { readOnlyRecommendation, recommendedNamespace, recommendedUri } from '../ast/readOnlyRecommendation.js';
 import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationNamespaces, PresentationTheme } from '../presentationTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -39,23 +40,11 @@ const XMLNS = 'http://www.w3.org/2000/xmlns/';
 const GUIDE_EMU_NUMERATOR = 12_700;
 const GUIDE_EMU_DENOMINATOR = 8;
 
-// MS-PPTX 2.2.16. A recommendation is independent of modifyVerifier.
-const recommendedUri = '{1BD7E111-0CB8-44D6-8891-C1BB2F81B7CC}';
-const recommendedNamespace = 'http://schemas.microsoft.com/office/powerpoint/2017/10/main';
-
-function recommendation(settings: OoxmlXmlElement | undefined, p: string) {
-  const list = child(settings, p, 'extLst');
-  const slots = list ? childOoxmlElements(list, p, 'ext')
-    .filter(ext => getOoxmlAttribute(ext, '', 'uri')?.toUpperCase() === recommendedUri) : [];
-  const values = slots.flatMap(slot => childOoxmlElements(slot, recommendedNamespace, 'readonlyRecommended'));
-  return { list, slot: slots[0], node: values[0], conflict: slots.length > 1 || values.length > 1 };
-}
-
 function writeRecommendation(entries: Map<string, Uint8Array>, inspection: ReturnType<typeof inspectPptxPackage>, value: boolean) {
   const part = openPptxPresentationPropertiesPart(entries, inspection);
   const { settings, profile } = part;
   const p = profile.presentationml;
-  const { slot, node, conflict } = recommendation(settings, p);
+  const { slot, node, conflict } = readOnlyRecommendation(settings, p);
   if (conflict) throw new Error('Ambiguous PPTX read-only recommendation');
   const list = ensureChild(settings, 'extLst', p, []);
   const ext = slot ?? ooxmlElement(ooxmlName(list.name.prefix, 'ext', p),
@@ -70,9 +59,9 @@ function writeRecommendation(entries: Map<string, Uint8Array>, inspection: Retur
 
 export function parsePptxViewProperties(entries: OoxmlArchiveEntries, part: { partPath: string } | undefined, profile: PresentationNamespaces, presentationRoot: OoxmlXmlElement | undefined, theme: PresentationTheme | undefined, settingsRoot: OoxmlXmlElement | undefined, captureExtensions?: (tree: OoxmlXmlDocument, part: string) => void) {
   const defaults: ReturnType<typeof defaultPptxViewProperties> & ReturnType<typeof import('../ast/slideViewport.js').currentPptxView> = defaultPptxViewProperties();
-  const advice = recommendation(settingsRoot, profile.presentationml);
+  const advice = readOnlyRecommendation(settingsRoot, profile.presentationml);
   const extended = {
-    readOnlyRecommended: xmlBoolean(attribute(advice.node, 'val'), false),
+    readOnlyRecommended: xmlBoolean(getOoxmlAttribute(advice.node, '', 'val'), false),
     ...(advice.conflict ? { conflictingRecommendation: true } : {}),
     ...(hasPptxExtendedSlideGuides(presentationRoot) ? { extendedGuides: true } : {}),
     ...(hasPptxExtendedSlideGuides(presentationRoot, notesList) ? { extendedNotesGuides: true } : {}),

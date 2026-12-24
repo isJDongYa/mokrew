@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit as NativeEdit, BatchEdit } from '../engine/xlsxRuntime/editor/commands.js';
 import type { Tab } from '@mokrew/workbench/workbench';
 import type { documentImages } from '@mokrew/document/ui/office-images';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -17,6 +18,18 @@ import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
 import type { DataContext } from './sheet-local-data.js';
 import type { Cell } from './sheet-cell.js';
+
+export type SheetTools = import('@mokrew/document/ui/office-ribbon').OfficeTools<SpreadsheetEdit>;
+export type SheetOfficeView = OfficeView<SpreadsheetEdit>;
+// Cross-document copies are resolved by the document service before native edits run.
+type WorksheetCopy = {kind:'workbook.copyWorksheetFrom';sourceId:string;sourceRevision:number;sheetId:string;name:string;position:number;state?:'visible'|'hidden'|'veryHidden'};
+// Model the serialized command object, preserving the required members of each variant.
+type CommandFields<T> = { [K in keyof T]: T[K] };
+export type SingleEdit = CommandFields<NativeEdit> | WorksheetCopy;
+export type SpreadsheetEdit = SingleEdit | (Omit<BatchEdit,'commands'> & {commands:readonly SingleEdit[]});
+export type { SourceCommand } from '../engine/xlsxRuntime/spreadsheet/commandProtocol.js';
+export type EditOf<K extends SpreadsheetEdit['kind']> = Extract<SpreadsheetEdit, {kind: K}>;
+export type SelectedDrawing = Fields & { id: string };
 
 export type SheetWrite = SheetInputChange & { result?: SheetInputResult };
 export type SelectionHost = {
@@ -31,8 +44,8 @@ export type SelectionHost = {
   readonly pending: Promise<unknown>;
   sheets(): Fields[];
   read(fields: Fields, signal?: AbortSignal): Promise<{ document: { revision: number }; content: Fields }>;
-  write(command: Fields, selection?: SheetViewAnchor, input?: SheetWrite, sortOrigin?: SheetViewAnchor): Promise<void>;
-  dispatch(command: Fields): Promise<void>;
+  write(command: SpreadsheetEdit, selection?: SheetViewAnchor, input?: SheetWrite, sortOrigin?: SheetViewAnchor): Promise<void>;
+  dispatch(command: SpreadsheetEdit): Promise<void>;
   commitInput(wait?: boolean): Promise<void> | undefined;
   scheduleRibbon(): void;
 };
@@ -51,7 +64,7 @@ export type WorkbookContext = SelectionHost & {
   pictureUrl: ReturnType<typeof documentImages>['url'];
 };
 
-export type SheetWorkbench = OfficeView & {
+export type SheetWorkbench = SheetOfficeView & {
   sheetData: (kind:'protection-verifier'|'shareRange'|'surveyIntake'|'selection-sort'|'selection-region'|'table-style-preview'|'grid'|'delimitedTarget',request:Fields) => Promise<Fields>;
   localData:DataContext;
   openSheetWindow?:()=>Promise<void>;

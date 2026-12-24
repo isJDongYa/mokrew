@@ -982,7 +982,7 @@ export function applyXlsxSetChartCategoryAxisEdit(entries: Map<string, Uint8Arra
     writeChartPart(entries, part, document);
 }
 
-export function applyXlsxSetChartTrendlineEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & {seriesIndex:number;trendType:string;forward?:number;period?:number;displayEquation?:boolean}) {
+export function applyXlsxSetChartTrendlineEdit(entries: Map<string, Uint8Array>, edit: DrawingKey & {seriesIndex:number;trendType?:string;forward?:number;period?:number;displayEquation?:boolean}) {
     const { context, part, document, area, ns, prefix } = chartEditingContext(entries, edit);
     if (edit.displayEquation !== undefined && typeof edit.displayEquation !== 'boolean') throw new Error('Invalid XLSX trendline equation visibility');
     const plotted = ['barChart', 'lineChart', 'areaChart', 'scatterChart'];
@@ -1616,7 +1616,7 @@ export function applyXlsxDeleteDrawingEdit(entries: Map<string, Uint8Array>, edi
 }
 
 /** Rebinds the original native chart object and its chart-part graph to a separate chart sheet. */
-export function applyXlsxMoveChartToSheetEdit(entries: Map<string, Uint8Array>,edit: DrawingKey & {targetSheetId?:string;anchor?:DrawingAnchor;name:string}) {
+export function applyXlsxMoveChartToSheetEdit(entries: Map<string, Uint8Array>,edit: DrawingKey & ({targetSheetId:string;anchor?:DrawingAnchor;name?:string}|{targetSheetId?:never;name:string})) {
     const before = snapshotXlsxPartState(entries);
     const context=drawingContext(entries,edit.sheetId);
     const target=parseXlsxWorksheetModel(entries,edit.sheetId).drawings.find(item=>item.id===edit.drawingId);
@@ -1658,6 +1658,7 @@ export function applyXlsxMoveChartToSheetEdit(entries: Map<string, Uint8Array>,e
     writeXlsxPartTree(entries, destination, {...source.document,children:[destinationRoot]});
     updateOoxmlContentTypes(entries,{overrides:{[destination]:DRAWING_CONTENT_TYPE}}, xlsxPartDrafts(entries));
     updateOoxmlRelationships(entries,destination,{upsert:associations.map(({id,type,target,targetMode})=>({id,type,target,targetMode}))}, xlsxPartDrafts(entries));
+    if(typeof edit.name!=='string')throw new TypeError('A new chart sheet requires a name');
     appendXlsxStandaloneChartSheet(entries,edit.name,destination);
     qualifyStandaloneChartReferences(entries,target.chartPartPath,context);
     source.root.children.splice(source.root.children.indexOf(oldAnchor),1);

@@ -316,7 +316,8 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
     const next = editDraft(input, command, adjacentId);
     if (next.ast === input.ast) return repair ? { ...working, result: next.result } : next;
     if (!next.ast || !next.sourceEntries) throw new Error('Incomplete DOCX edit result');
-    assertTextMarkup(next.ast, next.ast.container, next.sourceEntries);
+    assertTextMarkup(next.ast, next.ast.container, next.sourceEntries,command.kind==='word.updateInk'
+      ? {kind:'ink',drawingId:command.drawingId,changedParts:next.result.changedParts} : undefined);
     if (!repair || next.result.changedParts.includes(repair.path)) return next;
     const changedParts = Object.freeze([...next.result.changedParts, repair.path].sort());
     return { ...next, result: Object.freeze({ ...next.result, changedParts }) };

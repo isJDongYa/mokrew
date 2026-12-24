@@ -8,9 +8,10 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SheetTools } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import {picturePreview} from './sheet-drawing-source.js';
 import {effectMenu} from './sheet-object-format.js';
 import {standardColors} from './sheet-format-pickers.js';
@@ -18,7 +19,7 @@ import {localPanel} from './sheet-local-panels.js';
 
 import {originals} from './sheet-picture-bitmap.js';
 
-function transparentColor(tools:OfficeTools,anchor:HTMLElement,image:HTMLImageElement,color:string,apply:(value:string|null)=>Promise<unknown>){
+function transparentColor(tools:SheetTools,anchor:HTMLElement,image:HTMLImageElement,color:string,apply:(value:string|null)=>Promise<unknown>){
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const source=element('img');
   source.src=originals.get(image)??image.currentSrc;
@@ -55,7 +56,7 @@ function transparentColor(tools:OfficeTools,anchor:HTMLElement,image:HTMLImageEl
 }
 
 const schemes=['lt1','dk1','lt2','dk2','accent1','accent2','accent3','accent4','accent5','accent6'];
-export function pictureColors(tools:OfficeTools,drawing:Fields,grid:()=>HTMLElement|undefined,theme:Fields,
+export function pictureColors(tools:SheetTools,drawing:Fields,grid:()=>HTMLElement|undefined,theme:Fields,
   disabled:boolean,apply:(value:Fields)=>Promise<unknown>){
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const edit=(v:Fields)=>tools.app.act(async()=>{await apply(v)});

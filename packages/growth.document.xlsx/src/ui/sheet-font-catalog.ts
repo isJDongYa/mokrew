@@ -8,9 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { isList } from '@mokrew/contracts/field-values';
-import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { SheetTools } from './sheet-workbench.js';
+import { isList, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 interface LocalFonts {
   queryLocalFonts?():Promise<{family:string}[]>;
@@ -47,7 +46,7 @@ export function sheetFontMatch(name:string,query:string):boolean {
     || name.split(/[\s-]+/u).map(word=>word[0]).join('').toLowerCase().startsWith(needle);
 }
 
-export function sheetThemeFonts(theme:Fields, tools:OfficeTools) {
+export function sheetThemeFonts(theme:Fields, tools:SheetTools) {
   return (['major','minor'] as const).flatMap(scheme=>{
     const group=object(object(theme.fonts)[scheme]);
     const value=stringValue(group.latin) || stringValue(group.eastAsian);

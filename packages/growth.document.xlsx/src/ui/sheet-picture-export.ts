@@ -8,12 +8,11 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { SheetSelection } from './sheet-workbench.js';
+import type { SheetTools, SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import {selectField} from './sheet-local-panels.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { itemAt, records, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export type SheetPicture={name:string;mime:string;base64:string};
 type Format='png'|'jpg'|'bmp';
@@ -84,7 +83,7 @@ export async function readSheetPictures(selected:()=>SheetSelection|undefined,re
   if(!images.length)throw Error(t('没有可导出的本地图片','No local images to export')+' · '+skipped.slice(0,3).join('；'));
   return images;
 }
-export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection|undefined,read:(r:Fields)=>Promise<Fields>){
+export function sheetPictureExport(tools:SheetTools,selected:()=>SheetSelection|undefined,read:(r:Fields)=>Promise<Fields>){
   const t:Label=(zh,en)=>tools.label([zh,en]);
   const captions=[t('批量导出图片','Export pictures'),t('批量导出并改格式','Export and convert'),t('批量导出并重命名','Export and rename')];
   const open=async(images:SheetPicture[],index=0,skipped:string[]=[])=>{

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SpreadsheetEdit } from './sheet-workbench.js';
 import { readDuplicates } from './sheet-action-results.js';
 import { openSplitWizard } from './sheet-split-wizard.js';
 import type { RangePicker } from './sheet-page-setup.js';
@@ -22,7 +23,7 @@ export type SheetDataTool = 'split' | 'smartSplit' | 'remove' | 'inspect' | 'rec
 type ToolOutput = ReturnType<typeof readDuplicates>;
 
 export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exclude<SheetDataTool,'records' | 'pivot' | 'tablePivot' | 'pivotChart' | 'pivotDetails' | 'pivotFields' | 'compareRanges' | 'appendSheets' | 'pivotDock' | 'pivotDesign' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool>, sheetId: string, range: string,
-  read: (query: Fields, signal: AbortSignal) => Promise<Fields>, apply: (command: Fields) => Promise<void>,
+  read: (query: Fields, signal: AbortSignal) => Promise<Fields>, apply: (command: SpreadsheetEdit) => Promise<void>,
   locate: (cell:string) => void, pick:RangePicker): void {
   const local = (zh:string,en:string) => app.language.startsWith('zh') ? zh : en;
   if(mode==='split'||mode==='smartSplit')return openSplitWizard(app,sheetId,range,mode==='smartSplit',read,apply,pick);
@@ -55,7 +56,7 @@ export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exc
   keyColumns.append(keyLabel);
   let selectedKeys:number[]|undefined;
   let request:AbortController|undefined;
-  let currentQuery:Fields|undefined;
+  let currentQuery:ReturnType<typeof query>|undefined;
   let applying=false;
   top.append(field(local('源范围','Source range'),source));
   top.append(...(mode==='remove' ? [head.item,letterCase.item,keyColumns] : [letterCase.item,blanks.item]));
@@ -71,7 +72,7 @@ export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exc
   panel.append(element('strong','',label),form);
   const display = (value:unknown) => value===null || value===undefined || value==='' ? local('空值','Blank')
     : String(value);
-  function query():Fields {
+  function query() {
     const base={view,sheetId,range:source.value.trim().toUpperCase()};
     return {...base,caseSensitive:letterCase.box.checked,
       ...(mode==='remove' ? {hasHeader:head.box.checked,columns:selectedKeys} : {includeBlank:blanks.box.checked})};
@@ -150,7 +151,8 @@ export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exc
     const {view:_view,...fields}=currentQuery;
     applying=true;
     submit.disabled=true;
-    void apply({kind:'sheet.removeDuplicates',...fields}).then(()=> {
+    if(!('columns' in fields)||!fields.columns)return;
+    void apply({kind:'sheet.removeDuplicates',...fields,columns:fields.columns}).then(()=> {
       if(panel.isConnected) app.popups.close(true);
     }).catch((error: unknown)=>{
       applying=false;

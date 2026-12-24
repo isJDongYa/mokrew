@@ -8,13 +8,13 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
+import type { SheetTools, SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { localPanel } from './sheet-local-panels.js';
 import { splitTool } from './sheet-style-actions.js';
 import { sheetSymbols } from './sheet-tool-controls.js';
 import { attachmentThumbnail } from '@mokrew/document/ui/office-attachment-thumbnail';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 
 type Selection=()=>SheetSelection|undefined;
 const artwork=[
@@ -25,7 +25,7 @@ const artwork=[
   ['动植物','Animals and plants','🐟 鱼 Fish','🐦 鸟 Bird','🐢 乌龟 Turtle','🐱 猫 Cat','🐶 狗 Dog','🌲 树 Tree','🌱 幼苗 Seedling','🌻 向日葵 Sunflower'],
 ] as const;
 
-export function worksheetIcons(tools:OfficeTools,selected:Selection,disabled:boolean) {
+export function worksheetIcons(tools:SheetTools,selected:Selection,disabled:boolean) {
   const title=tools.label(['图标','Icons']);
   return tools.action(['图标','Icons'],'shapes',anchor=>{
     const at=selected();
@@ -114,14 +114,14 @@ export function localFileTools(view:SheetWorkbench,selected:Selection,disabled:b
   return {documentTool,attachment:splitTool(main,more)};
 }
 
-export function sparklineTool(tools:OfficeTools,selected:Selection,types:readonly OfficeOption[],disabled:boolean){
-  const open=(anchor:HTMLElement,type:string)=>{
+export function sparklineTool(tools:SheetTools,selected:Selection,types:readonly (readonly ['line'|'column'|'stacked', OfficeOption[1]])[],disabled:boolean){
+  const open=(anchor:HTMLElement,type:'line'|'column'|'stacked')=>{
     const at=selected();if(!at)return;
     const position=tools.label(['放置区域','Location range']);
     tools.app.form(anchor.getBoundingClientRect(),[
       {id:'source',label:tools.label(['数据区域','Data range']),value:at.range},
       {id:'destination',label:position,value:''},
-    ],values=>tools.dispatch({kind:'sheet.insertSparkline',sheetId:at.sheet,type,...values}),undefined,
+    ],values=>tools.dispatch({kind:'sheet.insertSparkline',sheetId:at.sheet,type,source:values.source??at.range,destination:values.destination??''}),undefined,
     form=>{
       form.dataset.sparklineType=type;
       queueMicrotask(()=>form.querySelectorAll('input')[1]?.focus());
@@ -137,7 +137,7 @@ export function sparklineTool(tools:OfficeTools,selected:Selection,types:readonl
   return splitTool(main,arrow);
 }
 
-export function symbolTool(tools:OfficeTools,font:string,insert:(value:string)=>void,disabled:boolean) {
+export function symbolTool(tools:SheetTools,font:string,insert:(value:string)=>void,disabled:boolean) {
   const main=tools.action(['符号','Symbol'],'omega',a=>sheetSymbols(tools.app,a,font,insert),{disabled});
   const arrow=tools.action(['常用符号','Common symbols'],'chevron-down',a=>{
     tools.app.popups.menu(a.getBoundingClientRect(),[

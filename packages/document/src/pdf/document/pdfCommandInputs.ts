@@ -98,12 +98,8 @@ const replacementFont = fields({
   missingOnly: optional(flag),
   extendLine: optional(flag),
 });
-const decoration = fields({
-  role: optional(oneOf('watermark', 'header', 'footer', 'page-number', 'bates')),
-  groupId: text,
-  nodeId: text,
-  pageNumber: numeric,
-});
+const decorationRole = oneOf('watermark', 'header', 'footer', 'page-number', 'bates');
+const decorationTarget = { groupId: text, nodeId: text, pageNumber: numeric };
 const recognition = fields({
   channel: oneOf('agent', 'editor'),
   revision: numeric,
@@ -567,7 +563,7 @@ export const pdfCommandChecks = {
     color: optional(numberList),
     decoration: optional(
       fields({
-        role: oneOf('watermark', 'header', 'footer', 'page-number', 'bates'),
+        role: decorationRole,
         face: optional(text),
         grid: optional(numbers(4)),
         id: text,
@@ -642,8 +638,8 @@ export const pdfCommandChecks = {
   'pdf.orderVectorShape': fields({ pageNumber: numeric, target: vectorTarget, order: oneOf('front', 'back') }),
   'pdf.placeReusableForm': fields({ pageNumber: numeric, target: formTarget, x: numeric, y: numeric }),
   'pdf.reflowTextBlock': styleRange,
-  'pdf.removePageDecoration': decoration,
-  'pdf.removePageWatermark': decoration,
+  'pdf.removePageDecoration': fields({ ...decorationTarget, role: decorationRole }),
+  'pdf.removePageWatermark': fields({ ...decorationTarget, role: optional(oneOf('watermark')) }),
   'pdf.replaceImage': fields({
     dataBase64: text,
     mimeType: text,

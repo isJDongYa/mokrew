@@ -8,8 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit, SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
-import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
@@ -18,7 +18,7 @@ import { recognizeSheetImage, type SheetOcrResult } from './sheet-local-ocr.js';
 
 type Page={text:string;table:string[][];merges:string[];review:Set<string>};
 type Read=(request:Fields)=>Promise<Fields>;
-type Batch=(commands:Fields[])=>Promise<void>;
+type Batch=(commands:SingleEdit[])=>Promise<void>;
 const captions=[
   ['text','图片提取文字','Extract text from images'],
   ['table','图片转为表格','Convert images to a table'],
@@ -295,10 +295,10 @@ export function sheetPictureOcr(view:SheetWorkbench,selected:()=>SheetSelection|
       }
       if(!values.some(r=>r.some(v=>v!==''&&v!==null))||values.some(r=>r.some(v=>String(v).length>32767)))
         throw new Error(t('请校对内容和单元格字符长度。','Review the contents and cell lengths.'));
-      const commands:Fields[]=[];
+      const commands:SingleEdit[]=[];
       if(table){
         const snapshot=await read({view:'sheet-organization'});
-        const sheetId=snapshot.nextSheetId;
+        const sheetId=stringValue(snapshot.nextSheetId);
         const title=name.value.trim();
         if(worksheetNameIssue(title) || records(snapshot.sheets).some(s=>stringValue(s.name).toLowerCase()===title.toLowerCase()))
           throw new Error(t('请输入有效且未使用的工作表名。','Choose an unused worksheet name.'));

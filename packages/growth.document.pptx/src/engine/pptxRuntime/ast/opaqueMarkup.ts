@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { readOnlyRecommendation } from './readOnlyRecommendation.js';
 import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { modelPerspectiveLens, pairedModelBranch } from './slideAlternatives.js';
 import { unregisteredDrawingPayloads } from './drawingExtensionPayload.js';
@@ -66,6 +67,9 @@ export function capturePptxOpaqueMarkup(document: { children: OoxmlXmlNode[] }, 
   emit: (record: PptxOpaqueMarkup) => void, site?: (node: object) => PptxMarkupSite | undefined) {
   const scopes: Readonly<Record<string, string>> = Object.freeze({});
   const root = document.children.find(node => node.kind === 'element');
+  const advice = root && presentation.has(root.name.namespaceUri)
+    ? readOnlyRecommendation(root, root.name.namespaceUri) : undefined;
+  const editableAdvice = advice?.conflict ? undefined : advice?.node;
   const transitionPath = root && wrappedPptxTransition(root)?.ancestors;
   const unregistered = new WeakSet<object>();
   const design = new WeakSet<object>();
@@ -172,7 +176,8 @@ export function capturePptxOpaqueMarkup(document: { children: OoxmlXmlNode[] }, 
       const ownedHandoutOrder = node.name.namespaceUri === PPTX_HANDOUT_EXTENSION && node.name.localName === 'order'
         && owner?.name.localName === 'ext' && presentation.has(owner.name.namespaceUri)
         && owner.attributes.some(a => a.name.qualifiedName === 'uri' && a.value === PPTX_HANDOUT_EXTENSION);
-      if (alternate || !design.has(node) && (unregistered.has(node) || unknown(node.name) && !ownedGuideSettings && !ownedIdentity && !ownedProperty && !ownedHandoutOrder)) preserve();
+      if (alternate || !design.has(node) && (unregistered.has(node)
+        || unknown(node.name) && node !== editableAdvice && !ownedGuideSettings && !ownedIdentity && !ownedProperty && !ownedHandoutOrder)) preserve();
       if (alternate) continue;
       node.attributes.forEach((attribute, i) => { if (unknown(attribute.name)) preserve(attribute, i); });
       walk(node.children, path, scope, shapes, node, shape);

@@ -8,14 +8,14 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SheetTools } from './sheet-workbench.js';
 import { errorText } from '@mokrew/contracts/schema';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { element, button, field, input } from '@mokrew/workbench/ui/elements';
 import {fixedWidthPreview} from './sheet-split-preview.js';
 import {decodeQueryText,connectionRows,connectionMatrix,parseQuerySource,type QuerySource,type TextOptions,type TextColumn} from './sheet-query-source.js';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-export function openTextConnection(tools:OfficeTools,file:string,base64:string,previous?:QuerySource){
+export function openTextConnection(tools:SheetTools,file:string,base64:string,previous?:QuerySource){
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const options:TextOptions=structuredClone(previous?.textOptions??{
     fixed:false,quote:'"',collapse:false,breaks:[],delimiters:[/\.csv$/iu.test(file)?',':'\t'],trailingMinus:true,types:[],

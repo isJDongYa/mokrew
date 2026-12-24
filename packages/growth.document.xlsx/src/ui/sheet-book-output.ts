@@ -8,12 +8,14 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { readPasteEdits } from './sheet-planned-edits.js';
+import type { SingleEdit, SheetTools } from './sheet-workbench.js';
 import { availableWorksheetName, reserveWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
 import type {PathListing} from '@mokrew/contracts/paths';
 import {sheetColumn,sheetLimits} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { optionalField, itemAt, object, records, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { optionalField, itemAt, stringValue, object, type Fields } from '@mokrew/contracts/field-values';
+
 import {localPanel,selectField} from './sheet-local-panels.js';
 
 type Mode='split'|'append'|'same'|'combine'|'regroup';
@@ -23,7 +25,7 @@ type Selection={book:Source;sheet:Fields};
 type Part=Selection&{name:string;start:number;height:number;width:number;output:number;range:string};
 type Job={file:string;parts:Part[];report?:string;native:boolean};
 type Read=(id:string,request:Fields)=>Promise<Fields>;
-export type OutputTarget={id:string;first:string;send:(commands:Fields[])=>Promise<void>;
+export type OutputTarget={id:string;first:string;send:(commands:SingleEdit[])=>Promise<void>;
   sheets:()=>Promise<Fields[]>;save:()=>Promise<void>;close?:()=>Promise<void>};
 type Services={current:()=>Source;active:()=>string|undefined;read:Read;check:(book:Source)=>Promise<void>;
   add:(next:(books:Source[])=>void)=>void;folder:(next:(dir:PathListing)=>void)=>void;
@@ -88,20 +90,21 @@ async function appendParts(part:Part,id:string,target:OutputTarget,read:Read,t:L
     const range=sheetColumn(1+x)+(start+y)+':'+sheetColumn(Math.min(width,x+500))+(start+Math.min(height,y+rowsPerPage)-1);
     const source=(await read(part.book.id,{view:'foreign-clipboard',sheet:part.sheet.id,range})).content;
     if(!source)throw Error(t('无法读取来源区域','Source range unavailable')+' · '+range);
-    const commands:Fields[]=[];
+    const commands:SingleEdit[]=[];
     for(const mode of ['values','formats']){
       const plan=await read(target.id,{view:'foreign-paste',mode,sheet:id,cell:sheetColumn(2+x)+(output+y),source});
-      const edits=records(plan.commands);
+      const edits=readPasteEdits(plan.commands);
       // Blank output sheets have no pre-existing validation or objects. Keep rich
       // and error cells typed, but send ordinary numeric rectangles in one edit.
       const pageHeight=Math.min(rowsPerPage,part.height-y),columns=Math.min(500,width-x);
       if(edits.length===pageHeight*columns&&edits.length){
-        const contents=edits.map(c=>object(c.content));
-        if(mode==='values'&&contents.every(c=>['number','boolean','blank'].includes(String(c.kind)))){
-          const values=Array.from({length:pageHeight},(_,i)=>contents.slice(i*columns,(i+1)*columns).map(c=>c.value??null));
-          commands.push({kind:'sheet.setRange',sheet:id,startCell:itemAt(edits, 0).cell,values});continue;
+        const cells=edits.filter(edit=>edit.kind==='sheet.setTypedCell');
+        if(mode==='values'&&cells.length===edits.length&&cells.every(c=>c.content.kind==='number'||c.content.kind==='boolean'||c.content.kind==='blank')){
+          const values=Array.from({length:pageHeight},(_,i)=>cells.slice(i*columns,(i+1)*columns).map(({content})=>
+            content.kind==='number'||content.kind==='boolean'?content.value:null));
+          commands.push({kind:'sheet.setRange',sheet:id,startCell:itemAt(cells, 0).cell,values});continue;
         }
-        if(mode==='formats'){
+        if(mode==='formats'&&edits.every(edit=>edit.kind==='sheet.setRangeStyle')){
           let first=0;
           while(first<edits.length){
             let last=first;
@@ -110,7 +113,7 @@ async function appendParts(part:Part,id:string,target:OutputTarget,read:Read,t:L
             while(last+1<edge&&JSON.stringify(itemAt(edits, last+1).style)===key)last++;
             if(first%columns===0&&last-first+1>columns)last-=((last-first+1)%columns);
             const start=String(itemAt(edits, first).range);
-            commands.push({...edits[first],range:first===last?start:start+':'+itemAt(edits, last).range});
+            commands.push({...itemAt(edits,first),range:first===last?start:start+':'+itemAt(edits, last).range});
             first=last+1;
           }
           continue;
@@ -125,11 +128,11 @@ async function appendParts(part:Part,id:string,target:OutputTarget,read:Read,t:L
 export async function writeOutput(job:Job,target:OutputTarget,read:Read,check:Services['check'],t:Label){
   const names=[...new Set(job.parts.map(p=>p.name))];
   const temp=job.report??availableWorksheetName('_Blank', new Set(names.map(n=>n.toLowerCase())));
-  const commands:Fields[]=[{kind:'workbook.renameSheet',sheetId:target.first,name:temp}];
+  const commands:SingleEdit[]=[{kind:'workbook.renameSheet',sheetId:target.first,name:temp}];
   if(job.native){
     for(const [i,p] of job.parts.entries()){
       commands.push({kind:'workbook.copyWorksheetFrom',sourceId:p.book.id,sourceRevision:p.book.revision,
-        sheetId:p.sheet.id,name:p.name,state:'visible',position:i+1});
+        sheetId:stringValue(p.sheet.id),name:p.name,state:'visible',position:i+1});
     }
   }else for(const name of names)commands.push({kind:'workbook.addSheet',name});
   if(!job.report)commands.push({kind:'workbook.deleteSheet',sheetId:target.first});
@@ -148,7 +151,7 @@ export async function writeOutput(job:Job,target:OutputTarget,read:Read,check:Se
     const values=[[t('来源文件','Workbook'),t('工作表','Sheet'),t('行数','Rows'),t('结果位置','Result')],
       ...job.parts.map(p=>[p.book.name,sourceName(p),job.native?'':p.height,p.name+'!'+p.range])];
     await target.send([{kind:'sheet.setRange',sheet:target.first,startCell:'A1',values},
-      ...job.parts.map((p,i)=>({kind:'sheet.setHyperlink',sheetId:target.first,range:'D'+(2+i),
+      ...job.parts.map<SingleEdit>((p,i)=>({kind:'sheet.setHyperlink',sheetId:target.first,range:'D'+(2+i),
         location:"'"+p.name.replaceAll("'","''")+"'!"+p.range,display:p.name+'!'+p.range}))]);
   }
   await target.save();
@@ -214,7 +217,7 @@ async function exportJobs(panel:ReturnType<typeof localPanel>,services:Services,
   }finally{panel.body.inert=false}
 }
 
-export function bookOutputMenu(tools:OfficeTools,services:Services){
+export function bookOutputMenu(tools:SheetTools,services:Services){
   const t:Label=(zh,en)=>tools.label([zh,en]);
   const modes:[Mode,string][]=[['split',t('工作簿按工作表拆分','Split by worksheet')],['append',t('合并成一个工作表','Append to one sheet')],
     ['same',t('按相同表名合并工作表','Append by sheet name')],['combine',t('整合成一个工作簿','Combine in one workbook')],
@@ -318,7 +321,7 @@ export function worksheetPlan(inputs:WorksheetRange[],split:number|undefined,pre
   return jobs;
 }
 
-function worksheetActions(tools:OfficeTools,services:Services,anchor:HTMLElement,t:Label){
+function worksheetActions(tools:SheetTools,services:Services,anchor:HTMLElement,t:Label){
   return [true,false].map(split=>{
     const label=split?t('按整表拆分文档','Split document by worksheet'):t('按整表合并文档','Merge whole worksheets');
     return {operation:split?'byCount':'whole',label,run:()=>{

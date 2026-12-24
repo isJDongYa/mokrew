@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { EditOf, SpreadsheetEdit } from './sheet-workbench.js';
 import { readSplitPlan, readSplitSource } from './sheet-action-results.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
@@ -44,7 +45,7 @@ function choice(label:string,name?:string,checked=false) {
 }
 
 export function openSplitWizard(app:Workbench,sheetId:string,range:string,smart:boolean,
-    read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>,pick:RangePicker){
+    read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:SpreadsheetEdit)=>Promise<void>,pick:RangePicker){
   const t=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
   const panel=element('div','menu sheet-data-tool sheet-split-wizard');
   const title=element('strong','sheet-split-title');
@@ -138,7 +139,7 @@ export function openSplitWizard(app:Workbench,sheetId:string,range:string,smart:
 
   let step=smart?2:1,selected=0,columns:string[]=[],dateOrders:string[]=[];
   let raw:Source|undefined,original='',request:AbortController|undefined;
-  let current:{query:Fields;plan:Plan}|undefined,busy=false;
+  let current:{query:Omit<EditOf<'sheet.textToColumns'>,'kind'>;plan:Plan}|undefined,busy=false;
   const normalize=(s:string)=>s.trim().replace(/^=/u,'').replaceAll('$','').toUpperCase();
   const offsets=()=>cuts.value.trim().split(/[,，\s]+/u).filter(Boolean).map(Number);
   function setCuts(values:number[]){

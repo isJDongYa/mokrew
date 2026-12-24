@@ -8,9 +8,10 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SheetTools } from './sheet-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import {sheetConditionalIcon} from './sheet-conditional-icons.js';
 
 export type VisualKind='dataBar'|'colorScale'|'iconSet';
@@ -68,7 +69,7 @@ export function conditionalSample(visual:Fields){
   return sample;
 }
 
-export function conditionalGallery(tools:OfficeTools,anchor:HTMLElement,kind:VisualKind,title:string,
+export function conditionalGallery(tools:SheetTools,anchor:HTMLElement,kind:VisualKind,title:string,
   choose:(visual:Fields)=>Promise<void>,custom:()=>void) {
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const panel=element('div','menu sheet-rule-gallery');

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { searchEdit, solverEdits } from './sheet-planned-edits.js';
 import type { SheetFindHit } from './sheet-find-replace.js';
 import type { SheetOutlineGroup } from './sheet-outline.js';
 import type { WorksheetFilterChoices } from './sheet-filter-tools.js';
@@ -58,7 +59,7 @@ export const isRemovalPlan = shape({
   })),
 });
 export const readSheetMatches = reader(list(shape<SheetFindHit>({
-  sheet: text, name: text, ref: text, text, formula: flag, replacement: label, command: optional(isObject), detail: label,
+  sheet: text, name: text, ref: text, text, formula: flag, replacement: label, command: optional(searchEdit), detail: label,
   issue: optional(choice('protected', 'formula-syntax', 'unsupported', 'unchanged', 'validation')),
 })), 'worksheet search');
 export const readSplitSource = reader(shape({
@@ -88,7 +89,7 @@ export const readSolverPlan = reader(shape<SheetSolverPlan>({
   id: text, revision: finite, status: text, objective: label, optimum: optional(finite), original: optional(nullable(finite)),
   values: optional(list(shape({ cell: text, before: nullable(finite), after: finite }))),
   constraints: optional(list(list(shape({ cell: text, op: text, value: finite, right: optional(finite) })))),
-  commands: optional(list(isObject)),
+  commands: optional(solverEdits),
 }), 'solver results');
 export const readFilterChoices = reader(shape<WorksheetFilterChoices>({
   header: label, dateSystem: optional(choice('1900', '1904', 'strict1900')), columnType: optional(choice('text', 'number', 'date')),

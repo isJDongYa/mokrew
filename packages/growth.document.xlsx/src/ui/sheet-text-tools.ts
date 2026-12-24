@@ -8,12 +8,11 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { SheetSelection } from './sheet-workbench.js';
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { diagnoseXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const partial = [['removeFirst','删除开头文本','Delete first characters'],['removeMid','删除中间文本','Delete middle characters'],
   ['removeLast','删除结尾文本','Delete last characters']] as const;
@@ -38,7 +37,7 @@ const groups = {
 type Kind = typeof groups[keyof typeof groups][number][0];
 type Settings = { text:string; count:number; start:number; backwards:boolean; categories:string[];
   mode:string; vertical:string; scripts:Record<string,string>; destination:string };
-type Row = { ref:string; before:string; type:string; after:string; commands:Fields[]; note?:string; removed?:number };
+type Row = { ref:string; before:string; type:string; after:string; commands:SingleEdit[]; note?:string; removed?:number };
 const categories = [['digits','数字','Digits'],['han','中文','Chinese'],['latin','英文','English'],['symbol','符号','Symbols'],['space','空格','Spaces']] as const;
 const segmenter = new Intl.Segmenter(undefined,{granularity:'grapheme'});
 const characters = (text:string) => Array.from(segmenter.segment(text), s => s.segment);
@@ -77,7 +76,7 @@ function clearText(op:Kind,text:string,p:Settings,rich:Fields) {
     offset+=value.length;
     return next?[{...run,text:next,preserveSpace:true}]:[];
   });
-  return {result,item:runs.length?{kind:'rich',text:result,runs}:undefined};
+  return {result,item:runs.length?{kind:'rich' as const,text:result,runs}:undefined};
 }
 function transform(op:Kind, text:string, p:Settings):string|undefined {
   switch (op) {
@@ -135,7 +134,7 @@ function scripted(content:Fields, text:string, p:Settings) {
     if (previous && JSON.stringify(previous.properties)===JSON.stringify(properties)) previous.text+=c;
     else runs.push({text:c,properties,preserveSpace:true});
   }
-  return changed ? {kind:'rich',text,runs} : undefined;
+  return changed ? {kind:'rich' as const,text,runs} : undefined;
 }
 function rounded(n:number, digits:number) {
   // Decimal exponent shifts avoid rounding 1.005 to 1.00 through binary multiplication.
@@ -169,13 +168,13 @@ export function planTextEdits(op:Kind, p:Settings, sheet:string, cells:Fields[],
       isText?label('文本','Text'):content.kind==='error'?label('错误','Error'):label('其他','Other');
     const before=formula?'='+formula:text;
     const row:Row={ref,before,type,after:before,commands:[]};
-    const write=(value:unknown)=>{
+    const write=(value:string|number|null)=>{
       row.commands.push({kind:'sheet.setCell',sheet,cell:address,value});
       row.after=stringValue(value);
     };
     if (formula) {
       if (op==='literal') write(formula);
-      if (op==='value' && !cell.unavailable && isNumber) write(content.value);
+      if (op==='value' && !cell.unavailable && isNumber && typeof content.value==='number') write(content.value);
       return row;
     }
     if (cell.unavailable || cell.formulaKind || content.kind==='blank') return row;
@@ -228,7 +227,7 @@ export function planTextEdits(op:Kind, p:Settings, sheet:string, cells:Fields[],
   });
 }
 
-export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:(request:Fields)=>Promise<Fields>,batch:(commands:Fields[])=>Promise<void>) {
+export function sheetTextTools(tools:SheetTools,active:()=>SheetSelection,read:(request:Fields)=>Promise<Fields>,batch:(commands:SingleEdit[])=>Promise<void>) {
   const label:Label=(zh,en)=>tools.label([zh,en]);
   async function open(op:Kind, title:string) {
     const selection=active();
@@ -348,7 +347,8 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
             const td=tr.lastElementChild;
             if(!td)return;
             td.replaceChildren();
-            for (const run of records(object(itemAt(row.commands, 0).item).runs)) {
+            const firstEdit=itemAt(row.commands,0);
+            if(firstEdit.kind==='sheet.setSharedString'&&firstEdit.item.kind==='rich')for (const run of firstEdit.item.runs) {
               const alignment=object(run.properties).verticalAlignment;
               td.append(element(alignment==='subscript'?'sub':alignment==='superscript'?'sup':'span','',stringValue(run.text)));
             }
@@ -381,7 +381,7 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
             if (!start) throw new Error('Invalid worksheet text destination');
             const end=sheetColumn(start.column+bounds.end.column-bounds.start.column)+(start.row+bounds.end.row-bounds.start.row);
             const targets=await snapshot(destination.value.trim()+':'+end);
-            const planned=new Set(commands.map(c=>c.cell));
+            const planned=new Set(commands.flatMap(c=>'cell' in c?[c.cell]:[]));
             if(targets.some(c=>planned.has(sheetColumn(Number(c.column))+c.row)&&(c.formula||object(c.content).kind!=='blank')))
               throw new Error(label('目标已有内容，请选择空白区域','Choose an empty destination.'));
           }

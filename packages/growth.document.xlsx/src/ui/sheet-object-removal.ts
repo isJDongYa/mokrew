@@ -8,15 +8,15 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SingleEdit, SheetTools, SheetSelection } from './sheet-workbench.js';
 import { isRemovalPlan } from './sheet-action-results.js';
-import type { SheetSelection } from './sheet-workbench.js';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 export function formControlDeletion(sheetId:string|undefined,control:Fields,locked:boolean) {
   if(!sheetId || locked || control.readOnly || typeof control.id!=='string' || !control.kind)return;
-  return {kind:'sheet.deleteFormControl',sheetId,controlId:control.id};
+  return {kind:'sheet.deleteFormControl' as const,sheetId,controlId:control.id};
 }
 
 type Category='picture'|'cellImage'|'shape'|'textbox'|'attachment'|'ole'|'other';
@@ -24,11 +24,12 @@ type Item={id:string;name:string;cell?:string;media?:string;category:Category;pr
 type Snapshot={items:Item[];expected:Fields};
 const available=(item:Item)=>!item.protected&&['picture','cellImage','shape','textbox','attachment'].includes(item.category);
 export function objectRemovalPlan(sheetId:string,snapshot:Snapshot,ids:Set<string>,clearFallback=false){
-  const commands:Fields[]=[],media=new Set<string>();
+  const commands:SingleEdit[]=[],media=new Set<string>();
   let count=0;
   for(const item of snapshot.items){
     if(!available(item)||!ids.has(item.id))continue;
     if(item.category==='cellImage'){
+      if(!item.cell)throw new TypeError('Missing worksheet image cell');
       commands.push({kind:'sheet.setRichValue',sheetId,cell:item.cell,richValue:null});
       if(clearFallback&&item.clearFallback)
         commands.push({kind:'sheet.setCell',sheet:sheetId,cell:item.cell,value:null});
@@ -40,8 +41,8 @@ export function objectRemovalPlan(sheetId:string,snapshot:Snapshot,ids:Set<strin
   return {commands,count,media:media.size};
 }
 
-export function sheetObjectRemoval(tools:OfficeTools,selected:()=>SheetSelection|undefined,
-  read:(request:Fields)=>Promise<Fields>,batch:(commands:Fields[])=>Promise<void>,
+export function sheetObjectRemoval(tools:SheetTools,selected:()=>SheetSelection|undefined,
+  read:(request:Fields)=>Promise<Fields>,batch:(commands:SingleEdit[])=>Promise<void>,
   preset:'all'|'pictures-and-text'='all'):MenuAction{
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const label=preset==='pictures-and-text'?t('删除图片及文本框','Delete pictures and text boxes'):

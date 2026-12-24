@@ -34,14 +34,19 @@ import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { newXlsxObjectIdentity } from './objectIdentity.js';
 const COMMENTS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
 const VML_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.vmlDrawing';
-export function applyXlsxSetCommentLayoutEdit(entries: Map<string, Uint8Array>, edit: XlsxSetCommentEdit) {
+type CommentLayoutEdit = Omit<XlsxSetCommentEdit,'text'|'author'>;
+export function applyXlsxSetCommentLayoutEdit(entries: Map<string, Uint8Array>, edit: CommentLayoutEdit) {
     if (edit.reset===true) {
         const {from,to}=defaultAnchor(edit.cell);
         edit={...edit,anchor:{from,to}};
     }
-    return applyXlsxSetCommentEdit(entries, edit, undefined, true);
+    return editComment(entries, edit, undefined, true);
 }
-export function applyXlsxSetCommentEdit(entries: Map<string, Uint8Array>, edit: XlsxSetCommentEdit, threadId?: string, layoutOnly = false): readonly string[] {
+export function applyXlsxSetCommentEdit(entries: Map<string, Uint8Array>, edit: XlsxSetCommentEdit, threadId?: string): readonly string[] {
+    return editComment(entries, edit, threadId, false);
+}
+function editComment(entries: Map<string, Uint8Array>, ...[edit, threadId, layoutOnly]:
+    [XlsxSetCommentEdit, string | undefined, false] | [CommentLayoutEdit, undefined, true]): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     const context = resolveCommentContext(entries, edit.sheetId);
     const cell = formatXlsxCellReference(parseXlsxCellReference(edit.cell));
@@ -80,7 +85,7 @@ export function applyXlsxSetCommentEdit(entries: Map<string, Uint8Array>, edit: 
     const strict = context.inspection.profile.conformance === 'strict';
     const textOnly = !layoutOnly && !edit.anchor && edit.visible === undefined;
     if (strict && !textOnly) throw new Error('XLSX Strict comments do not support VML layout edits');
-    if (strict || (existing && textOnly)) {
+    if (!layoutOnly && (strict || (existing && textOnly))) {
         writeNoteText(entries, commentsPart, context.inspection.profile.spreadsheetml, cell, edit, threadId);
         if (!commentsRelationship) {
             updateOoxmlContentTypes(entries, { overrides: { [commentsPart]: COMMENTS_CONTENT_TYPE } }, xlsxPartDrafts(entries));

@@ -8,11 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { SheetTools } from './sheet-workbench.js';
 import {borderStyles,borderLineSample} from './sheet-border-styles.js';
 import {sheetAddress,sheetColumn,sheetLimits} from '@mokrew/document/sheet-layout';
 import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { itemAt, records, solidColor, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+
 import {standardColors} from './sheet-format-pickers.js';
 import {styleRanges,borderPreset} from './sheet-style-actions.js';
 
@@ -20,8 +21,8 @@ type Mode='frame'|'grid'|'erase';
 type Edge='left'|'right'|'top'|'bottom';
 type Hit={column:number;row:number;side:Edge;box:DOMRect;distance:number};
 const jobs=new WeakMap<HTMLElement,AbortController>();
-const pens=new WeakMap<OfficeTools['app'],{color:string;style:string}>();
-export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:()=>HTMLElement|undefined,locked:boolean,theme:Fields = {}):MenuAction[]{
+const pens=new WeakMap<SheetTools['app'],{color:string;style:string}>();
+export function borderDrawingMenu(tools:SheetTools,sheet:string|undefined,grid:()=>HTMLElement|undefined,locked:boolean,theme:Fields = {}):MenuAction[]{
   const root=grid();
   if(!root||!sheet)return [];
   const pen=pens.get(tools.app)??{color:'#000000',style:'thin'};
@@ -83,12 +84,12 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
         const area=range(a.column,a.row,b.column,b.row);
         return styleRanges({sheet,range:area},{rangeBorder:borderPreset(mode==='grid'?'all':'outside',stroke)});
       }
-      const edge=(col:number,row:number,side:Edge)=>({kind:'sheet.setRangeStyle',sheetId:sheet,
+      const edge=(col:number,row:number,side:Edge)=>({kind:'sheet.setRangeStyle' as const,sheetId:sheet,
         range:range(col,row,vertical?col:b.column,vertical?b.row:row),style:{border:{[side]:stroke}}});
       const patch=edge(a.column,a.row,a.side);
       const other=vertical?(a.side==='right'?a.column+1:a.column-1):(a.side==='bottom'?a.row+1:a.row-1);
       if(other<1||other>(vertical?sheetLimits.columns:sheetLimits.rows))return patch;
-      return {kind:'document.batch',commands:[patch,edge(vertical?other:a.column,vertical?a.row:other,
+      return {kind:'document.batch' as const,commands:[patch,edge(vertical?other:a.column,vertical?a.row:other,
         ({left:'right',right:'left',top:'bottom',bottom:'top'} as const)[a.side])]};
     };
     let from:Hit|undefined;

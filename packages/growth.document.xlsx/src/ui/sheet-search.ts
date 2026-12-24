@@ -59,7 +59,7 @@ export function createSheetSearch(context:SearchHost, navigation:Navigation) {
         const { content, document } = await get({view:'search',...criteria},signal);
         check(document.revision);
         const matches = readSheetMatches(content.matches ?? []);
-        const commands = matches.flatMap(hit=>hit.command?.kind==='document.batch'?list(hit.command.commands):hit.command?[hit.command]:[]);
+        const commands = matches.flatMap(hit=>hit.command?.kind==='document.batch'?[...hit.command.commands]:hit.command?[hit.command]:[]);
         if (replace && requiresDataValidation({kind: 'document.batch', commands}, sheets())) {
           const { content:result, document:validation } = await get({view:'validateInput',command:{kind:'document.batch',commands}},signal);
           check(validation.revision);

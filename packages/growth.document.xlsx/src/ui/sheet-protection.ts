@@ -8,12 +8,12 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import { optionalField, isObject } from '@mokrew/contracts/field-values';
-import type { SheetWorkbench } from './sheet-workbench.js';
+import { choice, either, finite, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
+import type { SingleEdit, SheetWorkbench } from './sheet-workbench.js';
+import { optionalField, isObject, type Fields } from '@mokrew/contracts/field-values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button, element, field } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 
 const permissions: [string, Caption][] = [
   ['selectLockedCells',['选定锁定单元格','Select locked cells']],
@@ -45,12 +45,17 @@ async function passwordDigest(password:string, salt:Uint8Array) {
 }
 
 // Passwords stay local to the dialog. Only the OOXML verifier enters a range command.
+export const readVerifier=reader(either(
+  shape({kind:choice('legacy'),hash:text,characterSet:optional(text)}),
+  shape({kind:choice('modern'),algorithm:text,hash:text,salt:text,spinCount:finite}),
+),'worksheet protection verifier');
+
 export async function rangePasswordVerifier(view:SheetWorkbench,sheetId:string,password:string) {
   const salt=crypto.getRandomValues(new Uint8Array(16));
   const digest=await passwordDigest(password,salt);
   const {verifier}=await view.sheetData('protection-verifier',{sheetId,unlock:false,salt:encoded(salt),digest});
   if(!verifier)throw Error(view.tools.label(['无法设置区域密码。','Could not set the range password.']));
-  return verifier;
+  return readVerifier(verifier);
 }
 
 export function protectionAction(view:SheetWorkbench,sheetId:string|undefined,protection:Fields,book:boolean,unlock:boolean,owner?:HTMLElement) {
@@ -62,9 +67,9 @@ export function protectionAction(view:SheetWorkbench,sheetId:string|undefined,pr
   const protectedNow=book ? protection.lockStructure===true : protection.sheet===true;
   const supported=verifier==null || prior?.kind==='modern' && prior.algorithm==='SHA-512' && typeof prior.salt==='string'
     && prior.salt.length===24 && Number(prior.spinCount)<=1000000;
-  const remove:Fields=book ? {kind:'workbook.setSecurity',lockStructure:false,
+  const remove:SingleEdit=book ? {kind:'workbook.setSecurity',lockStructure:false,
     ...(prior && !protection.lockWindows ? {workbookVerifier:null}:{})}
-    : {kind:'sheet.setProtection',sheetId,protection:null};
+    : {kind:'sheet.setProtection',sheetId:sheetId??'',protection:null};
   const glyph=book ? unlock?'shield-off':'shield' : unlock?'lock-open':'lock';
   if(unlock && verifier==null) return tools.command(caption,glyph,protectedNow ? remove : undefined);
   return tools.action(caption,glyph,anchor=>openProtectionDialog(view,sheetId,(owner??anchor).getBoundingClientRect(),
@@ -72,8 +77,8 @@ export function protectionAction(view:SheetWorkbench,sheetId:string|undefined,pr
 }
 
 export function openProtectionDialog(view:SheetWorkbench,sheetId:string|undefined,position:DOMRect,
-  {book=false,unlock=false,prior,remove={},caption=['保护工作表','Protect sheet']}:
-  {book?:boolean;unlock?:boolean;prior?:Fields;remove?:Fields;caption?:Caption}={}) {
+  {book=false,unlock=false,prior,remove,caption=['保护工作表','Protect sheet']}:
+  {book?:boolean;unlock?:boolean;prior?:Fields;remove?:SingleEdit;caption?:Caption}={}) {
     const {tools}=view,{app}=tools;
     const local=(zh:string,en:string)=>tools.label([zh,en]);
     const panel=element('div','menu form-popover sheet-protection');
@@ -138,9 +143,14 @@ export function openProtectionDialog(view:SheetWorkbench,sheetId:string|undefine
           if(!panel.isConnected) return;
           if(unlock?!credentials.unlockTicket:!credentials.verifier) throw new Error(local('无法验证密码。','Could not verify password.'));
         }
-        await tools.dispatch(unlock ? {...remove,...credentials}
-          : book ? {kind:'workbook.setSecurity',lockStructure:true,...(credentials.verifier ? {workbookVerifier:credentials.verifier}:{})}
-          : {kind:'sheet.setProtection',sheetId,protection:{sheet:true,objects:true,scenarios:true,...flags,...credentials}});
+        if(unlock){
+          if(!remove)return;
+          await tools.dispatch({...remove,...optionalField('unlockTicket',typeof credentials.unlockTicket==='string'?credentials.unlockTicket:undefined)});
+        }else{
+            const verifier=credentials.verifier?readVerifier(credentials.verifier):undefined;
+          if(book)await tools.dispatch({kind:'workbook.setSecurity',lockStructure:true,...optionalField('workbookVerifier',verifier)});
+            else if(sheetId)await tools.dispatch({kind:'sheet.setProtection',sheetId,protection:{sheet:true,objects:true,scenarios:true,...flags,...optionalField('verifier',verifier)}});
+        }
         if(sheetId&&!book&&!unlock){
           pages.set(sheetId,new Set([...choices].filter(([,box])=>box.checked).map(([key])=>key)));
           recentPermissions.set(app,{document:activeId,pages});

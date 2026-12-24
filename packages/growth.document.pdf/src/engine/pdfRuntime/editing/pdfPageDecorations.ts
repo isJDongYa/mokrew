@@ -13,7 +13,7 @@ import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { pdfDictFromValue as dictionary, pdfNameValue as nameOf, pdfStreamFromValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
-import type { PdfMatrix, PdfPageModel } from '../pdfTypes.js';
+import type { Pdf2DocumentEditCommand, PdfMatrix, PdfPageModel } from '../pdfTypes.js';
 import {readPdfDocumentContentStreamAst} from '../document/pdfDocumentContentAst.js';
 import {parsePdfToUnicodeCMap} from '../font/pdfToUnicodeCmap.js';
 import {pdfSystemGlyphs} from '../font/pdfSystemGlyphs.js';
@@ -34,7 +34,10 @@ export type AppendedText = Omit<Placement,'decoration'> & {
 };
 type AuthoredPlacement = Placement & { rotationDegrees: number; fontSize: number; color: number[] };
 type DecorationStyle = Pick<AuthoredPlacement, 'rotationDegrees' | 'fontSize' | 'color' | 'opacity'> & {face?: string; spacing?: number[]};
-type WatermarkEdit = {operation:'removePageWatermark'; pageNumber:number; groupId:string; nodeId:string}
+type MarkTarget = {pageNumber:number; groupId:string; nodeId:string};
+export type WatermarkTarget = MarkTarget & {role?:'watermark'};
+export type DecorationTarget = MarkTarget & {role:Role};
+type WatermarkEdit = (WatermarkTarget & {operation:'removePageWatermark'})
     | (AppendedText & {operation:'appendText'; pageNumber:number});
 function isRole(value:unknown): value is Role { return typeof value === 'string' && Object.hasOwn(subtypes,value); }
 function finite(value:unknown): value is number { return typeof value === 'number' && Number.isFinite(value); }
@@ -193,7 +196,7 @@ export function readPdfPageDecorations(model:PdfDocumentModel,page:PdfPageModel)
     });
 }
 
-type DecorationSelection={kind:string;role?:Role;groupId:string;nodeId:string};
+type DecorationSelection = Extract<Pdf2DocumentEditCommand, {kind:'pdf.removePageDecoration'|'pdf.removePageWatermark'}>;
 function decorationRole(role:unknown):Role {
     if(!isRole(role))throw new Error('请选择可识别的页面装饰类型。');
     return role;
@@ -281,11 +284,11 @@ export function pdfWatermarkCopyPlan(model:PdfDocumentModel,requested:unknown,sp
 }
 
 export function selectedPdfDecoration(model:PdfDocumentModel,page:PdfPageModel,selection:DecorationSelection) {
-    const role=selection.kind==='pdf.removePageWatermark'?'watermark':decorationRole(selection.role);
+    const role=selection.kind==='pdf.removePageWatermark'?'watermark':selection.role;
     const matches=readPdfPageDecorations(model,page).filter(item=>item.decoration.role===role
         &&item.decoration.id===selection.groupId);
     const target=matches[0];
-    if(matches.length!==1||!target||typeof selection.nodeId!=='string'||target.nodeId!==selection.nodeId)
+    if(matches.length!==1||!target||target.nodeId!==selection.nodeId)
         throw new Error(role==='watermark'?'未找到唯一可分离的水印，请重新选择。正文、页眉和不可区分的文字不会删除。'
             :'未找到唯一可分离的页面装饰，请重新选择。正文和其他组不会删除。');
     return target;
