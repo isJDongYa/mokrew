@@ -1,4 +1,5 @@
-import { isList, numbers } from '@mokrew/contracts/field-values';
+import { reader, shape, text, finite, optional, list, choice, isObject } from '@mokrew/contracts/response-checks';
+import { itemAt, isList, numbers } from '@mokrew/contracts/field-values';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { isPdfCommand } from '../editing/pdfCommandInputs.js';
 import { readPdfSemanticAst } from './pdfSemanticAst.js';
@@ -14,6 +15,17 @@ type Cell={
 type Obstacle={type:string;reason?:string;rect:Rect;occurrenceId?:string;item?:{
   fill?:string;clips?:unknown[];stroke?:unknown;points?:number[];matrix?:number[];source?:{paintOrder?:number;nodeId?:string;formPath?:unknown};
 }};
+const readCell=reader(shape({
+  id:text,table:text,text,rowIndex:finite,columnIndex:finite,rowSpan:finite,columnSpan:finite,
+  role:text,confidence:text,evidence:text,geometrySource:optional(text),widgets:optional(isList),rect:optional(isBox),
+  parts:list(shape({text,source:text,rect:isBox,editTarget:optional(shape({nodeId:optional(text)}))})),
+}),'PDF 表格单元格');
+// Only rendered paths can be candidate cell backgrounds.
+const isPath=shape({
+  type:choice('path'),rect:isBox,occurrenceId:text,
+  item:shape({fill:optional(text),clips:isList,stroke:optional(isObject),points:numbers,matrix:numbers,
+    source:shape({paintOrder:optional(finite),nodeId:optional(text),formPath:optional(isObject)})}),
+});
 const box=(r:unknown):r is Rect=>isBox(r)&&r[0]<r[2]&&r[1]<r[3];
 const contains=(outer:Rect,inner:Rect)=>outer[0]<inner[0]&&outer[1]<inner[1]&&outer[2]>inner[2]&&outer[3]>inner[3];
 
@@ -62,10 +74,10 @@ function describeTable(id:string, group:Cell[], objects:Obstacle[],locked:boolea
     return values;
   }
   const xs=edges(columns,true),ys=edges(rows,false);
-  if(xs.length!==columns+1||ys.length!==rows+1||xs.some((x,i)=>i&&x<=xs[i-1]!)||ys.some((y,i)=>i&&y>=ys[i-1]!))return;
+  if(xs.length!==columns+1||ys.length!==rows+1||xs.some((x,i)=>i&&x<=itemAt(xs, i-1))||ys.some((y,i)=>i&&y>=itemAt(ys, i-1)))return;
   const cells=candidates.map(({cell,frame,backing,precise,target})=>{
     const part=cell.parts[0],r=cell.rowIndex-1,c=cell.columnIndex-1;
-    const rect:Rect=[xs[c]!,ys[r+cell.rowSpan]!,xs[c+cell.columnSpan]!,ys[r]!];
+    const rect:Rect=[itemAt(xs, c),itemAt(ys, r+cell.rowSpan),itemAt(xs, c+cell.columnSpan),itemAt(ys, r)];
     const valid=cell.parts.every(p=>box(p.rect)&&contains(rect,p.rect));
     const editable=!locked&&valid&&cell.role==='TD'&&cell.rowSpan===1&&cell.columnSpan===1
       &&['authored','inferred'].includes(cell.confidence)&&!cell.widgets?.length&&cell.parts.length===1
@@ -88,13 +100,15 @@ export function pdfTableBoundaryReview(ast:Ast,page:unknown,options:Options){
       throw new Error('当前表格或相邻对象未读完，无法完整核对边界。');
     return result;
   };
-  const table=read('tables'),objects=read('objects').items as Obstacle[];
+  const table=read('tables'),objects=read('objects').items.filter(isPath);
   const groups=new Map<string,Cell[]>();
-  for(const cell of table.items as Cell[]){
-    if(!groups.has(cell.table))groups.set(cell.table,[]);
-    groups.get(cell.table)!.push(cell);
+  for(const item of table.items){
+    const cell=readCell(item);
+    const rows=groups.get(cell.table) ?? [];
+    rows.push(cell);
+    groups.set(cell.table,rows);
   }
-  const warnings=(table.tableWarnings??[]).map(row=>String((row as {code:string}).code));
+  const warnings=(table.tableWarnings??[]).map(row=>String((row).code));
   const tables: NonNullable<ReturnType<typeof describeTable>>[]=[];
   for(const [id,cells] of groups) {
     const described=describeTable(id,cells,objects,!!options.readOnly||!!warnings.length);

@@ -25,7 +25,7 @@ export function openPdfLegacyPageReorder(locked: PdfDocumentModel, authenticated
   const { security, catalog } = authenticated;
   const { Encrypt, ID, AuthCode } = locked.trailer.entries;
   const encryption = locked.resolve(Encrypt);
-  if (!isPdfDict(encryption)) return;
+  if (security.decryption.status !== 'authenticated' || !isPdfDict(encryption)) return;
   const bits = encryption.entries.Length ?? 40;
   const { method, keyLengthBits, authenticatedAs } = security.decryption;
   const passwordProtected = security.filter === 'Standard' && security.revision === 3;

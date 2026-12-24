@@ -1,4 +1,3 @@
-import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import {isPdfDict,isPdfName,isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
 import {createPdfRenderDocument} from '../pdfEngine.js';
 import type {createPdfDocumentAst} from './pdfDocumentAst.js';
@@ -9,7 +8,7 @@ type Options={signal?:Pick<AbortSignal,'throwIfAborted'>};
 const catalogKeys=new Set(('Type Version Pages PageLabels Names Dests ViewerPreferences PageLayout PageMode Outlines Threads OpenAction AA URI AcroForm Metadata StructTreeRoot MarkInfo Lang SpiderInfo OutputIntents OCProperties Perms Legal Requirements Collection NeedsRendering DSS AF DPartRoot AssociatedFiles Extensions PieceInfo').split(' '));
 const media=new Set(['Screen','Movie','Sound','RichMedia','3D']);
 const marks=new Set(['PrinterMark','TrapNet','Projection','Watermark']);
-const name=(v:unknown)=>isPdfName(v)?(v as {value:string}).value:undefined;
+const name=(v:unknown)=>isPdfName(v)?(v).value:undefined;
 
 // This is a capability report for an unrelated text edit on an ordinary
 // save. Destructive exports and re-encoding a payload have different rules.
@@ -42,7 +41,7 @@ export function restrictedPdfObjects(ast:Ast,offset:number,limit:number,options:
       const direct=e.XFA===undefined;
       const xfa=structure.acroForm?.xfa;
       add('XFA',direct?['AcroForm','XFA']:['XFA'],xfa?.staticPages?.length?'static-fallback':'no-dynamic-layout',
-        'packet-descriptors','不能执行或重新排版 XFA，静态兼容页仅代表已存在的页面',direct?(e.AcroForm! as PdfDictValue).entries.XFA:e.XFA);
+        'packet-descriptors','不能执行或重新排版 XFA，静态兼容页仅代表已存在的页面',direct && isPdfDict(e.AcroForm)?e.AcroForm.entries.XFA:e.XFA);
     }
     if(sub && (media.has(sub)||marks.has(sub)) && (type==='Annot'||e.Rect!==undefined)) {
       const ap=resolve(e.AP)?.entries.N;

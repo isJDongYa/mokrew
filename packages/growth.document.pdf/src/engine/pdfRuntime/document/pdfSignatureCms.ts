@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { algorithmParameters, cmsContent, extensionValue } from './pdfSignatureAsn1.js';
 import { constants, createHash, publicDecrypt, X509Certificate } from 'node:crypto';
 import { BitString, fromBER, Null, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
@@ -232,7 +233,7 @@ export async function verifyPdfSignatureCms(
         return { integrity: 'invalid' };
     } else if (encapsulated !== undefined) return { integrity: 'invalid' };
     if (signed.signerInfos.length !== 1) return { integrity: signed.signerInfos.length ? 'unsupported' : 'invalid' };
-    const signer = signed.signerInfos[0]!;
+    const signer = itemAt(signed.signerInfos, 0);
     const digest = digestNames.get(signer.digestAlgorithm.algorithmId);
     if (!digest) return { integrity: 'unsupported' };
     const algorithm = signatureAlgorithm(signer, digest);

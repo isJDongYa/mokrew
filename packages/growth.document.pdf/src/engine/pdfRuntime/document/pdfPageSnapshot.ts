@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfPageKind, PdfPageTextItemLike } from '../pdfTypes.js';
 export function classifyPdfPage(hasText: boolean, imageCount: number): PdfPageKind {
     if (hasText && imageCount > 0)
@@ -50,12 +51,12 @@ export function searchPdfPageText(textItems: PdfPageTextItemLike[], pattern: Reg
         if (!from || from.start>start) continue;
         let last = first;
         let ocr = from.source==='ocr', native = from.source==='native';
-        while (segments[last]!.end<end && last+1<segments.length) {
-            const segment=segments[++last]!;
+        while (itemAt(segments, last).end<end && last+1<segments.length) {
+            const segment=itemAt(segments, ++last);
             ocr ||= segment.source==='ocr';
             native ||= segment.source==='native';
         }
-        const to=segments[last]!;
+        const to=itemAt(segments, last);
         if (to.end<end || to.start>=end) continue;
         hits.push({ range:[from.index,start-from.start,to.index,end-to.start], source:ocr ? native ? 'mixed' : 'ocr' : 'native',
             excerpt:text.slice(Math.max(0,start-24),end+40).replace(/\s+/gu,' ') });

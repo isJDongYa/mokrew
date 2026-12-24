@@ -36,7 +36,7 @@ function explicitDestinationArray(document: PdfDocumentModel, value: PdfValue | 
     return null;
 }
 
-function destinationArraySnapshot(document: PdfDocumentModel, value: PdfValue | undefined, pageNumbers: Map<string, number>, authoredStructure?: unknown): { pageRef?: string; pageNumber?: number; fit?: string; parameters?: (number | null)[]; structureDestination?: ReturnType<typeof snapshotPdfStructureDestination> } {
+function destinationArraySnapshot(document: PdfDocumentModel, value: PdfValue | undefined, pageNumbers: Map<string, number>, authoredStructure?: PdfValue): { pageRef?: string; pageNumber?: number; fit?: string; parameters?: (number | null)[]; structureDestination?: ReturnType<typeof snapshotPdfStructureDestination> } {
     const container = pdfStructureResolvedValue(document, value);
     const destination = explicitDestinationArray(document, value);
     const physicalRef = isPdfRef(destination?.[0]) ? pdfStructureRefKey(destination[0]) : undefined;
@@ -108,7 +108,7 @@ export type PdfNamedDestinations = readonly {
     name?: string; pageRef?: string; pageNumber?: number; fit?: string; parameters?: unknown[];
     structureDestination?: ReturnType<typeof snapshotPdfStructureDestination>;
 }[];
-export function extractPdfDestinationSnapshot(document: PdfDocumentModel, value: PdfValue | undefined, namedDestinations?: PdfNamedDestinations, authoredStructure?: unknown) {
+export function extractPdfDestinationSnapshot(document: PdfDocumentModel, value: PdfValue | undefined, namedDestinations?: PdfNamedDestinations, authoredStructure?: PdfValue) {
     if (typeof value === 'undefined' && authoredStructure === undefined) return undefined;
     const resolved = pdfStructureResolvedValue(document, value);
     const name = destinationName(resolved);

@@ -2,21 +2,21 @@ import {
     collectPdfNameTree, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureStringValue,
 } from './pdfDocumentStructureHelpers.js';
 import { pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfValue, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 
 export function extractPdfWebCapture(document: import('./pdfDocumentModel.js').PdfDocumentModel) {
     const info = pdfStructureResolvedDict(document,document.catalog.entries.SpiderInfo);
     if (!info) return undefined;
     const names = pdfStructureResolvedDict(document,document.catalog.entries.Names);
-    const get = (value: unknown) => pdfStructureResolvedValue(document,value);
-    const text = (value: unknown) => pdfStructureStringValue(get(value));
-    const recordSource = (value: unknown) => {
+    const get = (value: PdfValue | undefined) => pdfStructureResolvedValue(document,value);
+    const text = (value: PdfValue | undefined) => pdfStructureStringValue(get(value));
+    const recordSource = (value: PdfValue | undefined) => {
         const source = pdfStructureResolvedDict(document,value);
         if (!source) return [];
         const alias = pdfStructureResolvedDict(document,source.entries.AU);
         const url = alias ? text(alias.entries.U) : text(source.entries.AU);
         if (!url) return [];
-        const chains = pdfStructureResolvedArray(document,alias?.entries.C).flatMap((value: unknown) => {
+        const chains = pdfStructureResolvedArray(document,alias?.entries.C).flatMap((value: PdfValue | undefined) => {
             const chain = pdfStructureResolvedArray(document,value).map(text).filter(Boolean);
             return chain.length ? [chain] : [];
         });
@@ -38,14 +38,15 @@ export function extractPdfWebCapture(document: import('./pdfDocumentModel.js').P
             });
         }
     }
-    const commands = pdfStructureResolvedArray(document,info.entries.C).flatMap((value: unknown) => {
+    const commands = pdfStructureResolvedArray(document,info.entries.C).flatMap((value: PdfValue | undefined) => {
         const command = pdfStructureResolvedDict(document,value);
+        if(!command)return [];
         const url = text(command?.entries.URL);
         if (!url) return [];
-        const posted = get(command!.entries.P);
+        const posted = get(command.entries.P);
         const post = typeof posted==='string' ? 'inline' : isPdfStream(posted) ? 'stream' : undefined;
-        const contentType = text(command!.entries.CT) ?? 'application/x-www-form-urlencoded';
-        return [{url,levels:pdfNumericValue(get(command!.entries.L)) ?? 1,
+        const contentType = text(command.entries.CT) ?? 'application/x-www-form-urlencoded';
+        return [{url,levels:pdfNumericValue(get(command.entries.L)) ?? 1,
             ...(post ? {method:'POST',contentType,payloadStorage:post} : {})}];
     });
     return {version:pdfNumericValue(get(info.entries.V)),commands,sets:[...sets.values()]};

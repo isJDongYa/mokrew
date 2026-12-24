@@ -34,7 +34,7 @@ export function inspectPdfPrintResource(model:PdfDocumentModel,item:PdfPrintReso
         if(o==null)return;
         if(!isPdfDict(o))return fail('OPI','type');
         const keys=Object.keys(o.entries);
-        const key=keys[0]!;
+        const key=keys[0];
         if(keys.length!==1 || (key!=='1.3' && key!=='2.0'))return fail('OPI','version');
         const descriptor=resolve(o.entries[key]);
         if(!isPdfDict(descriptor))return fail('OPI','type');

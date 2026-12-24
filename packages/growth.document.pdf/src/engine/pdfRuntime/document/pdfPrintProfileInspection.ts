@@ -73,7 +73,7 @@ function wrongColor(result: IntentResult, rule: Rule) {
   return !common;
 }
 
-export function inspectPdfPrintProfile(document: PdfDocumentModel, label: string, signal: AbortSignal) {
+export function inspectPdfPrintProfile(document: PdfDocumentModel, label: string, signal?: AbortSignal) {
   const base=editions.get(label) ?? label;
   const rule = rules.get(base);
   if(!rule)throw new RangeError('Unsupported PDF print profile ' + label);

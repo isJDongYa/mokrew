@@ -1,7 +1,8 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { cmsContent } from './pdfSignatureAsn1.js';
 import { fromBER } from 'asn1js';
 import { ContentInfo, EnvelopedData } from 'pkijs';
-import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfValue, isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { resolvePdfValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { pdfSecurityNameOrUndefined, pdfSecurityResolvedDict } from './pdfSecurityValues.js';
 
@@ -28,7 +29,7 @@ export type PdfPublicKeyHandler = {
 
 export function inspectPdfPublicKeyHandler(objects: Map<string, import('@mokrew/document/pdf/syntax/pdfValues').PdfIndirectObject>, encryption: import('@mokrew/document/pdf/syntax/pdfValues').PdfDictValue, filter?: string, protocol?: string): PdfPublicKeyHandler | undefined {
   if (!PUBLIC_KEY_FILTERS.has(filter ?? '') && (filter === 'Standard' || !PUBLIC_KEY_PROTOCOLS.has(protocol ?? ''))) return undefined;
-  const candidates: [string, unknown][] = [['Encrypt', encryption.entries.Recipients]];
+  const candidates: [string, PdfValue | undefined][] = [['Encrypt', encryption.entries.Recipients]];
   const cryptFilters = pdfSecurityResolvedDict(objects,encryption.entries.CF);
   for (const [name, reference] of Object.entries(cryptFilters?.entries ?? {})) {
     const dict = pdfSecurityResolvedDict(objects,reference);
@@ -36,7 +37,7 @@ export function inspectPdfPublicKeyHandler(objects: Map<string, import('@mokrew/
   }
   const recipientEnvelopes: PdfPublicKeyHandler['recipientEnvelopes'] = [];
   for (const [location, reference] of candidates) {
-    const envelopes = resolvePdfValue(objects,reference as import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined);
+    const envelopes = resolvePdfValue(objects,reference);
     for (const entry of Array.isArray(envelopes) ? envelopes : [envelopes]) {
       const body = resolvePdfValue(objects,entry);
       if (typeof body !== 'string') continue;
@@ -83,8 +84,8 @@ export function inspectPdfMacDeclaration(encryption: import('@mokrew/document/pd
   } else if (location === 'Standalone') {
     result.location = location;
     const {ByteRange, MAC} = authCode.entries;
-    if (Array.isArray(ByteRange) && ByteRange.length === 4 && ByteRange.every(number=>Number.isSafeInteger(number) && (number! as number)>=0)
-      && ByteRange[0] === 0 && (ByteRange[1]! as number) > 0 && ByteRange[1]! < ByteRange[2]!) result.byteRange = ByteRange as number[];
+    if (isBox(ByteRange) && ByteRange.every(number=>Number.isSafeInteger(number) && number>=0)
+      && ByteRange[0] === 0 && ByteRange[1] > 0 && ByteRange[1] < ByteRange[2]) result.byteRange = ByteRange;
     if (typeof MAC === 'string') {
       result.tokenBytes = MAC.length;
       const cms = readCms(MAC);

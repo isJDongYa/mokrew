@@ -5,7 +5,7 @@ const timestampIgnored = new Set([
   'Name', 'M', 'Location', 'Reason', 'ContactInfo', 'Prop_AuthTime', 'Prop_AuthType', 'Changes', 'Reference',
 ]);
 const certIgnored = new Set(['adbe.pkcs7.detached', 'adbe.pkcs7.sha1', 'ETSI.CAdES.detached', 'ETSI.RFC3161']);
-const name = (v: unknown) => isPdfName(v) ? (v as {value: string}).value : undefined;
+const name = (v: unknown) => isPdfName(v) ? (v).value : undefined;
 
 export function isPdfDocumentTimestamp(entries: Record<string, unknown>) {
   return name(entries.Type) === 'DocTimeStamp' || name(entries.SubFilter) === 'ETSI.RFC3161';

@@ -26,7 +26,7 @@ const showText = new Set(['Tj','TJ',"'",'"']);
 const fillPaint = new Set(['f','F','f*','B','B*','b','b*']);
 const strokePaint = new Set(['S','s','B','B*','b','b*']);
 
-export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal: AbortSignal, checkUnicode=false) {
+export async function inspectPdfFontEmbedding(document: PdfDocumentModel, signal?: AbortSignal, checkUnicode=false) {
     const definitions=new Map<PdfDictValue,PdfFontDefinition>();
     const streams=new Map<PdfStreamValue,string>();
     const unmapped: MissingMapping[]=[];

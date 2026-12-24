@@ -62,7 +62,7 @@ function recipientCertificate(bytes: Uint8Array) {
   const keyUsage = certificate.extensions?.filter(extension => extension.extnID === '2.5.29.15') ?? [];
   if (keyUsage.length) {
     const usage = extensionValue(keyUsage[0]);
-    if (keyUsage.length !== 1 || !(usage instanceof BitString) || usage.idBlock.isConstructed || !(usage.valueBlock.valueHexView[0]! & 0x20))
+    if (keyUsage.length !== 1 || !(usage instanceof BitString) || usage.idBlock.isConstructed || !((usage.valueBlock.valueHexView[0] ?? 0) & 0x20))
       throw new Error('The recipient certificate does not allow key encipherment.');
   }
   return { certificate, fingerprint: material.fingerprint256 };
@@ -200,7 +200,7 @@ function firstCmsRecipientPayload(envelopes: readonly Buffer[], identities: read
 
 function legacyPdfRecipient(model: PdfDocumentModel, settings: Record<string, unknown>, identities: readonly PdfRecipientMaterial[]): PdfRecipientKey | undefined {
   const bits = settings.Length ?? 40;
-  if (settings.V !== 2 || model.security.integrity || !['1.4', '1.5', '1.6', '1.7'].includes(effectivePdfVersion(model)!)
+  if (settings.V !== 2 || model.security.integrity || !['1.4', '1.5', '1.6', '1.7'].includes(effectivePdfVersion(model) ?? '')
     || typeof bits !== 'number' || !Number.isInteger(bits) || bits < 40 || bits > 128 || bits % 8 !== 0
     || ['CF', 'StmF', 'StrF', 'EFF', 'EncryptMetadata'].some(name => settings[name] !== undefined)) return;
   const envelopes = cmsRecipientEnvelopes(model, model.resolve(settings.Recipients));

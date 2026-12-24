@@ -20,9 +20,9 @@ export async function inspectSelectedPdfProfile(document: PdfDocumentModel, labe
         throw new TypeError('Choose a supported PDF/A, PDF/UA, or PDF/X inspection profile');
     }
     signal?.throwIfAborted();
-    if (supportsPdfPrintProfile(label)) return inspectPdfPrintProfile(document,label,signal!);
+    if (supportsPdfPrintProfile(label)) return inspectPdfPrintProfile(document,label,signal);
     if (archival.test(label)) {
-        const { fonts, pagesWithUnreadableContent, mapping } = await inspectPdfFontEmbedding(document,signal!,/[au]$/u.test(label));
+        const { fonts, pagesWithUnreadableContent, mapping } = await inspectPdfFontEmbedding(document,signal,/[au]$/u.test(label));
         const missing = fonts.filter(font => !font.embedded);
         const checks: {code: string; passed: boolean | null; objects?: readonly unknown[]}[]=[{
             code:'pdfa-embedded-fonts', passed:missing.length ? false : pagesWithUnreadableContent.length ? null : true,
@@ -86,7 +86,7 @@ export async function inspectSelectedPdfProfile(document: PdfDocumentModel, labe
     const broken = elements.filter(tag=>tag.mismatchedParent || tag.kids.some(kid=>kid.kind==='unresolved'
         || kid.kind==='element' && kid.ref && !byRef.has(kid.ref)));
     checks.push({ label, code:'pdfua-structure-links', passed:elements.length > 0 && !broken.length, objects:broken.map(tag=>tag.id) });
-    if (hierarchy) checks.push({ label, code:'pdfua2-structure-hierarchy', passed:hierarchy.passed! });
+    if (hierarchy) checks.push({ label, code:'pdfua2-structure-hierarchy', passed:hierarchy.passed===true });
     return { label, checks, elements:elements.map(tag=>({
         id:tag.id, ref:tag.ref, role:tag.effectiveRole?.role, title:tag.title, description:tag.alternateDescription,
     })), ...(hierarchy ? { hierarchy } : {}) };

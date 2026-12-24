@@ -1,15 +1,15 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfContentAstNode, PdfContentStreamAst } from '../pdfTypes.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { createPdfContentOperator, parsePdfContentStreamAst, serializePdfContentAstNode, validatePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
-import { isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
+import { isPdfName, type PdfStreamValue, isPdfStream, objectKey } from '@mokrew/document/pdf/syntax/pdfValues';
 
 import type { PdfValue, PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 type PdfRef = Readonly<{ kind: 'ref'; objectNumber: number; generationNumber: number }>;
 type PdfRefNumbers = Pick<PdfRef, 'objectNumber' | 'generationNumber'>;
-type PdfStream = { kind: 'stream'; data: Buffer; dict: { kind: string; entries: Record<string, unknown> } };
+type PdfStream = PdfStreamValue;
 type Span = Readonly<{ start: number; end: number }>;
 type OperandSource = Readonly<{ streamIndex:number; ref?:PdfRef; sourceSpan:Span; count:number }>;
 type NodeMeta = ReturnType<typeof createNodeMeta>;
@@ -36,11 +36,11 @@ export type ContentAst = Readonly<{
 }>;
 
 type RefModel = {
-  objects: ReadonlyMap<string, { objectNumber: number; generationNumber: number; value: unknown }>;
+  objects: ReadonlyMap<string, { objectNumber: number; generationNumber: number; value: PdfValue }>;
 };
 type Replacement = Readonly<{ ref: PdfRefNumbers; ast: ContentAst }>;
 type ObjectMutation = {
-  objects?: readonly { ref: PdfRefNumbers; value: unknown }[];
+  objects?: readonly { ref: PdfRefNumbers; value: PdfValue }[];
   contentStreams?: readonly Replacement[];
 };
 
@@ -128,8 +128,8 @@ function getStreamRef(model: RefModel, contents: ModelContents, stream: PdfStrea
 
 function sameStreamStorage(previous: unknown, next: unknown) {
   if (!isPdfStream(previous) || !isPdfStream(next)) return false;
-  const prior = previous as PdfStream;
-  const updated = next as PdfStream;
+  const prior = previous;
+  const updated = next;
   if (!prior.data.equals(updated.data)) return false;
   return ['F', 'Filter', 'DecodeParms', 'DP', 'FFilter', 'FDecodeParms']
     .every(key => isDeepStrictEqual(prior.dict.entries[key], updated.dict.entries[key]));
@@ -155,14 +155,14 @@ export function inheritPdfDocumentContentStreams(model: RefModel, next: RefModel
   for (const {ref, ast} of contentStreams) {
     const key = refKey(ref);
     const value = next.objects.get(key)?.value;
+    const source = contentSources.get(ast);
     if (!ast.ref || refKey(ast.ref) !== key || !value || typeof value !== 'object'
-        || !('kind' in value) || value.kind !== 'stream' || !contentSources.has(ast) || ast.opaque) {
+        || !('kind' in value) || value.kind !== 'stream' || !source || ast.opaque) {
       throw new TypeError('PDF content AST edit does not belong to a resolved content stream');
     }
-    const source = contentSources.get(ast)!;
     if (source.lineage !== lineage) throw new Error('PDF content AST edit belongs to another document');
-    const previous = model.objects.get(key)?.value as PdfStream | undefined;
-    if (previous?.kind === 'stream') {
+    const previous = model.objects.get(key)?.value;
+    if (isPdfStream(previous)) {
       const current = readPdfDocumentContentStreamAst(model, previous, { ref });
       if (source !== contentSources.get(current)) throw new Error('PDF content AST edit belongs to a replaced content stream');
     } else if (!source.authored || model.objects.has(key)) {
@@ -327,14 +327,14 @@ function continuedPageStreams(page:number,first:number,head:ContentAst,depth:num
       if(error instanceof Error && 'code' in error && error.code==='unexpected-end')continue;
       break;
     }
-    const last=parts.at(-1)!;
+    const last=itemAt(parts,parts.length-1);
     if(joined.trailingSpan && joined.trailingSpan.start<last.start)continue;
-    if(!joined.nodes.some((op:OperationInput)=>op.sourceSpan!.start<head.sourceLength && op.sourceSpan!.end>head.sourceLength))break;
+    if(!joined.nodes.some(op=>op.sourceSpan.start<head.sourceLength && op.sourceSpan.end>head.sourceLength))break;
     let cursor=0;
     for(const part of parts) {
       const nodes:IdentifiedOperation[]=[];
-      while(cursor<joined.nodes.length && joined.nodes[cursor]!.sourceSpan.end<=part.end) {
-        const operation=joined.nodes[cursor++]!;
+      while(cursor<joined.nodes.length && itemAt(joined.nodes, cursor).sourceSpan.end<=part.end) {
+        const operation=itemAt(joined.nodes, cursor++);
         const {start,end}=operation.sourceSpan;
         let input:OperationInput=operation;
         if ('inlineImage' in operation && operation.inlineImage) {
@@ -352,7 +352,7 @@ function continuedPageStreams(page:number,first:number,head:ContentAst,depth:num
           })})));
         const parent=part.ast.meta.nodeId;
         const nodeId=parent+':page:'+page+':'+part.streamIndex+':op:'+nodes.length;
-        const node=freezeOperation(input,nodeId,parent,'clean',fragments.at(-1)!.sourceSpan);
+        const node=freezeOperation(input,nodeId,parent,'clean',itemAt(fragments,fragments.length-1).sourceSpan);
         nodes.push(Object.freeze({...node,fragments}));
       }
       const view=compatibilityView(Object.freeze({
@@ -360,7 +360,7 @@ function continuedPageStreams(page:number,first:number,head:ContentAst,depth:num
         opaque:false,continued:true,compatibilityDepth:0,diagnostics:contentDiagnostics(nodes),
         trailingOperandCount:part===last?joined.trailingOperandCount:0,
         ...(part===last && joined.trailingSpan ? {
-          trailingOperands:Object.freeze(joined.trailingOperands!.map(immutableOperand)),
+          trailingOperands:Object.freeze((joined.trailingOperands ?? []).map(immutableOperand)),
           trailingSpan:Object.freeze({start:joined.trailingSpan.start-last.start,end:joined.trailingSpan.end-last.start}),
         }:{}),
       }),depth);
@@ -385,10 +385,10 @@ function decodeContentAst(model: RefModel, stream: PdfStream, ref: PdfRef | unde
     // Only accept this exact representation, without changing general Flate
     // handling for truncated payloads, images, embedded files or predictors.
     const {Length,Filter,DecodeParms,DP}=stream.dict.entries;
-    const filter=Filter as {kind?:string;value?:string}|undefined;
-    const empty=Length===0 && stream.data.length===0 && filter?.kind==='name' &&
+    const filter=Filter;
+    const empty=Length===0 && stream.data.length===0 && isPdfName(filter) &&
       filter.value==='FlateDecode' && DecodeParms===undefined && DP===undefined;
-    source.decoded = empty ? Buffer.alloc(0) : decodePdfEmbeddedStreamData(model.objects as Parameters<typeof decodePdfEmbeddedStreamData>[0], stream as Parameters<typeof decodePdfEmbeddedStreamData>[1]);
+    source.decoded = empty ? Buffer.alloc(0) : decodePdfEmbeddedStreamData(model.objects, stream);
     const parsed = parsePdfContentStreamAst(source.decoded);
     let leadingStart = 0;
     const nodes = parsed.nodes.map((operation: OperationInput, index: number) => {
@@ -439,7 +439,8 @@ export function readPdfDocumentContentStreamAst(model: RefModel, stream: PdfStre
   const generations = contents.generations;
   const lineage = contents.lineage;
   const cached=lineage.parsed.get(stream);
-  const sourceKey = resolved ? `${key}:${generations.get(key!) ?? 0}` : 'direct';
+  const generation = key === undefined ? 0 : generations.get(key) ?? 0;
+  const sourceKey = resolved ? `${key}:${generation}` : 'direct';
   if (cached) {
     lineage.parsed.delete(stream);
     if (cached.key===sourceKey) {
@@ -448,7 +449,7 @@ export function readPdfDocumentContentStreamAst(model: RefModel, stream: PdfStre
     }
     lineage.bytes-=cached.bytes;
   }
-  const nodeId=resolved ? `pdf:content:${resolved.objectNumber}:${resolved.generationNumber}:${generations.get(key!) ?? 0}`
+  const nodeId=resolved ? `pdf:content:${resolved.objectNumber}:${resolved.generationNumber}:${generation}`
     : lineage.directIds.get(stream) ?? `pdf:content:direct:${++lineage.nextDirectStream}`;
   if (!resolved) lineage.directIds.set(stream,nodeId);
   const ast=decodeContentAst(model,stream,resolved,nodeId,lineage);
@@ -457,8 +458,10 @@ export function readPdfDocumentContentStreamAst(model: RefModel, stream: PdfStre
     lineage.parsed.set(stream,{key:sourceKey,ast,bytes});
     lineage.bytes+=bytes;
     while (lineage.parsed.size>maxContentEntries || lineage.bytes>maxContentBytes) {
-      const oldest=lineage.parsed.keys().next().value!;
-      lineage.bytes-=lineage.parsed.get(oldest)!.bytes;
+      const entry=lineage.parsed.entries().next();
+      if (entry.done) break;
+      const [oldest, previous]=entry.value;
+      lineage.bytes-=previous.bytes;
       lineage.parsed.delete(oldest);
       lineage.evicted++;
     }
@@ -469,7 +472,8 @@ export function readPdfDocumentContentStreamAst(model: RefModel, stream: PdfStre
 function contentCompatibilityView(ast: ContentAst, depth: number) {
   if (depth === 0 || ast.opaque) return ast;
   const view = compatibilityView(ast, depth);
-  if (view !== ast) contentSources.set(view, contentSources.get(ast)!);
+  const source = contentSources.get(ast);
+  if (view !== ast && source) contentSources.set(view, source);
   return view;
 }
 
@@ -480,7 +484,7 @@ function renderedOperationEqual(left: Operation, right: OperationInput) {
 
 export function replacePdfContentStreamAstNodes(ast: ContentAst, operations: readonly OperationInput[]): ContentAst {
   const source = contentSources.get(ast);
-  if (!source || ast.opaque) throw new Error('An opaque PDF stream has no editable operations');
+  if (!source?.original || ast.opaque) throw new Error('An opaque PDF stream has no editable operations');
   const existing = new Map(ast.nodes.map(node => [node.nodeId, node]));
   const seen = new Set<string>();
   const nodes = operations.map((operation) => {
@@ -498,7 +502,7 @@ export function replacePdfContentStreamAstNodes(ast: ContentAst, operations: rea
     return freezeOperation(operation, prior.nodeId, ast.meta.nodeId, origin ? 'modified' : 'created', origin?.sourceSpan ?? null);
   });
   if (nodes.length === ast.nodes.length && nodes.every((operation, index) => operation === ast.nodes[index])) return ast;
-  const original = source.original!;
+  const original = source.original;
   if (nodes.length === original.nodes.length && nodes.every((operation, index) => operation === original.nodes[index])) return original;
   const draft: ContentAst = Object.freeze({
     ...ast, meta: createNodeMeta({ ...ast.meta, dirtyState: 'modified' }),
@@ -520,19 +524,22 @@ export function createPdfAuthoredContentStreamAst(model: RefModel, newRef: PdfRe
     throw new Error('An authored PDF stream requires a readable source from the same document');
   }
   const id = `pdf:content:${ref.objectNumber}:${ref.generationNumber}:${++lineage.nextGeneration}`;
-  const source: ContentSource = { lineage, authored: true, decoded: prior?.decoded ?? Buffer.alloc(0), origins: new Map() };
+  const decoded = prior?.decoded ?? Buffer.alloc(0);
+  const source: ContentSource = { lineage, authored: true, decoded, origins: new Map() };
   const copiedIds = new Map<string, string>();
   const currentIds = new Set(copiedFrom?.nodes.map(node => node.nodeId));
   const nodes = (prior?.original?.nodes ?? []).map((node, index) => {
     const copy = freezeOperation(node, `${id}:op:${index}`, id, 'clean');
     copiedIds.set(node.nodeId, copy.nodeId);
-    source.origins.set(copy.nodeId, { operation: copy, leadingStart: prior!.origins.get(node.nodeId)!.leadingStart });
+    const origin = prior?.origins.get(node.nodeId);
+    if (!origin) throw new Error('A copied PDF operation has no source span');
+    source.origins.set(copy.nodeId, { operation: copy, leadingStart: origin.leadingStart });
     return copy;
   });
   const original: ContentAst = Object.freeze({
     kind: 'content-stream', ref,
     meta: createNodeMeta({ nodeId: id, dirtyState: 'created' }),
-    sourceLength: source.decoded!.length,
+    sourceLength: decoded.length,
     trailingOperandCount: prior?.original?.trailingOperandCount ?? 0,
     ...(prior?.original?.trailingOperands ? {trailingOperands:prior.original.trailingOperands,trailingSpan:prior.original.trailingSpan} : {}),
     compatibilityDepth: prior?.original?.compatibilityDepth ?? 0,
@@ -553,8 +560,8 @@ export function createPdfAuthoredContentStreamAst(model: RefModel, newRef: PdfRe
 /** PDF output materialization is intentionally separate from a node edit or a renderer read. */
 export function encodeEditedPdfContentStream(ast: ContentAst) {
   const source = contentSources.get(ast);
-  if (!source?.decoded || ast.opaque) throw new Error('An opaque PDF stream cannot be encoded as content operations');
-  const original = source.original!;
+  if (!source?.decoded || !source.original || ast.opaque) throw new Error('An opaque PDF stream cannot be encoded as content operations');
+  const original = source.original;
   if (ast === original) return Buffer.from(source.decoded);
   const parts: Buffer[] = [];
   const newline = Buffer.from('\n');

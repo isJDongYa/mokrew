@@ -1,7 +1,8 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfIntegerValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfDictValue, isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
 import { extractPdfDestinationSnapshot } from './pdfDestinationStructure.js';
 import { snapshotPdfStructureDestination } from './pdfStructureDestinations.js';
@@ -12,15 +13,15 @@ import {
 } from './pdfDocumentStructureHelpers.js';
 
 type Fields = Record<string, unknown>;
-type Dictionary = { entries: Fields };
+type Dictionary = PdfDictValue;
 type DestinationNames = Parameters<typeof extractPdfDestinationSnapshot>[2];
 type Action = { type: string } & Fields;
 type ActionNode = { id: string; action?: Action; next: string[] };
 
-const reference = (value: unknown): string | undefined => isPdfRef(value) ? pdfStructureRefSnapshot(value) : undefined;
+const reference = (value: PdfValue | undefined): string | undefined => isPdfRef(value) ? pdfStructureRefSnapshot(value) : undefined;
 const optional = (key: string, value: unknown): Fields => value === undefined || value === null ? {} : { [key]: value };
 
-function fileSpec(document: PdfDocumentModel, authored: unknown): Fields | undefined {
+function fileSpec(document: PdfDocumentModel, authored: PdfValue | undefined): Fields | undefined {
   const value = pdfStructureResolvedValue(document, authored);
   const direct = pdfStructureStringValue(value);
   if (direct !== undefined) return { path: direct, ...optional('ref', reference(authored)) };
@@ -41,7 +42,7 @@ function fileSpec(document: PdfDocumentModel, authored: unknown): Fields | undef
   };
 }
 
-function remoteDestination(document: PdfDocumentModel, authored: unknown): Fields | undefined {
+function remoteDestination(document: PdfDocumentModel, authored: PdfValue | undefined): Fields | undefined {
   const value = pdfStructureResolvedValue(document, authored);
   const name = pdfStructureStringValue(value) ?? pdfNameValue(value);
   if (name !== undefined && name !== null) return { name };
@@ -55,7 +56,7 @@ function remoteDestination(document: PdfDocumentModel, authored: unknown): Field
     ...optional('structureDestination', snapshotPdfStructureDestination(document, value.entries.SD, undefined, true)) } : {}) };
 }
 
-function embeddedTargets(document: PdfDocumentModel, first: unknown): Fields[] {
+function embeddedTargets(document: PdfDocumentModel, first: PdfValue | undefined): Fields[] {
   const targets: Fields[] = [];
   const visited = new Set<Dictionary>();
   for (let value = first; value;) {
@@ -76,11 +77,11 @@ function embeddedTargets(document: PdfDocumentModel, first: unknown): Fields[] {
 
 function fieldsAndFlags(document: PdfDocumentModel, action: Dictionary) {
   const fields = pdfStructureResolvedArray(document, action.entries.Fields);
-  const fieldNames = fields.flatMap((field: unknown) => {
+  const fieldNames = fields.flatMap((field: PdfValue | undefined) => {
     const name = pdfStructureStringValue(pdfStructureResolvedValue(document, field));
     return name === undefined ? [] : [name];
   });
-  const fieldRefs = fields.flatMap((field: unknown) => {
+  const fieldRefs = fields.flatMap((field: PdfValue | undefined) => {
     const ref = reference(field);
     return ref && pdfStructureStringValue(pdfStructureResolvedValue(document, field)) === undefined ? [ref] : [];
   });
@@ -88,7 +89,7 @@ function fieldsAndFlags(document: PdfDocumentModel, action: Dictionary) {
   return { flags, fieldsSpecified: action.entries.Fields !== undefined, fieldNames, fieldRefs, exclude: (flags & 1) !== 0 };
 }
 
-function scriptData(document: PdfDocumentModel, value: unknown): Fields {
+function scriptData(document: PdfDocumentModel, value: PdfValue | undefined): Fields {
   const resolved = pdfStructureResolvedValue(document, value);
   if (!isPdfStream(resolved)) return optional('script', pdfStructureStringValue(resolved));
   const scriptRef = optional('scriptRef', reference(value));
@@ -100,7 +101,7 @@ function scriptData(document: PdfDocumentModel, value: unknown): Fields {
   }
 }
 
-function indexedTarget(document: PdfDocumentModel, input: unknown) {
+function indexedTarget(document: PdfDocumentModel, input: PdfValue | undefined) {
   const value = pdfStructureResolvedValue(document,input);
   if (isPdfDict(value)) return optional('ref',reference(input));
   const index = pdfIntegerValue(value);
@@ -109,7 +110,7 @@ function indexedTarget(document: PdfDocumentModel, input: unknown) {
   return name ? {selector:name} : optional('name',pdfStructureStringValue(value));
 }
 
-function soundObject(document: PdfDocumentModel, input: unknown): Fields | undefined {
+function soundObject(document: PdfDocumentModel, input: PdfValue | undefined): Fields | undefined {
   const sound = pdfStructureResolvedValue(document,input);
   if (!isPdfStream(sound)) return undefined;
   const get = (key: string) => pdfStructureResolvedValue(document,sound.dict.entries[key]);
@@ -119,7 +120,7 @@ function soundObject(document: PdfDocumentModel, input: unknown): Fields | undef
     ...optional('file',fileSpec(document,sound.dict.entries.F))};
 }
 
-function commandArgument(document: PdfDocumentModel, input: unknown, depth = 0, limit = {remaining:512}): unknown {
+function commandArgument(document: PdfDocumentModel, input: PdfValue | undefined, depth = 0, limit = {remaining:512}): unknown {
   if (limit.remaining-- <= 0) return undefined;
   const value = pdfStructureResolvedValue(document,input);
   if (typeof value === 'boolean' || typeof value === 'number') return value;
@@ -151,7 +152,7 @@ function describeAction(document: PdfDocumentModel, action: Dictionary, destinat
   const newWindow = typeof get('NewWindow') === 'boolean' ? get('NewWindow') : undefined;
   switch (type) {
     case 'GoTo':
-      return { type, ...optional('destination', extractPdfDestinationSnapshot(document, entries.D as PdfValue, destinations, entries.SD)),
+      return { type, ...optional('destination', extractPdfDestinationSnapshot(document, entries.D, destinations, entries.SD)),
         ...optional('structureRef', reference(entries.SD)) };
     case 'GoToR':
     case 'GoToE':
@@ -247,14 +248,14 @@ function describeAction(document: PdfDocumentModel, action: Dictionary, destinat
   }
 }
 
-export function pdfStructureActionSnapshot(document: PdfDocumentModel, value: unknown, destinations?: DestinationNames): Action | undefined {
+export function pdfStructureActionSnapshot(document: PdfDocumentModel, value: PdfValue | undefined, destinations?: DestinationNames): Action | undefined {
   const root: Dictionary | null = pdfStructureResolvedDict(document, value);
   const action = root ? describeAction(document, root, destinations) : undefined;
   if (!root || !action || root.entries.Next === undefined) return action;
   const ids = new Map<Dictionary, string>();
   const scheduled = new Map<string, Dictionary | null>();
   let limited = false;
-  function identify(value: unknown): string | undefined {
+  function identify(value: PdfValue | undefined): string | undefined {
     const node: Dictionary | null = pdfStructureResolvedDict(document, value);
     if (node && ids.has(node)) return ids.get(node);
     const id = reference(value) ?? (node ? 'direct:' + (ids.size + 1) : undefined);
@@ -265,7 +266,7 @@ export function pdfStructureActionSnapshot(document: PdfDocumentModel, value: un
     if (id && node) ids.set(node, id);
     return id;
   }
-  const id = identify(value)!;
+  const id = identify(value);
   const nodes: ActionNode[] = [];
   for (const [key, dictionary] of scheduled) {
     const authored = dictionary?.entries.Next;
@@ -276,10 +277,10 @@ export function pdfStructureActionSnapshot(document: PdfDocumentModel, value: un
     });
     nodes.push(key === id ? { id, next } : { id: key, action: dictionary ? describeAction(document, dictionary, destinations) : undefined, next });
   }
-  return { ...action, id, next: nodes[0]!.next, linkedActions: nodes.slice(1), ...(limited ? {limited:true} : {}) };
+  return { ...action, id, next: itemAt(nodes, 0).next, linkedActions: nodes.slice(1), ...(limited ? {limited:true} : {}) };
 }
 
-export function pdfStructureAdditionalActionsSnapshot(document: PdfDocumentModel, value: unknown, destinations?: DestinationNames) {
+export function pdfStructureAdditionalActionsSnapshot(document: PdfDocumentModel, value: PdfValue | undefined, destinations?: DestinationNames) {
   const dictionary = pdfStructureResolvedDict(document, value);
   if (!dictionary) return;
   const actions = Object.entries(dictionary.entries).flatMap(([event, value]) => {

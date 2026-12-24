@@ -69,13 +69,13 @@ function parseEmbeddedFont(document: PdfDocumentModel, descriptor: PdfDictValue 
     if (!descriptor) {
         return undefined;
     }
-    for (const kind of ['FontFile', 'FontFile2', 'FontFile3']) {
+    for (const kind of ['FontFile', 'FontFile2', 'FontFile3'] as const) {
         const stream = pdfDictValue(document.objects, descriptor, kind);
         if (!isPdfStream(stream)) {
             continue;
         }
         const snapshot: PdfEmbeddedFontSnapshot = {
-            kind: kind as 'FontFile' | 'FontFile2' | 'FontFile3',
+            kind: kind,
             byteLength: decodePdfEmbeddedStreamData(document.objects,stream).byteLength,
         };
         const subtype = pdfNameValue(stream.dict.entries.Subtype);

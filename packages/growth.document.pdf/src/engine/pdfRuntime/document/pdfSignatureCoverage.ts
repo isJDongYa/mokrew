@@ -1,3 +1,5 @@
+import { sourceOffset } from './pdfObjectStreams.js';
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
 import { isPdfDict, isPdfName } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -58,8 +60,8 @@ function hasUnsignedSuffix(bytes: Buffer, end: number) {
 
 function coveredRevision(bytes: Buffer, revisions: Revision[], range: unknown) {
   const declared = declaredPdfSignatureByteRange(range);
-  if (declared?.length !== 4) return undefined;
-  const byteRange = declared as ByteRange;
+  if (!isBox(declared)) return undefined;
+  const byteRange = declared;
   const [start, length, next, tail] = byteRange;
   const end = next + tail;
   if (start !== 0 || length <= 0 || next <= length || tail <= 0 || !Number.isSafeInteger(end)
@@ -103,7 +105,7 @@ export function formerPdfSignatureObjects(document: PdfDocumentModel): FormerObj
         if (entry.kind !== 'in-use' || !Number.isSafeInteger(entry.offset)
           || entry.offset < 0 || entry.offset >= section.startOffset) continue;
         boundaries.add(entry.offset);
-        if ((document.objectSources.get(key) as { offset: number })?.offset !== entry.offset) visited.set(entry.offset, key);
+        if (sourceOffset(document.objectSources.get(key)) !== entry.offset) visited.set(entry.offset, key);
       }
     }
   }

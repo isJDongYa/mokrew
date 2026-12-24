@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfDocumentMutation } from '@mokrew/document/pdf/syntax/pdfValues';
 import { assertPdfDocumentAst, type PdfDocumentAst } from './pdfDocumentAst.js';
 import { encodeEditedPdfContentStream } from './pdfDocumentContentAst.js';
@@ -97,7 +98,7 @@ export function planPdfCompilation(ast: PdfDocumentAst, mode?: WriteMode, purpos
     if (!node) throw new Error('无法解析拟写出的 PDF 引用 ' + key);
     const disposition=blockers.length ? 'refuse' : writing.has(key) ? 'encode'
       : rewrite || freed.has(key) ? 'release' : 'reuse';
-    const reason=disposition==='refuse' ? blockers[0]!.code : disposition==='reuse' ? 'unchanged-prefix'
+    const reason=disposition==='refuse' ? itemAt(blockers,0).code : disposition==='reuse' ? 'unchanged-prefix'
       : disposition==='release' ? (rewrite?'unreachable':'retired-linearization') : undefined;
     return {key,nodeId:node.meta.nodeId,...(inventory?{disposition}:{}),reason:reason ?? (ast.contentStreams.has(key) ? 'content-operations'
       : ast.pendingObjects.get(key)?.maintenance ?? (updates.has(key) ? node.meta.dirtyState : fresh ? 'new-file' : 'reachable-on-rewrite')),

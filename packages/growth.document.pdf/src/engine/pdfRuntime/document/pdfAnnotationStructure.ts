@@ -1,6 +1,8 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
+import { itemAt, isObject } from '@mokrew/contracts/field-values';
 import type {
   PdfAnnotationAppearanceSnapshot, PdfAnnotationAppearanceStateSnapshot, PdfAnnotationSnapshot,
-  PdfAnnotationSnapshotContext, PdfDestinationSnapshot,
+  PdfAnnotationSnapshotContext,
 } from '../pdfTypes.js';
 import type { PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -310,8 +312,8 @@ export function createPdfAnnotationSnapshot(document: PdfDocumentModel, annotati
         annotationSnapshot.calloutEnding = pdfNameValue(get('LE')) ?? 'None';
         const differences = pdfNumberArray(get('RD'));
         if (rect && differences?.length===4 && differences.every(value=>value>=0)) {
-            const box = rect.map((value,index)=>value+(index<2 ? differences[index] : -differences[index]!)!);
-            if (box[2]!>box[0]! && box[3]!>box[1]!) annotationSnapshot.calloutBox=box;
+            const box = rect.map((value,index)=>value+(index<2 ? itemAt(differences,index) : -itemAt(differences,index)));
+            if (isBox(box) && box[2]>box[0] && box[3]>box[1]) annotationSnapshot.calloutBox=box;
         }
     }
     if (padding) annotationSnapshot.padding = padding;
@@ -330,11 +332,11 @@ export function createPdfAnnotationSnapshot(document: PdfDocumentModel, annotati
         annotationSnapshot.caption={position:pdfNameValue(get('CP'))??'Inline',offset:offset?.length===2?offset:[0,0]};
     }
     if (vertices) annotationSnapshot.vertices = vertices;
-    if (lineEndings?.length === 2 && lineEndings.every(Boolean)) annotationSnapshot.lineEndings = lineEndings as string[];
+    if (lineEndings?.length === 2 && lineEndings.every((name): name is string => typeof name==='string' && name.length>0)) annotationSnapshot.lineEndings = lineEndings;
     if (measurement) annotationSnapshot.measurement = measurement;
     if (interiorColor) annotationSnapshot.interiorColor = interiorColor;
-    if (destination) {
-        annotationSnapshot.destination = destination as PdfDestinationSnapshot;
+    if (isObject(destination) && typeof destination.valueType==='string') {
+        annotationSnapshot.destination = { ...destination, valueType: destination.valueType };
     }
     if (action) {
         annotationSnapshot.action = action;

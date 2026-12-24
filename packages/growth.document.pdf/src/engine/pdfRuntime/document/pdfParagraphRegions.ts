@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 // This projection never manufactures an edit target spanning two physical paragraphs.
 type Part = { rect: readonly number[]; selection?: Record<string, unknown> };
 type Block = { id: string; text: string; role: string; confidence: string; parts: Part[]; listItem?: boolean };
@@ -38,11 +39,11 @@ function margin<T extends Block>(section: Section<T>, block: T) {
   const [x,y,,top] = first.rect;
   if (x===undefined || y===undefined || top===undefined) return;
   const side = y >= section.height*.94 ? 'header' : top <= section.height*.06 ? 'footer' : undefined;
-  if (!side || !block.parts.every(p=>side==='header' ? p.rect[1]!>=section.height*.94 : p.rect[3]!<=section.height*.06)) return;
+  if (!side || !block.parts.every(p=>side==='header' ? itemAt(p.rect, 1)>=section.height*.94 : itemAt(p.rect, 3)<=section.height*.06)) return;
   const text = block.text.normalize('NFC').replace(/\s+/gu,' ').trim();
   if (!text) return;
   const number = pageNumber.exec(text);
-  const key = number ? text.replace(number[1]!, '#') : text;
+  const key = number?.[1] ? text.replace(number[1], '#') : text;
   return {key,side,x:x/section.width,y:y/section.height,number:number ? Number(number[1]) : undefined};
 }
 
@@ -52,12 +53,12 @@ function role(block:Block, height:number, heading?: {level:number;bookmark?:stri
   if (heading && block.role==='line' && block.confidence!=='low') return {kind:'heading',reason:'outline-destination-and-title',...heading};
   if (block.role==='Note' || block.role==='Caption') return {kind:block.role.toLowerCase(),reason:'structure'};
   const list=numbered.exec(text);
-  if (list) return {kind:'list-item',reason:'numbered',level:list[1]!.split('.').length,marker:list[1]};
+  if (list?.[1]) return {kind:'list-item',reason:'numbered',level:list[1].split('.').length,marker:list[1]};
   if (block.listItem) return {kind:'list-item',reason:'list-marker'};
   const note=/^\s*\[(\d{1,4})\]\s/u.exec(text);
-  if (note && block.parts[0]!.rect[3]!<height*.2) return {kind:'note',reason:'footnote-marker',marker:note[1]};
+  if (note && itemAt(itemAt(block.parts,0).rect,3)<height*.2) return {kind:'note',reason:'footnote-marker',marker:note[1]};
   if (/^\s*(?:Figure|Fig\.|Table|图|表)\s*\d+[.:：\s]/iu.test(text)) return {kind:'caption',reason:'caption-marker'};
-  if (/(?:\s|\()(?:continued|续表|续)\)?$/iu.test(text) && block.parts[0]!.rect[1]!>height*.7) {
+  if (/(?:\s|\()(?:continued|续表|续)\)?$/iu.test(text) && itemAt(itemAt(block.parts,0).rect,1)>height*.7) {
     return {kind:'continued-title',reason:'continued-marker'};
   }
   return {kind:'body',reason:'unclassified'};
@@ -114,13 +115,13 @@ export function paragraphRegions<T extends Block>(omit:boolean, emit:(item:T & {
       const anchor=region.kind==='note' && region.marker ? references.get(region.marker) : undefined;
       let link: ReturnType<typeof continuation>;
       if (region.kind==='body' || region.kind==='list-item') {
-        for (const marker of b.text.matchAll(/\[(\d{1,4})\]/gu)) references.set(marker[1]!,here);
-        const rect=b.parts[first ? 0 : b.parts.length-1]!.rect;
-        const tail={text:b.text,endpoint:here,region,left:rect[0]!,size:rect[3]!-rect[1]!};
-        if (first && last && b.confidence!=='low' && rect[1]!>s.height*.72) link=continuation(last,tail);
+        for (const marker of b.text.matchAll(/\[(\d{1,4})\]/gu)) if (marker[1]) references.set(marker[1],here);
+        const rect=itemAt(b.parts, first ? 0 : b.parts.length-1).rect;
+        const tail={text:b.text,endpoint:here,region,left:itemAt(rect, 0),size:itemAt(rect, 3)-itemAt(rect, 1)};
+        if (first && last && b.confidence!=='low' && itemAt(rect, 1)>s.height*.72) link=continuation(last,tail);
         first=false;
-        const end=b.parts.at(-1)!.rect;
-        last=b.confidence!=='low' && end[1]!<s.height*.28 ? {...tail,left:end[0]!,size:end[3]!-end[1]!} : undefined;
+        const end=itemAt(b.parts,b.parts.length-1).rect;
+        last=b.confidence!=='low' && itemAt(end, 1)<s.height*.28 ? {...tail,left:itemAt(end, 0),size:itemAt(end, 3)-itemAt(end, 1)} : undefined;
       }
       if (!emit({...b,region,...(link?{continuation:link}:{}),...(anchor?{noteAnchor:anchor}:{})})) return false;
     }

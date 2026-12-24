@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfLogicalStructureSnapshot, PdfStructureElementSnapshot, PdfTextItemSnapshot } from '../pdfTypes.js';
 import type { PdfPageModel } from '@mokrew/document/pdf/syntax/pdfValues';
 import { assignedBreaks, verifyReadingTags } from './pdfReadingEvidence.js';
@@ -46,7 +47,7 @@ function inferLineOrder(items: PdfTextItemSnapshot[]): PageOrder {
         const quadrant = (Math.round(Math.atan2(b,a)*2/Math.PI)+4)%4;
         dirs.set(quadrant,(dirs.get(quadrant)??0)+item.text.length);
     }
-    const orientation=[...dirs].sort((left,right)=>right[1]-left[1])[0]![0];
+    const orientation=itemAt([...dirs].sort((left,right)=>right[1]-left[1]), 0)[0];
     const angle=orientation*Math.PI/2;
     const along=Math.cos(angle);
     const across=Math.sin(angle);
@@ -96,10 +97,10 @@ function inferLineOrder(items: PdfTextItemSnapshot[]): PageOrder {
             }
             if (gutters.length<1 || gutters.length>2) return;
             if (gutters.length===2) {
-                const [one,two]=gutters;
-                const a=cells.slice(0,one!.index),b=cells.slice(one!.index,two!.index),side=cells.slice(two!.index);
+                const one=itemAt(gutters,0),two=itemAt(gutters,1);
+                const a=cells.slice(0,one.index),b=cells.slice(one.index,two.index),side=cells.slice(two.index);
                 if (![a,b,side].every(column=>column.some((entry)=>/\p{L}/u.test(entry.item.text))))return;
-                return {left:one!.left,right:one!.right,a,b,side,sideLeft:two!.left,sideRight:two!.right};
+                return {left:one.left,right:one.right,a,b,side,sideLeft:two.left,sideRight:two.right};
             }
             const gap=gutters[0];
             if(!gap) return;
@@ -112,19 +113,20 @@ function inferLineOrder(items: PdfTextItemSnapshot[]): PageOrder {
         let row=0;
         for(let i=0;i<lines.length;) {
             let stop=i,min=Infinity,max=-Infinity,sideMin=Infinity,sideMax=-Infinity;
-            while(stop<lines.length && splits[stop]) {
-                const gap=splits[stop]!;
+            while(stop<lines.length) {
+                const gap=splits[stop];
+                if (!gap) break;
                 const lo=Math.max(max,gap.left),hi=Math.min(min,gap.right);
                 if (gap.side) {
                     const right=Math.min(sideMin,gap.sideRight),left=Math.max(sideMax,gap.sideLeft);
-                    if (left+Math.max(20,lines[stop]!.size*2)>right)break;
+                    if (left+Math.max(20,itemAt(lines, stop).size*2)>right)break;
                     sideMin=right;sideMax=left;
                 }
-                if (lo+Math.max(20,lines[stop]!.size*2)>hi) break;
+                if (lo+Math.max(20,itemAt(lines, stop).size*2)>hi) break;
                 min=hi;max=lo;stop++;
             }
             if (stop-i<3) {
-                for (const entry of lines[i++]!.entries) cols.push({...entry.item,readingLine:row});
+                for (const entry of itemAt(lines, i++).entries) cols.push({...entry.item,readingLine:row});
                 row++;
                 continue;
             }

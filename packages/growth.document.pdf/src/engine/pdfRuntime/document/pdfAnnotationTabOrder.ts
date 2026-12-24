@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { PdfAnnotationSnapshot } from '../pdfTypes.js';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -49,8 +49,8 @@ function geometricOrder(items: PdfAnnotationSnapshot[], rotation: number, byRow:
     const across = 1 - axis;
     const direction = !byRow && rightToLeft ? -1 : 1;
     const aligned = byRow && rightToLeft ? -1 : 1;
-    const start = (rect: number[], axis: number, direction: number) => direction * rect[axis + (direction === -1 ? 2 : 0)]!;
-    const stop = (rect: number[], axis: number, direction: number) => direction * rect[axis + (direction === -1 ? 0 : 2)]!;
+    const start = (rect: number[], axis: number, direction: number) => direction * itemAt(rect, axis + (direction === -1 ? 2 : 0));
+    const stop = (rect: number[], axis: number, direction: number) => direction * itemAt(rect, axis + (direction === -1 ? 0 : 2));
     bounds.sort((a, b) => start(a.rect, axis, direction) - start(b.rect, axis, direction));
     const bands: {start: number; end: number; items: typeof bounds}[] = [];
     for (const item of bounds) {

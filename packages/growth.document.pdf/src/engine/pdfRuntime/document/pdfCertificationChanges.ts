@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { certifiedFillPages } from './pdfCertifiedFields.js';
 import { isDeepStrictEqual } from 'node:util';
 import { PdfObjectParser } from '@mokrew/document/pdf/syntax/objectParser/pdfObjectParser';
@@ -19,23 +19,21 @@ type Status = 'permitted-form-fill' | 'unchanged' | 'permitted-annotations' | 'f
 type Scope = { status: Status; pages?: number[]; annotationObjects?: number };
 type Ref = { objectNumber: number; generationNumber: number };
 type Dict = { entries: Record<string, unknown> };
-type Stream = { dict: Dict; data: Buffer };
 type Page = { pageRef: Ref; pageNumber: number; dict: Dict; resources: unknown; mediaBox: unknown; cropBox: unknown; rotation: number };
 type Witness = { pages: Map<string, number>; arrays: Set<string>; roots: Set<string>; objects: Set<string> };
 type XrefEntry = { kind: string; offset?: number; objectStreamNumber?: number; objectStreamGenerationNumber?: number };
 type Section = { kind: string; startOffset: number; endOffset?: number; entries: Map<string, XrefEntry> };
 type Revision = { startOffset: number; sections: Section[] };
-type Edge = { fromKey: string | null; path: string[] };
 
 function reference(value: unknown): string | undefined {
   if (!isPdfRef(value)) return undefined;
-  const ref = value as Ref;
+  const ref = value;
   return objectKey(ref.objectNumber, ref.generationNumber);
 }
 
 function valueWithoutSource(value: unknown): unknown {
   if (!isPdfStream(value)) return value;
-  const { dict, data } = value as Stream;
+  const { dict, data } = value;
   return { dict, data };
 }
 
@@ -52,7 +50,9 @@ function reachable(document: PdfDocumentModel, roots: unknown[], step: () => voi
   const pending = roots.map(value => ({ value, annotation: startAtAnnotation }));
   while (pending.length) {
     step();
-    const { value, annotation } = pending.pop()!;
+    const next = pending.pop();
+    if (!next) break;
+    const { value, annotation } = next;
     const key = reference(value);
     if (key) {
       if (found.has(key)) continue;
@@ -61,9 +61,9 @@ function reachable(document: PdfDocumentModel, roots: unknown[], step: () => voi
     } else if (isList(value)) {
       for (const entry of value) pending.push({ value: entry, annotation });
     } else if (isPdfStream(value)) {
-      pending.push({ value: (value as Stream).dict, annotation: false });
+      pending.push({ value: value.dict, annotation: false });
     } else if (isPdfDict(value)) {
-      for (const [name, entry] of Object.entries((value as Dict).entries)) {
+      for (const [name, entry] of Object.entries(value.entries)) {
         if (!annotation || !annotationLinks.has(name)) pending.push({ value: entry, annotation: false });
       }
     }
@@ -80,7 +80,7 @@ function annotationEntries(document: PdfDocumentModel, raw: unknown): { key: str
     const key = reference(ref);
     const resolved: unknown = key && document.objects.get(key)?.value;
     if (!key || !isPdfDict(resolved)) throw new Error('Ambiguous annotation identity');
-    return { key, subtype: pdfNameValue(document.resolve((resolved as Dict).entries.Subtype)) };
+    return { key, subtype: pdfNameValue(document.resolve((resolved).entries.Subtype)) };
   });
 }
 
@@ -101,7 +101,8 @@ function annotationScope(document: PdfDocumentModel, pages: Page[], step: () => 
       if (witness.roots.has(key)) throw new Error('PDF annotation has more than one owner');
       witness.roots.add(key);
       const source = document.objects.get(key);
-      roots.push({ kind: 'ref', objectNumber: source!.objectNumber, generationNumber: source!.generationNumber });
+      if (!source) throw new Error('PDF annotation has no source object');
+      roots.push({ kind: 'ref', objectNumber: source.objectNumber, generationNumber: source.generationNumber });
     }
   }
   witness.objects = reachable(document, roots, step, true);
@@ -113,10 +114,10 @@ function outsideAnnotationGraph(document: PdfDocumentModel, key: string, witness
   const owners = [key];
   while (owners.length) {
     step();
-    const owned = owners.pop()!;
-    if (checked.has(owned)) continue;
+    const owned = owners.pop();
+    if (owned === undefined || checked.has(owned)) continue;
     checked.add(owned);
-    const edges = (document.objectReferences.incoming.get(owned) ?? []) as Edge[];
+    const edges = (document.objectReferences.incoming.get(owned) ?? []);
     for (const { fromKey, path } of edges) {
       if (!fromKey) return true;
       const name = path[0] ?? '';
@@ -135,16 +136,16 @@ function outsideAnnotationGraph(document: PdfDocumentModel, key: string, witness
 
 function structuralKeys(document: PdfDocumentModel): Set<string> {
   const keys = new Set<string>();
-  const xrefOffsets = new Set<number>((document.xref.sections as Section[])
+  const xrefOffsets = new Set<number>((document.xref.sections)
     .filter(section => section.kind === 'stream').map(section => section.startOffset));
   for (const [key, source] of document.objectSources) {
     if (source.kind === 'in-use' && xrefOffsets.has(source.offset) && !document.objectReferences.incoming.get(key)?.length) {
       keys.add(key);
     }
   }
-  for (const entry of (document.xref.entries as Map<string, XrefEntry>).values()) {
+  for (const entry of (document.xref.entries).values()) {
     if (entry.kind !== 'compressed') continue;
-    const key = objectKey(entry.objectStreamNumber, entry.objectStreamGenerationNumber);
+    const key = objectKey(entry.objectStreamNumber, 0);
     if (!document.objectReferences.incoming.get(key)?.length) keys.add(key);
   }
   return keys;
@@ -177,7 +178,7 @@ function comparableTrailer(document: PdfDocumentModel) {
 function changedProtectedAnnotation(referenceKey: string, before: PdfDocumentModel, after: PdfDocumentModel): boolean {
   const old: unknown = before.objects.get(referenceKey)?.value;
   const current: unknown = after.objects.get(referenceKey)?.value;
-  const read = (value: unknown) => isPdfDict(value) ? (value as Dict).entries : {};
+  const read = (value: unknown) => isPdfDict(value) ? value.entries : {};
   for (const name of ['A', 'AA', 'Dest', 'OC', 'StructParent']) {
     if (!isDeepStrictEqual(read(old)[name], read(current)[name])) return true;
   }
@@ -186,9 +187,9 @@ function changedProtectedAnnotation(referenceKey: string, before: PdfDocumentMod
 
 function isTimestampAppProvenance(value: unknown): boolean {
   if (!isPdfDict(value)) return false;
-  const { entries } = value as Dict;
+  const { entries } = value;
   if (Object.keys(entries).length !== 1 || !isPdfDict(entries.App)) return false;
-  const app = (entries.App as Dict).entries;
+  const app = (entries.App).entries;
   return Object.keys(app).length === 3 && Boolean(pdfNameValue(app.Name))
     && typeof app.REx === 'string' && app.REx.length > 0 && app.REx.length <= 128
     && isList(app.OS) && app.OS.length > 0 && app.OS.length <= 8
@@ -229,10 +230,10 @@ function timestampOnlyChange(before: PdfDocumentModel, after: PdfDocumentModel, 
 // Restrict this observation to one previously empty field and one newly signed dictionary.
 function approvalOnlyChange(before: PdfDocumentModel, after: PdfDocumentModel, changed: Set<string>, signature: string) {
   if (changed.size !== 2 || !changed.has(signature) || before.objects.has(signature)) return false;
-  const incoming = after.objectReferences.incoming.get(signature) as Edge[] | undefined;
+  const incoming = after.objectReferences.incoming.get(signature);
   const field = incoming?.[0]?.fromKey;
   if (incoming?.length !== 1 || !field || field === signature || !changed.has(field) ||
-      !isDeepStrictEqual(incoming[0]!.path, ['V'])) return false;
+      !isDeepStrictEqual(itemAt(incoming,0).path, ['V'])) return false;
   const old = before.objects.get(field)?.value, current = after.objects.get(field)?.value;
   if (!isPdfDict(old) || !isPdfDict(current) || pdfNameValue(old.entries.FT) !== 'Sig' || old.entries.V !== undefined) return false;
   const { V, ...rest } = current.entries;
@@ -254,15 +255,15 @@ function approvalOnlyChange(before: PdfDocumentModel, after: PdfDocumentModel, c
 function verifyRevision(before: PdfDocumentModel, after: PdfDocumentModel, permission: 1 | 2 | 3, step: () => void,
   verifiedTimestamp?: string, verifiedApproval?: string): Scope {
   const beforeTree = before.getPageTree(), afterTree = after.getPageTree();
-  const beforePages = beforeTree.pages as Page[], afterPages = afterTree.pages as Page[];
+  const beforePages = beforeTree.pages, afterPages = afterTree.pages;
   if (beforeTree.repairs.length || afterTree.repairs.length || !beforePages.length || beforePages.length !== afterPages.length ||
-      !beforePages.every((page, index) => reference(page.pageRef) === reference(afterPages[index]!.pageRef))) return { status: 'inconclusive' };
+      !beforePages.every((page, index) => reference(page.pageRef) === reference(itemAt(afterPages, index).pageRef))) return { status: 'inconclusive' };
 
   const changed = changedObjects(before, after, step);
   const contentPages: number[] = [];
   for (const [index, page] of afterPages.entries()) {
     step();
-    const old = beforePages[index]!;
+    const old = itemAt(beforePages, index);
     const nodeChange = layoutKeys.some(name => !isDeepStrictEqual(old.dict.entries[name], page.dict.entries[name]));
     const inheritedChange = old.rotation !== page.rotation ||
       !isDeepStrictEqual(old.cropBox, page.cropBox) || !isDeepStrictEqual(old.mediaBox, page.mediaBox) ||
@@ -287,8 +288,9 @@ function verifyRevision(before: PdfDocumentModel, after: PdfDocumentModel, permi
   const affectedPages = new Set<number>();
   for (const [index, page] of afterPages.entries()) {
     step();
-    const key = reference(page.pageRef)!;
-    const { Annots: oldAnnots, ...oldEntries } = beforePages[index]!.dict.entries;
+    const key = reference(page.pageRef);
+    if (!key) return { status: 'inconclusive' };
+    const { Annots: oldAnnots, ...oldEntries } = itemAt(beforePages, index).dict.entries;
     const { Annots: currentAnnots, ...currentEntries } = page.dict.entries;
     if (!changed.has(key) && !changed.has(reference(currentAnnots) ?? '') && !changed.has(reference(oldAnnots) ?? '')) continue;
     if (!isDeepStrictEqual(oldEntries, currentEntries)) return { status: 'inconclusive' };
@@ -338,7 +340,7 @@ export function assessCertifiedPdfChangeScope(
   let annotationObjects = 0;
   let status: Scope['status'] = 'unchanged';
   let before = covered;
-  const revisions = current.xref.revisions as Revision[];
+  const revisions = current.xref.revisions;
   try {
     for (let index=laterRevisions-1; index>=0; index--) {
       step();

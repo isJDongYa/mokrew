@@ -875,13 +875,7 @@ export interface PdfSecuritySnapshot {
   };
   cryptFilters: PdfCryptFilterSnapshot[];
   fileIds: string[];
-  decryption: {
-    status: 'not-encrypted' | 'unsupported' | 'authenticated';
-    reason?: string;
-    authenticatedAs?: 'user' | 'owner';
-    method?: Exclude<PdfStandardCryptMethod, 'Unsupported'>;
-    keyLengthBits?: number;
-  };
+  decryption: import('./document/pdfSecurity.js').PdfSecuritySnapshot['decryption'];
   integrity?: import('./document/pdfSecurityExtensions.js').PdfMacDeclaration;
   publicKeyHandler?: import('./document/pdfSecurityExtensions.js').PdfPublicKeyHandler;
   extensionAlgorithms?: string[];
@@ -2082,7 +2076,7 @@ export interface PdfDocumentParseOptions extends PdfSecurityOptions {
 export interface PdfSecurityOptions {
   password?: string;
   recipient?: import('./document/pdfPublicKeyProtection.js').PdfRecipientKey;
-  originalBytes?: Uint8Array;
+  originalBytes?: Buffer;
   environmentBonds?: PdfEnvironment;
   attachedMacCoverage?: (reference: string | undefined) => import('./document/pdfSignatureCoverage.js').PdfSignatureCoverage | undefined;
 }
@@ -2142,9 +2136,9 @@ export interface PdfStandardDecryptor {
   stringMethod: PdfStandardCryptMethod;
   streamMethod: PdfStandardCryptMethod;
   embeddedFileMethod: PdfStandardCryptMethod;
-  resolve?: (value: PdfValue | undefined) => PdfValue | undefined;
-  methodForFilter?: (name: string) => PdfStandardCryptMethod;
-  cryptography?: typeof import('node:crypto');
+  resolve: (value: PdfValue | undefined) => PdfValue | undefined;
+  methodForFilter: (name: string) => PdfStandardCryptMethod;
+  cryptography: typeof import('node:crypto');
 }
 
 export type PdfStandardCryptMethod = 'Identity' | 'RC4' | 'AESV2' | 'AESV3' | 'AESV4' | 'Unsupported';

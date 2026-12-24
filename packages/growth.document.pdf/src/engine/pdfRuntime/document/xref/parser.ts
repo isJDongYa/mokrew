@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfRawXrefEntry, PdfXrefSection, PdfXrefSectionSource } from '../../pdfTypes.js';
 import type { PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { canonicalPdfStreamFilterName, decodePdfStreamData } from '../../filters/pdfFilters.js';
@@ -51,7 +52,7 @@ function decodeExternalXref(buffer: Buffer, dictionary: PdfDictValue, indexArray
     }
     const filterNames = (Array.isArray(filters) ? filters : filters == null ? [] : [filters]).map(pdfNameValue);
     const canonicalFilters = filterNames.map(name => name && canonicalPdfStreamFilterName(name));
-    if (canonicalFilters.some(name => !externalXrefFilters.has(name!))) {
+    if (canonicalFilters.some(name => !name || !externalXrefFilters.has(name))) {
         throw new PdfSyntaxError('PDF external cross-reference stream requires direct lossless file filters', offset);
     }
     const parameterList = Array.isArray(params) ? params : params == null ? [] : [params];
@@ -96,7 +97,7 @@ export function readXrefStreamField(data: Buffer, offset: number, width: number,
     let value = 0;
     if (offset + width > data.length) throw new RangeError('PDF xref field exceeds the decoded stream');
     for (let index = 0; index < width; index += 1) {
-        value = value * 256 + data[offset + index]!;
+        value = value * 256 + itemAt(data, offset + index);
         if (!Number.isSafeInteger(value)) throw new RangeError('PDF xref field exceeds the representable integer range');
     }
     return value;
@@ -147,7 +148,7 @@ export function parseXrefStreamSection(buffer: Buffer, startOffset: number, sour
         }
         previousEnd = end;
         if (count > Math.floor((decoded.length - dataOffset) / entryWidth)) {
-            throw new PdfSyntaxError('PDF xref stream has fewer entries than declared', object.value.source!.dataSpan.endOffset, 'unexpected-end');
+            throw new PdfSyntaxError('PDF xref stream has fewer entries than declared', object.value.source?.dataSpan.endOffset ?? startOffset, 'unexpected-end');
         }
         options.parseBudget?.add('xrefEntries',count,'xref-stream','offset '+startOffset);
         for (let entryIndex = 0; entryIndex < count; entryIndex += 1) {

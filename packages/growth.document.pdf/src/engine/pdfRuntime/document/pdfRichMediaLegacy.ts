@@ -1,14 +1,14 @@
 import {decodePdfEmbeddedStreamData} from '../filters/pdfEmbeddedStreamData.js';
 import {pdfNameValue,pdfNumericValue} from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import {isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfValue, isPdfRef,isPdfStream} from '@mokrew/document/pdf/syntax/pdfValues';
 import {pdfStructureRefKey,pdfStructureResolvedArray,pdfStructureResolvedDict,pdfStructureStringValue} from './pdfDocumentStructureHelpers.js';
 import {pdfAnnotationIsVisible} from './pdfAnnotationAppearanceResolver.js';
 import { effectivePdfVersion } from '@mokrew/document/pdf/document/pdfVersion';
 import type {PdfDocumentModel} from './pdfDocumentModel.js';
 
-const field=(model:PdfDocumentModel,value:unknown,key:string)=>pdfStructureResolvedDict(model,value)?.entries[key];
-const ref=(value:unknown)=>isPdfRef(value) ? pdfStructureRefKey(value) : undefined;
-const name=(model:PdfDocumentModel,value:unknown)=>pdfNameValue(model.resolve(value));
+const field=(model:PdfDocumentModel,value:PdfValue | undefined,key:string)=>pdfStructureResolvedDict(model,value)?.entries[key];
+const ref=(value:PdfValue | undefined)=>isPdfRef(value) ? pdfStructureRefKey(value) : undefined;
+const name=(model:PdfDocumentModel,value:PdfValue | undefined)=>pdfNameValue(model.resolve(value));
 const screenLimit=4_194_304;
 const payloadLimit=32*1024;
 
@@ -24,14 +24,14 @@ export function pdfClassic3dPlacementAvailable(model:PdfDocumentModel) {
     return Number(effectivePdfVersion(model))>=2 || hasAdobeRichMediaExtension(model);
 }
 
-function stateStorage(model:PdfDocumentModel,value:unknown) {
+function stateStorage(model:PdfDocumentModel,value:PdfValue | undefined) {
     const resolved=model.resolve(value);
     if (typeof resolved==='string') return {type:'string',bytes:Buffer.byteLength(resolved,'latin1')};
     if (isPdfStream(resolved)) return {type:'stream',bytes:resolved.data.length};
     return undefined;
 }
 
-function flashVars(model:PdfDocumentModel,value:unknown) {
+function flashVars(model:PdfDocumentModel,value:PdfValue | undefined) {
     let raw=model.resolve(value);
     if (isPdfStream(raw)) {
         try {
@@ -47,9 +47,9 @@ function flashVars(model:PdfDocumentModel,value:unknown) {
     return [...new URLSearchParams(text)].slice(0,128).map(([name,value])=>({name,value}));
 }
 
-export function describePdfFlashParameters(model:PdfDocumentModel,value:unknown) {
+export function describePdfFlashParameters(model:PdfDocumentModel,value:PdfValue | undefined) {
     if (!pdfStructureResolvedDict(model,value)) return undefined;
-    const cuePoints=pdfStructureResolvedArray(model,field(model,value,'CuePoints')).slice(0,128).flatMap((entry:unknown)=>{
+    const cuePoints=pdfStructureResolvedArray(model,field(model,value,'CuePoints')).slice(0,128).flatMap((entry:PdfValue | undefined)=>{
         const label=pdfStructureStringValue(model.resolve(field(model,entry,'Name')));
         const timeMs=pdfNumericValue(model.resolve(field(model,entry,'Time')));
         const action=field(model,entry,'A');
@@ -66,12 +66,12 @@ export function describePdfFlashParameters(model:PdfDocumentModel,value:unknown)
     };
 }
 
-export function describePdfRichMediaViewStates(model:PdfDocumentModel,view:unknown,instances:Set<string>) {
+export function describePdfRichMediaViewStates(model:PdfDocumentModel,view:PdfValue | undefined,instances:Set<string>) {
     return pdfStructureResolvedArray(model,field(model,view,'Params')).slice(0,128)
-        .flatMap((entry:unknown)=>describePdfRichMediaInstanceState(model,entry,instances) ?? []);
+        .flatMap((entry:PdfValue | undefined)=>describePdfRichMediaInstanceState(model,entry,instances) ?? []);
 }
 
-export function describePdfRichMediaInstanceState(model:PdfDocumentModel,value:unknown,instances:Set<string>) {
+export function describePdfRichMediaInstanceState(model:PdfDocumentModel,value:PdfValue | undefined,instances:Set<string>) {
     const instance=ref(field(model,value,'Instance'));
     if (!instance || !instances.has(instance)) return undefined;
     const storage=stateStorage(model,field(model,value,'Data'));
@@ -83,11 +83,11 @@ export function selectPdfRichMediaView(model:PdfDocumentModel,pageNumber:number,
         || !/^\d+:\d+$/u.test(viewRef) || effectivePdfVersion(model)!=='2.0' && !hasAdobeRichMediaExtension(model)) return;
     const page=model.getPages()[pageNumber-1];
     if (!page) return;
-    const annotRef=pdfStructureResolvedArray(model,page.dict.entries.Annots).find((value:unknown)=>'annot:'+ref(value)===annotationId);
+    const annotRef=pdfStructureResolvedArray(model,page.dict.entries.Annots).find((value:PdfValue | undefined)=>'annot:'+ref(value)===annotationId);
     const annotation=pdfStructureResolvedDict(model,annotRef);
     if (!annotation || name(model,annotation.entries.Subtype)!=='RichMedia' || !pdfAnnotationIsVisible(annotation,'View',model.objects)) return;
     const views=field(model,annotation, 'RichMediaContent');
-    const selected=pdfStructureResolvedArray(model,field(model,views,'Views')).find((value:unknown)=>ref(value)===viewRef);
+    const selected=pdfStructureResolvedArray(model,field(model,views,'Views')).find((value:PdfValue | undefined)=>ref(value)===viewRef);
     const view=pdfStructureResolvedDict(model,selected);
     if (!view) return;
     return {annotRef,annotation,selected,view,resources:page.resources};

@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPdfDict, type PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { BaseBlock, Primitive, Constructed, Integer, ObjectIdentifier, OctetString, Sequence, Set as DerSet, fromBER } from 'asn1js';
 import { ContentInfo, SignedData } from 'pkijs';
@@ -60,8 +60,8 @@ function decodeDer(data: Uint8Array, maxNodes = 600) {
 function equalBytes(left: Uint8Array,right: Uint8Array,cryptography: typeof import('node:crypto')) {
     return left.length === right.length && cryptography.timingSafeEqual(left,right);
 }
-function documentHash(cryptography: typeof import('node:crypto'), name: string | undefined) {
-    return name === 'shake256' ? cryptography.createHash(name,{outputLength:64}) : cryptography.createHash(name!);
+function documentHash(cryptography: typeof import('node:crypto'), name: string) {
+    return name === 'shake256' ? cryptography.createHash(name,{outputLength:64}) : cryptography.createHash(name);
 }
 function authenticateToken(bytes: Uint8Array, fileKey: Buffer, salt: Buffer, cryptography: typeof import('node:crypto'), signatureValue?: Uint8Array) {
     const cms = new ContentInfo({schema:decodeDer(bytes)});
@@ -174,7 +174,7 @@ export function verifyPdfAttachedMac(file: Buffer, encryption: PdfDictValue, cov
     requirePdfMac(cms.contentType === SIGNED_DATA,'signature envelope must hold CMS SignedData');
     const signed = new SignedData({schema:cmsContent(cms)});
     requirePdfMac(signed.signerInfos.length === 1,'exactly one signer is required');
-    const signer = signed.signerInfos[0]!;
+    const signer = itemAt(signed.signerInfos, 0);
     const value = octets(signer.signature);
     requirePdfMac(value.length > 0,'missing signer value');
     const authData = oneAttribute(signer.unsignedAttrs?.attributes ?? [],PDF_MAC_ATTRIBUTE);

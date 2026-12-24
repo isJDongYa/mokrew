@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfInUseObjectSource, PdfXrefSection, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -26,7 +26,7 @@ class HintReader {
         if (width > 32 || this.bit + width > this.bytes.length * 8) throw new Error('Truncated or invalid hint table field');
         let value = 0;
         for (let index = 0; index < width; index += 1, this.bit += 1) {
-            value = value * 2 + ((this.bytes[this.bit >>> 3]! >>> (7 - (this.bit & 7))) & 1);
+            value = value * 2 + ((itemAt(this.bytes, this.bit >>> 3) >>> (7 - (this.bit & 7))) & 1);
         }
         return value;
     }
@@ -54,17 +54,17 @@ function readPageHints(bytes: Buffer<ArrayBuffer>, pageCount: number, adjustOffs
     const sharedIdBits = reader.get(16);
     const numeratorBits = reader.get(16);
     const sharedDenominator = reader.get(16);
-    const pages: {objectCount?:number; byteLength?:number; contentOffset?:number; contentLength?:number; shared?:{group?:number;numerator?:number}[]}[] = Array.from({ length: pageCount }, () => ({}));
+    const pages: {objectCount?:number; byteLength?:number; contentOffset?:number; contentLength?:number; shared:{group:number;numerator:number}[]}[] = Array.from({ length: pageCount }, () => ({shared:[]}));
     reader.row(pages, objectBits, (page, delta) => { page.objectCount = minObjects + delta; });
     reader.row(pages, pageLengthBits, (page, delta) => { page.byteLength = minPageLength + delta; });
     let totalReferences = 0;
     reader.row(pages, sharedCountBits, (page, count) => {
         totalReferences += count;
         if (totalReferences > MAX_SHARED_REFERENCES) throw new Error('Hint table shared references exceed the decoding budget');
-        page.shared = Array.from({ length: count }, () => ({}));
+        page.shared = Array.from({ length: count }, () => ({group:0,numerator:0}));
     });
     for (const [width, field] of [[sharedIdBits, 'group'], [numeratorBits, 'numerator']] as const) {
-        for (const page of pages) for (const shared of page.shared!) shared[field] = reader.get(width);
+        for (const page of pages) for (const shared of page.shared) shared[field] = reader.get(width);
         reader.align();
     }
     reader.row(pages, contentOffsetBits, (page, delta) => { page.contentOffset = minContentOffset + delta; });
@@ -137,7 +137,7 @@ export function readLinearizedHints(document: HintSource, byOffset: ReadonlyMap<
     if (sharedOffset === undefined || sharedOffset < 36) throw new Error('Invalid shared object hint table offset');
     const pageHints = readPageHints(bytes.subarray(0, sharedOffset), N, adjustOffset);
     const sharedObjectHints = readSharedHints(bytes.subarray(sharedOffset), objectLimit, adjustOffset);
-    if (pageHints.pages.some(page => page.shared!.some(shared => shared.group! >= sharedObjectHints.groups.length))) {
+    if (pageHints.pages.some(page => page.shared.some(shared => shared.group >= sharedObjectHints.groups.length))) {
         throw new Error('Page hint references an unknown shared object group');
     }
 
@@ -154,7 +154,7 @@ function matchesMainXref(bytes: Buffer,section: PdfXrefSection,position: number)
     }
     if (position>expected) return false;
     for (let i=position;i<expected;i++) {
-        if (![0,9,10,12,13,32].includes(bytes[i]!)) return false;
+        if (![0,9,10,12,13,32].includes(itemAt(bytes, i))) return false;
     }
     return true;
 }

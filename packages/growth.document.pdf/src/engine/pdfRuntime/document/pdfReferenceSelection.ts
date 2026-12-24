@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPair } from '@mokrew/contracts/pdf-values';
 import { officeAnchor } from '@mokrew/contracts/references';
 import { object as fields, records as list, type Fields } from '@mokrew/contracts/field-values';
@@ -54,7 +54,7 @@ export function readPdfReferenceSelection(
   if (![anchorPage, focusPage].every(n => Number.isSafeInteger(n) && n >= 1 && n <= ast.pages.length)
     || ![anchorPage, focusPage].includes(anchor.page)) throw unavailable();
   const read = (pageNumber: number): { page: Fields; fields: Fields[]; runs: Fields[] } => {
-    const nodeId = ast.pages[pageNumber - 1]!.meta.nodeId;
+    const nodeId = itemAt(ast.pages, pageNumber - 1).meta.nodeId;
     const snapshot = fields(readPdfAgentAst(ast, { scope: 'selection', page: pageNumber }, options));
     const page = list(snapshot.pages).find(item => item.pageNumber === pageNumber);
     if (!page) throw unavailable();
@@ -96,7 +96,7 @@ export function readPdfReferenceSelection(
       if (!left || !right) throw unavailable();
       let excerpt = '';
       for (let i = left.index; i <= right.index; i++) {
-        const item = items[i]!;
+        const item = itemAt(items, i);
         if (i !== left.index) excerpt += item.readingLine !== items[i-1]?.readingLine ? '\n' : item.spaceBefore ? ' ' : '';
         excerpt += text(item.text).slice(i === left.index ? left.offset : 0, i === right.index ? right.offset : undefined);
       }
@@ -107,11 +107,11 @@ export function readPdfReferenceSelection(
   const selected = targets.filter(item => item.type === 'text').map(item => {
     const index = pdfTargetIndex(runs, item.address);
     if (index < 0) throw unavailable();
-    return runs[index]!;
+    return itemAt(runs, index);
   });
   if (!anchor.text) return selected.map(run=>text(run.text)).join('\n');
   if (anchor.text.start>anchor.text.end) throw unavailable();
   pdfBoundary(selected[0],anchor.text.start);
   pdfBoundary(selected[0],anchor.text.end);
-  return text(selected[0]!.text).slice(anchor.text.start, anchor.text.end);
+  return text(itemAt(selected, 0).text).slice(anchor.text.start, anchor.text.end);
 }

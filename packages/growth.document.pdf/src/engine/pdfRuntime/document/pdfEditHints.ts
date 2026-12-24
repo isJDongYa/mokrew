@@ -1,4 +1,5 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { shape, finite, optional, text, flag } from '@mokrew/contracts/response-checks';
+import { object, isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { nonNativeChoices } from './pdfTextSource.js';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
@@ -10,6 +11,10 @@ type Tree=ReturnType<typeof createPdfDocumentAst>;
 type Fields=Record<string,unknown>;
 type Choice={edit:Fields;required:string[]};
 type Hint={actions:Choice[];reason?:string;constraints?:Fields;alternatives?:unknown[]};
+const vectorTarget = shape({
+  streamObjectNumber: finite, streamGenerationNumber: finite, startOperatorIndex: finite,
+  operatorIndex: finite, start: finite, end: finite, nodeId: optional(text), clip: optional(flag),
+});
 const denied=(reason:string):Hint=>({reason,actions:[]});
 
 // Targets are hints for the editor, never an authorization decision. Do not
@@ -38,7 +43,7 @@ export function pdfEditHints(ast:Tree,scope:string,readOnly:boolean,fields:reado
     }
     if (!pdfPageAt(ast.pages,pageNumber)) return denied('missing-page');
     if (scope==='annotations') {
-      const data=entry.annotation as Fields;
+      const data=object(entry.annotation);
       if (!entry.handle || !data.id || data.subtype==='Widget') return denied('use-field-or-structure');
       const flags=Number(data.flags);
       if (flags&64) return denied('annotation-read-only');
@@ -56,8 +61,8 @@ export function pdfEditHints(ast:Tree,scope:string,readOnly:boolean,fields:reado
       return {actions:[choice('replaceText',{target:entry.editTarget},['text'])],
         constraints:{legalOffsets:entry.legalOffsets,unit:'UTF-16'}};
     }
-    const item=entry.item as Fields;
-    const source=item.source as Fields|undefined;
+    const item=object(entry.item);
+    const source=object(item.source);
     if (source?.formPath) {
       if(entry.type!=='form')return denied('nested-form-content');
       return {actions:[choice('transformFormInstance',{target:source},['pageTransform'])],
@@ -81,7 +86,8 @@ export function pdfEditHints(ast:Tree,scope:string,readOnly:boolean,fields:reado
       if (!source?.nodeId) return denied('no-native-target');
       const anchor={target:source};
       if (entry.type==='path') {
-        const {independent,vertices}=inspectPdfVectorTarget(ast.model,{pageNumber,target:source} as Parameters<typeof inspectPdfVectorTarget>[1]);
+        if (!vectorTarget(source)) return denied('no-native-target');
+        const {independent,vertices}=inspectPdfVectorTarget(ast.model,{pageNumber,target:source});
         const actions=[choice('deleteVectorPath',anchor),choice('setVectorOutline',anchor,['strokeColor','strokeWidth'])];
         actions.push(transform(source));
         if(vertices)actions.push(choice('setVectorVertices',anchor,['points']));

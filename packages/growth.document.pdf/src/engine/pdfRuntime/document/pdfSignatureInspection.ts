@@ -1,4 +1,5 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { sourceOffset } from './pdfObjectStreams.js';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { cmsContent } from './pdfSignatureAsn1.js';
 import { createHash } from 'node:crypto';
 import { ContentInfo, SignedData } from 'pkijs';
@@ -58,15 +59,15 @@ type SignatureResult = Partial<PdfSignatureRules> & {
 };
 
 function declaredSignatureQuality(buildProperties: unknown) {
-  const build = isPdfDict(buildProperties) ? buildProperties as { entries: Record<string, unknown> } : undefined;
+  const build = isPdfDict(buildProperties) ? buildProperties : undefined;
   const data = build?.entries.SigQ;
   if (!isPdfDict(data)) return;
-  const { entries } = data as { entries: Record<string, unknown> };
+  const { entries } = data;
   const revision = entries.R;
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0x1_0000 || revision > 0xffff_ffff) return;
-  const name = pdfNameValue(entries.Name) as string | null;
+  const name = pdfNameValue(entries.Name);
   const systems = isList(entries.OS) && entries.OS.length <= 16
-    ? entries.OS.map(value => pdfStructureStringValue(value) as string | undefined) : [];
+    ? entries.OS.map(value => pdfStructureStringValue(value)) : [];
   return { profileVersion: revision >>> 16, checkerRevision: revision & 0xffff,
     ...(name ? { name } : {}),
     ...(systems.length && systems.every(value => value && value.length <= 100) ? { operatingSystems: systems } : {}) };
@@ -80,7 +81,7 @@ async function validationIndexTimestamp(token: ContentInfo, contents: Buffer, su
     const envelope = ContentInfo.fromBER(der);
     const cms = new SignedData({ schema: cmsContent(envelope) });
     if (cms.signerInfos.length !== 1) return { report: { status: 'invalid' } as const };
-    const value = new Uint8Array(cms.signerInfos[0]!.signature.getValue());
+    const value = new Uint8Array(itemAt(cms.signerInfos, 0).signature.getValue());
     const report = await verifyTimestampToken(token, value, roots, undefined, signer => { identity = signer });
     return { report, identity };
   } catch { return { report: { status: 'invalid' } as const } }
@@ -112,7 +113,7 @@ export async function inspectPdfSignatures(
     options.signal?.throwIfAborted();
     try {
       const source = getCovered(end);
-      if ((source.objectSources.get(key) as { offset: number })?.offset !== offset) return [];
+      if (sourceOffset(source.objectSources.get(key)) !== offset) return [];
       const found = locatePdfSignatures(source).find(item => item.key === key);
       return found ? [{ ...found, source, current: false }] : [];
     } catch { return [] }
@@ -136,9 +137,9 @@ export async function inspectPdfSignatures(
       ...identity, filter: pdfNameValue(value.entries.Filter) ?? undefined, subFilter, scheme: pdfSignatureScheme(subFilter),
       // ISO 32000-2 Table 255 takes the timestamp identity and time from the RFC 3161 token.
       ...(!isDocumentTimestamp && {
-        declaredSigner: pdfStructureStringValue(value.entries.Name) as string | undefined,
-        reason: pdfStructureStringValue(value.entries.Reason) as string | undefined,
-        declaredDate: pdfStructureStringValue(value.entries.M) as string | undefined,
+        declaredSigner: pdfStructureStringValue(value.entries.Name),
+        reason: pdfStructureStringValue(value.entries.Reason),
+        declaredDate: pdfStructureStringValue(value.entries.M),
       }),
       byteRange,
     };
@@ -161,7 +162,7 @@ export async function inspectPdfSignatures(
     const original = coveredDocument.objects.get(key)?.value;
     const originalSource = coveredDocument.objectSources.get(key);
     const openSource = source.objectSources.get(key);
-    if (!isPdfDict(original) || (originalSource as Extract<NonNullable<typeof originalSource>, { kind: 'in-use' }>)?.offset !== (openSource as Extract<NonNullable<typeof openSource>, { kind: 'in-use' }>)?.offset) {
+    if (!isPdfDict(original) || sourceOffset(originalSource) !== sourceOffset(openSource)) {
       rows.push({ ...signed, rangeStatus: 'invalid', integrity: 'invalid' });
       continue;
     }
@@ -178,7 +179,7 @@ export async function inspectPdfSignatures(
       { legacyCertificates: original.entries.Cert },
     );
     options.signal?.throwIfAborted();
-    const declaredQuality = crypto.integrity === 'valid' && ['1.7', '2.0'].includes(effectivePdfVersion(coveredDocument)!)
+    const declaredQuality = crypto.integrity === 'valid' && ['1.7', '2.0'].includes(effectivePdfVersion(coveredDocument) ?? '')
       ? declaredSignatureQuality(original.entries.Prop_Build) : undefined;
     const { cadesAttributes, ...checked } = crypto;
     const row: SignatureResult = { ...signed, ...rules, ...checked,
@@ -221,15 +222,16 @@ export async function inspectPdfSignatures(
       approvals.delete(revision);
     }
     for (const [row, covered] of certificationScopes) {
-      row.changeScope = assessCertifiedPdfChangeScope(covered, document, row.permission!, row.laterRevisions!,
-        row.trailingUnsignedBytes!, getCovered, options.signal, timestamps, approvals);
+      if(row.permission===undefined || row.laterRevisions===undefined || row.trailingUnsignedBytes===undefined)continue;
+      row.changeScope = assessCertifiedPdfChangeScope(covered, document, row.permission, row.laterRevisions,
+        row.trailingUnsignedBytes, getCovered, options.signal, timestamps, approvals);
     }
   }
   if (validation.size) {
     const documentTimestamps:ArchiveStamp[] = [];
     for (const [row,candidate] of validation) {
       if (candidate.archivePrefix === undefined || row.revision === undefined || !row.byteRange) continue;
-      documentTimestamps.push({...candidate,archivePrefix:candidate.archivePrefix,revision:row.revision,suffix:row.byteRange[2]!});
+      documentTimestamps.push({...candidate,archivePrefix:candidate.archivePrefix,revision:row.revision,suffix:itemAt(row.byteRange, 2)});
     }
     documentTimestamps.sort((a,b)=>a.end-b.end);
     const now = options.evidenceNow ?? new Date();
@@ -266,7 +268,7 @@ export async function inspectPdfSignatures(
       };
     }
   }
-  return { revisions: document.xref.revisions.length as number, entries: rows, ...(validationStore ? { validationStore } : {}) };
+  return { revisions: document.xref.revisions.length, entries: rows, ...(validationStore ? { validationStore } : {}) };
 }
 
 export async function openPdfSignedRevision(document: PdfDocumentModel, reference: unknown, revision: unknown, signal?: AbortSignal) {
@@ -280,7 +282,7 @@ export async function openPdfSignedRevision(document: PdfDocumentModel, referenc
     entry.rangeStatus === 'covered' && entry.integrity === 'valid');
   if (signature?.byteRange?.length !== 4) throw new Error('The selected PDF revision could not be verified.');
   signal?.throwIfAborted();
-  const end = signature.byteRange[2]! + signature.byteRange[3]!;
+  const end = itemAt(signature.byteRange, 2) + itemAt(signature.byteRange, 3);
   const model = end === document.originalBytes.length ? document : parsePdfDocumentModel(document.originalBytes.subarray(0,end));
   return {model,revision,end};
 }

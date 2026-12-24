@@ -5,15 +5,13 @@ import {isPdfDict,isPdfRef,isPdfStream,objectKey} from '@mokrew/document/pdf/syn
 import {pdfStructureStringValue} from './pdfDocumentStructureHelpers.js';
 import type {PdfDocumentModel} from './pdfDocumentModel.js';
 
-type Edge = {fromKey:string|null;path:string[]};
-type Dict = {entries:Record<string,unknown>};
 type Field = {name:string;key:string;page:number;states:string[]};
 function ref(value:unknown) {
   if(!isPdfRef(value))return;
-  const {objectNumber,generationNumber}=value as {objectNumber:number;generationNumber:number};
+  const {objectNumber,generationNumber}=value;
   return objectKey(objectNumber,generationNumber);
 }
-function dict(value:unknown) {return isPdfDict(value)?(value as Dict).entries:undefined}
+function dict(value:unknown) {return isPdfDict(value)?(value).entries:undefined}
 
 // A signed widget may only switch between appearances already in the certified
 // revision. Restrict this writer to unambiguous, top-level checkboxes. A shared
@@ -43,7 +41,7 @@ export function certifiedCheckboxes(model:PdfDocumentModel) {
     const flags=item.Ff??0,annotationFlags=item.F??0;
     if(typeof flags!=='number' || !Number.isSafeInteger(flags) || (flags&~6) ||
        typeof annotationFlags!=='number' || !Number.isSafeInteger(annotationFlags) || (annotationFlags&~4))continue;
-    const incoming=(model.objectReferences.incoming.get(key)??[]) as Edge[];
+    const incoming=(model.objectReferences.incoming.get(key)??[]);
     const page=incoming.find(e=>e.fromKey && pages.has(e.fromKey) && e.path.length===2 && e.path[0]==='Annots')?.fromKey;
     const ownerPath=ref(formRef)?'Fields':'AcroForm.Fields';
     if(!page || item.P!==undefined && ref(item.P)!==page || incoming.length!==2 ||
@@ -57,7 +55,8 @@ export function certifiedCheckboxes(model:PdfDocumentModel) {
       const stream=model.resolve(normal[name]);
       return !name || !isPdfStream(stream) || pdfNameValue(stream.dict.entries.Subtype)!=='Form';
     }))continue;
-    result.push({name:title,key,page:pages.get(page)!,states});
+    const pageNumber=pages.get(page);
+    if(pageNumber!==undefined)result.push({name:title,key,page:pageNumber,states});
   }
   return result.filter(field=>counts.get(field.name)===1);
 }

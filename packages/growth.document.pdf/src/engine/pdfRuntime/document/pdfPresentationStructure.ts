@@ -1,7 +1,7 @@
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfDictValue, pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
-import { isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
+import { type PdfDictValue, isPdfDict, isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { extractPdfDestinationSnapshot } from './pdfDestinationStructure.js';
 import type { extractPdfNamedDestinations } from './pdfDestinationStructure.js';
 import { pdfStructureRefSnapshot, pdfStructureResolvedDict, pdfStructureResolvedValue } from './pdfDocumentStructureHelpers.js';
@@ -9,7 +9,7 @@ import { pdfLayerActionState } from './pdfActionStructure.js';
 import { extractTransition } from './pdfTransitionStructure.js';
 export { pdfTransitionStyles } from './pdfTransitionStructure.js';
 
-type Dictionary = { entries: Record<string, unknown> };
+type Dictionary = PdfDictValue;
 type Action = { type?: string; ref?: string; page?: number; transition?: ReturnType<typeof extractTransition>;
   states?: { operation: string; groupId: string }[]; preserveRadioButtons?: boolean };
 type Step = { id: string; duration?: number; next?: string; previous?: string; forward?: Action[]; backward?: Action[] };
@@ -25,12 +25,12 @@ export function extractPdfOpenDestination(document: PdfDocumentModel, destinatio
 }
 
 export function readPdfLegacyPresentationHidden(document: Pick<PdfDocumentModel,'objects'>, page: Dictionary,
-  ancestors: unknown[], version: string): boolean | undefined {
+  ancestors: PdfValue[], version: string): boolean | undefined {
   if (version !== '1.1' && version !== '1.2') return undefined;
-  const direct=pdfDictValue(document.objects,page as Parameters<typeof pdfDictValue>[1],'Hid');
+  const direct=pdfDictValue(document.objects,page,'Hid');
   if (typeof direct==='boolean') return direct;
   for (let index=ancestors.length-1;index>=0;index--) {
-    const ancestor=pdfStructureResolvedDict(document as PdfDocumentModel,ancestors[index]);
+    const ancestor=pdfStructureResolvedDict(document,ancestors[index]);
     const hidden=pdfDictValue(document.objects,ancestor,'Hid');
     if (typeof hidden==='boolean') return hidden;
   }
@@ -38,8 +38,8 @@ export function readPdfLegacyPresentationHidden(document: Pick<PdfDocumentModel,
 }
 
 export function extractPdfPagePresentation(document: PdfDocumentModel, page: Dictionary,
-  destinations?: ReturnType<typeof extractPdfNamedDestinations>, ancestors: unknown[] = [], version = '') {
-  const duration = pdfNumericValue(pdfDictValue(document.objects, page as Parameters<typeof pdfDictValue>[1], 'Dur'));
+  destinations?: ReturnType<typeof extractPdfNamedDestinations>, ancestors: PdfValue[] = [], version = '') {
+  const duration = pdfNumericValue(pdfDictValue(document.objects, page, 'Dur'));
   const transition = pdfStructureResolvedDict(document, page.entries.Trans);
   const steps = extractSteps(document, page.entries.PresSteps, destinations);
   const hidden=readPdfLegacyPresentationHidden(document,page,ancestors,version);
@@ -53,11 +53,11 @@ export function extractPdfPagePresentation(document: PdfDocumentModel, page: Dic
 }
 
 
-function extractSteps(document: PdfDocumentModel, root: unknown, destinations?: ReturnType<typeof extractPdfNamedDestinations>) {
+function extractSteps(document: PdfDocumentModel, root: PdfValue | undefined, destinations?: ReturnType<typeof extractPdfNamedDestinations>) {
   const queued = new Map<string, Dictionary>();
   const direct = new Map<Dictionary, string>();
-  function identify(value: unknown): string | undefined {
-    const node = pdfStructureResolvedDict(document, value) as Dictionary | null;
+  function identify(value: PdfValue | undefined): string | undefined {
+    const node = pdfStructureResolvedDict(document, value);
     const ref: string | undefined = isPdfRef(value) ? pdfStructureRefSnapshot(value) : undefined;
     if (!node) return ref;
     const known = direct.get(node);
@@ -83,12 +83,13 @@ function extractSteps(document: PdfDocumentModel, root: unknown, destinations?: 
   return { entry, nodes };
 }
 
-function actionReferences(document: PdfDocumentModel, authored: unknown, destinations?: ReturnType<typeof extractPdfNamedDestinations>): Action[] {
+function actionReferences(document: PdfDocumentModel, authored: PdfValue | undefined, destinations?: ReturnType<typeof extractPdfNamedDestinations>): Action[] {
   const actions: Action[] = [];
   const active = new Set<object>();
-  const pending: ({ value: unknown } | { leave: object })[] = [{ value: authored }];
+  const pending: ({ value: PdfValue | undefined } | { leave: object })[] = [{ value: authored }];
   while (pending.length) {
-    const task = pending.pop()!;
+    const task = pending.pop();
+    if (!task) break;
     if ('leave' in task) { active.delete(task.leave); continue }
     const { value } = task;
     const resolved = pdfStructureResolvedValue(document, value);
@@ -101,8 +102,8 @@ function actionReferences(document: PdfDocumentModel, authored: unknown, destina
       for (let index = resolved.length - 1; index >= 0; index--) pending.push({ value: resolved[index] });
       continue;
     }
-    const dictionary: Dictionary | undefined = pdfStructureResolvedDict(document, value) as Dictionary;
-    const type = pdfNameValue(pdfDictValue(document.objects, dictionary as Parameters<typeof pdfDictValue>[1], 'S'));
+    const dictionary: Dictionary | null = pdfStructureResolvedDict(document, value);
+    const type = pdfNameValue(pdfDictValue(document.objects, dictionary, 'S'));
     const ref = isPdfRef(value) ? pdfStructureRefSnapshot(value) : undefined;
     if (type || ref) {
       const action: Action = { ...(type ? { type } : {}), ...(ref ? { ref } : {}) };
@@ -112,7 +113,7 @@ function actionReferences(document: PdfDocumentModel, authored: unknown, destina
         const transition = pdfStructureResolvedDict(document, dictionary?.entries.Trans);
         if (transition) action.transition = extractTransition(document, transition);
       } else if (type === 'GoTo') {
-        const target = extractPdfDestinationSnapshot(document, dictionary?.entries.D as PdfValue, destinations, dictionary?.entries.SD);
+        const target = extractPdfDestinationSnapshot(document, dictionary?.entries.D, destinations, dictionary?.entries.SD);
         if (target && 'pageNumber' in target && target.pageNumber) action.page = target.pageNumber;
       }
       actions.push(action);

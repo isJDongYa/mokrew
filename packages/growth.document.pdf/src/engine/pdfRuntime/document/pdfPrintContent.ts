@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDictValue as Dict, PdfStreamValue as Stream, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
@@ -22,8 +22,8 @@ type ColorSource = Omit<PaintSource,'span'> & {
 };
 const asName=(v:PdfValue|undefined)=> isPdfName(v) ? v.value : undefined;
 const inside=(small:number[],big:number[])=>small.length===4 && big.length===4 && small.every(Number.isFinite) &&
-  small[0]! < small[2]! && small[1]! < small[3]! && small[0]! >= big[0]! && small[1]! >= big[1]! &&
-  small[2]! <= big[2]! && small[3]! <= big[3]!;
+  itemAt(small, 0) < itemAt(small, 2) && itemAt(small, 1) < itemAt(small, 3) && itemAt(small, 0) >= itemAt(big, 0) && itemAt(small, 1) >= itemAt(big, 1) &&
+  itemAt(small, 2) <= itemAt(big, 2) && itemAt(small, 3) <= itemAt(big, 3);
 const deviceNames=new Map([['G','DeviceGray'],['RGB','DeviceRGB'],['CMYK','DeviceCMYK'],['I','Indexed']]);
 const channels=new Map([['GRAY',1],['RGB',3],['CMYK',4]]);
 
@@ -34,7 +34,7 @@ function iccInfo(document:PdfDocumentModel,value:Stream,ref?:string):Icc {
     const end=data.readUInt32BE(0), count=data.readUInt32BE(128);
     if (data.toString('latin1',36,40)!=='acsp' || end>data.length || end<132 || !count || count>(end-132)/12) return invalid;
     const color=data.toString('latin1',16,20).trim();
-    const components=channels.get(color) ?? (/^[2-9A-F]CLR$/u.test(color)?Number.parseInt(color[0]!,16):0);
+    const components=channels.get(color) ?? (/^[2-9A-F]CLR$/u.test(color)?Number.parseInt(itemAt(color, 0),16):0);
     const deviceClass=data.toString('latin1',12,16);
     let names:string[]|undefined;
     for(let i=0;i<count;i++){
@@ -47,7 +47,7 @@ function iccInfo(document:PdfDocumentModel,value:Stream,ref?:string):Icc {
       names=[];
       for(let j=0;j<components;j++){
         const offset=p+12+j*38;
-        const ink=data.toString('latin1',offset,offset+32).split('\0')[0]!;
+        const ink=itemAt(data.toString('latin1',offset,offset+32).split('\0'), 0);
         if (!ink || ink.length===32 || names.includes(ink)) return invalid;
         names.push(ink);
       }

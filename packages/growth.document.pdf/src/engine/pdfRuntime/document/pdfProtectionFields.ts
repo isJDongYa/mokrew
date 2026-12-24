@@ -1,3 +1,4 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import type { PdfValue, PdfNameValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfExtensionDeclarations } from './pdfDocumentHeader.js';
@@ -40,7 +41,7 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
         && x.level===level && x.versionMatches && (locked || prefix==='ADBE' || x.revisionMatches));
     const mac=trailer.AuthCode!=null;
     const crypt=v===4 || v===5 || v===6;
-    if (expected('Filter',e.Filter,'name') && pub && !['Adobe.PubSec','Adobe.PPKLite','AdobePPKLite','Entrust.PPKEF'].includes(handler!))
+    if (expected('Filter',e.Filter,'name') && pub && !['Adobe.PubSec','Adobe.PPKLite','AdobePPKLite','Entrust.PPKEF'].includes(handler ?? ''))
         fail('Filter','unknown-handler');
     if (expected('V',v,'integer')) {
         if (v<0 || v>6) fail('V','value');
@@ -51,7 +52,7 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
     }
     if (e.SubFilter!=null && expected('SubFilter',e.SubFilter,'name')) {
         if (!pub) fail('SubFilter','unsupported-context');
-        else if (!['adbe.pkcs7.s3','adbe.pkcs7.s4','adbe.pkcs7.s5'].includes(protocol!)) fail('SubFilter','value');
+        else if (!['adbe.pkcs7.s3','adbe.pkcs7.s4','adbe.pkcs7.s5'].includes(protocol ?? '')) fail('SubFilter','value');
         else if ((protocol==='adbe.pkcs7.s4' && version<1.4) || (protocol==='adbe.pkcs7.s5' && version<1.5))
             fail('SubFilter','version');
     }
@@ -94,7 +95,7 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
     if (crypt) for (const k of ['StmF','StrF','EFF']) {
         if (e[k]==null || !expected(k,e[k],'name')) continue;
         const selected=name(e[k]);
-        if (selected!=='Identity' && !isPdfDict(map[selected!])) fail(k,'unknown-filter');
+        if (selected===undefined || selected!=='Identity' && !isPdfDict(map[selected])) fail(k,'unknown-filter');
         if (k==='EFF' && version<1.6 && pub) fail(k,'version');
     }
     const filters=new Map<string,{method:string;event:string;lengthBytes?:number;metadata:boolean}>();
@@ -155,8 +156,8 @@ export function inspectPdfProtectionFields(model:PdfDocumentModel) {
             if (loc==='Standalone') {
                 const range=a.ByteRange;
                 if (!Array.isArray(range)) fail('AuthCode/ByteRange',range==null?'missing-required':'type');
-                else if (range.length!==4 || !range.every((n):n is number=>typeof n==='number' && Number.isSafeInteger(n) && n>=0)
-                    || range[0]!==0 || range[1]!<=0 || range[2]!<=range[1]! || range[2]!+range[3]! !==model.originalBytes.length)
+                else if (!isBox(range) || !range.every(n=>Number.isSafeInteger(n) && n>=0)
+                    || range[0]!==0 || range[1]<=0 || range[2]<=range[1] || range[2]+range[3] !==model.originalBytes.length)
                     fail('AuthCode/ByteRange','coverage');
                 if (expected('AuthCode/MAC',a.MAC,'string') && model.security.integrity?.tokenType!=='CMS AuthenticatedData')
                     fail('AuthCode/MAC','cms');

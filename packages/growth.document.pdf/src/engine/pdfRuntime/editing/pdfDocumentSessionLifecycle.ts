@@ -86,7 +86,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
     static async openCertificateProtected(filePath: string, input: Uint8Array, identity: Parameters<typeof withCertificateProtectedPdf>[1], options: PdfSessionOptions = {}) {
       return withCertificateProtectedPdf(input, identity, (model, locked, material) => {
         const signed = countPdfSignatures(model) > 0;
-        const owner = !signed && model.security.decryption.authenticatedAs === 'owner';
+        const owner = !signed && model.security.decryption.status === 'authenticated' && model.security.decryption.authenticatedAs === 'owner';
         const legacyPageReorder = owner && material.method === 'RC4' ? openPdfLegacyPageReorder(locked, model) : undefined;
         const native = owner && (material.method !== 'RC4' || legacyPageReorder)
           ? new this(filePath, model.originalBytes, {...options, [verifiedRecipient]:{model, locked, material, legacyPageReorder}})
@@ -117,7 +117,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       }
       const model = recipient?.model ?? (encrypted && typeof options.password === 'string'
         ? authenticatePdfForReading(original, options.password) : original);
-      if (!model || (encrypted && model.security.decryption.authenticatedAs !== 'owner')) {
+      if (!model || (encrypted && (model.security.decryption.status !== 'authenticated' || model.security.decryption.authenticatedAs !== 'owner'))) {
         throw new Error('Encrypted PDF editing is unavailable without an explicit writable security context');
       }
       this.signatureCount = countPdfSignatures(model);

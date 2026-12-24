@@ -19,17 +19,17 @@ export function usesPdfMember(family:PdfMemberFamily,key:string,get:Reader) {
             break;
         case 'transition':
             if(key==='SS'||key==='B')return name('S')==='Fly';
-            if(key==='Dm')return ['Split','Blinds'].includes(name('S')!);
-            if(key==='M')return ['Split','Box','Fly'].includes(name('S')!);
+            if(key==='Dm')return ['Split','Blinds'].includes(name('S') ?? '');
+            if(key==='M')return ['Split','Box','Fly'].includes(name('S') ?? '');
             break;
         case 'border': return key!=='D'||name('S')==='D';
         case 'effect': return key!=='I'||name('S')==='C';
         case 'calibration': return key!=='CYX'||get('Y')!=null;
         case 'floatingWindow': return !['TT','UC'].includes(key)||get('T')!==false;
-        case 'richAnimation': return !['PlayCount','Speed'].includes(key)||!['None',null].includes(name('Subtype'));
-        case 'modelAnimation': return !['PC','TM'].includes(key)||!['None',null].includes(name('Subtype'));
+        case 'richAnimation': return !['PlayCount','Speed'].includes(key)||!['None',null].includes(name('Subtype') ?? '');
+        case 'modelAnimation': return !['PC','TM'].includes(key)||!['None',null].includes(name('Subtype') ?? '');
         case 'crossSection':return key!=='IC'||get('IV')!==false;
-        case 'renderMode':return key!=='AC'||!['Solid','Transparent','ShadedWireframe','ShadedVertices'].includes(name('Subtype')!);
+        case 'renderMode':return key!=='AC'||!['Solid','Transparent','ShadedWireframe','ShadedVertices'].includes(name('Subtype') ?? '');
         case 'modelView':return key!=='O'||(get('MS')!=null && get('P')!=null);
         case 'players':{
             const required=get('MU');

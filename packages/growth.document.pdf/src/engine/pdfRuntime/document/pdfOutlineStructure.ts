@@ -1,5 +1,5 @@
 import type { PdfOutlineItemSnapshot } from '../pdfTypes.js';
-import type { PdfDictValue, PdfRefValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
+import type { PdfDictValue, PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { pdfNameValue, pdfNumericValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -26,7 +26,7 @@ function extractOutlineItems(document: PdfDocumentModel, first: PdfValue | undef
     const items: PdfOutlineItemSnapshot[] = [];
     let current: PdfValue | undefined = first;
     while (typeof current !== 'undefined' && current !== null) {
-        const currentKey = pdfStructureRefKey(current as PdfRefValue);
+        const currentKey = pdfStructureRefKey(isPdfRef(current) ? current : null);
         if (currentKey && visited.has(currentKey)) {
             break;
         }

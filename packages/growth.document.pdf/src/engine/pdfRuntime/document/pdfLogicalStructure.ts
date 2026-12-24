@@ -69,7 +69,7 @@ function structureKidSnapshot(document: PdfDocumentModel, value: PdfValue, fallb
     const pageRef = isPdfRef(dict.entries.Pg) ? refSnapshot(dict.entries.Pg) : fallbackPageRef;
     if (type === 'MCR') {
         const mcid = pdfNumericValue(dict.entries.MCID);
-        return Number.isSafeInteger(mcid) ? { kind: 'marked-content', mcid: mcid!, ...(pageRef ? { pageRef } : {}),
+        return mcid !== null && Number.isSafeInteger(mcid) ? { kind: 'marked-content', mcid: mcid, ...(pageRef ? { pageRef } : {}),
             ...(isPdfRef(dict.entries.Stm) ? { streamRef:refSnapshot(dict.entries.Stm) } : {}) } : null;
     }
     if (type === 'OBJR') {
@@ -205,7 +205,7 @@ function structureAttributeSnapshot(document: PdfDocumentModel, value: PdfValue)
     const owner = pdfNameValue(resolvePdfValue(document.objects,dict.entries.O)) ?? undefined;
     const revision = pdfNumericValue(dict.entries.R);
     const operands={left:8192};
-    const resolvedValues = ['Layout','List','Table','FENote','Artifact','PrintField'].includes(owner!)
+    const resolvedValues = ['Layout','List','Table','FENote','Artifact','PrintField'].includes(owner ?? '')
         && keys.some(key=>isPdfRef(dict.entries[key]) || isList(dict.entries[key]))
         ? Object.fromEntries(keys.flatMap(key=>{
             const result=attributeOperand(document,dict.entries[key],operands);
@@ -280,7 +280,7 @@ function collectStructureElements(document: PdfDocumentModel, value: PdfValue | 
             ...(classes.length > 0 ? { classes } : {}),
             ...(attributes ? { attributes } : {}),
             ...(namespace ? { namespace } : {}),
-            ...(Number.isSafeInteger(revision) && revision! >= 0 ? { revision } : {}),
+            ...(revision != null && Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {}),
             kids: structureKids(document, dict, pageRef),
         });
         if (dict.entries.K !== undefined) collectStructureElements(document,dict.entries.K,output,visited,{

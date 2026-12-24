@@ -48,7 +48,7 @@ export function publicPdfDiagnostics(ast:Ast, issues:readonly Issue[], signal?:S
       const page=pageIndex.get(key);
       if (page) { pages.add(page); continue; }
       if (part==='Resources' && inherited.has(key)) {
-        for (const number of inherited.get(key)!) pages.add(number);
+        for (const number of inherited.get(key) ?? []) pages.add(number);
         continue;
       }
       for (const {fromKey,path} of ast.model.objectReferences.incoming.get(key)??[]) {

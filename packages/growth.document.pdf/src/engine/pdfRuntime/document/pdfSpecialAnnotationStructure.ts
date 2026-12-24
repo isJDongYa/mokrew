@@ -60,7 +60,7 @@ const embeddedMime = {
 const ref = (value: PdfValue | undefined) => isPdfRef(value) ? pdfStructureRefKey(value) ?? undefined : undefined;
 const timelines = new WeakMap<PdfStreamValue,ReturnType<typeof readPdfWebmTimeline> | undefined>();
 
-function reader(document: Pick<PdfDocumentModel, 'objects'>, value: unknown) {
+function reader(document: Pick<PdfDocumentModel, 'objects'>, value: PdfValue | undefined) {
     const resolved=pdfStructureResolvedValue(document,value);
     const dict=isPdfStream(resolved) ? resolved.dict : pdfStructureResolvedDict(document,value);
     const raw=(key: string | undefined)=>key===undefined ? undefined : dict?.entries[key];
@@ -328,7 +328,7 @@ function richMedia(document: PdfDocumentModel,annotation: Reader) {
     })});
 }
 
-export function pdfAnnotationEmbeddedPoster(document: Pick<PdfDocumentModel, 'objects'>,value: unknown,subtype: string) {
+export function pdfAnnotationEmbeddedPoster(document: Pick<PdfDocumentModel, 'objects'>,value: PdfValue | undefined,subtype: string) {
     if (subtype!=='Movie' && subtype!=='RichMedia') return undefined;
     const annotation=reader(document,value);
     if (subtype==='Movie') return reader(document,annotation.raw('Movie')).get('Poster');
@@ -386,6 +386,7 @@ function movieSeconds(document: PdfDocumentModel, value: PdfValue | undefined) {
 function assetTimeline(document: PdfDocumentModel,asset: MediaAsset | undefined) {
     if (asset?.format!=='WebM' || !asset.ref || (asset.storageBytes??0)>pdfMediaMaxBytes) return undefined;
     const [objectNumber,generationNumber]=asset.ref.split(':').map(Number);
+    if(objectNumber===undefined || generationNumber===undefined)return undefined;
     const stream=pdfStructureResolvedValue(document,{kind:'ref',objectNumber,generationNumber});
     if (!isPdfStream(stream)) return undefined;
     if (!timelines.has(stream)) {
@@ -641,6 +642,7 @@ export function readPdfInitialModelSource(document: PdfDocumentModel,annotationI
             || item.format==='U3D' && (subtype==='3D' || Number(effectivePdfVersion(document))>=2)));
         if (!asset || (asset.format!=='U3D' && asset.format!=='glTF' && asset.format!=='STEP')) return undefined;
         const [objectNumber,generationNumber]=requestedRef.split(':').map(Number);
+        if(objectNumber===undefined || generationNumber===undefined)return undefined;
         const stream=pdfStructureResolvedValue(document,{kind:'ref',objectNumber,generationNumber});
         if (!isPdfStream(stream) || stream.data.length>modelPreviewMaxBytes) return undefined;
         const options={limits:{maxDecodedBytes:modelPreviewMaxBytes}};

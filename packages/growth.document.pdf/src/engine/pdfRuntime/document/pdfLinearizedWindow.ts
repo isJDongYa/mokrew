@@ -1,3 +1,4 @@
+import { isPair } from '@mokrew/contracts/pdf-values';
 import { isList } from '@mokrew/contracts/field-values';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { parsePdfDocumentHeader } from '@mokrew/document/pdf/document/pdfVersion';
@@ -30,7 +31,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
         if (typeof Linearized!=='number' || !Number.isFinite(Linearized) || Math.floor(Linearized)!==1 || L!==totalLength ||
             !positive(O) || !positive(E) || !positive(N) || !positive(T) || typeof P!=='number' || !Number.isSafeInteger(P) || P<0 || P>=N ||
             E>=L || E>T || T>=L || N>1_000_000 || E>64*1024*1024 ||
-            !isList(H) || H.length!==2 || !H.every(positive) || (H[0]!)+(H[1]!)>(E))
+            !isPair(H) || !H.every(positive) || H[0]+H[1]>E)
             return fallback('parameters');
         if (prefix.length<E) return request(E);
         const bytes=prefix.subarray(0,E);
@@ -66,7 +67,7 @@ export function planPdfLinearizedFirstWindow(prefix:Buffer,totalLength:number,
         const laterPages=new Set<string>();
         let number=1;
         for(const page of hints.pageHints.pages.slice(1)){
-            if (page.objectCount===undefined || !positive(page.objectCount) || number+page.objectCount>(O as number)) return fallback('page-numbers');
+            if (page.objectCount===undefined || !positive(page.objectCount) || number+page.objectCount>(O)) return fallback('page-numbers');
             laterPages.add(objectKey(number,0));
             number+=page.objectCount;
         }

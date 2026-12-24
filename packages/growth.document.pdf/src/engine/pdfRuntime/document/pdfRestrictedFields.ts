@@ -1,4 +1,4 @@
-import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
+import { pdfNumericValue, pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import { isDeepStrictEqual } from 'node:util';
 import { isPdfDict, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { isPdfDocumentTimestamp } from './pdfSignatureMembers.js';
@@ -45,7 +45,7 @@ export function restrictedPdfFields(model:PdfDocumentModel) {
             }
         };
         if (field==='Btn' || field==='Sig') {
-            const radio=field==='Btn' && ((model.resolve(entries.Ff)! as number)&0x18000)===0x8000;
+            const radio=field==='Btn' && ((pdfNumericValue(model.resolve(entries.Ff)) ?? 0)&0x18000)===0x8000;
             check(field,radio?['RV','DS']:['Q','RV','DS']);
         }
         if (type==='Annot' || entries.Rect!=null) {

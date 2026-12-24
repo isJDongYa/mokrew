@@ -1,4 +1,5 @@
-import { isObject, isList } from '@mokrew/contracts/field-values';
+import { isPair } from '@mokrew/contracts/pdf-values';
+import { object, itemAt, isObject, isList } from '@mokrew/contracts/field-values';
 import { type PdfPageInterpretation } from '../pdfTypes.js';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfEnvironment, PdfFormFieldSnapshot, PdfImageResourceSnapshot, PdfPathHit, PdfFormHit } from '../pdfTypes.js';
@@ -21,6 +22,8 @@ type Ast = ReturnType<typeof createPdfDocumentAst>;
 type Request = Record<string,unknown>;
 type Options = {exportText?:'plain'|'structured';tableExport?:boolean;filePath?:string; environmentBonds?:PdfEnvironment; signal?:Pick<AbortSignal,'throwIfAborted'>; readOnly?:boolean;bindAttachment?:AttachmentBinding; hitContext?:PdfObjectHitContext};
 type Run = {
+  sourceType?:string;rect?:readonly number[];fontName?:string;fontSize?:number;layerSources?:import('../pdfTypes.js').PdfLayerSource[];
+  ocrRecognition?:NonNullable<import('../pdfTypes.js').PdfTextShowingContext['ocr']>['ocrRecognition'];
   text:string; x:number; y:number; width:number; height:number; readingLine?:number;
   glyphs?:{start:number;end:number}[];
   compoundGlyphRanges?:[number,number][];
@@ -34,15 +37,16 @@ type Run = {
   language?:string; vectorAlternative?:{nodeId?:string;streamRef?:string;operatorIndex?:number;segments:number};
   nativeEditRestriction?:string; advances?:[string,number,number][]; sourceCodes?:import('../pdfTypes.js').PdfTextItemSnapshot['sourceCodes'];
 };
-type Element = {id:string; type:string; treeParentId?:string; effectiveRole?:{role:string}};
+type Element = import('../pdfTypes.js').PdfStructureElementSnapshot;
 
 // Compare identities within the same immutable page. Paint order alone shifts
 // as optional content is enabled. Separate repeated instances by transform.
 function layerIdentity(type:string,record:unknown) {
-  const item=record as Request;
-  const source=(item.astSelection ?? item.source ?? item.contentSource ?? item.editTarget ?? {}) as Request;
-  const origin=item.contentSource as Request|undefined;
-  return JSON.stringify([type,source.nodeId,origin?.streamReference,(origin?.formPath as {calls?:Request[]}|undefined)?.calls?.map(edge=>edge.nodeId),source.operatorIndex,source.textOperandIndex,
+  const item=object(record);
+  const source=object(item.astSelection ?? item.source ?? item.contentSource ?? item.editTarget);
+  const origin=object(item.contentSource);
+  const calls=object(origin.formPath).calls;
+  return JSON.stringify([type,source.nodeId,origin?.streamReference,isList(calls)?calls.map(edge=>object(edge).nodeId):undefined,source.operatorIndex,source.textOperandIndex,
     item.occurrenceId,item.transform,item.matrix,item.x,item.y,item.text,item.resourceId]);
 }
 
@@ -142,8 +146,8 @@ function transformedRect(rect:unknown, matrix:number[]) {
   if (!validRect(rect)) throw new Error('PDF 查询区域无效');
   const xs:number[]=[],ys:number[]=[];
   for (const x of [rect[0],rect[2]]) for (const y of [rect[1],rect[3]]) {
-    xs.push(matrix[0]!*x+matrix[2]!*y+matrix[4]!);
-    ys.push(matrix[1]!*x+matrix[3]!*y+matrix[5]!);
+    xs.push(itemAt(matrix,0)*x+itemAt(matrix,2)*y+itemAt(matrix,4));
+    ys.push(itemAt(matrix,1)*x+itemAt(matrix,3)*y+itemAt(matrix,5));
   }
   return [Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)];
 }
@@ -152,8 +156,8 @@ function bounds(run:Run) {
   if (run.verticalGlyphs?.length) {
     let l=Infinity,b=Infinity,r=-Infinity,t=-Infinity;
     for(const {points} of run.verticalGlyphs) for(let i=0;i+1<points.length;i+=2) {
-      l=Math.min(l,points[i]!); r=Math.max(r,points[i]!);
-      b=Math.min(b,points[i+1]!); t=Math.max(t,points[i+1]!);
+      l=Math.min(l,itemAt(points,i)); r=Math.max(r,itemAt(points,i));
+      b=Math.min(b,itemAt(points,i+1)); t=Math.max(t,itemAt(points,i+1));
     }
     if(l<r && b<t)return [l,b,r,t] as const;
   }
@@ -200,11 +204,11 @@ function describeRun(run:Run, readOnly:boolean, details=false) {
     let first=0;
     for (const end of legalOffsets.slice(1)) {
       let last=first;
-      while(last<glyphs.length && glyphs[last]!.start<end) last++;
+      while(last<glyphs.length && itemAt(glyphs,last).start<end) last++;
       if(last<=first) continue;
-      const start=glyphs[first]!.start;
+      const start=itemAt(glyphs, first).start;
       clusters.push({start,end,text:run.text.slice(start,end),glyphStart:first,glyphEnd:last,
-        byteStart:glyphs[first]!.byteStart,byteEnd:glyphs[last-1]!.byteEnd});
+        byteStart:itemAt(glyphs, first).byteStart,byteEnd:itemAt(glyphs, last-1).byteEnd});
       first=last;
     }
   }
@@ -217,7 +221,7 @@ function describeRun(run:Run, readOnly:boolean, details=false) {
 function overlaps(rect:unknown, box:readonly number[]|undefined) {
   if (!validRect(rect)) return true;
   if (!box) return false;
-  return box[0]!<rect[2] && box[2]!>rect[0] && box[1]!<rect[3] && box[3]!>rect[1];
+  return itemAt(box, 0)<rect[2] && itemAt(box, 2)>rect[0] && itemAt(box, 1)<rect[3] && itemAt(box, 3)>rect[1];
 }
 
 function annotationBounds(box:unknown,matrix:number[]) {
@@ -226,20 +230,21 @@ function annotationBounds(box:unknown,matrix:number[]) {
 }
 
 function pagePoint(request:Request,matrix:number[]):[number,number] {
-  const [u,v]=request.point as [number,number];
-  return request.space==='user' ? [matrix[0]!*u+matrix[2]!*v+matrix[4]!,matrix[1]!*u+matrix[3]!*v+matrix[5]!] : [u,v];
+  if (!isPair(request.point)) throw new Error('PDF 查询点无效');
+  const [u,v]=request.point;
+  return request.space==='user' ? [itemAt(matrix,0)*u+itemAt(matrix,2)*v+itemAt(matrix,4),itemAt(matrix,1)*u+itemAt(matrix,3)*v+itemAt(matrix,5)] : [u,v];
 }
 
 // Recognition is independent of tool choice. Return only identities and
 // geometry, with no field values or executable actions from the document.
-function pointCandidates(request:Request,page:Request,runs:Run[],annotations:Request[],fields:PdfFormFieldSnapshot[],
+function pointCandidates(request:Request,page:Parameters<typeof pdfPageViewportSize>[0],runs:Run[],annotations:Request[],fields:PdfFormFieldSnapshot[],
   hidden:ReadonlySet<unknown>,matrix:number[],readOnly:boolean) {
   const [x,y]=pagePoint(request,matrix);
   const intent=request.intent;
   if(intent!==undefined && !['read','text','annotate','fill','design'].includes(String(intent)))throw new Error('无效的 PDF 点选意图');
-  const size=pdfPageViewportSize(page as Parameters<typeof pdfPageViewportSize>[0] & Record<string, unknown>);
+  const size=pdfPageViewportSize(page);
   const onPaper=x>=0 && y>=0 && x<=size.width && y<=size.height;
-  const inside=(rect:readonly number[])=>x>=rect[0]! && y>=rect[1]! && x<=rect[2]! && y<=rect[3]!;
+  const inside=(rect:readonly number[])=>x>=itemAt(rect, 0) && y>=itemAt(rect, 1) && x<=itemAt(rect, 2) && y<=itemAt(rect, 3);
   const candidates:{kind:string;id:string;layer:string;order:number;rect:readonly number[];visible:boolean;intents:string[];subtype?:string}[]=[];
   const widgets=new Map<string,PdfFormFieldSnapshot>();
   for(const f of fields) if(isList(f.widgets)) for(const w of f.widgets)widgets.set(w.ref??w.id,f);
@@ -263,7 +268,7 @@ function pointCandidates(request:Request,page:Request,runs:Run[],annotations:Req
   }
   candidates.reverse();
   for(let order=runs.length-1;order>=0;order--){
-    const run=runs[order]!;
+    const run=itemAt(runs, order);
     // An appearance is represented by its owning annotation, never a second
     // independently editable body-text candidate.
     if(!run.contentSource?.streamReference || !run.astSelection?.nodeId)continue;
@@ -286,7 +291,7 @@ function objectBounds(item:{transform?:number[]; matrix?:number[]; points?:numbe
     const op=item.points[i++];
     const n=op===2 ? 3 : op===3 ? 0 : 1;
     for (let j=0;j<n;j++) {
-      const x=item.points[i++]!,y=item.points[i++]!,u=x*a+y*c+e,v=x*b+y*d+f;
+      const x=itemAt(item.points, i++),y=itemAt(item.points, i++),u=x*a+y*c+e,v=x*b+y*d+f;
       left=Math.min(left,u);right=Math.max(right,u);
       bottom=Math.min(bottom,v);top=Math.max(top,v);
     }
@@ -372,10 +377,10 @@ function paragraphParameters(members:Run[]) {
     } else lines.push({left:r.x,right:r.x+r.width,y:r.y});
   }
   const left=Math.min(...lines.map(l=>l.left)),right=Math.max(...lines.map(l=>l.right));
-  const lead=lines.slice(1).map((l,i)=>Math.abs(l.y-lines[i]!.y)).sort((a,b)=>a-b);
+  const lead=lines.slice(1).map((l,i)=>Math.abs(l.y-itemAt(lines, i).y)).sort((a,b)=>a-b);
   const tail=lines.slice(1);
-  const aligned=(key:(l:typeof lines[number])=>number)=>lines.length>1 && lines.every(l=>Math.abs(key(l)-key(lines[0]!))<.7);
-  const indent=tail.length?lines[0]!.left-left:undefined;
+  const aligned=(key:(l:typeof lines[number])=>number)=>lines.length>1 && lines.every(l=>Math.abs(key(l)-key(itemAt(lines, 0)))<.7);
+  const indent=tail.length?itemAt(lines, 0).left-left:undefined;
   const hanging=tail.length?Math.max(0,Math.min(...tail.map(l=>l.left))-left):undefined;
   const align=aligned(l=>l.left)&&lines.length>2&&lines.slice(0,-1).every(l=>Math.abs(right-l.right)<.7)?'justify':
     aligned(l=>l.left)?'left':aligned(l=>l.right)?'right':aligned(l=>l.left+l.right)?'center':undefined;
@@ -447,14 +452,14 @@ function groups(runs:Run[], elements:Element[], tables:boolean, linesOnly=false)
   let previousKey:string|undefined;
   const splitLines=new Set<number|undefined>();
   for (let i=1;i<runs.length;i++) {
-    const a=runs[i-1]!,b=runs[i]!;
+    const a=itemAt(runs, i-1),b=itemAt(runs, i);
     if (a.readingLine===b.readingLine && b.x-a.x-a.width>Math.max(b.height,a.height)*1.5) splitLines.add(b.readingLine);
   }
   for (const run of runs) {
     let parent = linesOnly ? undefined : byId.get(run.structureElementId ?? '');
     let block: { id: string; role: string; } | undefined,table: string | undefined,row: string | undefined;
     for(let depth=0;parent && depth<80;depth++) {
-      const role=parent.effectiveRole?.role ?? parent.type;
+      const role=parent.effectiveRole?.role ?? parent.type ?? '';
       if (role==='Table') table??=parent.id;
       if (role==='TR') row??=parent.id;
       if (!block && (tables ? /^(TD|TH)$/u : /^(P|Title|H[1-6]?|LI|LBody|TD|TH|Caption|Note)$/u).test(role)) {
@@ -465,13 +470,14 @@ function groups(runs:Run[], elements:Element[], tables:boolean, linesOnly=false)
     if(tables && (!block||!table)) continue;
     const prior=previousKey && blocks.get(previousKey);
     const canFlow=!linesOnly && prior && prior.evidence==='geometry' && previous && !splitLines.has(run.readingLine)
-      && !splitLines.has(previous.readingLine) && continuesParagraph(previous,run,prior.members[0]!);
+      && !splitLines.has(previous.readingLine) && continuesParagraph(previous,run,itemAt(prior.members, 0));
     if(!previous || !prior || prior.evidence==='structure' || !canFlow && (run.groupingConflict || previous.groupingConflict || run.readingLine!==previous.readingLine
       || run.x-previous.x-previous.width > Math.max(run.height,previous.height)*1.5)) line++;
     const key = block?.id ?? 'line-'+line;
     previousKey=key;
-    if (!blocks.has(key)) blocks.set(key,{role:block?.role ?? 'line',evidence:block?'structure':'geometry',members:[],row,table});
-    blocks.get(key)!.members.push(run);
+    const existing=blocks.get(key);
+    if(existing) existing.members.push(run);
+    else blocks.set(key,{role:block?.role ?? 'line',evidence:block?'structure':'geometry',members:[run],row,table});
     previous=run;
   }
   return Array.from(blocks,([id,{role,evidence,members,row,table}])=>({
@@ -519,17 +525,17 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
     inspectGlyphs:request.glyphDetails===true,
     inspectLayerGeometry:request.layerVisibility!==undefined || request.layerMode!==undefined,inspectObjectPaths:scope==='objects'};
   const structure = doc.structure;
-  const languages = new Map<string,string>((structure.logicalStructure?.elements??[]).map((item)=>[item.id,item.effectiveLanguage!]));
+  const languages = new Map<string,string | undefined>((structure.logicalStructure?.elements??[]).map((item)=>[item.id,item.effectiveLanguage]));
   let layers:{usage:'View';mode:'all'|'visible';visibility:Record<string,boolean>}|undefined;
   let layerGroups:unknown[]|undefined;
   if(scope==='layers' || doc.inspectLayerGeometry) {
-    const known=structure.optionalContent as {groups:{id:string}[];defaultConfig?:{locked?:string[];radioButtonGroups?:string[][]}}|undefined;
+    const known=structure.optionalContent;
     const config=known?.defaultConfig;
     const locked=new Set<string>(config?.locked??[]);
-    const base=createPdfOptionalContentVisibilityContext(doc,{usage:'View'}).groupVisibility!();
+    const base=createPdfOptionalContentVisibilityContext(doc,{usage:'View'}).groupVisibility();
     const radio:string[][]=config?.radioButtonGroups ?? [];
     if (scope==='layers') {
-      const printable=createPdfOptionalContentVisibilityContext(doc,{usage:'Print'}).groupVisibility!();
+      const printable=createPdfOptionalContentVisibilityContext(doc,{usage:'Print'}).groupVisibility();
       layerGroups=(known?.groups??[]).map((group:{id:string})=>({...group,locked:locked.has(group.id),
         visible:base[group.id],printable:printable[group.id],exclusiveWith:radio.filter(r=>r.includes(group.id)).flat().filter(id=>id!==group.id)}));
     } else {
@@ -547,7 +553,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
       layers={usage:'View',mode:request.layerMode==='all'?'all':'visible',visibility};
     }
   }
-  const pages = selectPdfPages(ast,structure.pageLabels!,request);
+  const pages = selectPdfPages(ast,structure.pageLabels ?? [],request);
   const byPoint=scope==='objects' && request.point!==undefined;
   if(byPoint && (pages.length!==1 || request.page===undefined && request.pageId===undefined && request.label===undefined ||
     request.lastPage!==undefined || request.rect!==undefined)) throw new Error('请为 PDF 对象点选指定单页和点坐标');
@@ -568,8 +574,8 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
     options.signal?.throwIfAborted();
     if (seen++ < offset) return true;
     if (items.length>=limit) { more=true; return false; }
-    const editing=hints?.(item as Request);
-    items.push(editing ? {...(item as Request),...(request.editHints?{editing}:{}),
+    const editing=hints?.(object(item));
+    items.push(editing ? {...object(item),...(request.editHints?{editing}:{}),
       ...(scope==='fields'?{writable:editing.actions.length>0,
         ...(editing.reason?{writeRestriction:editing.reason}:{})}:{})} : item);
     return true;
@@ -600,7 +606,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
   } else if (fixed) {
     for(const entry of fixed) {
       if(scope==='outline') {
-        if(!push(bookmark(entry as Request))) break;
+        if(!push(bookmark(object(entry)))) break;
       } else if(!push(entry)) break;
     }
   } else {
@@ -618,7 +624,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
     pageLoop: for (const page of pages) {
       options.signal?.throwIfAborted();
       const pageNode = pdfPageAt(ast.pages,page);
-      const meta = {page,pageId:pageNode.meta.nodeId,label:structure.pageLabels![page-1]?.label ?? String(page)};
+      const meta = {page,pageId:pageNode.meta.nodeId,label:structure.pageLabels?.[page-1]?.label ?? String(page)};
       const annotations = structure.pageAnnotations.get(page) ?? [];
       visited.push(page);
       const selected=pdfPageAt(doc.pages,page);
@@ -637,7 +643,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
           const pageRect=annotationBounds(annotation.rect,matrix);
           if(!overlaps(rect,pageRect)) continue;
           const mask=annotation.subtype==='Widget' && privateWidgets.has(annotation.ref??annotation.id);
-          const visible=mask?widgetSummary(annotation as Request):options.bindAttachment?
+          const visible=mask?widgetSummary(annotation):options.bindAttachment?
             bindPdfFileAnnotation(annotation,options.bindAttachment):annotation;
           if(!push({...meta,rect:pageRect,annotation:visible,handle:handle(annotation.ref)})) break pageLoop;
         }
@@ -645,9 +651,9 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
       }
       let result: PdfPageInterpretation;
       const visible=new Set<string>();
-      const layerEvidence=(type:string,item:unknown)=>{
+      const layerEvidence=(type:string,item:{layerSources?:import('../pdfTypes.js').PdfLayerSource[]})=>{
         if(!layers) return {};
-        const conditions=(item as {layerSources?:{visible:boolean;visibleByDefault:boolean}[]}).layerSources;
+        const conditions=item.layerSources;
         const visibleByDefault=conditions?.every(c=>c.visibleByDefault) ?? visible.has(layerIdentity(type,item));
         const shown=conditions?.every(c=>c.visible) ?? (layers.mode==='visible'||visibleByDefault);
         return {layerProjection:{usage:layers.usage,mode:layers.mode,visibility:layers.visibility,visibleByDefault,
@@ -702,13 +708,13 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
           continue;
         }
         const elements=structure.logicalStructure?.elements??[];
-        const tagged=groups(runs,elements as Element[],true);
-        const {cells,diagnostics}=tableCells((structure.logicalStructure??{}) as Parameters<typeof tableCells>[0],(structure.formFields??[]) as Parameters<typeof tableCells>[1],page,meta.pageId,
+        const tagged=groups(runs,elements,true);
+        const {cells,diagnostics}=tableCells((structure.logicalStructure??{}),(structure.formFields??[]),page,meta.pageId,
           result.renderOps,runs,tagged,paragraphFlow,box=>transformedRect(box,matrix),true);
-        const paragraphs=groups(runs,elements as Element[],false);
+        const paragraphs=groups(runs,elements,false);
         const spans=runs.map((run,index)=>{
           const {text,sourceType,astSelection,contentSource,nativeSources,readingColumn,readingLine,language,rect,
-            structureElementId,transform,style,fontName,fontSize,glyphs,clusters,ocrRecognition}=textItem(run) as Request;
+            structureElementId,transform,style,fontName,fontSize,glyphs,clusters,ocrRecognition}=textItem(run);
           const start=offsets[index]??0;
           const preceding=runs[index-1];
           const prevEnd=preceding ? (offsets[index-1]??0)+preceding.text.length:0;
@@ -720,7 +726,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
         continue;
       }
       if (scope==='selection') return {
-        ...(request.point!==undefined ? {hit:pointCandidates(request,selected,runs,annotations as Request[],structure.formFields??[],
+        ...(request.point!==undefined ? {hit:pointCandidates(request,selected,runs,annotations,structure.formFields??[],
           result.hiddenAnnotations??new Set(),matrix,!!options.readOnly)}:{}),pages:[{pageNumber:page,textItems:runs,annotations,images:result.images,
         pathHits:result.pathHits,formHits:result.formHits}],formFields:structure.formFields};
       if (sources || scope==='objects') {
@@ -735,10 +741,11 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
         const clipImpacts=new Map<string,Request>();
         // A form's bounding box is not paint. Hit-test leaves before sorting and pagination.
         const objects=pageObjects(result);
-        const matches=point ? Array.from(objects).filter(object=>{
+        const hitContext=options.hitContext;
+        const matches=point && hitContext ? Array.from(objects).filter(object=>{
           if (object.type==='form') return false;
           options.signal?.throwIfAborted();
-          return pdfObjectPoint(options.hitContext!,point,object.item);
+          return pdfObjectPoint(hitContext,point,object.item);
         }).sort((a,b)=>paintOrder(b)-paintOrder(a)) : objects;
         for (const {type,item} of matches) {
           if (request.imageResource!==undefined && (type!=='image' || item.resourceId!==request.imageResource
@@ -748,19 +755,19 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
           if (box && type==='image' && item.formPath) {
             for (const edge of item.formPath.calls) {
               const bounds=transformedRect(edge.bbox,edge.matrix);
-              box=[Math.max(box[0]!,bounds[0]!),Math.max(box[1]!,bounds[1]!),
-                Math.min(box[2]!,bounds[2]!),Math.min(box[3]!,bounds[3]!)];
+              box=[Math.max(itemAt(box, 0),itemAt(bounds, 0)),Math.max(itemAt(box, 1),itemAt(bounds, 1)),
+                Math.min(itemAt(box, 2),itemAt(bounds, 2)),Math.min(itemAt(box, 3),itemAt(bounds, 3))];
             }
-            if (box[0]!>=box[2]! || box[1]!>=box[3]!) continue;
+            if (itemAt(box, 0)>=itemAt(box, 2) || itemAt(box, 1)>=itemAt(box, 3)) continue;
           }
           const clips=type==='image' ? item.hitClips : item.clips;
           if (box && clips?.length) {
             for (const clip of clips) {
               const extent=objectBounds(clip);
-              if (extent) box=[Math.max(box[0]!,extent[0]!),Math.max(box[1]!,extent[1]!),
-                Math.min(box[2]!,extent[2]!),Math.min(box[3]!,extent[3]!)];
+              if (extent) box=[Math.max(itemAt(box, 0),itemAt(extent, 0)),Math.max(itemAt(box, 1),itemAt(extent, 1)),
+                Math.min(itemAt(box, 2),itemAt(extent, 2)),Math.min(itemAt(box, 3),itemAt(extent, 3))];
             }
-            if (box[0]!>=box[2]! || box[1]!>=box[3]!) continue;
+            if (itemAt(box, 0)>=itemAt(box, 2) || itemAt(box, 1)>=itemAt(box, 3)) continue;
           }
           if (!overlaps(rect,box)) continue;
           const source=type==='image' ? item.editTarget ?? item.astSelection : item.source;
@@ -768,7 +775,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
           const occurrenceId=(type==='image' ? item.occurrenceId : undefined) ?? [meta.pageId,type,...(calls??[]).map((call:{nodeId:string})=>call.nodeId),
             type==='image' ? undefined : item.source.streamIndex,source?.nodeId,type==='image' ? undefined : item.source.paintOrder].join('/');
           if(sources) {
-            if(type==='form' || !box || box[2]!<=box[0]! || box[3]!<=box[1]!) continue;
+            if(type==='form' || !box || itemAt(box, 2)<=itemAt(box, 0) || itemAt(box, 3)<=itemAt(box, 1)) continue;
             const detail=type==='image' ? {sourceType:'image',reason:'image',resourceId:item.resourceId,
               nodeId:source?.nodeId,evidence:{kind:'image-placement',width:item.width,height:item.height}} : unlabelledOutlines(item,labels);
             if(!detail || request.sourceType!==undefined && request.sourceType!==detail.sourceType) continue;
@@ -804,8 +811,8 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
               ...(restriction?{readOnly:true,reason:restriction}:{})})) break pageLoop;
         }
       } else if(scope==='tables') {
-        const tagged=groups(runs,(structure.logicalStructure?.elements??[]) as Element[],true);
-        const {cells,diagnostics}=tableCells((structure.logicalStructure??{}) as Parameters<typeof tableCells>[0],(structure.formFields??[]) as Parameters<typeof tableCells>[1],page,meta.pageId,
+        const tagged=groups(runs,(structure.logicalStructure?.elements??[]),true);
+        const {cells,diagnostics}=tableCells((structure.logicalStructure??{}),(structure.formFields??[]),page,meta.pageId,
           result.renderOps,runs,tagged,paragraphFlow,box=>transformedRect(box,matrix),!!options.readOnly);
         sequence(page,cells);
         if(!cells.length && runs.length) {
@@ -835,13 +842,13 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
           if(tableColumn && (cell.columnIndex>tableColumn||tableColumn>=cell.columnIndex+cell.columnSpan)) continue;
           if(rect!==undefined && !overlaps(rect,cell.rect)) continue;
           if(request.nodeId!==undefined && !cell.parts.some(part=>{
-            const p=part as ReturnType<typeof anchor>;
+            const p=part;
             return p.selection?.nodeId===request.nodeId || p.nativeSources?.some(s=>s.selection?.nodeId===request.nodeId);
           })) continue;
           if(!push({...meta,...cell,readingOrder:ordered.readingOrder})) break pageLoop;
         }
       } else if (scope==='paragraphs') {
-        const blocks=groups(runs,(structure.logicalStructure?.elements ?? []) as Element[],false,request.grouping==='lines')
+        const blocks=groups(runs,(structure.logicalStructure?.elements ?? []),false,request.grouping==='lines')
           .map(group=>{
             const source=ordered.readingOrder;
             const low=group.confidence==='low'||source.reason==='conflicting-tags';
@@ -860,10 +867,10 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
         } else if (!blocks.every(include)) break pageLoop;
       } else if (match) {
         const mapped=runs.map(run=>normalized(run.text,request.normalize));
-        const hits=searchPdfPageText(runs.map((run,index)=>({...run,text:mapped[index]!.text})),match,offset+limit+1);
+        const hits=searchPdfPageText(runs.map((run,index)=>({...run,text:itemAt(mapped, index).text})),match,offset+limit+1);
         for(const hit of hits.hits) {
           const [first,start,last,end]=hit.range;
-          const from=mapped[first]!.start(start),to=mapped[last]!.end(end);
+          const from=itemAt(mapped, first).start(start),to=itemAt(mapped, last).end(end);
           const parts = runs.slice(first,last+1).map((run,index)=>
             searchPart(run,index===0?from:0,first+index===last?to:run.text.length));
           if (!push({...meta,...hit,range:[first,from,last,to],parts})) break pageLoop;
@@ -880,7 +887,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
   return {items,offset,unreadable,errors,coverage,visited,emptyPages,
     ...(contentDiagnostics.length?{contentDiagnostics}:{}),
     ...(scope==='tables'?{tableWarnings,...(fragments.length?{fragments,moreFragments,
-      fragmentQuery:{scope:'paragraphs',grouping:'lines',page:fragments[0]!.page}}:{})}:{}),
+      fragmentQuery:{scope:'paragraphs',grouping:'lines',page:itemAt(fragments, 0).page}}:{})}:{}),
     ...(request.label!==undefined?{candidatePages:pages}:{}),
     complete:!more && !unreadable.length,...(more?{nextOffset:offset+items.length}:{})};
 }

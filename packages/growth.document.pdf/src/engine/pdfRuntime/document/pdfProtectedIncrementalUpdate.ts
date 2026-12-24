@@ -59,10 +59,10 @@ function existingGcmNonces(document: PdfDocumentModel) {
     if (typeof value === 'string') remember(Buffer.from(value.slice(0,28),'latin1'));
     else if (isList(value)) value.forEach(visit);
     else if (isPdfStream(value)) {
-      const { data, dict } = value as { data:Buffer; dict:unknown };
+      const { data, dict } = value;
       remember(data);
       visit(dict);
-    } else if (isPdfDict(value)) Object.values((value as { entries:Record<string,unknown> }).entries).forEach(visit);
+    } else if (isPdfDict(value)) Object.values((value).entries).forEach(visit);
   };
   // The locked model contains ciphertext. Its object streams account for all compressed objects.
   for (const { value } of document.objects.values()) visit(value);
@@ -91,9 +91,12 @@ export function createPdfProtectedIncrementalUpdate(
     || security.integrity && (security.integrity.location !== 'Standalone' || security.integrity.status !== 'validated')
     || (!isPdfRef(reference) && !isPdfDict(reference)) || !isPdfDict(encryption)
     || !isList(ids) || ids.length!==2 || ids.some(id=>typeof id!=='string')) return;
+  const firstId=ids[0];
+  if (typeof firstId !== 'string') return;
   const { stringFilter, streamFilter, embeddedFileFilter } = security;
   const revision = publicKey ? method === 'AESV2' ? 4 : 6 : security.revision;
-  const selected = (filter?: string) => pdfCryptMethodForFilter(security.cryptFilters, filter, revision!);
+  if(revision===undefined)return;
+  const selected = (filter?: string) => pdfCryptMethodForFilter(security.cryptFilters, filter, revision);
   const stringMethod = selected(stringFilter);
   const streamMethod = selected(streamFilter);
   const embeddedFileMethod = selected(embeddedFileFilter ?? streamFilter);
@@ -101,7 +104,7 @@ export function createPdfProtectedIncrementalUpdate(
   if (standard && method === 'AESV2') {
     const version = effectivePdfVersion(authenticated);
     const standardFilter = security.cryptFilters.find(filter => filter.name === 'StdCF');
-    if (!['1.6','1.7','2.0'].includes(version!) || standardFilter?.method !== 'AESV2'
+    if (!['1.6','1.7','2.0'].includes(version ?? '') || standardFilter?.method !== 'AESV2'
       || (standardFilter.authEvent ?? 'DocOpen') !== 'DocOpen') return;
   }
 
@@ -198,7 +201,7 @@ export function createPdfProtectedIncrementalUpdate(
     trailer() {
       return {
         Encrypt:reference,
-        ID:[{ kind:'hex-bytes', data:Buffer.from(ids[0] as string,'latin1') },{ kind:'hex-bytes', data:cryptography.randomBytes(16) }],
+        ID:[{ kind:'hex-bytes', data:Buffer.from(firstId,'latin1') },{ kind:'hex-bytes', data:cryptography.randomBytes(16) }],
       };
     },
     seal: typeof salt === 'string' && integrityDigest ? (prefix: Buffer[], suffix: Buffer) => {

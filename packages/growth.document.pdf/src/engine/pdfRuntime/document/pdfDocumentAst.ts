@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
 import type { PdfValue, ParsedPdfPage, PdfDocumentMutation, PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
@@ -74,11 +75,11 @@ export function parsePdfDocumentAst(input: Uint8Array, options: NonNullable<Para
   if (strictPageTree) model.pageTree = recoverPdfPageTree(model.objects, model.catalog, true);
   const ast = createPdfDocumentAst(model, { documentId, repairPageTree, fieldRules, strictPageFields, strictFormFields, fontChecks, imageChecks, printChecks });
   if (strictContainers && ast.source.containerIssues?.length) {
-    const detail=ast.source.containerIssues[0]!;
+    const detail=itemAt(ast.source.containerIssues,0);
     throw Object.assign(new Error('Invalid PDF container '+JSON.stringify(detail)),{code:detail.code,detail});
   }
   if (strictLinearization && ast.source.linearization?.issues?.length) {
-    const detail=ast.source.linearization.issues[0]!;
+    const detail=itemAt(ast.source.linearization.issues,0);
     throw Object.assign(new Error(detail.message),{code:'pdf-linearization.invalid',detail});
   }
   if (strictFields) {
@@ -101,7 +102,7 @@ function pageTreeRepairObjects(model: PdfDocumentModel) {
     // Preserve an unshared indirect Kids array. Replacing only its owner
     // would leave an obsolete incoming edge that blocks subsequent editing.
     const owners=model.objectReferences.incoming.get(refKey(kids)) ?? [];
-    if (owners.length!==1 || owners[0]!.fromKey!==refKey(ref) || owners[0]!.path.join('/')!=='Kids') return [repair];
+    if (owners.length!==1 || itemAt(owners,0).fromKey!==refKey(ref) || itemAt(owners,0).path.join('/')!=='Kids') return [repair];
     const children=value.entries.Kids;
     if (!children) return [repair];
     const changes: (PdfChange & {diagnostic: typeof diagnostic})[]=[{ref:kids,value:children,diagnostic}];

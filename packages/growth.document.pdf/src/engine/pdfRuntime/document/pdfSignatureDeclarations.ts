@@ -107,7 +107,7 @@ export function pdfSignatureRules(document: PdfDocumentModel, key: string, signa
       const name = text(document, field);
       return name === undefined ? [] : [name];
     });
-    return [{ action: action as 'All' | 'Include' | 'Exclude', fields }];
+    return [{ action, fields } as const];
   });
   const usageRights = rights ? {
     version: pdfNameValue(document.resolve(rights.V)) ?? undefined,

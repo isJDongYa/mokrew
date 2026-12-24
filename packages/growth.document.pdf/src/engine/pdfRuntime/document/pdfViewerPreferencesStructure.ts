@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import {
     pdfBooleanValue, pdfDictValue, pdfIntegerValue, pdfNameArray, pdfNameValue, pdfNumberArray, resolvePdfValue,
@@ -22,13 +23,13 @@ const PDF_DUPLEX_MODES = new Set(['Simplex', 'DuplexFlipShortEdge', 'DuplexFlipL
 
 function pageBoundary(value: import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined) {
     const declared = pdfNameValue(value);
-    return PDF_PAGE_BOUNDARIES.has(declared!) ? declared : 'CropBox';
+    return PDF_PAGE_BOUNDARIES.has(declared ?? '') ? declared : 'CropBox';
 }
 
 function printPageRange(value: (import('@mokrew/document/pdf/syntax/pdfValues').PdfValue | undefined)[] | undefined) {
     const range = pdfNumberArray(value);
     if (!range || range.length % 2 !== 0 || range.some((entry) => !Number.isSafeInteger(entry) || entry < 1)) return [];
-    for (let index = 0; index < range.length; index += 2) if (range[index]! > range[index + 1]!) return [];
+    for (let index = 0; index < range.length; index += 2) if (itemAt(range,index) > itemAt(range,index+1)) return [];
     return range;
 }
 
@@ -63,19 +64,19 @@ export function extractPdfViewerPreferences(document: PdfDocumentModel) {
     const declaredPrintScaling = pdfNameValue(preference('PrintScaling'));
     const declaredDuplex = pdfNameValue(preference('Duplex'));
     const declaredNumCopies = pdfIntegerValue(preference('NumCopies'));
-    const hasPageLayout = PDF_PAGE_LAYOUTS.has(declaredPageLayout!);
+    const hasPageLayout = PDF_PAGE_LAYOUTS.has(declaredPageLayout ?? '');
     return {
         pageLayout: hasPageLayout ? declaredPageLayout : 'SinglePage',
         pageLayoutSpecified: hasPageLayout,
-        pageMode: PDF_PAGE_MODES.has(declaredPageMode!) ? declaredPageMode : 'UseNone',
-        direction: PDF_READING_DIRECTIONS.has(declaredDirection!) ? declaredDirection : 'L2R',
+        pageMode: PDF_PAGE_MODES.has(declaredPageMode ?? '') ? declaredPageMode : 'UseNone',
+        direction: PDF_READING_DIRECTIONS.has(declaredDirection ?? '') ? declaredDirection : 'L2R',
         hideToolbar: pdfBooleanValue(preference('HideToolbar')) ?? false,
         hideMenubar: pdfBooleanValue(preference('HideMenubar')) ?? false,
         hideWindowUI: pdfBooleanValue(preference('HideWindowUI')) ?? false,
         fitWindow: pdfBooleanValue(preference('FitWindow')) ?? false,
         centerWindow: pdfBooleanValue(preference('CenterWindow')) ?? false,
         displayDocTitle: pdfBooleanValue(preference('DisplayDocTitle')) ?? false,
-        nonFullScreenPageMode: PDF_NON_FULL_SCREEN_PAGE_MODES.has(declaredNonFullScreenPageMode!)
+        nonFullScreenPageMode: PDF_NON_FULL_SCREEN_PAGE_MODES.has(declaredNonFullScreenPageMode ?? '')
             ? declaredNonFullScreenPageMode
             : 'UseNone',
         viewArea: pageBoundary(preference('ViewArea')),
@@ -83,10 +84,10 @@ export function extractPdfViewerPreferences(document: PdfDocumentModel) {
         printArea: pageBoundary(preference('PrintArea')),
         printClip: pageBoundary(preference('PrintClip')),
         printScaling: declaredPrintScaling ?? 'AppDefault',
-        ...(PDF_DUPLEX_MODES.has(declaredDuplex!) ? { duplex: declaredDuplex } : {}),
+        ...(PDF_DUPLEX_MODES.has(declaredDuplex ?? '') ? { duplex: declaredDuplex } : {}),
         pickTrayByPDFSize: pdfBooleanValue(preference('PickTrayByPDFSize')) ?? false,
         printPageRange: printPageRange(entries('PrintPageRange')),
-        ...(Number.isSafeInteger(declaredNumCopies) && declaredNumCopies! > 0 ? { numCopies: declaredNumCopies } : {}),
+        ...(declaredNumCopies !== null && Number.isSafeInteger(declaredNumCopies) && declaredNumCopies > 0 ? { numCopies: declaredNumCopies } : {}),
         enforce: pdfNameArray(entries('Enforce')) ?? [],
     };
 }

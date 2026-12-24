@@ -1,10 +1,11 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfFormFieldSnapshot } from '../pdfTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 export const xfdfNamespace = 'http://ns.adobe.com/xfdf/';
-export const xfdfChildren = (node: unknown, name: string | undefined) => childOoxmlElements(node!, xfdfNamespace, name);
+export const xfdfChildren = (node: Parameters<typeof childOoxmlElements>[0], name: string | undefined) => childOoxmlElements(node, xfdfNamespace, name);
 
 function identifiers(model: PdfDocumentModel | undefined) {
     const raw=model?.resolve(model.trailer?.entries.ID);
@@ -40,7 +41,7 @@ export function parsePdfXfdfRoot(bytes: Uint8Array,model?:PdfDocumentModel) {
     if (!root) throw new TypeError('The file does not contain an XFDF document');
     const ids=xfdfChildren(root,'ids');
     if(ids.length>1)throw new TypeError('XFDF 文档标识重复。');
-    if(ids.length)validatePdfExchangeIds(model!,['original','modified'].map(key=>getOoxmlAttribute(ids[0],'',key)));
+    if(model && ids.length)validatePdfExchangeIds(model,['original','modified'].map(key=>getOoxmlAttribute(itemAt(ids,0),'',key)));
     return root;
 }
 
@@ -78,7 +79,7 @@ export function serializePdfXfdfFields(fields: PdfFormFieldSnapshot[],model: Pdf
     type Node = {children: Map<string, Node>; value?: string[]};
     const root = new Map<string, Node>();
     for (const field of fields) {
-        if (!field.terminal || !field.name || (field.flags ?? 0) & 4 || !['Tx', 'Ch', 'Btn'].includes(field.type!)
+        if (!field.terminal || !field.name || (field.flags ?? 0) & 4 || !['Tx', 'Ch', 'Btn'].includes(field.type ?? '')
             || field.type === 'Btn' && (field.flags ?? 0) & (1 << 16)) continue;
         const values = Array.isArray(field.value) ? field.value : [field.value];
         if (!values.length || !values.every(value => typeof value === 'string')) continue;

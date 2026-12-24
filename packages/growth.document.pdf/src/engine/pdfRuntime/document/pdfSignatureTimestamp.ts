@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { algorithmParameters, cmsContent, extensionValue } from './pdfSignatureAsn1.js';
 import { createHash, randomBytes, X509Certificate } from 'node:crypto';
 import { BitString, fromBER, Integer, Null, ObjectIdentifier, OctetString } from 'asn1js';
@@ -21,7 +22,7 @@ const invalid = () => new Error('时间戳回执与 PDF 签名不匹配，或回
 
 export function createTimestampQuery(signature: Uint8Array) {
   const nonce = randomBytes(16);
-  nonce[0] = (nonce[0]! & 127) || 1;
+  nonce[0] = (itemAt(nonce, 0) & 127) || 1;
   const request = new TimeStampReq({
     version: 1, certReq: true, nonce: new Integer({ valueHex: Uint8Array.from(nonce) }),
     messageImprint: new MessageImprint({
@@ -71,7 +72,7 @@ export async function verifyTimestampToken(token: ContentInfo, data: Uint8Array<
     || (expected.reqPolicy && stamp.policy !== expected.reqPolicy)
     || expected.messageImprint.hashAlgorithm.algorithmId !== imprintHash)) throw invalid();
 
-  const signer = cms.signerInfos[0]!;
+  const signer = itemAt(cms.signerInfos, 0);
   const attributes = signer.signedAttrs?.attributes ?? [];
   const type = oneAttribute(attributes, '1.2.840.113549.1.9.3');
   const messageDigest = oneAttribute(attributes, '1.2.840.113549.1.9.4');

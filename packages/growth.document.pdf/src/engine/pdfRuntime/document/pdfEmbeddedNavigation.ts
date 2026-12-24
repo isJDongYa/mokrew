@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { decodePdfStreamData } from '../filters/pdfFilters.js';
 import { pdfNameValue } from '@mokrew/document/pdf/syntax/pdfValueAccessors';
@@ -19,17 +20,17 @@ function pageAnnotations(document:Model, pageIndex:number) {
     return Array.isArray(values) ? values : [];
 }
 
-function namedPage(document:Model,value:unknown) {
-    const destination=extractPdfDestinationSnapshot(document,value as PdfValue);
-    return destination && 'pageNumber' in destination && Number.isSafeInteger(destination.pageNumber)
-        ? (destination.pageNumber as number)-1 : -1;
+function namedPage(document:Model,value:PdfValue | undefined) {
+    const destination=extractPdfDestinationSnapshot(document,value);
+    return destination && 'pageNumber' in destination && typeof destination.pageNumber === 'number' && Number.isSafeInteger(destination.pageNumber)
+        ? destination.pageNumber-1 : -1;
 }
 
-function relatedFile(document:Model, entries:Record<string,unknown>) {
+function relatedFile(document:Model, entries:Record<string, PdfValue>) {
     const name=document.resolve(entries.N);
     if (typeof name==='string' && entries.P===undefined && entries.A===undefined) {
         const names=pdfStructureResolvedDict(document,document.catalog.entries.Names);
-        const entriesInTree=collectPdfNameTree(document,names?.entries.EmbeddedFiles).entries as {name:string; value:unknown}[];
+        const entriesInTree=collectPdfNameTree(document,names?.entries.EmbeddedFiles).entries;
         const files=entriesInTree.filter(item=>item.name===name);
         return files.length===1 ? files[0]?.value : undefined;
     }
@@ -48,7 +49,7 @@ function relatedFile(document:Model, entries:Record<string,unknown>) {
     if (isPdfDict(target) && pdfNameValue(document.resolve(target.entries.Subtype))==='FileAttachment') return target.entries.FS;
 }
 
-function readChild(parent:Model, authored:unknown, remaining:number):Frame & { bytes:number } | undefined {
+function readChild(parent:Model, authored:PdfValue | undefined, remaining:number):Frame & { bytes:number } | undefined {
     const file=pdfStructureResolvedDict(parent,authored);
     const resource=pdfStructureFirstStreamEntry(parent,pdfStructureResolvedDict(parent,file?.entries.EF));
     if (!file || !resource || resource.stream.dict.entries.F!==undefined || resource.stream.data.length>remaining) return;
@@ -80,7 +81,7 @@ export function resolvePdfEmbeddedNavigation(document:Model,pageNumber:number,an
         const item=document.resolve(target);
         if (!isPdfDict(item) || visited.has(item) || depth++>=maxTargets) return;
         visited.add(item);
-        const current=frames.at(-1)!.model;
+        const current=itemAt(frames,frames.length-1).model;
         const relation=pdfNameValue(document.resolve(item.entries.R));
         if (relation==='P') {
             if (frames.length===1 || ['N','P','A'].some(key=>item.entries[key]!==undefined)) return;
@@ -95,7 +96,7 @@ export function resolvePdfEmbeddedNavigation(document:Model,pageNumber:number,an
         target=item.entries.T;
     }
     if (!depth) return;
-    const {model,name}=frames.at(-1)!;
+    const {model,name}=itemAt(frames,frames.length-1);
     const authored=document.resolve(action.entries.D);
     const destination=Array.isArray(authored) ? authored.map(value=>document.resolve(value)) : authored;
     const index=Array.isArray(destination) && typeof destination[0]==='number' ? destination[0] : namedPage(model,destination);

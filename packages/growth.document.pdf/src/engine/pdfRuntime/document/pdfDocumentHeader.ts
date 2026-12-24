@@ -52,10 +52,10 @@ export function pdfExtensionDeclarations(document: PdfDocumentModel, effectiveVe
                 if (!isPdfDict(entry)) continue;
                 const baseVersion = pdfNameValue(entry.entries.BaseVersion);
                 const level = entry.entries.ExtensionLevel;
-                if (!versionParts(baseVersion) || typeof level!=='number' || !Number.isSafeInteger(level)) continue;
+                if (!baseVersion || !versionParts(baseVersion) || typeof level!=='number' || !Number.isSafeInteger(level)) continue;
                 const published = publishedExtensions[(prefix + '/' + baseVersion + '/' + level)];
                 const revision = decodePdfTextString(entry.entries.ExtensionRevision);
-                const versionMatches = !versionIsHigher(baseVersion, effectiveVersion!);
+                const versionMatches = effectiveVersion !== null && !versionIsHigher(baseVersion, effectiveVersion);
                 const revisionMatches = published?.revision === revision || published?.revision === undefined;
                 extensions.push({
                     prefix, baseVersion, level,
