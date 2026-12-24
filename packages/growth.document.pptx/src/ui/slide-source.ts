@@ -1,3 +1,5 @@
+import { list as arrayOf, either, choice, shape, text as stringCheck, flag, reader } from '@mokrew/contracts/response-checks';
+import type { SlideCommand } from './slide-command.js';
 import { itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { captureDocumentRevision, type OutputHost } from '@mokrew/document/ui/document-output';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
@@ -25,8 +27,8 @@ interface SlideFileHost extends Pick<OutputHost, 'lifetime' | 'document'> {
   assets: ReturnType<typeof createPresentationMedia>['resources']['assets'];
   render(deck: Fields, page: Fields, work: SlideAssetScope): HTMLElement;
   select(page: number, id: string): void;
-  apply(command: Fields): Promise<void>;
-  insert(command: Fields): Promise<boolean>;
+  apply(command: SlideCommand): Promise<void>;
+  insert(command: SlideCommand): Promise<boolean>;
 }
 
 export function openSlideSource(anchor: HTMLElement, kind: 'comparison' | 'design' | 'template' | 'slides', host: SlideFileHost) {
@@ -65,7 +67,10 @@ async function showComparison(host: SlideFileHost, file: OfficeFile, check: () =
       host.select(page, id);
     }, comparison, async offset => {
       check();
-      const next = await source.compare(offset, obj(comparison.current).snapshot, obj(comparison.baseline).snapshot);
+      const { snapshot } = obj(comparison.current);
+      const { snapshot: baseline } = obj(comparison.baseline);
+      if (typeof snapshot !== 'string' || typeof baseline !== 'string') throw new Error(changed);
+      const next = await source.compare(offset, snapshot, baseline);
       check();
       return obj(next.comparison);
     });
@@ -104,7 +109,12 @@ async function showDesign(host: SlideFileHost, file: OfficeFile, check: () => vo
   const status = element('output');
   status.setAttribute('aria-live', 'polite');
   let work: AbortController | undefined;
-  let pending: Fields[] = [];
+  const readSourceChanges = reader(arrayOf(either(
+    shape({ kind: choice('presentation.setSlideLayout'), slideId: stringCheck, layoutPartPath: stringCheck, resetColorMap: flag }),
+    shape({ kind: choice('presentation.setSlideBackground'), slideId: stringCheck, background: choice(null) }),
+    shape({ kind: choice('presentation.setSlideMasterShapes'), slideId: stringCheck, showMasterShapes: flag }),
+  )), 'PPTX source theme');
+  let pending: SlideCommand[] = [];
   const close = () => dialog.close();
   let applying = false;
   const apply = button(local(['应用主题', 'Apply theme']), () => app.act(async () => {
@@ -157,7 +167,7 @@ async function showDesign(host: SlideFileHost, file: OfficeFile, check: () => vo
         signal.throwIfAborted();
       }
       check();
-      pending = list(content.changes);
+      pending = readSourceChanges(content.changes);
       status.textContent = number(content.count) + local([' 页', ' slides']);
       apply.disabled = !pending.length;
     } catch (error) {

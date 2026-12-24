@@ -1,3 +1,5 @@
+import { readShapeBounds } from './slide-inputs.js';
+import type { SlideCommand } from './slide-command.js';
 import { optionalField, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { inlineText, replaceRunText } from '@mokrew/document/ui/document-inline';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -24,7 +26,7 @@ type Host = SlideRangeHost & {
   tools: Pick<ReturnType<typeof createSlideDrawingTools>, 'active' | 'bindTable'>;
   select(ids: string[], surface: Element, cell?: string, end?: string): void;
   resume(): void;
-  apply(edit: Fields & { command: Fields; slideTextSource?: SlideTextSource; slidePlacementBefore?: SlideNativeSelection }): Promise<void>;
+  apply(edit: Fields & { command: SlideCommand; slideTextSource?: SlideTextSource; slidePlacementBefore?: SlideNativeSelection }): Promise<void>;
 };
 
 type PageText = Pick<SceneBindings, 'cell' | 'table'> & {
@@ -47,7 +49,7 @@ export function createSlideTextEditing(canvas: SlideEditorCursor, host: Host) {
     review = reviewing(slideId, shapeId) ? undefined : { slideId, shapeId, revision };
   }
 
-  async function submitText(command: Fields, slideId: string, shapeId: string, slideTextSource?: SlideTextSource) {
+  async function submitText(command: SlideCommand, slideId: string, shapeId: string, slideTextSource?: SlideTextSource) {
     const revision = canvas.document?.revision;
     const { signal } = canvas;
     if (reviewing(slideId, shapeId) && revision !== undefined && signal) {
@@ -59,7 +61,16 @@ export function createSlideTextEditing(canvas: SlideEditorCursor, host: Host) {
       if (plan.document.revision !== revision || canvas.document?.revision !== revision) {
         throw new Error(officeLabel(app, ['文本框已变化，请重新核对。', 'Review the updated text frame.']));
       }
-      if (choice === 'adjust') command = obj(plan.content.combined);
+      if (choice === 'adjust') {
+        const batch = obj(plan.content.combined);
+        const actions = list(batch.commands);
+        const resize = actions[1];
+        if (batch.kind !== 'document.batch' || actions.length !== 2 || !resize || resize.kind !== 'presentation.setShapeTransform'
+          || resize.slideId !== slideId || resize.shapeId !== shapeId) throw new Error('Invalid PPTX text-fit proposal');
+        command = { kind: 'document.batch', commands: [
+          command, { kind: resize.kind, slideId, shapeId, bounds: readShapeBounds(resize.bounds) },
+        ] };
+      }
       review = undefined;
     }
     await host.apply({ ...optionalField('slideTextSource', slideTextSource), command });

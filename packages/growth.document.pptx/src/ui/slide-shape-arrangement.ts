@@ -1,32 +1,35 @@
+import type { SlideCommand } from './slide-command.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import { numeric, object, type Fields } from '@mokrew/contracts/field-values';
+import { stringValue, numeric, object, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 
 // Match the first picked object's physical size. The shape tree may be
 // ordered by z position, which is independent of the user's selection order.
-export function matchingShapeSize(shapes: Fields[], first: unknown, slideId: unknown, dimension: 'width'|'height') {
+export function matchingShapeSize(shapes: Fields[], first: string | undefined, slideId: string, dimension: 'width'|'height') {
   const reference = shapes.find(item=>item.id===first);
   const size = numeric(object(reference?.bounds)[dimension]);
   if (!reference || size <= 0 || shapes.length < 2) return;
   const other = dimension==='width' ? 'height' : 'width';
-  const commands: Fields[] = [];
+  const commands: SlideCommand[] = [];
   for (const item of shapes) {
     const bounds = object(item.bounds), locks = object(item.locks);
     const prior = numeric(bounds[dimension]);
     if (prior===size) continue;
     if (prior <= 0 || locks.noResize || item.type==='table' || item.type==='connector') return;
-    const next = { ...bounds, [dimension]:size };
+    if (typeof bounds.x !== 'number' || typeof bounds.y !== 'number' ||
+      typeof bounds.width !== 'number' || typeof bounds.height !== 'number') return;
+    const next = { ...bounds, x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, [dimension]:size };
     if (locks.noChangeAspect) {
       const scaled = Math.round(numeric(bounds[other]) * size / prior);
       if (!Number.isSafeInteger(scaled) || scaled < 1) return;
       next[other] = scaled;
     }
-    commands.push({ kind:'presentation.setShapeTransform', slideId, shapeId:item.id, bounds:next });
+    commands.push({ kind:'presentation.setShapeTransform', slideId, shapeId:stringValue(item.id), bounds:next });
   }
   return commands.length ? { kind:'document.batch', commands } : undefined;
 }
 
-export function shapeGridSettings(tools: OfficeTools, view: Fields, edit: (properties: Fields) => Fields,
+export function shapeGridSettings(tools: OfficeTools<SlideCommand>, view: Fields, edit: (properties: Fields) => SlideCommand,
   options: { grid: boolean; follow: boolean; update: (grid: boolean, follow: boolean) => void }) {
   const spacing = object(view.gridSpacing);
   const toggle = (id: string, caption: Caption, enabled = view[id] === true) => ({

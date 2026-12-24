@@ -1,3 +1,4 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import type { WordTools } from './word-tools.js';
 import { selectMatch } from '@mokrew/document/ui/document-search';
 import { omitUndefined, optionalField, itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
@@ -40,7 +41,7 @@ interface WordSearchHost {
   selectComment(id:string): void;
   visibleWordAnchor(rect:DOMRect): DOMRect | undefined;
   found(text:string): void;
-  edit(command: Fields): Promise<void>;
+  edit(command: WordCommand<'word.replaceFoundRanges'>): Promise<void>;
 }
 
 export function createWordSearch(context:WordSearchHost) {

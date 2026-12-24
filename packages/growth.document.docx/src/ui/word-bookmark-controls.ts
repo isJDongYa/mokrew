@@ -1,9 +1,13 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import type { WordTools } from './word-tools.js';
 import { wordFieldBookmark } from '@mokrew/docx-shared/field-syntax';
 import { button, element, field } from '@mokrew/workbench/ui/elements';
 import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
-export function bookmarkActions(tools:WordTools, word:Fields, selected:()=>Fields|undefined) {
+type BookmarkTools = Pick<WordTools,'app'|'label'> & {
+  dispatch(command: WordCommand<'word.renameBookmark' | 'word.deleteBookmark'>):Promise<void>;
+};
+export function bookmarkActions(tools:BookmarkTools, word:Fields, selected:()=>Fields|undefined) {
   const rename=button(tools.label(['重命名书签','Rename bookmark']),event=>{
     const mark=selected();
     if (!mark) return;

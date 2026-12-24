@@ -1,4 +1,4 @@
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isObject, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WordEditingContext } from './word-editing.js';
@@ -23,6 +23,7 @@ export function wordCommandTarget(context: WordEditingContext, data: Fields) {
       const control = wordControlParagraphs.get(owner);
       if (control?.type !== 'rich-text' || item.kind !== 'word.setRunFormat') return item;
       const { startOffset, endOffset, format } = item;
+      if(typeof startOffset!=='number' || typeof endOffset!=='number' || !isObject(format)) return item;
       return wordTextControlEdit(control,{startOffset,endOffset,format,formatOnly:true});
     };
     if (mutation.kind !== 'document.batch') mutation = resolveStory(mutation);

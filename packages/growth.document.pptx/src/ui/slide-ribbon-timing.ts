@@ -1,3 +1,4 @@
+import type { SlideCommand, SlidePatch } from './slide-command.js';
 import { pptxTransitionDuration } from '@mokrew/pptx-shared/pptx-transition';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { slideTargets } from './slide-canvas-controls.js';
@@ -17,9 +18,9 @@ const ms = (seconds: number) => Math.round(seconds * 1000);
 
 // This remembers only the disabled field in the current presentation window.
 // In the AST, removing advTm is the only way to turn timed advance off.
-const lastDelay = new WeakMap<OfficeTools, Map<string, number>>();
+const lastDelay = new WeakMap<OfficeTools<SlideCommand>, Map<string, number>>();
 
-function transitionNumber(tools: OfficeTools, caption: Caption, value: number, step: number,
+function transitionNumber(tools: OfficeTools<SlideCommand>, caption: Caption, value: number, step: number,
   change?: (value: number) => void) {
   const wrap = slideNumber(tools, caption, seconds, value, change);
   const field = wrap.querySelector('input');
@@ -77,8 +78,8 @@ function transitionNumber(tools: OfficeTools, caption: Caption, value: number, s
   return wrap;
 }
 
-export function transitionClock(tools: OfficeTools, slideId: string, transition: Fields, type: string,
-  patch: (values: Fields) => Fields, soundMenu: HTMLButtonElement) {
+export function transitionClock(tools: OfficeTools<SlideCommand>, slideId: string, transition: Fields, type: string,
+  patch: (values: Fields) => SlideCommand, soundMenu: HTMLButtonElement) {
   const apply = (changes: Fields) => tools.app.act(() => tools.dispatch(patch(changes)));
   const automatic = transition.advanceAfterMs != null;
   const duration = type === 'none' && transition.durationMs == null ? 1500 : pptxTransitionDuration(transition);
@@ -100,14 +101,14 @@ export function transitionClock(tools: OfficeTools, slideId: string, transition:
     ]));
 }
 
-export function animationRibbon(tools: OfficeTools, slide: Fields | undefined, shapeId: string,
+export function animationRibbon(tools: OfficeTools<SlideCommand>, slide: Fields | undefined, shapeId: string,
   active: string | undefined, current: () => Fields, preview: (effect: Fields) => void, stop: () => void,
   slides: Fields[], pages: Fields[], shapeIds: string[], width:number,height:number,draw:(type:MotionDrawing,id:string)=>void) {
   const allEffects = records(slide?.animations);
   const effects = allEffects.filter(item => shapeId && item.targetShapeId === shapeId);
   const selected = effects.find(item => item.id === active) ?? effects.at(-1);
-  const mutate = (kind: string, options: Fields = {}) => ({
-    kind: 'presentation.' + kind, slideId: slide?.id, animationId: selected?.id, ...options,
+  const mutate = (kind: string, options: SlidePatch = {}) => ({
+    kind: 'presentation.' + kind, slideId: stringValue(slide?.id), animationId: stringValue(selected?.id), ...options,
   });
   const update = (patch: Fields) => tools.app.act(() => tools.dispatch(mutate('updateAnimation', patch)));
   const remove = selected ? mutate('removeAnimation') : undefined;
@@ -123,7 +124,7 @@ export function animationRibbon(tools: OfficeTools, slide: Fields | undefined, s
       }
       if (pressed && selected) { preview(selected); return }
       tools.app.act(async () => {
-        await tools.dispatch({ kind: 'presentation.addAnimation', slideId: slide?.id, shapeId, preset,
+        await tools.dispatch({ kind: 'presentation.addAnimation', slideId: stringValue(slide?.id), shapeId, preset,
           durationMs: preset === 'crawl-in' ? 2500 : 500, delayMs: 0, trigger: 'onClick' });
         rememberAnimation(tools.app,preset);
         const page = current();
@@ -190,7 +191,7 @@ export function animationRibbon(tools: OfficeTools, slide: Fields | undefined, s
       return {
         label: (index + 1) + '. ' + stringValue(objectName || effect.targetShapeId) + ' · '
           + (preset ? tools.label(preset[1]) : stringValue(effect.effect ?? effect.preset ?? effect.id)),
-        run: () => tools.app.act(() => tools.dispatch(mutate('removeAnimation', { animationId: effect.id }))),
+        run: () => tools.app.act(() => tools.dispatch(mutate('removeAnimation', { animationId: stringValue(effect.id) }))),
       };
     })]);
   }, { disabled: !removal.enabled, compact: true });

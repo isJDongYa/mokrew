@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { reviewBlocks, reviewCommand, reviewEdits } from "./slide-review-text.js";
 import { pptxReadingText } from '@mokrew/pptx-shared/pptx-reading-order';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -14,7 +15,7 @@ type SpellingScope = {
   pages:Fields[]; current:number; settings:boolean;
   surface:()=>HTMLElement|null;
   choose:(language:string)=>void;
-  replace:(command:Fields)=>Promise<void>;
+  replace:(command:SlideCommand)=>Promise<void>;
   locate:(index:number)=>void;
 };
 const wordPattern=/\p{L}[\p{L}\p{M}\p{N}'’\-]*/gu;

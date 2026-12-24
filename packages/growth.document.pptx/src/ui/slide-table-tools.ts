@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -31,7 +32,7 @@ const between = (positions: number[], location: number) => {
 };
 
 export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: HTMLElement, slide: Fields, shape: Fields,
-  tool: SlideTableTool, signal: AbortSignal, exit: () => void, commit: (command: Fields) => Promise<void>): () => void {
+  tool: SlideTableTool, signal: AbortSignal, exit: () => void, commit: (command: SlideCommand) => Promise<void>): () => void {
   const rows = records(shape.rows), columns = records(shape.columns);
   const grid = rows.map(row => records(row.cells));
   const rtl = shape.rightToLeft === true;
@@ -150,8 +151,8 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
     readout.show(label, event, edge.invalid);
   };
 
-  const base = { slideId: slide.id, shapeId: shape.id };
-  const insert = (edge: Edge): Fields => {
+  const base = { slideId: stringValue(slide.id), shapeId: stringValue(shape.id) };
+  const insert = (edge: Edge): SlideCommand => {
     const row = edge.axis === 'row';
     const tracks = row ? rows : columns;
     const reference = itemAt(tracks, Math.min(edge.boundary, tracks.length - 1));
@@ -159,12 +160,12 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
       [row ? 'referenceRowId' : 'referenceColumnId']: reference.id,
       position: edge.boundary < tracks.length ? 'before' : 'after' };
   };
-  const paint = (edges: Iterable<Edge, void, void>, line: Fields): Fields[] => {
-    const commands: Fields[] = [];
+  const paint = (edges: Iterable<Edge, void, void>, line: NonNullable<SlideCommand['line']>): SlideCommand[] => {
+    const commands: SlideCommand[] = [];
     for (const { axis, boundary, segment } of edges) {
       if (axis === 'diagonalDown' || axis === 'diagonalUp') {
         const owner = grid[boundary]?.[segment];
-        if (owner) commands.push({ ...base, kind: 'presentation.setTableCellPaint', cellId: owner.id,
+        if (owner) commands.push({ ...base, kind: 'presentation.setTableCellPaint', cellId: stringValue(owner.id),
           border: { target: axis, line } });
         continue;
       }
@@ -173,13 +174,13 @@ export function mountSlideTableTool(app: Workbench, node: HTMLElement, surface: 
       const sides: [Fields | undefined, string][] = axis === 'row' ? [[before, 'bottom'], [after, 'top']]
         : [[before, rtl ? 'left' : 'right'], [after, rtl ? 'right' : 'left']];
       for (const [cell, target] of sides) if (cell && stringValue(cell.id)) {
-        commands.push({ ...base, kind: 'presentation.setTableCellPaint', cellId: cell.id,
+        commands.push({ ...base, kind: 'presentation.setTableCellPaint', cellId: stringValue(cell.id),
           borderSegment: true, border: { target, line } });
       }
     }
     return commands;
   };
-  const apply = (commands: Fields[]) => {
+  const apply = (commands: SlideCommand[]) => {
     if (!commands.length) return;
     pending = true;
     app.act(async () => {

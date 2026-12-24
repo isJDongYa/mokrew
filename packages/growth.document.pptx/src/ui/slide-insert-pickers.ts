@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { openSlideDiagramPicker } from './slide-diagram-picker.js';
 import { openSlideChartPicker } from './slide-chart-picker.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -145,8 +146,8 @@ export const slideContentInsertions = {
 
 type DrawTable = (rows:number,columns:number,headerScheme?:string)=>void;
 
-export function openSlideContentPicker(view: OfficeView, anchor: HTMLElement, type: PptxPlaceholderContent,
-  insert: (command: Fields) => void | Promise<void>, theme:Fields = {}, drawTable?:DrawTable): void {
+export function openSlideContentPicker(view: OfficeView<SlideCommand>, anchor: HTMLElement, type: PptxPlaceholderContent,
+  insert: (command: SlideCommand) => void | Promise<void>, theme:Fields = {}, drawTable?:DrawTable): void {
   const { tools } = view;
   const { kind, caption } = slideContentInsertions[type];
   if (type === 'diagram') {
@@ -167,7 +168,7 @@ export function openSlideContentPicker(view: OfficeView, anchor: HTMLElement, ty
   });
 }
 
-export function openSlideLayoutPicker(tools: OfficeTools, anchor: Anchor, presentation: Fields, layouts: readonly Fields[],
+export function openSlideLayoutPicker(tools: OfficeTools<SlideCommand>, anchor: Anchor, presentation: Fields, layouts: readonly Fields[],
   pick: (layoutPartPath: string) => void,
   options: { current?: string; blank?: Fields; fromFile?: () => void; fromTemplate?: () => void; nested?: boolean; onClose?: () => void } = {}): void {
   const panel = element('div', 'menu office-slide-layout-picker');
@@ -245,7 +246,7 @@ export function openSlideLayoutPicker(tools: OfficeTools, anchor: Anchor, presen
   tools.app.popups.open(anchor, panel, !options.nested, false, 'bottom', options.onClose);
 }
 
-export function openSlideTablePicker(tools: OfficeTools, anchor: HTMLElement, insert: (rows: number, columns: number, options?:Fields) => void | Promise<void>, theme:Fields={}, draw?:DrawTable): void {
+export function openSlideTablePicker(tools: OfficeTools<SlideCommand>, anchor: HTMLElement, insert: (rows: number, columns: number, options?:Fields) => void | Promise<void>, theme:Fields={}, draw?:DrawTable): void {
   const panel = element('div', 'menu office-slide-table-picker');
   const label = (rows: number, cols: number) => tools.label([`${rows} 行 × ${cols} 列`, `${rows} rows × ${cols} columns`]);
   const title=tools.label(['插入表格','Insert table']);

@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { isList } from '@mokrew/contracts/field-values';
 import type { SlideDrawingTool } from './slide-canvas-controls.js';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -147,7 +148,7 @@ export function rememberSlideDrawingPreset(preset: string): void {
   } catch { /* The saved document is independent of optional workbench preferences. */ }
 }
 
-export async function openSlideShapePicker(tools: OfficeTools, anchor: HTMLElement, pick: (tool: SlideDrawingTool) => void,
+export async function openSlideShapePicker(tools: OfficeTools<SlideCommand>, anchor: HTMLElement, pick: (tool: SlideDrawingTool) => void,
   onClose: () => void, changePreset = false): Promise<void> {
   const { resolveDrawingShapeGeometry } = await import('@mokrew/document/drawing/shape-geometry-core');
   if (!anchor.isConnected) { onClose(); return }

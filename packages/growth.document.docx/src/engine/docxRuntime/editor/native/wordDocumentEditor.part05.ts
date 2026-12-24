@@ -317,7 +317,7 @@ function patchParagraphFormat(context: WordAstContext, paragraph: OoxmlXmlElemen
         if (!Number.isFinite(value)||value<(signed?-1584:0)||value>1584) throw new Error('Invalid relative paragraph measurement');
         return String(Math.round(value*100));
     };
-    const auto = (value: boolean | undefined, manual: number | undefined) => {
+    const auto = (value: boolean | null | undefined, manual: number | undefined) => {
         if (value === undefined) return manual !== undefined ? '0' : undefined;
         if (value === null) return null;
         if (typeof value !== 'boolean') throw new Error('Invalid automatic paragraph spacing');

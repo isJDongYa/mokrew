@@ -49,7 +49,9 @@ function parentElement(target: ChartElement): ChartElement | undefined {
 function withChartPosition(chart: Fields, target: ChartElement, position: ChartPoint): Fields {
   const appearance = object(chart.chartAppearance);
   const move = (value: unknown) => ({ ...object(value), xMode: 'edge', yMode: 'edge', ...position });
-  let next: Fields;
+  type Layout = ReturnType<typeof move>;
+  let next: { titleLayout: Layout } | { legend: { layout: Layout } }
+    | { axisTitleLayouts: {category: Layout} | {value: Layout} } | { series: Fields[] };
   switch (target.kind) {
     case 'title':
       next = { titleLayout: move(appearance.titleLayout) };
@@ -62,7 +64,8 @@ function withChartPosition(chart: Fields, target: ChartElement, position: ChartP
     case 'axis-title': {
       const axes = object(appearance.axisTitleLayouts), axis = target.axis;
       if (!axis) return chart;
-      next = { axisTitleLayouts: { ...axes, [axis]: move(axes[axis]) } };
+      next = { axisTitleLayouts: axis === 'category'
+        ? { ...axes, category: move(axes.category) } : { ...axes, value: move(axes.value) } };
       break;
     }
     case 'label':

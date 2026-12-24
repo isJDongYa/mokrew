@@ -1,3 +1,5 @@
+import { readShapeBounds } from './slide-inputs.js';
+import type { SlideCommand } from './slide-command.js';
 import { optional, reader, shape, text as isText } from '@mokrew/contracts/response-checks';
 import { optionalField, itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -14,7 +16,7 @@ import { confirmPresentationReplace } from './pptx-file-actions.js';
 import { slideSvgPaintTargets, type SlideSvgPaint } from './slide-svg-paint.js';
 import { openPptxPictureBackgroundPreview } from './pptx-picture-background.js';
 import { openPictureLayout } from './pptx-picture-layout.js';
-import { openPictureAdjustment, type AdjustmentMode } from './pptx-picture-adjustment.js';
+import { openPictureAdjustment, type AdjustmentMode, type PictureAdjustment } from './pptx-picture-adjustment.js';
 import type { PictureExportSettings } from './pptx-picture-batch.js';
 import { openPictureCarousel } from './pptx-picture-carousel.js';
 import { picturePositions } from './pptx-picture-scope.js';
@@ -29,7 +31,7 @@ export function createSlidePictureEditing(context: SlideEditorCursor, host: Slid
   const { app, currentSlide, currentSlideSurface } = context;
   const { scope } = host;
 
-  async function prepareSlideSvgPaint(slideId: string, shape: Fields, paint: SlideSvgPaint): Promise<Fields> {
+  async function prepareSlideSvgPaint(slideId: string, shape: Fields, paint: SlideSvgPaint): Promise<SlideCommand> {
     await context.pendingMutation;
     const sourceGuard = sourceFor(slideId, ['图标已变化，请重新打开样式工具', 'The graphic changed. Open the style tool again.']);
     const { signal } = sourceGuard;
@@ -90,7 +92,7 @@ export function createSlidePictureEditing(context: SlideEditorCursor, host: Slid
       openPictureLayout(app, size, shapes, images, signal, async (shapeIds, options) => {
         await source.verify();
         await context.edit({ kind: 'presentation.processPictures', slideId, shapeIds, ...options,
-          ...(options.mode === 'stitch' ? { bounds: stitchBounds } : {}) });
+          ...(options.mode === 'stitch' && stitchBounds ? { bounds: readShapeBounds(stitchBounds) } : {}) });
       }, stitchBounds ? dimensions : undefined);
     } catch (error) {
       images.forEach(image => image.close());
@@ -103,7 +105,7 @@ export function createSlidePictureEditing(context: SlideEditorCursor, host: Slid
     await context.pendingMutation;
     if (!host.signal || host.signal.aborted || !context.editable || currentSlide().id !== slideId) return;
     const { signal, check, verify } = sourceFor(slideId, ['图片已变化，请重新打开工具', 'The pictures changed. Reopen the tool.']);
-    const render = async (items: Fields[], adjustment: Fields) => {
+    const render = async (items: Fields[], adjustment: PictureAdjustment) => {
       const result = await host.read({ view: 'presentation-export-pictures', picturePositions:picturePositions(items), format: 'image/png', adjustment }, signal);
       check(result.document);
       return result.content;
@@ -122,7 +124,7 @@ export function createSlidePictureEditing(context: SlideEditorCursor, host: Slid
           ids.push(shapeId);
           pages.set(page,ids);
         }
-        const commands: Fields[] = [];
+        const commands: SlideCommand[] = [];
         for (const [page,ids] of pages) for (let i=0;i<ids.length;i+=16)
           commands.push({kind:'presentation.processPictures',slideId:page,shapeIds:ids.slice(i,i+16),...adjustment});
         await context.edit(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });

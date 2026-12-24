@@ -1,3 +1,4 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { pageStoryParagraphId } from './word-paragraphs.js';
 import { optionalField, isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -31,7 +32,7 @@ type WordStoryHost = {
   close(): void;
   openPage(page:number): void;
   layout(): void;
-  edit(command: Fields): Promise<void>;
+  edit(command: WordCommand<'word.editPageStory' | 'word.setSectionLayout'>): Promise<void>;
 };
 
 export function createWordPageEditor(context:WordStoryHost) {

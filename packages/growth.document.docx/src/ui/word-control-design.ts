@@ -18,7 +18,7 @@ export function wordTextControlOwner(word:Fields,control:Fields|undefined,source
   return {...control,storyOffset:blocks.slice(0,index).reduce((n,block)=>n+stringValue(block.text).length+1,0)};
 }
 
-export function wordTextControlEdit(control:Fields,range:Fields): WordCommand<'word.updateContentControl'> {
+export function wordTextControlEdit(control:Fields,range:NonNullable<WordCommand<'word.updateContentControl'>['range']>): WordCommand<'word.updateContentControl'> {
   if (typeof control.contentControlId !== 'string') throw new Error('Missing DOCX content control identifier');
   const base=Number(control.storyOffset??0);
   return {kind:'word.updateContentControl',contentControlId:stringValue(control.contentControlId),

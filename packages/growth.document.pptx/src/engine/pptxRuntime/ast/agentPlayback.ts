@@ -54,7 +54,7 @@ export function playbackVisibility(slide: Slide, options: Fields, enabled: boole
   const schedule = pptxSlideSchedule(slide,enabled);
   const {history,gates,completed} = triggerHistory(options.history,atMs,new Set(schedule.map(c=>c.branch)));
   const effects = new Map(slide.animations.map(effect => [effect.id, effect]));
-  const animation = (cue: Cue) => typeof cue.animationId === 'string' ? effects.get(cue.animationId) : undefined;
+  const animation = (cue: Cue) => effects.get(cue.animationId);
   const byShape = new Map<string,Cue[]>();
   if (enabled) for (const cue of schedule) {
     if (!cue.enabled || cue.timingOnly) continue;

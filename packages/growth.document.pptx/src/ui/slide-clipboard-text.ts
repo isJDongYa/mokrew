@@ -3,6 +3,11 @@ import type { Fields } from '@mokrew/contracts/field-values';
 import { officeClipboardRuns, readOfficeClipboard } from '@mokrew/document/ui/office-clipboard';
 
 export type SlidePasteMode = 'source' | 'destination' | 'plain';
+type PastedStyle = {
+  fontFamily?: string; fontSize?: number; bold?: boolean; italic?: boolean; color?: string;
+  underline?: string; strike?: 'sngStrike' | 'noStrike'; baseline?: number;
+};
+type PastedRun = PastedStyle & { text: string };
 export type SlideClipboardText = { plain: string; html?: string };
 
 export const slidePasteModes = [
@@ -52,7 +57,7 @@ export function slideClipboardTextMarkup(lines: Fields[][], document: Document):
   return container.innerHTML;
 }
 
-export function slideClipboardInsertion(data: SlideClipboardText, mode: SlidePasteMode): { value: string; paragraphs?: Fields[][] } {
+export function slideClipboardInsertion(data: SlideClipboardText, mode: SlidePasteMode): { value: string; paragraphs?: PastedRun[][] } {
   const plain = data.plain.replace(/\r\n?/gu, '\n');
   if (!data.html || mode === 'plain' && plain) return { value: plain };
   const formatted = officeClipboardRuns(data.html, mode === 'plain' ? 'source' : mode);
@@ -61,10 +66,10 @@ export function slideClipboardInsertion(data: SlideClipboardText, mode: SlidePas
   // Keep external tables and preformatted text intact when their HTML traversal loses separators.
   const comparable = (text: string) => text.replace(/\u00a0/gu, ' ').trimEnd();
   if (plain && comparable(plain) !== comparable(value)) return { value: plain };
-  const paragraphs: Fields[][] = [[]];
+  const paragraphs: PastedRun[][] = [[]];
   let hasStyle = false;
   for (const { text, format = {} } of formatted) {
-    const style: Fields = {};
+    const style: PastedStyle = {};
     if (typeof format.fontFamily === 'string') style.fontFamily = format.fontFamily;
     if (typeof format.fontSize === 'number') style.fontSize = format.fontSize;
     if (typeof format.bold === 'boolean') style.bold = format.bold;

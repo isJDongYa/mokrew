@@ -1,3 +1,5 @@
+import { choice, either, finite, list as checkedList, reader, shape as fields, text as checkText } from '@mokrew/contracts/response-checks';
+import type { SlideCommand } from './slide-command.js';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { button, element } from '@mokrew/workbench/ui/elements';
@@ -5,6 +7,10 @@ import { pointerSurfaceDeactivated } from '@mokrew/workbench/ui/pointer-gesture'
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { slideGroupTarget } from './slide-canvas-controls.js';
+
+const readCells = reader(checkedList(fields({
+  sheet: checkText, cell: checkText, value: either(checkText, finite, choice(null)), writable: choice(true),
+})), 'PPTX workbook values');
 
 interface SlideAttachment {
   app: Workbench;
@@ -17,7 +23,7 @@ interface SlideAttachment {
   session(): { mode: string } | undefined;
   activate(): void;
   get(fields: Fields, signal: AbortSignal): Promise<{ content: Fields }>;
-  apply(command: Fields): Promise<void>;
+  apply(command: SlideCommand): Promise<void>;
 }
 
 export function mountSlideEmbeddedObject(options: SlideAttachment): void {
@@ -58,7 +64,7 @@ function openAttachment({ app, anchor, surface, page, shape, signal, isCurrent, 
   const actions = element('div', 'office-slide-embedded-actions');
   const lifetime = new AbortController();
   if (hasSource) actions.append(button(local(['下载附件', 'Download attachment']), () => app.act(async () => {
-    const { content } = await get({ view: 'presentation-attachment', slideId: page.id, shapeId: shape.id }, lifetime.signal);
+    const { content } = await get({ view: 'presentation-attachment', slideId: text(page.id), shapeId: text(shape.id) }, lifetime.signal);
     lifetime.signal.throwIfAborted();
     const bytes = decodeBase64(text(content.base64));
     downloadFile(new Blob([bytes], { type: 'application/octet-stream' }), safeFilename(text(content.name), 'attachment.bin'));
@@ -71,8 +77,8 @@ function openAttachment({ app, anchor, surface, page, shape, signal, isCurrent, 
     input.setAttribute('aria-label', local(['单元格新值', 'New cell value']));
     const note = element('p');
     const controls = element('div', 'office-slide-embedded-actions');
-    let snapshotId: unknown;
-    let cells: Fields[] = [];
+    let snapshotId: string | undefined;
+    let cells: ReturnType<typeof readCells> = [];
     let offset = 0;
     function select() {
       const item = cells[picker.selectedIndex];
@@ -89,20 +95,20 @@ function openAttachment({ app, anchor, surface, page, shape, signal, isCurrent, 
       if (numeric && !Number.isFinite(input.valueAsNumber)) throw new Error(local(['请输入有效数字', 'Enter a valid number']));
       const change = { sheet:item.sheet, cell:item.cell, expected:item.value, value:numeric ? input.valueAsNumber : input.value };
       await apply({ kind: 'presentation.setEmbeddedWorkbookCells',
-        slideId:page.id, shapeId:shape.id, changes:[change] });
+        slideId:text(page.id), shapeId:text(shape.id), changes:[change] });
       close();
     }));
     const back = button(local(['上一组', 'Previous cells']), () => app.act(() => load(offset - 64)));
     const next = button(local(['下一组', 'Next cells']), () => app.act(() => load(offset + 64)));
     controls.append(back, next, submit);
     async function load(start: number) {
-      const selector = { scope:'shape', slideId:page.id, shapeId:shape.id, detail:true, offset:start, limit:64, snapshot:snapshotId };
+      const selector = { scope:'shape', slideId:text(page.id), shapeId:text(shape.id), detail:true, offset:start, limit:64, snapshot:snapshotId };
       const {content} = await get({view:'pptx-agent-ast', selector}, lifetime.signal);
       lifetime.signal.throwIfAborted();
-      snapshotId = content.snapshot;
+      snapshotId = typeof content.snapshot === 'string' ? content.snapshot : undefined;
       const object = obj(obj(obj(content.pptx).shape).embeddedObject);
       const data = obj(obj(object.workbook).cells);
-      cells = list(data.items).filter(item => item.writable);
+      cells = readCells(list(data.items).filter(item => item.writable));
       offset = start;
       back.disabled = start === 0;
       next.disabled = data.nextOffset === undefined;

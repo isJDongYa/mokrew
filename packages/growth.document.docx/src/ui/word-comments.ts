@@ -1,3 +1,4 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -41,7 +42,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
   changeVisibility: () => void;
   visible: (comment: Fields) => boolean;
   editable: () => boolean;
-  write: (command: Fields) => Promise<void>;
+  write: (command: WordCommand<'word.deleteComment' | 'word.setCommentResolved' | 'word.updateComment' | 'word.replyComment' | 'document.batch'>) => Promise<void>;
 }) {
   const label = (caption: Caption) => officeLabel(app, caption);
   const pane = element('aside', 'office-side office-properties word-comments');
@@ -488,7 +489,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
         (unsent?' · '+label(['同时丢弃未发送草稿','Also discard unsent drafts'])+' '+unsent:'');
       app.popups.menu(anchor,[{label:labelText,icon:'trash-2',run:()=>{
         if (!options.editable() || !ids.every(id=>threads.some(t=>t.id===id))) return;
-        const commands=ids.map(commentId=>({kind:'word.deleteComment',commentId}));
+        const commands=ids.map(commentId=>({kind:'word.deleteComment' as const,commentId}));
         app.act(()=>options.write(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands}));
       }}]);
   }
@@ -502,7 +503,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
     }
     if (selectedReply) {
       const reply = thread.replies.find(item => item.id === selectedReply && options.visible(item));
-      if (reply) app.act(() => options.write({ kind: 'word.deleteComment', commentId: reply.id }));
+      if (reply) app.act(() => options.write({ kind: 'word.deleteComment', commentId:stringValue(reply.id) }));
       return;
     }
     if (complete(thread)) confirmThreads(anchor,[thread]);
@@ -517,12 +518,12 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
     });
     app.popups.menu(anchor,[
       { label:label(['删除当前回复','Delete current reply']),disabled:!options.editable()||!current,
-        run:()=>{ if (current && options.editable() && current.id===selectedReply) app.act(()=>options.write({kind:'word.deleteComment',commentId:current.id})) } },
+        run:()=>{ if (current && options.editable() && current.id===selectedReply) app.act(()=>options.write({kind:'word.deleteComment',commentId:stringValue(current.id)})) } },
       choice(['删除当前线程','Delete current thread'],activeThread && complete(activeThread)?[activeThread]:[]),
       ...(activeThread?.replies??[]).filter(reply=>reply!==current && options.visible(reply)).map(reply=>({
         label:label(['删除回复','Delete reply'])+' · '+stringValue(reply.text).slice(0,28),
         disabled:!options.editable(),
-        run:()=>app.act(()=>options.write({kind:'word.deleteComment',commentId:reply.id})),
+        run:()=>app.act(()=>options.write({kind:'word.deleteComment',commentId:stringValue(reply.id)})),
       })),
       choice(['删除可见的完整线程','Delete fully visible threads'], threads.filter(item=>visible(item) && complete(item))),
       choice(['删除已解决批注','Delete resolved comments'],threads.filter(item=>item.comment.resolved===true)),

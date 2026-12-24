@@ -1,7 +1,7 @@
 import { type WordTypingStyle } from './word-typing.js';
 import type { WordDocumentEditCommand, WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { wordTextControlEdit } from './word-control-design.js';
-import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { replaceRunText, textReplacement } from '@mokrew/document/ui/document-inline';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -143,7 +143,7 @@ export function planWordPaperEdit(context: PaperContext, input: WordPaperInput,
         after:wordParagraphSelection(next,0,0)};
     }
     const endOffset = from + value.length;
-    return { command: wordTextControlEdit(control,{startOffset:from,endOffset:to,text:value,format:typingFormat}),
+    return { command: wordTextControlEdit(control,{startOffset:from,endOffset:to,text:value,...optionalField('format',typingFormat)}),
       after: wordParagraphSelection(start.paragraphId, endOffset, endOffset) };
   }
   if (box) {

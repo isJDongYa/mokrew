@@ -1,4 +1,6 @@
-import { itemAt, isList, object, records } from '@mokrew/contracts/field-values';
+import { reader, list, shape, text, flag, optional } from '@mokrew/contracts/response-checks';
+import type { CharacterReplacement } from './slide-command.js';
+import { stringValue, itemAt, isList, object, records } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideClipboardInsertion, slideClipboardTextMarkup } from './slide-clipboard-text.js';
 import type { SlideClipboardText, SlidePasteMode } from './slide-clipboard-text.js';
@@ -43,12 +45,16 @@ export function slideEditableParagraphs(paragraphs: Fields[], value: string): Fi
   });
 }
 
-export function slideAuthoredParagraphs(paragraphs: Fields[]): Fields[] {
-  return paragraphs.map(paragraph => {
+const readTextParagraphs = reader(list(shape({ runs: list(shape({
+  text, break: optional(flag), fontFamily: optional(text),
+})) })), 'PPTX text paragraphs');
+
+export function slideAuthoredParagraphs(paragraphs: Fields[]) {
+  return readTextParagraphs(paragraphs.map(paragraph => {
     const bullet = object(paragraph.bullet);
     return bullet?.kind === 'number' && bullet.explicitStart === undefined
       ? { ...paragraph, bullet: { ...bullet, startAt: undefined } } : paragraph;
-  });
+  }));
 }
 
 function locateParagraphs(paragraphs: Fields[]) {
@@ -271,7 +277,7 @@ export function slideCharacterEdits(original: Fields[], updated: Fields[]) {
   return original.flatMap((paragraph, paragraphIndex) => {
     let runIndex = -1;
     const runs = paragraphRuns(paragraph), next = paragraphRuns(itemAt(updated, paragraphIndex));
-    const changes: Fields[] = runs.flatMap((run, index) => {
+    const changes: CharacterReplacement[] = runs.flatMap((run, index) => {
       if (run.math) return [];
       runIndex++;
       const expected = runText(run);
@@ -280,7 +286,7 @@ export function slideCharacterEdits(original: Fields[], updated: Fields[]) {
     });
     const last = runs.at(-1), appended = next[runs.length];
     if (last?.fieldId && appended && runText(appended)) {
-      changes.push({ paragraphIndex, runIndex, expected: runText(last), afterField: last.fieldId, text: runText(appended) });
+      changes.push({ paragraphIndex, runIndex, expected: runText(last), afterField: stringValue(last.fieldId), text: runText(appended) });
     }
     return changes;
   });

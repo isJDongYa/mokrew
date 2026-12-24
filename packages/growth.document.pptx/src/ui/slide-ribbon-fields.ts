@@ -1,3 +1,4 @@
+import type { SlideCommand, SlidePatch } from './slide-command.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { numeric, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
@@ -6,7 +7,7 @@ import { chartElementKey, type ChartElement, type ChartScene } from '@mokrew/doc
 import { chartElementCaption } from './slide-chart-controls.js';
 
 // Keep the original EMUs / milliseconds until the user actually changes the displayed value.
-export function slideNumber(tools: OfficeTools, caption: Caption, units: Caption, value: number | undefined,
+export function slideNumber(tools: OfficeTools<SlideCommand>, caption: Caption, units: Caption, value: number | undefined,
   change?: (value: number) => void, min = 0, step = .01, max?: number): HTMLLabelElement {
   const name = tools.label(caption);
   const wrap = element('label', 'office-slide-number');
@@ -38,7 +39,7 @@ export function slideNumber(tools: OfficeTools, caption: Caption, units: Caption
   return wrap;
 }
 
-export function slideCheck(tools: OfficeTools, caption: Caption, checked: boolean, apply?: (checked: boolean) => void) {
+export function slideCheck(tools: OfficeTools<SlideCommand>, caption: Caption, checked: boolean, apply?: (checked: boolean) => void) {
   const name = tools.label(caption);
   const label = element('label', 'office-slide-check');
   const field = input(name, '', 'checkbox');
@@ -50,8 +51,8 @@ export function slideCheck(tools: OfficeTools, caption: Caption, checked: boolea
   return label;
 }
 
-export function slideThemeGallery(tools: OfficeTools, themes: Fields[], current: string, count: number,
-  preview: (command?: Fields) => void) {
+export function slideThemeGallery(tools: OfficeTools<SlideCommand>, themes: Fields[], current: string, count: number,
+  preview: (command?: SlidePatch) => void) {
   const gallery = element('div', 'office-slide-themes');
   for (const [index, theme] of themes.entries()) {
     const path = stringValue(theme.partPath);
@@ -89,7 +90,7 @@ export function slideThemeGallery(tools: OfficeTools, themes: Fields[], current:
   return gallery;
 }
 
-export function slideChartSelector(tools: OfficeTools, series: Fields[], scene: ChartScene, selection: ChartElement | undefined,
+export function slideChartSelector(tools: OfficeTools<SlideCommand>, series: Fields[], scene: ChartScene, selection: ChartElement | undefined,
   select: (target: ChartElement) => void) {
   const targets = new Map<string, ChartElement>();
   const add = (target: ChartElement) => targets.set(chartElementKey(target), target);
@@ -116,8 +117,8 @@ export function slideChartSelector(tools: OfficeTools, series: Fields[], scene: 
   field.title = field.selectedOptions[0]?.text ?? '';
   return field;
 }
-export function slidePaletteGallery(tools:OfficeTools,themes:Fields[],masterPartPath:string,base:Fields,
-  preview:(command?:Fields)=>void) {
+export function slidePaletteGallery(tools:OfficeTools<SlideCommand>,themes:Fields[],masterPartPath:string,base:Fields,
+  preview:(command?:SlidePatch)=>void) {
   const title=tools.label(['配色方案','Color schemes']);
   const control=tools.action(['配色方案','Color schemes'],'swatch-book',anchor=>{
     const menu=element('div','menu pptx-color-schemes');

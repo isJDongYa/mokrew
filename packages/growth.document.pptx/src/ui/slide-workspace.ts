@@ -35,7 +35,7 @@ type PageEditor = {
   formatBackground(anchor: HTMLElement): void;
   saveBackground(id: string): Promise<void>;
   leavePage(surface: HTMLElement | undefined, id: string, editable: boolean): void;
-  pageChanged(id: unknown, changed: boolean): void;
+  pageChanged(id: string | undefined, changed: boolean): void;
   paintSelection(previous?: HTMLElement, surface?: HTMLElement): void;
   focusedSlideThumbnail(): string | undefined;
   hasDraft(): boolean;
@@ -259,7 +259,8 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
         }
         const previous = changed ? pages[cursor.slide] : undefined;
         cursor.slide = index - 1;
-        editor.pageChanged(slides[cursor.slide]?.id, changed);
+        const id = slides[cursor.slide]?.id;
+        editor.pageChanged(typeof id === 'string' ? id : undefined, changed);
         if (editable) for (const [pageIndex, surface] of pages.entries()) {
           surface.toggleAttribute('data-slide-animation-current', pageIndex === cursor.slide);
         }
@@ -313,7 +314,7 @@ export function createSlideWorkspace(session: SlideEditorHost, cursor: SlideEdit
           replaceBackground: (anchor, ids, active) => {
             const before = session.document?.revision;
             chooseFile(['更换背景图片', 'Change background picture'], anchor, ['png', 'jpg', 'jpeg', 'gif'], async data => {
-              const background = { mode: 'stretch', mimeType: data.mime, dataBase64: data.base64 };
+              const background = { mode: 'stretch', mimeType: data.mime, dataBase64: data.base64 } as const;
               await operations.edit(ids.map(slideId => ({ kind: 'presentation.setSlideBackgroundImage', slideId, background })),
                 roster, { kind: 'retain', active }, before);
             });

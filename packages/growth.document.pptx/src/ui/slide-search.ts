@@ -1,4 +1,4 @@
-import { optionalField, itemAt, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, numeric as number, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { locateDocumentMatch, selectMatch } from '@mokrew/document/ui/document-search';
 import type { SlideEditorCursor } from './slide-editor-host.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -122,7 +122,7 @@ export function createSlideSearch(context: SlideEditorCursor) {
         throw new Error(local(['查找结果已更改，请重新选择。', 'The search result changed. Choose it again.']));
       }
       const { slideId, shapeId, cellId, paragraph, offset, length } = match;
-      await context.edit({ kind: 'presentation.replaceTextMatch', search, replacement, slideId, shapeId, cellId, paragraph, offset, length });
+      await context.edit({ kind: 'presentation.replaceTextMatch', search, replacement, ...omitUndefined({ slideId, shapeId, cellId, paragraph, offset, length }) });
     });
   }
 

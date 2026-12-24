@@ -1,3 +1,4 @@
+import type { SlideCommand } from './slide-command.js';
 import { pictureExportNames } from '@mokrew/document/drawing/picture-export';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -76,7 +77,7 @@ function shareBudget(selected: Entry[], total: number) {
 }
 
 export function openSlidePictureCompression(app: Workbench, slides: Fields[], slideId: string, ids: string[], signal: AbortSignal,
-  load: (resource: string) => Promise<Asset>, save: (commands: Fields[]) => Promise<void>,
+  load: (resource: string) => Promise<Asset>, save: (commands: SlideCommand[]) => Promise<void>,
   exportImages: (files: Record<string, Uint8Array>) => Promise<void>, bySize = false) {
   const label = (caption: Caption) => officeLabel(app, caption);
   const dialog = element('dialog', 'mcp-dialog slide-compress');
@@ -379,9 +380,9 @@ export function openSlidePictureCompression(app: Workbench, slides: Fields[], sl
     if (apply.disabled || saving) return;
     const commands = entries.flatMap(item => {
       if (!item.toggle.checked || !item.original || !item.result) return [];
-      const target = { slideId: item.slideId, shapeId: item.shape.id };
+      const target = { slideId: stringValue(item.slideId), shapeId: stringValue(item.shape.id) };
       const content = item.result.url;
-      const updates: Fields[] = [{ kind: 'presentation.replaceImage', ...target, sourceResource: item.resource,
+      const updates: SlideCommand[] = [{ kind: 'presentation.replaceImage', ...target, sourceResource: item.resource,
         sourceHash: item.original.hash, mimeType: content.slice(5, content.indexOf(';')), dataBase64: content.slice(content.indexOf(',') + 1) }];
       if (item.result.erase) updates.push({ kind: 'presentation.setImageCrop', ...target, crop: { left: 0, right: 0, top: 0, bottom: 0 } });
       return updates;

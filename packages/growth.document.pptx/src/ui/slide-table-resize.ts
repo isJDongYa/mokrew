@@ -1,5 +1,6 @@
+import type { SlideCommand } from './slide-command.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, object, records } from '@mokrew/contracts/field-values';
+import { stringValue, itemAt, numeric, object, records } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideShapeBounds, suppressSlideGestureClick } from './slide-canvas-controls.js';
@@ -72,12 +73,12 @@ function scaledTracks(tracks: number[], target: number): number[] {
   });
 }
 
-export function slideTableResizeCommand(slide: Fields, shape: Fields, bounds: Bounds): Fields {
-  const base = { slideId: slide.id, shapeId: shape.id };
+export function slideTableResizeCommand(slide: Fields, shape: Fields, bounds: Bounds): SlideCommand {
+  const base = { slideId: stringValue(slide.id), shapeId: stringValue(shape.id) };
   const transform = { ...base, kind: 'presentation.setShapeTransform', bounds };
   const before = slideShapeBounds(shape);
   const { widths, heights } = tableTracks(shape);
-  const update: Fields = { ...base, kind: 'presentation.setTableTrackSizes' };
+  const update: SlideCommand = { ...base, kind: 'presentation.setTableTrackSizes' };
   if (bounds.width !== before.width && widths.length && bounds.width >= widths.length && sum(widths))
     update.widths = scaledTracks(widths, bounds.width);
   if (bounds.height !== before.height && heights.length && bounds.height >= heights.length && sum(heights))
@@ -87,7 +88,7 @@ export function slideTableResizeCommand(slide: Fields, shape: Fields, bounds: Bo
 
 export function mountSlideTableResize(app: Workbench, node: HTMLElement, table: HTMLTableElement, surface: HTMLElement,
   slide: Fields, shape: Fields, signal: AbortSignal, blocked: () => boolean,
-  select: () => void, paintGrid: (tracks: Grid) => void, commit: (command: Fields) => Promise<void>): void {
+  select: () => void, paintGrid: (tracks: Grid) => void, commit: (command: SlideCommand) => Promise<void>): void {
   const bounds = slideShapeBounds(shape);
   const locks = object(shape.locks);
   if (bounds.width <= 0 || bounds.height <= 0 || locks.noResize) return;
@@ -220,7 +221,7 @@ export function mountSlideTableResize(app: Workbench, node: HTMLElement, table: 
         if (event.isTrusted) suppressSlideGestureClick(event.pointerId);
         const result = finish && draft(finish);
         if (!result?.delta) { restore(); return }
-        const base = { slideId: slide.id, shapeId: shape.id };
+        const base = { slideId: stringValue(slide.id), shapeId: stringValue(shape.id) };
         const dimensions = { ...base, kind: 'presentation.setTableTrackSizes', [column ? 'widths' : 'heights']: result.changed };
         const mutation = fixedFrame ? dimensions : { kind: 'document.batch', commands: [
           { ...base, kind: 'presentation.setShapeTransform', bounds: result.newBounds }, dimensions,

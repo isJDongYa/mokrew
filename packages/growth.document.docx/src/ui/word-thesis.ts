@@ -4,7 +4,7 @@ import type { Caption } from '@mokrew/workbench/ui/values';
 import { optionalField, isList, type Fields, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { cm, openWordSettings, opt, type Values } from './word-settings.js';
-import { wordStyleTemplates } from './word-style-controls.js';
+import { wordStyleTemplates, type WordStylePreset } from './word-style-controls.js';
 
 type Binding={school:string;major:string;style:string};
 const option=(name:string):OfficeOption=>[name,[name,name]];
@@ -107,8 +107,8 @@ function thesisPreview(tools:WordTools,word:Fields,sample:ReturnType<typeof word
   const references=paragraphs.filter(b=>ids.has(b.id)||/^(?:bibliography|参考文献)$/iu.test(stringValue(b.styleId)));
   const size=typeof layout.width==='number'&&typeof layout.height==='number'?
     ' · '+cm(layout.width)+' × '+cm(layout.height)+' cm':'';
-  let last:{scope:string;formats?:Fields[];action:string}|undefined;
-  return (node:HTMLElement,scope:string,formats:Fields[]|undefined,action:string)=>{
+  let last:{scope:string;formats?:WordStylePreset[];action:string}|undefined;
+  return (node:HTMLElement,scope:string,formats:WordStylePreset[]|undefined,action:string)=>{
     if(last?.scope===scope && last.formats===formats && last.action===action)return;
     last={scope,...optionalField('formats', formats),action};
     const sheet=element('div','word-thesis-sheet');
