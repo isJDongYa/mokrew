@@ -18,7 +18,7 @@ export function isList(value: unknown): value is unknown[] {
 }
 
 // Use only for required elements of dense sequences. Optional lookups stay indexed.
-export function itemAt<T>(items: ArrayLike<T>, index: number) {
+export function itemAt<T>(items: ArrayLike<T | undefined>, index: number): T {
   const value = items[index];
   if (value === undefined || index < 0 || index >= items.length || !Number.isInteger(index)) {
     throw new RangeError(`Missing element at index ${index} of ${items.length}`);
