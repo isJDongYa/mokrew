@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { Declaration, Trait, Wiring } from '@mokrew/growth';
 import { packageEvidence } from '@mokrew/growth/manifest';
-import { inspectPackage, localMaterial, publicPackage } from '@mokrew/growth/catalogue';
+import { localMaterial, publicPackage } from '@mokrew/growth/catalogue';
 import type { GrowthPackage } from '@mokrew/growth/catalogue';
 import { definition } from '@mokrew/growth/module';
 import type { ExtensionContext } from '@mokrew/growth/module';
@@ -203,7 +203,6 @@ export class Extensions {
   private readonly services = new Map<string, External>();
   private readonly errors: string[] = [];
   private readonly withdraw = new Map<string, () => void>();
-  private readonly legacy = new Map<string, GrowthPackage>();
   private busy = false;
   private closed = false;
 
@@ -224,31 +223,10 @@ export class Extensions {
         this.publish(service);
       }
     }
-    for (const pack of this.discoverLegacy()) {
-      try {
-        const entry = external(pack);
-        this.registerProcess(entry);
-        this.publish(entry);
-        this.legacy.set(pack.id, pack);
-      } catch (error) { this.errors.push(errorText(error)) }
-    }
   }
 
   private readonly startup: (() => Promise<void>)[] = [];
   async prepare() { for (const start of this.startup.splice(0)) await start() }
-  private discoverLegacy() {
-    const parent = this.context.store.paths.extensions;
-    const found: GrowthPackage[] = [];
-    if (this.files.existsSync(parent)) for (const item of this.files.readdirSync(parent, { withFileTypes: true })) {
-      if (!item.isDirectory() || !this.files.existsSync(join(parent, item.name, 'growth.json'))) continue;
-      try {
-        const pack = inspectPackage(join(parent, item.name), 'legacy', item.name);
-        if (this.context.catalogue.live.has(pack.id)) throw new Error('Growth ID 已使用 ' + pack.id);
-        found.push(pack);
-      } catch (error) { this.errors.push(item.name + ' · ' + errorText(error)) }
-    }
-    return found;
-  }
   private registerProcess(entry: External) {
     let worker: ExtensionProcess | undefined;
     this.context.tree.register({
@@ -338,14 +316,14 @@ export class Extensions {
     return {
       revision: catalogue.revision, restart: catalogue.pending, errors: this.display().errors,
       inbox: catalogue.inbox, peerExports: this.peerExports(),
-      packages: [...catalogue.packages.values(), ...this.legacy.values()].map(pack => {
+      packages: [...catalogue.packages.values()].map(pack => {
         const { id, declaration } = pack;
         const owns = (key: string) => key === id || key.startsWith(id + '/');
-        const live = catalogue.live.get(id) === pack || pack.source === 'legacy';
+        const live = catalogue.live.get(id) === pack;
         return {
           ...publicPackage(pack), live, running: live && active.has(id), instanceId: live ? active.get(id) : undefined,
-          selected: catalogue.selected(id) === pack || pack.source === 'legacy',
-          locked: catalogue.protected(id) || pack.source === 'legacy',
+          selected: catalogue.selected(id) === pack,
+          locked: catalogue.protected(id),
           needs: declaration.needs, provides: declaration.provides, environment: declaration.environment,
           children: declaration.children?.map(item => item.name) ?? [],
           bonds: live ? bonds.filter(bond => owns(bond.consumer) || owns(bond.provider)).map(bond => ({
@@ -364,22 +342,6 @@ export class Extensions {
   private async scan(args: Record<string, unknown>, signal: AbortSignal) {
     this.errors.length = 0;
     const { catalogue } = this.context;
-    this.errors.length = 0;
-    const found = this.discoverLegacy();
-    for (const [id, pack] of this.legacy) {
-      if (found.some(item => item.evidence === pack.evidence)) continue;
-      try { await this.unmount(id); this.legacy.delete(id) }
-      catch (error) { this.errors.push(errorText(error)) }
-    }
-    for (const pack of found) {
-      if (this.legacy.has(pack.id)) continue;
-      try {
-        const entry = external(pack);
-        this.registerProcess(entry);
-        this.publish(entry);
-        this.legacy.set(pack.id, pack);
-      } catch (error) { this.errors.push(errorText(error)) }
-    }
     const dir = args.path === undefined ? catalogue.inbox : string(args.path, '扫描目录');
     const candidates = [];
     const sources = new Set<string>();
@@ -403,7 +365,6 @@ export class Extensions {
     const { catalogue } = this.context;
     const selected = catalogue.selected(id);
     if (selected && pack && selected !== pack && args.replace !== selected.evidence) throw new Error('请明确确认替换当前版本 ' + id);
-    if (this.legacy.has(id)) throw new Error('启用目录中存在同名 Growth ' + id);
     const plan = catalogue.plan(id, pack);
     const current = catalogue.live.get(id);
     if (plan.restart || current === pack) return catalogue.commit(id, pack, plan);

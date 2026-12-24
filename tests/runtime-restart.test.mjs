@@ -104,7 +104,7 @@ if (process.argv[2] === 'interrupt-selection') {
   test('process extensions get only tool publication and withdraw their tools, views and queued calls on exit', async t => {
     let app;
     const root = scratch(t, () => app?.close());
-    const folder = join(root, 'data/extensions/enabled/ext.runtime');
+    const folder = join(root, 'packages', 'ext.runtime');
     mkdirSync(folder, { recursive: true });
     const id = 'ext.runtime';
     const name = 'ext_runtime_status';
@@ -120,6 +120,10 @@ if (process.argv[2] === 'interrupt-selection') {
     writeFileSync(join(folder, 'entry.mjs'), 'export function start() { return { status() { return "available" } } }');
     app = new RunningTree(root);
     await app.prepare();
+    const { evidence } = await app.dispatch('growth.inspect', { path: folder });
+    await app.dispatch('growth.install', { path: folder, evidence, enable: false });
+    assert.ok(!app.tools.available().some(item => item.name === name));
+    await app.dispatch('growth.enable', { evidence });
     const tools = app.tools;
     const service = app.tree.startById('mokrew.extensions');
     const scopes = app.tree.seed.facts().filter(r => r.consumer === 'mokrew.extensions' && r.trait === 'mokrew.tools');

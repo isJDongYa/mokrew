@@ -3695,17 +3695,17 @@ test('file moves update tracked resource paths and optimistic writes keep the or
   assert.equal(runtime.snapshot().fileMoves.at(-1).to, realpathSync(path));
 });
 
-test('enabled Growth modules use the same declarations, can call a Bond, and cannot read outside their own folder', async t => {
+test('Growth modules installed from the inbox use the same declarations, can call a Bond, and cannot read outside their own folder', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'mokrew-growth-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const { mkdirSync, writeFileSync } = await import('node:fs');
   const other = join(dir, 'private-marker.txt');
   writeFileSync(other, 'inaccessible marker');
   const root = join(dir, 'data');
-  const extensions = join(root, 'data', 'extensions', 'enabled');
-  const clock = { id: 'ext.clock.query', version: 1, interaction: 'call', operations: ['time'] };
+  const inbox = join(root, 'data', 'growths', 'inbox');
+  const clock = { id: 'fixture.clock.query', version: 1, interaction: 'call', operations: ['time'] };
   function write({ id, provides, ...rest }, source) {
-    const folder = join(extensions, id);
+    const folder = join(inbox, id);
     mkdirSync(folder, { recursive: true });
     const version = '1.0.0';
     const entry = './entry.mjs';
@@ -3715,10 +3715,10 @@ test('enabled Growth modules use the same declarations, can call a Bond, and can
     }));
     writeFileSync(join(folder, 'entry.mjs'), source);
   }
-  write({ id: 'ext.clock', provides: [clock] }, 'export function start() { return { time() { return "fixture clock" } }; }');
+  write({ id: 'fixture.clock', provides: [clock] }, 'export function start() { return { time() { return "fixture clock" } }; }');
   write({
-    id: 'ext.verify', provides: [{ id: 'ext.verify.api', version: 1, interaction: 'call', operations: ['read'] }], needs: [{ trait: clock }],
-    views: ['view'], tools: ['ext_verify_read'],
+    id: 'fixture.verify', provides: [{ id: 'fixture.verify.api', version: 1, interaction: 'call', operations: ['read'] }], needs: [{ trait: clock }],
+    views: ['view'], tools: ['fixture_verify_read'],
     viewDefinitions: [{ id: 'view', label: 'Fixture view', operation: 'read' }],
     toolDefinitions: [{ name: 'read', operation: 'read', description: 'Fixture scoped Growth', readOnly: true }],
   }, 'import { readFileSync } from "node:fs"; export function start(wiring) { const clock = wiring.use(' + JSON.stringify(clock)
@@ -3727,13 +3727,21 @@ test('enabled Growth modules use the same declarations, can call a Bond, and can
     + 'return { clock: await clock.time(), denied }; } }; }');
   const runtime = new RunningTree(root);
   try {
+    const scan = await runtime.dispatch('growth.scan');
+    assert.deepEqual(scan.candidates.map(item => item.id).sort(), ['fixture.clock', 'fixture.verify']);
+    assert.equal(runtime.snapshot().extensions.entries.length, 0);
+    for (const id of ['fixture.clock', 'fixture.verify']) {
+      const { evidence, location } = scan.candidates.find(item => item.id === id);
+      await runtime.dispatch('growth.install', { path: location, evidence });
+    }
     assert.equal(runtime.snapshot().extensions.entries.length, 2);
-    const output = await runtime.dispatch('growth.invoke', { growth: 'ext.verify', action: 'view' });
+    assert.deepEqual((await runtime.dispatch('growth.scan')).candidates, []);
+    const output = await runtime.dispatch('growth.invoke', { growth: 'fixture.verify', action: 'view' });
     assert.deepEqual(output, { clock: 'fixture clock', denied: true });
-    const fromTool = await runtime.dispatch('tool.invoke', { name: 'ext_verify_read' });
+    const fromTool = await runtime.dispatch('tool.invoke', { name: 'fixture_verify_read' });
     assert.deepEqual(fromTool.value, output);
-    assert.ok(runtime.tree.seed.facts().some(item => item.consumer === 'ext.verify' && item.trait === 'ext.clock.query'));
-    assert.ok(runtime.tree.seed.facts().some(item => item.consumer === 'mokrew.extensions' && item.provider === 'ext.verify'));
+    assert.ok(runtime.tree.seed.facts().some(item => item.consumer === 'fixture.verify' && item.trait === 'fixture.clock.query'));
+    assert.ok(runtime.tree.seed.facts().some(item => item.consumer === 'mokrew.extensions' && item.provider === 'fixture.verify'));
     const environments = await runtime.dispatch('environment.list');
     const node = environments.groups.find(item => item.kind === 'node');
     assert.equal(node.programs.filter(item => item.isolated).reduce((sum, item) => sum + item.active, 0), 2);

@@ -23,7 +23,7 @@ const candidate = shape({
     read: optional(strings), write: optional(strings), network: optional(strings),
     commands: optional(list(shape({file: text, args: strings}))),
   })),
-  source: choice('builtin', 'installed', 'development', 'remote', 'legacy'), location: optional(text),
+  source: choice('builtin', 'installed', 'development', 'remote'), location: optional(text),
   format: optional(text),
 });
 const reportFields = {
@@ -40,7 +40,7 @@ const reportFields = {
       read: optional(strings), write: optional(strings), network: optional(strings),
       commands: optional(list(shape({file: text, args: strings}))),
     })),
-    source: choice('builtin', 'installed', 'development', 'remote', 'legacy'), location: optional(text),
+    source: choice('builtin', 'installed', 'development', 'remote'), location: optional(text),
     format: optional(text),
   })),
 };
@@ -116,7 +116,7 @@ export function createGrowthManager(app: Workbench, body: HTMLElement, dismiss: 
   filters.append(search, filter);
   body.append(toolbar, remoteBox, status, preview, filters, items);
   const sources = { builtin: t('随包', 'Bundled'), development: t('开发', 'Development'), remote: 'HTTPS',
-    installed: t('本地安装', 'Installed'), legacy: t('兼容目录', 'Legacy directory') };
+    installed: t('本地安装', 'Installed') };
   const mode = (pack: Candidate | Item) => [
     sources[pack.source], pack.isolation === 'process' ? t('受限进程', 'Restricted process') : t('同进程', 'In process'),
     pack.activation.includes('dynamic') ? t('支持动态装配', 'Dynamic') : t('启动装配', 'Startup'),

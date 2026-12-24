@@ -11279,7 +11279,7 @@ try {
   if (bundled) {
     const data = join(directory, 'standalone');
     const id = 'ext.environment-fixture';
-    const extension = join(data, 'data', 'extensions', 'enabled', id);
+    const extension = join(directory, 'packages', id);
     mkdirSync(extension, { recursive: true });
     const entry = './fixture.mjs';
     writeFileSync(join(extension, 'package.json'), JSON.stringify({ name: id, version: '1.0.0', type: 'module', exports: entry }));
@@ -11295,6 +11295,9 @@ try {
       'const { RunningTree } = await import(' + JSON.stringify(pathToFileURL(join(tree, 'node_modules/@mokrew/tree/dist/startup.js')).href) + ');',
       'const runtime = new RunningTree(' + JSON.stringify(data) + ');',
       'try {',
+      'const path = ' + JSON.stringify(extension) + ';',
+      'const { evidence } = await runtime.dispatch("growth.inspect", { path });',
+      'await runtime.dispatch("growth.install", { path, evidence });',
       'const plugins = runtime.snapshot().extensions;',
       'if (!plugins.entries.some(plugin => plugin.id === ' + JSON.stringify(id) + ')) throw Error(plugins.errors.join("\\n"));',
       'const worker = await runtime.dispatch("growth.invoke", { growth: ' + JSON.stringify(id) + ', action: "probe" });',

@@ -8,7 +8,7 @@ import { componentDeclaration, componentEntries, isPackageIdentity, packageEvide
 import { isGrowthModule } from './module.js';
 import type { Access, GrowthMaterial } from './module.js';
 
-type Source = 'builtin' | 'installed' | 'development' | 'remote' | 'legacy';
+type Source = 'builtin' | 'installed' | 'development' | 'remote';
 export interface PackageInfo {
   id: string;
   name: string;
@@ -49,7 +49,7 @@ function selection(value: unknown): value is Selection {
 }
 function savedPackage(value: unknown): value is Saved {
   return object(value) && typeof value.id === 'string' && typeof value.version === 'string' && typeof value.evidence === 'string'
-    && typeof value.source === 'string' && ['builtin', 'installed', 'development', 'remote', 'legacy'].includes(value.source)
+    && typeof value.source === 'string' && ['builtin', 'installed', 'development', 'remote'].includes(value.source)
     && (value.location === undefined || typeof value.location === 'string')
     && (value.trusted === undefined || typeof value.trusted === 'string');
 }
@@ -147,18 +147,15 @@ export function inspectPackage(directory: string, source: Source = 'installed', 
       || network.some(origin => !origin.startsWith('https://') || new URL(origin).origin !== origin)
       || commands.some(item => !isAbsolute(item.file) || !Array.isArray(item.args) || item.args.some(value => typeof value !== 'string'))
       || declaration.environment.some(need => need.delegate || need.provider || need.trait.operations.some(op =>
-        !operationRules.get(need.trait.id + '.' + op)) || declaration.needs.some(n => n.trait.id === need.trait.id))
-      || source === 'legacy' && declaration.environment.length) throw new Error('受限进程的环境权限缺少有效范围');
+        !operationRules.get(need.trait.id + '.' + op)) || declaration.needs.some(n => n.trait.id === need.trait.id))) throw new Error('受限进程的环境权限缺少有效范围');
     if (format || executables.length || access.length || declaration.imports?.length || declaration.children?.length
       || declaration.browser || declaration.dependencies.length || declaration.optionalDependencies.length
       || declaration.needs.some(need => need.isolation && need.isolation !== 'process' || need.delegate)
       || [...declaration.provides, ...declaration.needs.map(need => need.trait)].some(trait => trait.interaction !== 'call')) {
       throw new Error('受限进程仅支持声明的进程间 call 契约');
     }
-    if (source === 'legacy' && (meta.name !== info.id || info.id !== location)) throw new Error('Growth ID 与启用目录不符');
     declaration.needs = declaration.needs.map(need => ({ ...need, isolation: 'process' }));
   } else {
-    if (source === 'legacy') throw new Error('同进程组件必须在 Growth 管理中核对摘要并授信');
     if (declaration.children?.length || declaration.resources?.length) componentEntries(declaration, 'growth', [...files.keys()]);
     if (composition(declaration).some(slot => slot.declaration.isolation && slot.declaration.isolation !== 'local')) {
       throw new Error('同进程包不能声明未隔离的进程子项');
