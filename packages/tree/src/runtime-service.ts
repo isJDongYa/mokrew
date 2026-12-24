@@ -1,4 +1,4 @@
-import { choice, shape, text } from '@mokrew/contracts/response-checks';
+import { choice, finite, flag, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, realpathSync } from 'node:fs';
@@ -23,6 +23,13 @@ type Phase = 'starting' | 'ready' | 'stopping';
 type Slot = { protocol: 'mokrew-runtime'; instance: string; directory: string; phase: Phase };
 type Service = ManagedRuntimeInfo & { instance: string; evidence: string; state: 'ready' };
 type Launch = { directory: string; mode: RuntimeMode; options: ServerOptions; owner?: string };
+const managedFields = {
+  mode: choice('desktop', 'tui', 'persistent'), url: text, directory: text, pid: finite, connections: finite, activeTurns: finite,
+};
+const readRuntimeInfo = reader(shape<ManagedRuntimeInfo>(managedFields), 'runtime status');
+const readService = reader(shape<Service>({
+  ...managedFields, instance: text, evidence: text, state: choice('ready'),
+}), 'runtime service');
 const startupMs = 30_000;
 const stopMs = 12_000;
 const runtimeProtocol = 'mokrew-runtime';
@@ -150,11 +157,11 @@ async function managedConnection(directory: string, owner?: string, browser?: Br
   const link = await openRuntimeChannel(controlPath(endpoint.address.socket), desktop ? desktop.handle : undefined);
   channel = link;
   try {
-    const info = await link.call<Service>('identify', { token: endpoint.token, owner, scope }, 4000);
+    const info = await link.call('identify', { token: endpoint.token, owner, scope }, 4000).then(readService);
     if (requireMatchingBuild && info.evidence !== evidence()) {
       throw new Error('本机运行端与当前构建不同，请先运行 mokrew stop');
     }
-    const desktopHostToken = desktop ? await link.call<string>('desktop.attach') : undefined;
+    const desktopHostToken = desktop ? await link.call('desktop.attach').then(reader(text)) : undefined;
     if (desktop) void link.closed.then(() => desktop.dispose());
     return { channel: link, info, endpoint, desktopHostToken };
   } catch (error) {
@@ -231,7 +238,7 @@ export async function startService(options: ServerOptions, signal?: AbortSignal)
     await existing(directory, 'persistent', options, signal);
     try {
       const { channel } = await managedConnection(directory);
-      try { return await channel.call<Service>('retain', { ...options }) }
+      try { return await channel.call('retain', { ...options }).then(readService) }
       finally { channel.close() }
     } catch (error) {
       if (Date.now() >= deadline || !changedDuringConnection(error)) throw error;
@@ -289,7 +296,7 @@ export async function openInteractiveRuntime(mode: Owner, browser?: BrowserHost,
     const endpoint = hosted?.endpoint ?? readLocalEndpoint(directory);
     if (!client || !endpoint?.address.url) throw new Error('运行端尚未就绪');
     if (!hosted) {
-      const identity = await client.call<{ evidence: string }>('runtime.status');
+      const identity = await client.call('runtime.status').then(reader(shape({ evidence: text })));
       if (identity.evidence !== evidence()) throw new Error('本机运行端与当前构建不同，请先退出旧运行端');
     }
     let closing: Promise<void> | undefined;
@@ -298,7 +305,7 @@ export async function openInteractiveRuntime(mode: Owner, browser?: BrowserHost,
       await client.close();
       if (!hosted) return;
       try {
-        if (owner && hosted.channel.active && await hosted.channel.call<boolean>('release')) {
+        if (owner && hosted.channel.active && await hosted.channel.call('release').then(reader(flag))) {
           await waitForStop(hosted.info.instance);
         }
       } finally { hosted.channel.close() }
@@ -307,7 +314,7 @@ export async function openInteractiveRuntime(mode: Owner, browser?: BrowserHost,
       exitAffectsOthers: async () => {
         if (!owner) return false;
         try {
-          const state = await client.call<ManagedRuntimeInfo>('runtime.status', {}, AbortSignal.timeout(750));
+          const state = await client.call('runtime.status', {}, AbortSignal.timeout(750)).then(readRuntimeInfo);
           return state.mode !== 'persistent' && (state.connections > 1 || state.activeTurns > 0);
         } catch { return false }
       },

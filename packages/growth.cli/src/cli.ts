@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import { readAccountStatus, readRuntimeConnection } from '@mokrew/contracts/action-results';
 import { isObject } from '@mokrew/contracts/field-values';
+import { choice, finite, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import type { AccountStatus } from '@mokrew/contracts/account';
@@ -81,6 +83,10 @@ interface RuntimeIdentity {
   directory?: string;
 }
 
+const readRuntimeIdentity = reader(shape<RuntimeIdentity>({
+  pid: finite, version: text, tree: text, boot: text, state: choice('ready'),
+  mode: optional(choice('desktop', 'tui', 'persistent')), url: optional(text), directory: optional(text),
+}), 'runtime identity');
 const modeLabels: Record<RuntimeMode, string> = { desktop: '随桌面退出', tui: '随 TUI 退出', persistent: '常驻' };
 const unavailable = () => new Error('本机运行端未启动，请先运行 mokrew start');
 
@@ -90,7 +96,7 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
   const connection = remote ? 'remote' : 'local';
   const endpoint = target ? '远程 · ' + target.host : remote ? '远程' : '本机';
   try {
-    const identity = await client.call<RuntimeIdentity>('runtime.status', {}, signal);
+    const identity = await client.call('runtime.status', {}, signal).then(readRuntimeIdentity);
     const context = await Context.open(client, profile, signal, remote);
     const current = context.modelContext();
     const activity = { inputs: sessionInputs(context.snapshot, context.session).length, ...sessionStatus(context.session, context.snapshot), permission: context.permission() };
@@ -226,13 +232,13 @@ async function main(args: string[]): Promise<number> {
     }
     const base = await connect(directory, 'cli', { scope });
     if (!base) throw unavailable();
-    const target = legacyUrl ? undefined : (await base.call<RuntimeConnection>('runtime.ssh.status', {}, controller.signal)
+    const target = legacyUrl ? undefined : (await base.call('runtime.ssh.status', {}, controller.signal).then(readRuntimeConnection)
       .catch(error => {
         if (errorText(error) === '运行端不支持 SSH 连接管理') return undefined;
         throw error;
       }))?.target;
     const account = target && group === 'status'
-      ? await base.call<AccountStatus>('account.status', {}, controller.signal) : undefined;
+      ? await base.call('account.status', {}, controller.signal).then(readAccountStatus) : undefined;
     if (target && !target.online) {
       if (group !== 'status') throw new Error('远程 · ' + target.host + ' · 已断线，可重连或运行 mk disc 切回本机');
       return emit({ data: { runtime: { connection: 'remote', host: target.host, online: false },
@@ -245,7 +251,7 @@ async function main(args: string[]): Promise<number> {
     if (!client) throw unavailable();
     if (group === 'status') {
       installation();
-      const local = target ? await base.call<RuntimeIdentity>('runtime.status', {}, controller.signal) : undefined;
+      const local = target ? await base.call('runtime.status', {}, controller.signal).then(readRuntimeIdentity) : undefined;
       return emit(await status(client, profile, controller.signal, target, local, account), input.json);
     }
     try {

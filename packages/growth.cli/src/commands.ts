@@ -1,15 +1,15 @@
+import { isProvider, isSessionGoal, readDraft, readMessageQueue, readMessageReceipt, readPathListing, readProviderCatalog, readReceipt, readSession, readTemplate, readToolResult, readWorkspace } from '@mokrew/contracts/action-results';
+import { list as listOf, nullable, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { parseJson } from '@mokrew/contracts/json-values';
 import { createInterface } from 'node:readline/promises';
 import { pendingMessages, queueCommand, type PendingAction } from '@mokrew/contracts/pending';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
-import type { PathListing } from '@mokrew/contracts/paths';
 import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { approvalTargetLabel, canAssociateWorkspace, checkingGoal, named, resumableTurn, turnRequestId } from '@mokrew/contracts/schema';
-import type { Draft, PermissionMode, Provider, Receipt, Session, SessionGoal, Template, Thinking, ToolResult, Turn, Workspace } from '@mokrew/contracts/schema';
+import type { PermissionMode, Receipt, Session, SessionGoal, Thinking, Turn, Workspace } from '@mokrew/contracts/schema';
 import { say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import { connectionInterrupted } from '@mokrew/tree/transport';
 import { confirmSubmission, readSystemPrompt, sessionInputs, selectedSystemPrompt, systemPromptOption, terminalReply, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
@@ -21,7 +21,7 @@ import { answerQuestions, listQuestions } from './questions.js';
 import { pendingQuestions, questionHistory } from '@mokrew/contracts/questions';
 import { activeTurn, approvalTarget, interactiveTerminal, pendingApprovals, progressLabels, readProgress, replyText,
   safeTerminal, sessionStatus, terminalTurnText, turnOutcome, waitForReply } from './conversation.js';
-import type { RequestState, Result } from './conversation.js';
+import type { Result } from './conversation.js';
 import { selectNumber } from './profile.js';
 
 interface Option {
@@ -109,7 +109,7 @@ function archivedSessions(context: Context) {
 
 async function changeArchive(context: Context, input: Input, action: 'restore' | 'delete') {
   const session = chosen(context, archivedSessions(context), 'archives', input.positional[0]!, 'archive list', '归档会话', () => false);
-  const { id, name, workspaceId } = await context.call<Session>('session.archive.' + action, { id: session.id });
+  const { id, name, workspaceId } = await context.call('session.archive.' + action, { id: session.id }).then(readSession);
   if (action === 'delete') context.profile.clearSession(context.snapshot.tree, id);
   return show({ id, name, workspaceId }, (action === 'restore' ? '已还原会话  ' : '已永久删除归档会话  ') + identified({ id, name }));
 }
@@ -143,13 +143,13 @@ async function attachReference(context: Context, reference: ConversationReferenc
 }
 
 async function skillCatalog(context: Context) {
-  const skills = await context.call<{ id: string; name: string; description: string }[]>('skill.list');
+  const skills = await context.call('skill.list').then(reader(listOf(shape({ id: text, name: text, description: text }))));
   return skills.map(({ id, name, description }) => ({ id, name, description }));
 }
 
 async function resolveReference(context: Context, input: string) {
   const workspace = context.needWorkspace();
-  const listing = await context.call<PathListing>('workspace.browse', { path: input, base: workspace.path });
+  const listing = await context.call('workspace.browse', { path: input, base: workspace.path }).then(readPathListing);
   const path = listing.file ?? listing.path;
   return { kind: listing.file ? 'file' : 'directory', path, workspaceId: workspace.id,
     name: path.split(listing.separator).filter(Boolean).at(-1) } satisfies ConversationReference;
@@ -165,7 +165,7 @@ function workspaceName(context: Context, input: string) {
   const { id, exact } = context.selector('workspaces', input, 'workspace list');
   if (exact) return Promise.resolve(named(context.snapshot.workspaces, id, '工作区', () => false));
   const match = context.snapshot.workspaces.find(workspace => workspace.path === id);
-  return match ? Promise.resolve(match) : context.call<Workspace>('workspace.show', { id });
+  return match ? Promise.resolve(match) : context.call('workspace.show', { id }).then(readWorkspace);
 }
 
 function parsePermission(text: string): PermissionMode {
@@ -275,7 +275,7 @@ async function submitOnce(context: Context, requestId: string, send: (signal: Ab
   try {
     return await confirmSubmission(send, async signal => {
       const result = await readProgress(s =>
-        context.client.call<RequestState | null>('message.receipt', { requestId, optional: true }, s), signal);
+        context.client.call('message.receipt', { requestId, optional: true }, s).then(readMessageReceipt), signal);
       return result?.receipt;
     }, { signal: context.signal });
   } catch (error) {
@@ -314,8 +314,8 @@ async function changePending(context: Context, input: Input, action: PendingActi
     if (!text.trim() && !rest.length) throw new Error('请提供修改后的正文');
   }
   const draft = action === 'withdraw' ? await context.draft() : undefined;
-  const response = await context.call<Record<string, unknown>>('message.queue', { ...command, text,
-    destination: draft && 'cli', draftRevision: draft?.version });
+  const response = await context.call('message.queue', { ...command, text,
+    destination: draft && 'cli', draftRevision: draft?.version }).then(readMessageQueue);
   const labels = { pause: '队列已暂停', resume: '队列已继续', clear: '已清空普通排队消息', move: '已调整排队位置',
     edit: '修改已保存', steer: '等待并入本轮', withdraw: '已撤回到草稿', remove: '已移除', recover: '已重新排队' };
   return show({ action, id, ...response }, [id, labels[action]].filter(Boolean).join(' · '));
@@ -331,10 +331,10 @@ async function send(context: Context, input: Input, steer = false, enqueue = fal
     const session = context.needSession();
     const { selection } = context.modelContext();
     if (!selection) throw new Error('请先选择可用模型');
-    const receipt = await submitOnce(context, id, signal => context.client.call<Receipt>('message.send', {
+    const receipt = await submitOnce(context, id, signal => context.client.call('message.send', {
       requestId: id, session: session.id, model: selection, text: input.positional.join(' '), queueOnly: enqueue,
       mode: steer ? 'steer' : 'send', turnId: steer ? active?.id : undefined,
-    }, signal));
+    }, signal).then(readReceipt));
     return pendingReceipt(receipt, steer);
   }
   if (enqueue && (draft.copyFrom || draft.directive)) throw new Error('替换和目标草稿请用 mk msg send 发送');
@@ -352,11 +352,11 @@ async function send(context: Context, input: Input, steer = false, enqueue = fal
   const id = context.profile.begin(tree, page, draft.version, draft.submission?.requestId ?? draft.pendingRequestId, context.state.focus);
   let receipt: Receipt;
   try {
-    receipt = await submitOnce(context, id, signal => context.client.call<Receipt>('draft.submit', {
+    receipt = await submitOnce(context, id, signal => context.client.call('draft.submit', {
       ...context.draftTarget(), version: draft.version, requestId: id, model: selection,
       replace: Boolean(draft.copyFrom), steer: steer ? active?.id : undefined, queueOnly: enqueue,
       permissionMode: context.session ? undefined : context.permission(), language: 'zh-CN',
-    }, signal));
+    }, signal).then(readReceipt));
   } catch (error) {
     if (context.signal.aborted) return { data: { requestId: id, state: 'detached' } };
     throw error;
@@ -389,14 +389,14 @@ async function link(context: Context, input: Input) {
   const protocol = value(input, 'protocol');
   let presetId: string | undefined;
   if (!saved && !(url && protocol)) {
-    const { presets } = await context.call<ProviderCatalog>('provider.catalog');
+    const { presets } = await context.call('provider.catalog').then(readProviderCatalog);
     presetId = presets.find(item => item.id === id || (!idOrName.exact && item.name === id))?.id;
     if (!presetId && /^\d+$/u.test(reference)) throw new Error('列表中的提供商已经移除，请重新列出提供商');
     if (!presetId) throw new Error('自定义提供商需要 --url、--protocol 和用于连接测试的 --model');
   }
-  const result = await context.call<{ provider: Omit<Provider, 'secret'>; modelId: string }>('provider.link', {
+  const result = await context.call('provider.link', {
     id: presetId ?? id, presetId, key, url, protocol, modelId: value(input, 'model'), name: value(input, 'name'),
-  });
+  }).then(reader(shape({ provider: isProvider, modelId: text })));
   return show(result, '已验证并保存连接  ' + identified(result.provider) + ' · ' + result.modelId);
 }
 
@@ -462,7 +462,7 @@ async function decide(context: Context, input: Input, decision: 'allow' | 'deny'
 const readJsonInput = async (input: Input) => {
   const path = value(input, 'from');
   if (!path) throw new Error('需要 --from <JSON 文件> 或 --from -');
-  return JSON.parse(path === '-' ? await readStdin() : await readFile(path, 'utf8')) as unknown;
+  return parseJson(path === '-' ? await readStdin() : await readFile(path, 'utf8'));
 };
 async function resolveSessionInput(context: Context, input: Input, action: 'accept' | 'decline') {
   const requests = sessionInputs(context.snapshot, context.needSession());
@@ -485,14 +485,14 @@ async function selectPrompt(context: Context, reference?: string): Promise<Resul
   if (!context.snapshot.available.actions.includes('draft.template')) throw new Error('请更新运行端以选择系统提示词');
   const template = reference === undefined ? null : chosen(context, context.snapshot.templates, 'sysprompts',
     reference, 'sysprompt list', '系统提示词').id;
-  const draft = await context.call<Draft>('draft.template', { ...context.draftTarget(), template, language: 'zh-CN' });
+  const draft = await context.call('draft.template', { ...context.draftTarget(), template, language: 'zh-CN' }).then(readDraft);
   const prompt = selectedSystemPrompt(context.snapshot, undefined, draft.template);
   return show(prompt, (prompt.isDefault ? '已恢复默认系统提示词  ' : '新会话系统提示词  ') + identified(prompt));
 }
 
 async function showPrompt(context: Context, input: Input): Promise<Result> {
   const prompt = await currentPrompt(context);
-  const value = await readSystemPrompt(prompt, context.session?.promptLanguage ?? 'zh-CN', args => context.call<Template>('template.show', args));
+  const value = await readSystemPrompt(prompt, context.session?.promptLanguage ?? 'zh-CN', args => context.call('template.show', args).then(readTemplate));
   if (!value) throw new Error('系统提示词不可用  ' + identified(prompt) + (context.session ? '' : '。用 mk sp reset 恢复默认。'));
   const full = input.flags.has('body');
   const instructions = context.session && !context.session.template ? context.session.systemPrompt : undefined;
@@ -507,7 +507,7 @@ async function showPrompt(context: Context, input: Input): Promise<Result> {
 
 async function markGoal(context: Context, directive: 'goal' | null): Promise<Result> {
   if (!context.snapshot.available.actions.includes('draft.directive')) throw new Error('请更新运行端以使用目标草稿');
-  const draft = await context.call<Draft>('draft.directive', { ...context.draftTarget(), directive });
+  const draft = await context.call('draft.directive', { ...context.draftTarget(), directive }).then(readDraft);
   return show({ directive: draft.directive ?? null, version: draft.version }, draft.directive
     ? '已标记 ^goal，运行 mk msg send 提交目标'
     : '当前草稿未标记 ^goal，将按普通消息发送');
@@ -532,16 +532,16 @@ export const commands = [
     noArgs, context => markGoal(context, null)),
   composerCommand('goal edit', '<目标>', '编辑当前会话的已有目标', [1, many], async (context, input) => {
     const session = context.needSession().id;
-    const goal = await context.call<SessionGoal | null>('goal.show', { session });
+    const goal = await context.call('goal.show', { session }).then(reader(nullable(isSessionGoal)));
     if (!goal) throw new Error('当前会话没有目标');
-    return showGoal((await context.call<Session>('goal.edit', { session, goalId: goal.id,
-      revision: goal.revision ?? 0, text: input.positional.join(' ') })).goal);
+    return showGoal((await context.call('goal.edit', { session, goalId: goal.id,
+      revision: goal.revision ?? 0, text: input.positional.join(' ') }).then(readSession)).goal);
   }),
   command('goal show', '', '查看当前会话的目标及状态', noArgs, async context =>
-    showGoal(await context.call<SessionGoal | null>('goal.show', { session: context.needSession().id }))),
+    showGoal(await context.call('goal.show', { session: context.needSession().id }).then(reader(nullable(isSessionGoal))))),
   ...([['pause', '暂停目标'], ['resume', '继续目标'], ['clear', '清除当前会话已提交的目标']] as const).map(([action, label]) =>
     composerCommand('goal ' + action, '', label, noArgs, async context =>
-      showGoal((await context.call<Session>('goal.' + action, { session: context.needSession().id })).goal))),
+      showGoal((await context.call('goal.' + action, { session: context.needSession().id }).then(readSession)).goal))),
   command('version', '', '显示 Mokrew 版本'),
   command('license', '', '查看 Mokrew License 全文、声明和源码', noArgs, undefined, [
     option('lang', 'zh-CN 或 en', '语言'), option('third-party','第三方声明'),
@@ -570,10 +570,10 @@ export const commands = [
     const path = input.positional[0]!;
     const base = context.workspace?.path;
     const directory = context.remote
-      ? await context.call<PathListing>('workspace.browse', { path, base })
+      ? await context.call('workspace.browse', { path, base }).then(readPathListing)
       : { path: resolve(path), file: undefined };
     if (directory.file) throw new Error('工作区必须指向目录');
-    const workspace = await context.call<Workspace>('workspace.add', { path: directory.path, name: value(input, 'name') });
+    const workspace = await context.call('workspace.add', { path: directory.path, name: value(input, 'name') }).then(readWorkspace);
     return show(workspace, '工作区  ' + workspaceLabel(workspace));
   }, [option('name', '工作区别名', '名称')]),
   command('workspace use', '<名称|ID|序号>', '切换当前工作区', one, async (context, input) => {
@@ -584,7 +584,7 @@ export const commands = [
   command('session list', '[关键词]', '列出当前工作区会话，可按名称、ID 或用户消息搜索', [0, many], sessionList),
   command('session tree', '', '按主会话和子任务列出会话，可用同一序号切换', noArgs, (context, input) => sessionList(context, input, true)),
   command('session rename', '<新名称>', '重命名当前会话', [1, many], async (context, input) => {
-    const session = await context.call<Session>('session.rename', { id: context.needSession().id, name: input.positional.join(' ') });
+    const session = await context.call('session.rename', { id: context.needSession().id, name: input.positional.join(' ') }).then(readSession);
     context.focus(context.needWorkspace(), session);
     return show({ id: session.id, name: session.name }, '已重命名  ' + identified(session));
   }),
@@ -592,7 +592,7 @@ export const commands = [
     const current = context.needSession();
     if (!canAssociateWorkspace(current)) throw new Error('只有未开始对话的空闲主会话可以更换工作区');
     const workspace = await workspaceName(context, input.positional[0]!);
-    const session = await context.call<Session>('session.associate', { id: current.id, workspace: workspace.id });
+    const session = await context.call('session.associate', { id: current.id, workspace: workspace.id }).then(readSession);
     context.focus(workspace, session);
     return show({ id: session.id, name: session.name, workspaceId: workspace.id }, '已关联工作区  ' + workspace.name);
   }),
@@ -636,7 +636,7 @@ export const commands = [
     const [target] = input.positional;
     const session = target === undefined ? context.needSession()
       : chosen(context, availableSessions(context), 'sessions:' + workspace.id, target, 'session list', '会话');
-    const { id, name } = await context.call<Session>('session.archive.add', { id: session.id });
+    const { id, name } = await context.call('session.archive.add', { id: session.id }).then(readSession);
     context.profile.clearSession(context.snapshot.tree, id);
     return show({ id, name }, '已归档会话  ' + identified({ id, name }));
   }),
@@ -653,8 +653,8 @@ export const commands = [
     const known = session.turns.some(turn => turn.steps.some(step => step.kind === 'assistant' && step.tools.some(({ result }) =>
       result?.detailResource === resource || result?.resources?.includes(resource) || result?.outputFiles?.some(file => file.resource === resource))));
     if (!known) throw new Error('找不到当前会话的工具输出，请用 mk ss ct --full --json 核对资源 ID');
-    const result = await context.call<ToolResult>('tool.invoke', { name: 'file_read', session: session.id,
-      input: { resource, cursor: value(input, 'cursor'), maxBytes: 16_384 } });
+    const result = await context.call('tool.invoke', { name: 'file_read', session: session.id,
+      input: { resource, cursor: value(input, 'cursor'), maxBytes: 16_384 } }).then(readToolResult);
     if (!result.ok) throw new Error(result.text);
     const next = result.page?.nextCursor;
     return show(result, result.text + (next ? '\n下一页  mk ss output ' + resource + ' --cursor ' + next : ''));
@@ -681,14 +681,14 @@ export const commands = [
     }
     const { selection } = context.modelContext();
     const requestId = randomUUID();
-    const receipt = await submitOnce(context, requestId, signal => context.client.call<Receipt>('message.retry',
-      { session: session.id, turnId: turn.id, requestId, model: selection }, signal));
+    const receipt = await submitOnce(context, requestId, signal => context.client.call('message.retry',
+      { session: session.id, turnId: turn.id, requestId, model: selection }, signal).then(readReceipt));
     return waitForReply(context.client, receipt, input.json, context.signal);
   }),
   command('session stop', '', '停止当前会话的活动轮次', noArgs, async context => {
     const session = context.needSession();
     if (!session.activeTurnId && !checkingGoal(session)) return show(sessionStatus(session), '当前会话没有活动轮次');
-    const updated = await context.call<Session>('session.stop', { session: session.id, turnId: session.activeTurnId });
+    const updated = await context.call('session.stop', { session: session.id, turnId: session.activeTurnId }).then(readSession);
     const status = sessionStatus(updated);
     return show(status, stateLabel(status.state));
   }),
@@ -768,13 +768,13 @@ export const commands = [
   }),
   command('archive show', '<ID|序号>', '只读查看归档会话的全部轮次', one, async (context, input) => {
     const item = chosen(context, archivedSessions(context), 'archives', input.positional[0]!, 'archive list', '归档会话', () => false);
-    return sessionContent(context, { ...input, positional: [] }, await context.call<Session>('session.archive.show', { id: item.id }));
+    return sessionContent(context, { ...input, positional: [] }, await context.call('session.archive.show', { id: item.id }).then(readSession));
   }, [option('full', '显示思考和工具输出')]),
   command('archive restore', '<ID|序号>', '还原到原工作区', one, (context, input) => changeArchive(context, input, 'restore')),
   command('archive delete', '<ID|序号>', '永久删除归档会话', one, (context, input) => changeArchive(context, input, 'delete')),
   composerCommand('message edit', '', '将上一条开轮用户消息及引用载入草稿。发送时替换原轮次，清空草稿可取消', noArgs, async context => {
     context.needSession();
-    const draft = await context.call<Draft>('draft.copy', context.draftTarget());
+    const draft = await context.call('draft.copy', context.draftTarget()).then(readDraft);
     return show(draft, ['正在编辑上一条消息 · mk msg send 替换原轮次 · mk msg clear 取消', draft.body,
       ...draft.references.map(referenceDescription)].join('\n'));
   }),
@@ -790,7 +790,7 @@ export const commands = [
       const review = reviewPending(context, input);
       if (review) return review;
       const body = fromStdin ? await readStdin() : input.positional.join(' ');
-      const result = await context.call<Draft>('draft.edit', { ...context.draftTarget(), body });
+      const result = await context.call('draft.edit', { ...context.draftTarget(), body }).then(readDraft);
       return show({ body: result.body, directive: result.directive, version: result.version, copyFrom: result.copyFrom },
         result.copyFrom ? '已保存草稿正文 · 发送将替换上一轮' :
         result.directive ? '已保存草稿正文 · ^goal' : '已保存草稿正文');
@@ -855,7 +855,7 @@ export const commands = [
   command('provider list', '', '列出已保存的提供商连接', noArgs, async (context, input) => {
     const connected = providerList(context);
     const current = context.modelContext().providerId;
-    const presets = input.flags.has('all') ? (await context.call<ProviderCatalog>('provider.catalog')).presets
+    const presets = input.flags.has('all') ? (await context.call('provider.catalog').then(readProviderCatalog)).presets
       .filter(preset => !connected.some(item => item.id === preset.id || item.presetId === preset.id)) : [];
     const entries = [...connected.map(item => ({ ...item, connected: true })), ...presets.map(({ id, name, protocol }) =>
       ({ id, name, protocol, connected: false }))];
@@ -866,8 +866,8 @@ export const commands = [
     const provider = input.positional.length ? chosen(context, providerList(context), providerKey, input.positional[0]!,
       'provider list', '提供商') : currentProvider(context).provider;
     const current = context.modelContext();
-    const result = await context.call<{ modelId: string }>('provider.test', { id: provider.id,
-      modelId: provider.id === current.providerId ? current.model?.id : undefined });
+    const result = await context.call('provider.test', { id: provider.id,
+      modelId: provider.id === current.providerId ? current.model?.id : undefined }).then(reader(shape({ modelId: text })));
     return show({ id: provider.id, ...result }, '连接测试通过  ' + provider.name + ' · ' + result.modelId);
   }),
   command('provider use', '<名称|ID|序号>', '为当前会话页切换提供商', one, (context, input) => {

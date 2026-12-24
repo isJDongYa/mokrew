@@ -1,4 +1,5 @@
 import { finite, list, record } from './values.js';
+import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { bindWordMenu } from './word-menu.js';
 import {checkPictureExport,savePictureFiles} from './sheet-picture-export.js';
 import {installOfficeWindows} from './office-windows.js';
@@ -20,6 +21,8 @@ import { errorText } from '@mokrew/contracts/schema';
 import { DesktopBrowser } from './browser-host.js';
 import { desktopOnboarding } from './onboarding.js';
 import { macConvertChinese, macCheckSpelling, macCheckWordGrammar, macWordDictionaries, macWordSuggestions } from './word-spelling.js';
+
+const readDocumentIdentity = reader(shape({ format: text, path: optional(text) }), 'document identity');
 
 let runtime: InteractiveRuntime | undefined;
 let window: BrowserWindow | undefined;
@@ -368,7 +371,7 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
     const owner = authorize(event);
     if (!connection.local || !fileReady.get(owner) || typeof id !== 'string' || !id) throw new Error('当前窗口不能查看本机路径');
     // Only the local document session can supply a path to the system file browser.
-    const doc = await connection.client.call<{ format: string; path?: string }>('document.status', { id });
+    const doc = await connection.client.call('document.status', { id }).then(readDocumentIdentity);
     if (doc.format !== 'docx') throw new Error('请输入文字文稿标识');
     if (!doc.path) return 'unsaved';
     if (!isAbsolute(doc.path) || !/^\.do[ct][xm]$/iu.test(extname(doc.path)) ||
@@ -440,7 +443,7 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
     const {id,workspace,session,homeWorkspace}=scope;
     if(typeof id!=='string'||[workspace,session,homeWorkspace].some(x=>x!==undefined&&typeof x!=='string'))return false;
     // Resolve the opened file through the owning runtime, never a renderer-provided filesystem path.
-    const current=await connection.client.call<{path?:string;format:string}>('document.status',{id,workspace,session,homeWorkspace});
+    const current=await connection.client.call('document.status',{id,workspace,session,homeWorkspace}).then(readDocumentIdentity);
     if(!fileReady.get(owner)||owner.isDestroyed()||authorize(event)!==owner||current.format!=='xlsx'||
         !current.path||!isAbsolute(current.path)||extname(current.path).toLowerCase()!=='.xlsx')return false;
     shell.showItemInFolder(current.path);

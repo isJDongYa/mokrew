@@ -1,10 +1,10 @@
-import { decodeJson } from '@mokrew/contracts/json-values';
+import { decodeJson, isJsonValue, type JsonValue } from '@mokrew/contracts/json-values';
 import { Socket, createConnection } from 'node:net';
 import { errorText, record } from '@mokrew/contracts/schema';
 
 type Fields = Record<string, unknown>;
 type Handler = (method: string, args: Fields) => unknown;
-type Pending = { resolve(value: unknown): void; reject(error: Error): void; timeout: NodeJS.Timeout };
+type Pending = { resolve(value: JsonValue | undefined): void; reject(error: Error): void; timeout: NodeJS.Timeout };
 const maximumFrame = 96 * 1024 * 1024;
 
 export class RuntimeChannel {
@@ -29,7 +29,7 @@ export class RuntimeChannel {
 
   get active(): boolean { return !this.socket.destroyed }
 
-  call<T>(method: string, args: Fields = {}, timeoutMs = 30_000): Promise<T> {
+  call(method: string, args: Fields = {}, timeoutMs = 30_000): Promise<JsonValue | undefined> {
     if (!this.active) return Promise.reject(new Error('本机运行端连接已关闭'));
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
@@ -38,7 +38,7 @@ export class RuntimeChannel {
         reject(new Error('本机运行端响应超时'));
       }, timeoutMs);
       timeout.unref();
-      this.pending.set(id, { resolve: value => resolve(value as T), reject, timeout });
+      this.pending.set(id, { resolve, reject, timeout });
       try { this.send({ id, method, args }) } catch (error) {
         clearTimeout(timeout);
         this.pending.delete(id);
@@ -76,7 +76,8 @@ export class RuntimeChannel {
         this.pending.delete(message.id);
         clearTimeout(pending.timeout);
         if (typeof message.error === 'string') pending.reject(new Error(message.error));
-        else pending.resolve(message.result);
+        else if (message.result === undefined || isJsonValue(message.result)) pending.resolve(message.result);
+        else pending.reject(new Error('运行端响应无效'));
       }
     } catch { this.close() }
   };

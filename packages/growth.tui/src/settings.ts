@@ -1,3 +1,6 @@
+import type { JsonValue } from '@mokrew/contracts/json-values';
+import { readProvider, readProviderCatalog } from '@mokrew/contracts/action-results';
+import { reader, shape, text } from '@mokrew/contracts/response-checks';
 import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/context-window';
 import { providerModels, selectedProviderId } from '@mokrew/contracts/schema';
 import type { ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
@@ -28,7 +31,7 @@ export interface SettingsHost {
   language(): string;
   runtimeChoices(): Choice[];
   setLanguage(language: string): Promise<void>;
-  call<T>(action: string, args?: Record<string, unknown>): Promise<T>;
+  call(action: string, args?: Record<string, unknown>): Promise<JsonValue | undefined>;
   menu(title: string, choices: Choice[], preferred?: string, anchor?: string, search?: MenuSearch): void;
   form(form: Form): void;
   notify(text: string): void;
@@ -91,7 +94,7 @@ export class SettingsPage {
   }
 
   private async providerCatalog(): Promise<ProviderCatalog> {
-    return this.catalog ??= await this.host.call<ProviderCatalog>('provider.catalog');
+    return this.catalog ??= await this.host.call('provider.catalog').then(readProviderCatalog);
   }
 
   private connect(preset: ProviderPreset | undefined, catalog: ProviderCatalog, initial?: Provider): void {
@@ -132,9 +135,9 @@ export class SettingsPage {
   private providerForm(title: string, fields: Field[], args: (values: Record<string, string>) => Record<string, unknown>): void {
     this.host.form({
       title, fields,
-      save: async values => { this.providerId = (await this.host.call<Provider>('provider.set', args(values))).id },
+      save: async values => { this.providerId = (await this.host.call('provider.set', args(values)).then(readProvider)).id },
       test: async values => this.host.tr('connectionTested') + ' · '
-        + (await this.host.call<{ modelId: string }>('provider.check', args(values))).modelId,
+        + (await this.host.call('provider.check', args(values)).then(reader(shape({ modelId: text })))).modelId,
     });
   }
 
@@ -148,7 +151,7 @@ export class SettingsPage {
         this.providerForm(tr('replaceKey'), [{ id: 'key', label: tr('apiKey'), secret: true }], values => ({ id: provider.id, key: values.key })) },
       { id: 'provider:edit', label: tr('edit'), use: async () => this.connect(undefined, await this.providerCatalog(), provider) },
       { id: 'provider:test', label: tr('testConnection'), use: async () => {
-        const result = await this.host.call<{ modelId: string }>('provider.check', { id: provider.id });
+        const result = await this.host.call('provider.check', { id: provider.id }).then(reader(shape({ modelId: text })));
         this.host.notify(tr('connectionTested') + ' · ' + result.modelId);
       } },
       { id: 'provider:use', label: active ? tr('activeProvider') : tr('use'), disabled: active, use: () => this.host.call('provider.use', { id: provider.id }) },

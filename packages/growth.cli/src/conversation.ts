@@ -1,3 +1,6 @@
+import { isMessageReceipt, isReceipt, isSessionGoal } from '@mokrew/contracts/action-results';
+import { choice, finite, flag, nullable, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
+import { readSnapshot } from '@mokrew/workbench/action-results';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ApprovalTarget, Receipt, Session, SessionGoal, ToolAuthorization, Turn } from '@mokrew/contracts/schema';
 import type { LiveDiagnostic } from '@mokrew/contracts/diagnostics';
@@ -39,6 +42,19 @@ interface Progress {
   diagnostic?: LiveDiagnostic;
   goal?: SessionGoal | null;
 }
+
+const readRequest = reader(isMessageReceipt, 'message receipt');
+const readUpdate = reader(shape<Progress>({
+  receipt: isReceipt, status: optional(choice('running', 'waiting', 'stopping', 'stopped', 'failed', 'complete')),
+  stage: optional(choice('model', 'tools')), startedAt: optional(text), thinking: optional(flag), toolName: optional(text),
+  reviewId: optional(text), questionIds: optional(strings), blocked: optional(flag), queuePaused: optional(flag),
+  diagnostic: optional(shape({
+    scope: shape({ sessionId: text, turnId: optional(text), requestId: optional(text) }),
+    level: choice('error', 'warning', 'info'), code: text, message: text, sequence: finite, expiresAt: optional(finite),
+    action: optional(choice('retry-generation', 'configure-model')), untilCleared: optional(choice(true)),
+  })),
+  goal: optional(nullable(isSessionGoal)),
+}), 'message progress');
 
 export function turnOutcome(turn?: Turn) {
   const key = turn && turnOutcomeLabel(turn);
@@ -221,14 +237,14 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
   const detach = new AbortController();
   const signal = AbortSignal.any([interrupted, detach.signal]);
   const display = liveDisplay(detach, json);
-  const read = <T>(action: string, args: Record<string, unknown>) =>
-    readProgress(s => client.call<T>(action, args, s), signal, () => display.show('运行端连接中断，正在重连'));
+  const read = (action: string, args: Record<string, unknown>) =>
+    readProgress(s => client.call(action, args, s), signal, () => display.show('运行端连接中断，正在重连'));
   try {
     display.show(receipt.state === 'queued' ? '排队中' : '正在生成回复');
     const args = { id: receipt.requestId, goalId };
     const announced = new Set<string>();
     for (;;) {
-      const progress = await read<Progress>('message.observe', args);
+      const progress = await read('message.observe', args).then(readUpdate);
       const { state, requestId } = progress.receipt;
       if (progress.queuePaused && state === 'queued') return { data: { ...progress.receipt, queuePaused: true },
         notice: '消息已排队，队列已暂停。用 mk ss queue resume 继续。' };
@@ -236,7 +252,7 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
       const reviewKey = progress.reviewId ?? (waiting || progress.toolName === 'external_terminal_connect' ? requestId : undefined);
       if (display.prompt && display.prompt.key !== reviewKey) display.finish();
       if (!json && !display.prompt && progress.questionIds?.some(id => !announced.has(id))) {
-        const snapshot = await read<Snapshot>('runtime.snapshot', {});
+        const snapshot = await read('runtime.snapshot', {}).then(readSnapshot);
         const batches = pendingQuestions(snapshot.sessions.find(item => item.id === receipt.sessionId));
         for (const batch of batches) {
           if (announced.has(batch.requestId)) continue;
@@ -249,7 +265,7 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
         if (!goal) return { data: { ...progress.receipt, state: 'detached' }, exit: 1,
           notice: goal === null ? '原目标已清除或被替换' : '请更新运行端以等待目标完成' };
         if (goal.status !== 'active') {
-          const { turn } = await read<RequestState>('message.receipt', { requestId });
+          const { turn } = await read('message.receipt', { requestId }).then(readRequest);
           const reply = replyText(turn);
           const label = { complete: '已完成', partial: '部分完成', paused: '已暂停', blocked: '已阻塞' }[goal.status];
           return { data: { ...progress.receipt, state: goal.status, goal, reply, diagnostic: progress.diagnostic },
@@ -258,7 +274,7 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
         }
       }
       if (!goalId && (state === 'complete' || state === 'failed' || state === 'cancelled' || state === 'applied')) {
-        const result = await read<RequestState>('message.receipt', { requestId });
+        const result = await read('message.receipt', { requestId }).then(readRequest);
         const reply = replyText(result.turn);
         const diagnostic = progress.diagnostic;
         const outcome = turnOutcome(result.turn);
@@ -268,7 +284,7 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
         return { data: detail, text: terminalTurnText(deliveredReply(result.turn), result.turn, json) };
       }
       if (!display.keyboard && reviewKey || progress.toolName?.startsWith('mcp_') || progress.toolName === 'subtask_wait') {
-        const snapshot = await read<Snapshot>('runtime.snapshot', {});
+        const snapshot = await read('runtime.snapshot', {}).then(readSnapshot);
         const session = snapshot.sessions.find(item => item.id === receipt.sessionId);
         if (!display.keyboard && approvalForSession(snapshot, session)?.connection) {
           return { data: { ...progress.receipt, state: 'waiting' },
@@ -280,7 +296,7 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
       }
       if (display.keyboard && reviewKey) {
         if (!display.prompt) {
-          const snapshot = await read<Snapshot>('runtime.snapshot', {});
+          const snapshot = await read('runtime.snapshot', {}).then(readSnapshot);
           display.review(snapshot, receipt.sessionId, reviewKey);
         }
         const prompt = display.prompt;

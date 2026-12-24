@@ -1,4 +1,4 @@
-import { decodeJson } from '@mokrew/contracts/json-values';
+import { decodeJson, type JsonValue } from '@mokrew/contracts/json-values';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
@@ -25,7 +25,7 @@ export function connectionInterrupted(error: unknown): boolean {
 }
 
 export type Client = {
-  call<T = unknown>(action: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
+  call(action: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<JsonValue | undefined>;
   subscribe(changed: (cursor: EventCursor) => void, signal: AbortSignal): Promise<void>;
   close(): Promise<void>;
 };
@@ -84,7 +84,7 @@ export class Host {
   close(): Promise<void> { return this.runtime.close() }
 }
 
-function localCall<T>(socketPath: string, headers: Record<string, string>, action: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+function localCall(socketPath: string, headers: Record<string, string>, action: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<JsonValue | undefined> {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify({ action, args });
     const request = httpRequest({ socketPath, method: 'POST', path: '/api/action', signal,
@@ -97,7 +97,7 @@ function localCall<T>(socketPath: string, headers: Record<string, string>, actio
         try {
           const data = decodeJson(Buffer.concat(chunks).toString('utf8'), readActionReply);
           if (response.statusCode !== 200) throw new Error(String(data.error ?? response.statusCode));
-          resolve(data.result as T);
+          resolve(data.result);
         } catch (error) { reject(error) }
       });
     });
@@ -136,13 +136,13 @@ export async function connect(directory = dataDirectory(), entry: EntryName = 'c
     const token = process.env.MOKREW_RUNTIME_TOKEN;
     if (!token) throw new Error('远程运行端需要 MOKREW_RUNTIME_TOKEN');
     const client: Client = {
-      async call<T>(action: string, args = {}, signal?: AbortSignal) {
+      async call(action: string, args = {}, signal?: AbortSignal) {
         const response = await fetch(url, { method: 'POST', redirect: 'error', signal,
           headers: { authorization: 'Bearer ' + token, 'x-mokrew-entry': entry, 'content-type': 'application/json' },
           body: JSON.stringify({ action, args }) });
         const data = decodeJson(await response.text(), readActionReply);
         if (!response.ok) throw new Error(String(data.error ?? response.status));
-        return data.result as T;
+        return data.result;
       },
       async subscribe(changed, signal) {
         const response = await fetch(new URL('/api/events', url), { method: 'GET', signal, redirect: 'error',
@@ -201,9 +201,9 @@ export async function connectLocal(directory: string, entry: EntryName = 'cli', 
     return address = next.address.socket;
   };
   return {
-    async call<T>(action: string, args = {}, signal?: AbortSignal) {
+    async call(action: string, args = {}, signal?: AbortSignal) {
       const target = resolve();
-      try { return await localCall<T>(target, routed, action, args, signal) }
+      try { return await localCall(target, routed, action, args, signal) }
       catch (error) {
         if (address === target && connectionInterrupted(error)) address = undefined;
         throw error;

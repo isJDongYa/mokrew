@@ -1,7 +1,8 @@
+import { readRuntimeConnection } from '@mokrew/contracts/action-results';
 import { createInterface } from 'node:readline/promises';
 import { Writable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
+import type { SshPrompt } from '@mokrew/contracts/server';
 import type { Client } from '@mokrew/tree/transport';
 import { safeTerminal } from './conversation.js';
 import type { Result } from './conversation.js';
@@ -24,13 +25,13 @@ async function answer(prompt: SshPrompt, signal: AbortSignal): Promise<string> {
 
 export async function connectSsh(client: Client, host: string | undefined, json: boolean, signal: AbortSignal): Promise<Result> {
   if (!host) {
-    const state = await client.call<RuntimeConnection>('runtime.ssh.status', {}, signal);
+    const state = await client.call('runtime.ssh.status', {}, signal).then(readRuntimeConnection);
     const hosts = state.hosts.map(safeTerminal).join('、');
     return { data: { hosts: state.hosts }, text: '用法  mokrew connect <SSH 主机>  或  mk conn <SSH 主机>'
       + '\n已保存  ' + (hosts || '暂无 SSH 主机') };
   }
   if (!json) process.stderr.write('正在连接 ' + safeTerminal(host) + '…\n');
-  let state = await client.call<RuntimeConnection>('runtime.ssh.connect', { host }, signal);
+  let state = await client.call('runtime.ssh.connect', { host }, signal).then(readRuntimeConnection);
   const id = state.attempt!.id;
   let used = false;
   try {
@@ -39,7 +40,7 @@ export async function connectSsh(client: Client, host: string | undefined, json:
       if (!attempt || attempt.id !== id) throw new Error('SSH 连接请求已结束');
       if (attempt.state === 'failed') throw new Error(attempt.error ?? 'SSH 连接失败');
       if (attempt.state === 'ready') {
-        const selected = await client.call<RuntimeConnection>('runtime.ssh.use', { id }, signal);
+        const selected = await client.call('runtime.ssh.use', { id }, signal).then(readRuntimeConnection);
         used = true;
         return { data: { host: selected.target!.host, connection: 'remote', online: true },
           text: '运行端  远程 · ' + safeTerminal(selected.target!.host) + ' · 已连接' };
@@ -49,7 +50,7 @@ export async function connectSsh(client: Client, host: string | undefined, json:
         await client.call('runtime.ssh.answer', { id, prompt: attempt.prompt.id, response }, signal);
       }
       await delay(120, undefined, { signal });
-      state = await client.call<RuntimeConnection>('runtime.ssh.status', {}, signal);
+      state = await client.call('runtime.ssh.status', {}, signal).then(readRuntimeConnection);
     }
   } finally {
     if (!used) await client.call('runtime.ssh.cancel', { id }, AbortSignal.timeout(1000)).catch(() => {});

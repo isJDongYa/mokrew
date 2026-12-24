@@ -1,3 +1,4 @@
+import { nullable, reader, text } from '@mokrew/contracts/response-checks';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { spawn } from 'node:child_process';
@@ -63,9 +64,9 @@ export async function sshAskpass(prompt: string): Promise<number> {
   if (!path || !token) return 1;
   const channel = await openRuntimeChannel(path);
   try {
-    const answer = await channel.call<string | null>('prompt', {
+    const answer = await channel.call('prompt', {
       text: prompt, kind: process.env.SSH_ASKPASS_PROMPT, token,
-    }, 120_000);
+    }, 120_000).then(reader(nullable(text)));
     if (answer === null) return 1;
     process.stdout.write(answer + '\n');
     return 0;

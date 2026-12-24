@@ -1,3 +1,4 @@
+import { list as listOf, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { RunningTree } from '@mokrew/tree/startup';
 import type { Client } from '@mokrew/tree/transport';
 import type { Tab } from './workbench.js';
@@ -760,17 +761,17 @@ export async function runPalette(input: string, surface: WorkbenchActions): Prom
     }
     case 'session new': await surface.newSession(); return;
     case 'session open': {
-      const item = await surface.call<{ id: string }>('session.show', { id: argument });
+      const item = await surface.call('session.show', { id: argument }).then(reader(shape({ id: text })));
       await surface.session(item.id);
       return;
     }
     case 'session list': {
-      const list = await surface.call<{ id: string; name: string }[]>('session.list');
+      const list = await surface.call('session.list').then(reader(listOf(shape({ id: text, name: text }))));
       return list.map(item => item.name + '  ' + item.id);
     }
     case 'dock split': {
-      if (!['left', 'right', 'up', 'down'].includes(argument)) throw error('commandArgumentInvalid');
-      surface.split(argument as 'left' | 'right' | 'up' | 'down');
+      if (argument !== 'left' && argument !== 'right' && argument !== 'up' && argument !== 'down') throw error('commandArgumentInvalid');
+      surface.split(argument);
       return;
     }
     case 'dock restore': surface.restore(); return;

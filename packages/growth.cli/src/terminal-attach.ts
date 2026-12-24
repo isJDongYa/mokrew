@@ -1,8 +1,13 @@
+import { finite, flag, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { once } from 'node:events';
 import { StringDecoder } from 'node:string_decoder';
 import { connectLocal, dataDirectory } from '@mokrew/tree/transport';
 
-interface Frame { handle: string; data: string; offset: number; active: boolean; title?: string; }
+interface Frame { data: string; offset: number; active: boolean; title?: string; }
+
+const frameFields = { data: text, offset: finite, active: flag, title: optional(text) };
+const readFrame = reader(shape<Frame>(frameFields), 'terminal frame');
+const readAttachment = reader(shape<Frame & { handle: string }>({ handle: text, ...frameFields }), 'terminal attachment');
 
 export async function attachTerminal(ticket: string): Promise<void> {
   const input = process.stdin;
@@ -60,12 +65,12 @@ export async function attachTerminal(ticket: string): Promise<void> {
     void (async () => {
       while (dirty && !signal.signal.aborted) {
         dirty = false;
-        await display(await client.call<Frame>('terminal.external.read', { handle }, signal.signal));
+        await display(await client.call('terminal.external.read', { handle }, signal.signal).then(readFrame));
       }
     })().catch(failed).finally(() => { reading = false; if (dirty && !signal.signal.aborted) update() });
   };
   try {
-    const starting = await client.call<Frame>('terminal.external.attach', { ticket });
+    const starting = await client.call('terminal.external.attach', { ticket }).then(readAttachment);
     handle = starting.handle;
     input.setRawMode(true);
     raw = true;
@@ -93,7 +98,7 @@ export async function attachTerminal(ticket: string): Promise<void> {
       input.setRawMode(wasRaw);
     }
     if (handle) {
-      const detached = await client.call<boolean>('terminal.external.detach', { handle }, AbortSignal.timeout(1200)).catch(() => undefined);
+      const detached = await client.call('terminal.external.detach', { handle }, AbortSignal.timeout(1200)).then(reader(flag)).catch(() => undefined);
       // Revocation and an agent closing the terminal both invalidate the handle
       // before the next read. Only a confirmed release is a normal remote exit.
       if (detached === false) failure = undefined;

@@ -1,3 +1,4 @@
+import { reader, text } from '@mokrew/contracts/response-checks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { connect, type Client } from '@mokrew/tree/transport';
 
@@ -23,7 +24,7 @@ export async function chromeNative(args: string[]): Promise<number> {
       if (!client) await delay(500, undefined, { signal });
     }
     if (!client) throw new Error('本机 Mokrew 运行端尚未启动');
-    id = await client.call<string>('browser.extension.join', { extension }, signal);
+    id = await client.call('browser.extension.join', { extension }, signal).then(reader(text));
     const owner = id;
     const active = client;
     receiving = (async () => {

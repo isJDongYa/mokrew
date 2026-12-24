@@ -1,9 +1,10 @@
+import { readSnapshot } from '@mokrew/workbench/action-results';
+import { readDraft, readMessageReceipt } from '@mokrew/contracts/action-results';
 import type { Draft, Session, Workspace } from '@mokrew/contracts/schema';
 import { providerModels, withDefaultThinking } from '@mokrew/contracts/schema';
 import { receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import type { Client } from '@mokrew/tree/transport';
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
-import type { RequestState } from './conversation.js';
 import { pageKey, Profile, selectNumber } from './profile.js';
 
 export class Context {
@@ -24,13 +25,13 @@ export class Context {
 
   static async open(client: Client, profile: Profile, signal: AbortSignal, remote = false): Promise<Context> {
     const load = async () => new Context(client,
-      await client.call<Snapshot>('runtime.snapshot', {}, AbortSignal.any([signal, AbortSignal.timeout(sendConfirmationMs)])), profile, signal, remote);
+      await client.call('runtime.snapshot', {}, AbortSignal.any([signal, AbortSignal.timeout(sendConfirmationMs)])).then(readSnapshot), profile, signal, remote);
     const context = await load();
     if (!context.page || !context.workspace) return context;
     const pending = context.state.submissions[context.page];
     if (!pending) return context;
     const lookup = AbortSignal.any([signal, AbortSignal.timeout(receiptLookupMs)]);
-    const previous = await client.call<RequestState | null>('message.receipt', { requestId: pending.requestId, optional: true }, lookup)
+    const previous = await client.call('message.receipt', { requestId: pending.requestId, optional: true }, lookup).then(readMessageReceipt)
       .catch(() => { signal.throwIfAborted(); return null });
     if (!previous) return context;
     const session = context.snapshot.sessions.find(item => item.id === previous.receipt.sessionId);
@@ -40,8 +41,8 @@ export class Context {
     return load();
   }
 
-  call<T = unknown>(action: string, args: Record<string, unknown> = {}) {
-    return this.client.call<T>(action, args, this.signal);
+  call(action: string, args: Record<string, unknown> = {}) {
+    return this.client.call(action, args, this.signal);
   }
 
   needWorkspace(): Workspace {
@@ -68,7 +69,7 @@ export class Context {
 
   async draft(): Promise<Draft> {
     const target = this.draftTarget(false);
-    if (target.session || target.slot) return this.call<Draft>('draft.show', target);
+    if (target.session || target.slot) return this.call('draft.show', target).then(readDraft);
     return { kind: 'message', target: 'workspace:' + target.workspace, body: '', version: 0, references: [] };
   }
 

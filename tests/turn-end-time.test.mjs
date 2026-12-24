@@ -21,13 +21,15 @@ test('an unfinished, retried or undated turn has no completion clock', () => {
 })
 
 test('CLI returns the original reply for JSON and redirected output', async () => {
-  const turn = { status: 'complete', endedAt, steps: [{ kind: 'assistant', text: 'fixture reply', tools: [] }] }
+  const turn = { id: 't', status: 'complete', startedAt: endedAt, endedAt, stage: 'model',
+    input: { requestId: 'r', text: 'test', prompt: 'test', source: { kind: 'user' }, references: [], at: endedAt },
+    supplements: [], cancelledSupplements: [], children: [], steps: [{ kind: 'assistant', text: 'fixture reply', tools: [] }] }
   assert.equal(terminalTurnText('fixture reply', turn, true), 'fixture reply')
   const receipt = { requestId: 'r', sessionId: 's', state: 'complete' }
   const client = { call(action) {
     if (action === 'message.observe') return { receipt, status: 'complete' }
     assert.equal(action, 'message.receipt')
-    return { receipt, turn }
+    return { receipt, sessionId: receipt.sessionId, turn }
   } }
   for (const json of [true, false]) {
     const result = await waitForReply(client, receipt, json, new AbortController().signal)

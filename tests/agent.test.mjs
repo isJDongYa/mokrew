@@ -1881,8 +1881,11 @@ test('CLI reconnects only for reads and warns when the interrupted tool may have
     async call(action, args) {
       calls.push([action, args.id ?? args.requestId]);
       if (calls.length === 1) throw new TypeError('fetch failed');
-      return { receipt: { ...receipt, state: 'failed' }, turn: {
-        status: 'failed', steps: [{ kind: 'assistant', text: '', tools: [{ uncertainty: 'interrupted' }] }],
+      return { receipt: { ...receipt, state: 'failed' }, sessionId: receipt.sessionId, turn: {
+        id: 't', status: 'failed', stage: 'tools', startedAt: '2026-01-01T00:00:00Z',
+        input: { requestId: receipt.requestId, text: '', prompt: '', source: { kind: 'user' }, references: [], at: '2026-01-01T00:00:00Z' },
+        supplements: [], cancelledSupplements: [], children: [],
+        steps: [{ kind: 'assistant', text: '', tools: [{ id: 'c', name: 'terminal_run', input: {}, state: 'uncertain', uncertainty: 'interrupted' }] }],
       } };
     },
   }, receipt, true, wait());
@@ -1895,10 +1898,25 @@ test('CLI reconnects only for reads and warns when the interrupted tool may have
   assert.equal(attempts, 1, 'a rejected request must not be polled again');
 });
 
+test('CLI rejects a malformed receipt without retrying or rendering a partial turn', async () => {
+  const receipt = { sessionId: 'session', requestId: 'original', state: 'complete' };
+  const calls = [];
+  const client = { async call(action) {
+    calls.push(action);
+    if (action === 'message.observe') return { receipt, status: 'complete' };
+    return { receipt, sessionId: receipt.sessionId, turn: { status: 'complete', steps: 'invalid' } };
+  } };
+  const result = await waitForReply(client, receipt, true, wait());
+  assert.equal(result.exit, 1);
+  assert.match(result.notice, /message receipt/u);
+  assert.deepEqual(result.data, { ...receipt, state: 'detached' });
+  assert.deepEqual(calls, ['message.observe', 'message.receipt']);
+});
+
 test('CLI stops waiting if the original goal is removed or paused', async () => {
   const receipt = { sessionId: 'session', requestId: 'request', state: 'complete' };
-  for (const goal of [null, { id: 'goal', status: 'paused', reason: 'Waiting for input' }]) {
-    const result = await waitForReply({ async call() { return { receipt, goal } } }, receipt, true, wait(), 'goal');
+  for (const goal of [null, { id: 'goal', objective: 'test', status: 'paused', reason: 'Waiting for input' }]) {
+    const result = await waitForReply({ async call() { return { receipt, goal, sessionId: receipt.sessionId } } }, receipt, true, wait(), 'goal');
     assert.equal(result.exit, 1);
     assert.equal(result.data.state, goal?.status ?? 'detached');
   }

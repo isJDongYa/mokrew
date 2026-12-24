@@ -47,7 +47,7 @@ export class LinkedBrowserHost implements BrowserHost {
     return {
       command: async (method, params) => {
         await created;
-        return host.channel.call('browser.command', { id, method, params });
+        return host.channel.call('browser.command', { id, method, params }).then(record);
       },
       close: () => {
         this.remove(host, id);

@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+import { readPartialSnapshot, readSnapshot } from '@mokrew/workbench/action-results';
+import { readAccountStatus, readConversationReferences, readMessageQueue, readMessageReceipt, readReceipt, readRuntimeConnection, readSession, readTemplate, readWorkbenchRecord, readWorkbenchRecords, readWorkspace } from '@mokrew/contracts/action-results';
+import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -9,7 +12,7 @@ import { accountPage } from '@mokrew/contracts/account';
 import type { AccountStatus } from '@mokrew/contracts/account';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
 import { approvalTargetLabel, providerModels, withDefaultThinking, canAssociateWorkspace, checkingGoal, defaultPromptId, errorText, resumableTurn } from '@mokrew/contracts/schema';
-import type { ModelSelection, Receipt, Session, Template, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
+import type { ModelSelection, Session, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticLifetimeMs, diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { pendingMessages, queueCommand, type PendingItem, type PendingAction } from '@mokrew/contracts/pending';
 import { mergeReferences, parseReferences, referenceKey, referenceLabel } from '@mokrew/contracts/references';
@@ -200,8 +203,8 @@ class Tui {
     }, diagnosticLifetimeMs);
     this.statusTimer.unref();
   };
-  call = <T>(action: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T> =>
-    this.client.call<T>(action, args, signal ?? this.lifetime.signal);
+  call = (action: string, args?: Record<string, unknown>, signal?: AbortSignal) =>
+    this.client.call(action, args, signal ?? this.lifetime.signal);
   async setLanguage(language: string): Promise<void> {
     if (language === this.language()) return;
     await this.call('settings.set', { values: { appearance: { language } } });
@@ -330,9 +333,9 @@ class Tui {
     const previous = this.draftWrites.get(write.slot);
     const persist = async () => {
       const saving = signal ?? AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(sendConfirmationMs)]);
-      const saved = await this.call<WorkbenchRecord>('workbench.save', {
+      const saved = await this.call('workbench.save', {
         kind: 'composer', ...write, composerRevision: guard ? this.draftRevisions.get(write.slot) ?? 0 : undefined,
-      }, saving);
+      }, saving).then(readWorkbenchRecord);
       this.draftRevisions.set(write.slot, saved.revision);
       if (this.dirtyDrafts.get(write.slot)?.value === write.value) {
         this.dirtyDrafts.delete(write.slot);
@@ -393,7 +396,7 @@ class Tui {
         draftRevision = (await this.writeDraft(write, undefined, true)).revision;
       }
       const command = saving ? queueEditCommand(session.id, draft) : queueCommand(session, action, item, position);
-      const result = await this.call<{ restored?: WorkbenchRecord }>('message.queue', { ...command, destination: 'composer', draftRevision });
+      const result = await this.call('message.queue', { ...command, destination: 'composer', draftRevision }).then(readMessageQueue);
       if (result.restored) {
         const restored=readComposerDraft(result.restored.value);
         if(!restored)throw new Error(this.tr('draftRecoveryFailed'));
@@ -517,11 +520,11 @@ class Tui {
     this.surface.repaint('input');
     try {
       const saved = await this.writeDraft(write);
-      const result = await confirmSubmission(signal => this.call<Receipt>('message.send', {
+      const result = await confirmSubmission(signal => this.call('message.send', {
         composer: { key: saved.key, revision: saved.revision }, ...submission, session: id, model: this.chatModels(session).selection,
         text: value.text, references: write.value.references, expectedTurnId: value.replace?.turnId, expectedInputId: value.replace?.requestId,
-      }, signal), async signal => (await this.call<{ receipt: Receipt } | null>('message.receipt',
-        { requestId: submission.requestId, optional: true }, signal))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
+      }, signal).then(readReceipt), async signal => (await this.call('message.receipt',
+        { requestId: submission.requestId, optional: true }, signal).then(readMessageReceipt))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
       if (value.pendingRequestId && result.submissionId !== submission.submissionId) {
         this.setDraft({ ...value, submission: undefined, pendingRequestId: undefined }, false);
         this.notify(this.tr('previousDraftAccepted'));
@@ -552,9 +555,9 @@ class Tui {
     this.pending = 'sending';
     this.surface.repaint('input');
     try {
-      await confirmSubmission(signal => this.call<Receipt>('message.retry', attempt, signal),
-        async signal => (await this.call<{ receipt: Receipt } | null>('message.receipt',
-          { requestId: attempt.requestId, optional: true }, signal))?.receipt);
+      await confirmSubmission(signal => this.call('message.retry', attempt, signal).then(readReceipt),
+        async signal => (await this.call('message.receipt',
+          { requestId: attempt.requestId, optional: true }, signal).then(readMessageReceipt))?.receipt);
       this.retryAttempt = undefined;
       await this.refresh();
     } finally { this.pending = undefined }
@@ -704,7 +707,7 @@ class Tui {
     const session = this.currentSession();
     const prompt = this.systemPrompt();
     const value = await readSystemPrompt(prompt, session?.promptLanguage ?? this.language(),
-      args => this.call<Template>('template.show', args));
+      args => this.call('template.show', args).then(readTemplate));
     if (!value) throw new Error(this.tr('tuiPromptUnavailable'));
     const lines = [[value.name, value.id, value.language].filter(Boolean).join(' · '), '', value.body,
       ...(session && !session.template && session.systemPrompt ? ['', this.tr('tuiSessionInstructions'), session.systemPrompt] : [])];
@@ -771,7 +774,7 @@ class Tui {
         ], 'cancel');
       } },
       { id: 'read', label: this.tr('tuiArchiveRead'), use: async () => {
-        const saved = await this.call<Session>('session.archive.show', { id: session.id });
+        const saved = await this.call('session.archive.show', { id: session.id }).then(readSession);
         const lines = saved.turns.flatMap((turn, index) => [String(index + 1) + ' · ' + this.tr('tuiCopyUser'), turn.input.text,
           ...turn.input.references.map(referenceLabel), ...turn.steps.flatMap(step => step.kind === 'supplement'
             ? [this.tr('tuiCopyUser'), step.input.text] : [step.text, ...step.tools.map(tool => tool.name + ' · ' + tool.state)])]);
@@ -913,8 +916,8 @@ class Tui {
     const previous = model?.value;
     this.checkingReferences++;
     try {
-      const validated = await this.call<ConversationReference[]>('reference.validate', { session, workspace, references: parseReferences(items) },
-        AbortSignal.timeout(sendConfirmationMs));
+      const validated = await this.call('reference.validate', { session, workspace, references: parseReferences(items) },
+        AbortSignal.timeout(sendConfirmationMs)).then(readConversationReferences);
       if (this.data.tree !== tree || this.draftKey() !== slot || this.pending || this.pendingReview()) return;
       const draft = this.draft();
       const references = mergeReferences(draft.references, validated);
@@ -1164,7 +1167,7 @@ class Tui {
   private async accountAction(action: 'login' | 'cancel' | 'logout') {
     const local = this.accountClient;
     if (!local) throw new Error(this.tr('accountUnavailable'));
-    const next = await local.call<AccountStatus>('account.' + action, {}, this.lifetime.signal);
+    const next = await local.call('account.' + action, {}, this.lifetime.signal).then(readAccountStatus);
     if (this.ssh?.state.target) this.localAccount = next;
     else await this.refresh();
     if (action !== 'login') return;
@@ -1187,7 +1190,7 @@ class Tui {
     ], 'cancel');
   }
   private async runtimeStatus() {
-    const info = await this.call<{ pid: number; version: string; mode?: string; directory?: string }>('runtime.status');
+    const info = await this.call('runtime.status').then(reader(shape({ pid: finite, version: text, mode: optional(text), directory: optional(text) })));
     const target = this.ssh?.state.target;
     const host = target ? this.tr('runtimeRemote', { host: target.host }) : this.ssh ? this.tr('runtimeLocal') : 'Mokrew';
     this.textDialog(this.tr('tuiRuntime'), [host, 'Mokrew ' + info.version + ' · PID ' + info.pid, info.mode ?? '', info.directory ?? '',
@@ -1254,7 +1257,7 @@ class Tui {
       id: choice.value, label: choice.label, detail: choice.detail, close: false, use: () => this.completeCommand(command, choice.value),
     })));
     layer.command = command;
-    if (this.ssh) void this.ssh.client.call<RuntimeConnection>('runtime.ssh.status').then(state => {
+    if (this.ssh) void this.ssh.client.call('runtime.ssh.status').then(readRuntimeConnection).then(state => {
       this.ssh!.state = state;
       if (!this.stopped) this.surface.repaint();
     }).catch(() => {});
@@ -1329,7 +1332,7 @@ class Tui {
       let ready = false;
       let prompt: string | undefined;
       try {
-        let state = await client.call<RuntimeConnection>('runtime.ssh.connect', { host });
+        let state = await client.call('runtime.ssh.connect', { host }).then(readRuntimeConnection);
         id = state.attempt?.id;
         while (stillOpen() && id) {
           const attempt = state.attempt;
@@ -1346,7 +1349,7 @@ class Tui {
             this.surface.repaint();
           }
           await delay(150, undefined, { signal: this.lifetime.signal });
-          state = await client.call<RuntimeConnection>('runtime.ssh.status', {}, this.lifetime.signal);
+          state = await client.call('runtime.ssh.status', {}, this.lifetime.signal).then(readRuntimeConnection);
         }
       } catch (error) {
         if (stillOpen()) { this.closeLayers(); this.notify(errorText(error), 'danger'); this.surface.repaint() }
@@ -1626,7 +1629,7 @@ class Tui {
         }
       }, undefined, 'tree:workspace') },
       { id: 'tree:add', label: this.tr('addWorkspace'), use: () => this.ask(this.tr('path'), async path => {
-        const workspace = await this.call<Workspace>('workspace.add', { path });
+        const workspace = await this.call('workspace.add', { path }).then(readWorkspace);
         this.newSession(workspace.id);
       }) },
       { id: 'tree:archive', label: this.tr('archive'), use: () => this.openPage('archive') },
@@ -2228,14 +2231,14 @@ class Tui {
     if (this.snapshotRequest) return this.snapshotRequest;
     const revision = this.data.revision;
     const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(sendConfirmationMs)]);
-    const request = this.call<Omit<Snapshot, 'sessions'> & { sessions?: Snapshot['sessions'] }>('runtime.snapshot', {
+    const request = this.call('runtime.snapshot', {
       sessionRevision: this.data.revision, sessionBoot: this.data.cursor.boot,
-    }, signal).then(async next => {
+    }, signal).then(readPartialSnapshot).then(async next => {
       const previous = this.data.cursor;
       if (next.cursor.boot === previous.boot && next.cursor.sequence < previous.sequence) return;
       if (next.tree !== this.data.tree) throw new Error(this.tr('eventConnectionFailed'));
       if (next.revision !== revision || next.cursor.boot !== previous.boot || this.remoteOffline) {
-        this.acceptDrafts(await this.call<WorkbenchRecord[]>('workbench.list', {}, signal));
+        this.acceptDrafts(await this.call('workbench.list', {}, signal).then(readWorkbenchRecords));
       }
       this.data = { ...next, sessions: next.sessions ?? this.data.sessions };
     }).finally(() => { this.snapshotRequest = undefined });
@@ -2249,7 +2252,7 @@ class Tui {
     // The routed event stream already represents this TUI for runtime ownership.
     while (!signal.aborted) {
       try {
-        const next = await local.call<AccountStatus>('account.status', {}, AbortSignal.any([signal, AbortSignal.timeout(5000)]));
+        const next = await local.call('account.status', {}, AbortSignal.any([signal, AbortSignal.timeout(5000)])).then(readAccountStatus);
         const dirty = JSON.stringify(next) !== JSON.stringify(this.localAccount);
         this.localAccount = next;
         if (dirty && !signal.aborted) this.surface.repaint();
@@ -2340,21 +2343,21 @@ export async function runTui(): Promise<void> {
     const root = storagePaths().tui;
     mkdirSync(root, { recursive: true, mode: 0o700 });
     const control = runtime.client;
-    let state = runtime.local ? await control.call<RuntimeConnection>('runtime.ssh.status').catch(() => undefined) : undefined;
+    let state = runtime.local ? await control.call('runtime.ssh.status').then(readRuntimeConnection).catch(() => undefined) : undefined;
     await withTuiFramework(async framework => {
       let notice = '';
       for (;;) {
         const client = state?.target ? await connectLocal(dataDirectory(), 'tui', { scope, route: state.target.route }) : control;
         if (!client) throw new Error('本机运行端未启动');
-        const snap = await client.call<Snapshot>('runtime.snapshot', {}, AbortSignal.timeout(sendConfirmationMs));
+        const snap = await client.call('runtime.snapshot', {}, AbortSignal.timeout(sendConfirmationMs)).then(readSnapshot);
         const file = join(root, encodeURIComponent(snap.tree) + '.json');
-        const drafts = await client.call<WorkbenchRecord[]>('workbench.list', {}, AbortSignal.timeout(sendConfirmationMs));
+        const drafts = await client.call('workbench.list', {}, AbortSignal.timeout(sendConfirmationMs)).then(readWorkbenchRecords);
         const tui = new Tui(client, snap, file, drafts, framework.createSurface(), runtime.exitAffectsOthers,
           state && { client: control, state }, runtime.local ? control : undefined);
         if (notice) { tui.notify(notice, 'danger'); notice = '' }
         const next = await tui.run();
         if (!next) break;
-        try { state = await control.call<RuntimeConnection>('runtime.ssh.' + next.action, next.action === 'use' ? { id: next.id } : {}) }
+        try { state = await control.call('runtime.ssh.' + next.action, next.action === 'use' ? { id: next.id } : {}).then(readRuntimeConnection) }
         catch (error) {
           notice = errorText(error);
           if (next.action === 'use') await control.call('runtime.ssh.cancel', { id: next.id }, AbortSignal.timeout(1000)).catch(() => {});

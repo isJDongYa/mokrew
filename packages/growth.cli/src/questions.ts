@@ -1,6 +1,7 @@
+import { readSession } from '@mokrew/contracts/action-results';
+import { flag, reader, shape } from '@mokrew/contracts/response-checks';
 import { createInterface } from 'node:readline/promises';
 import { answerText, pendingQuestions, validAnswer, type PendingQuestion } from '@mokrew/contracts/questions';
-import type { Session } from '@mokrew/contracts/schema';
 import { QuestionForms, type QuestionForm } from '@mokrew/workbench/question-ui';
 import type { Context } from './context.js';
 import { interactiveTerminal, safeTerminal, type Result } from './conversation.js';
@@ -16,7 +17,7 @@ export function listQuestions(context: Context): Result {
 
 async function submit(context: Context, request: PendingQuestion, answers: unknown): Promise<Result> {
   const { sessionId, turnId, requestId } = request;
-  const data = await context.call<{ skipped: boolean }>('question.answer', { sessionId, turnId, requestId, answers });
+  const data = await context.call('question.answer', { sessionId, turnId, requestId, answers }).then(reader(shape({ skipped: flag })));
   return { data, text: data.skipped ? '已跳过此组问题' : '已提交整组回答。用 mk ss wait 等待回复，或用 mk ss ct 查看结果。' };
 }
 
@@ -57,7 +58,7 @@ export async function answerQuestions(context: Context, json: boolean, selector?
       if (line === ':q') break;
       const choose = /^:g\s*(\d+)$/u.exec(line);
       if (line === ':g' || choose) {
-        forms.sync(await context.call<Session>('session.show', { id: target.sessionId }));
+        forms.sync(await context.call('session.show', { id: target.sessionId }).then(readSession));
         if (!forms.current) return { data: null, notice: '当前会话没有待回答的问题' };
         if (choose) {
           const next = Number(choose[1]) - 1;

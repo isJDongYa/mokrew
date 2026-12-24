@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { Stats } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
@@ -41,7 +42,7 @@ export class FileChanges {
   }
 
   observe(client: unknown, paths: unknown): FileRevisions {
-    if (typeof client !== 'string' || !/^[\da-f-]{36}$/iu.test(client) || !Array.isArray(paths) || paths.length > 512) {
+    if (typeof client !== 'string' || !/^[\da-f-]{36}$/iu.test(client) || !isList(paths) || paths.length > 512) {
       throw new Error('文件观察请求无效');
     }
     const previous = this.clients.get(client);
@@ -51,7 +52,7 @@ export class FileChanges {
     }
     if (!previous && this.clients.size >= 32) throw new Error('活动的文件观察客户端过多');
     const next = new Map<string, WatchedPath>();
-    for (const raw of paths as unknown[]) {
+    for (const raw of paths) {
       if (!raw || typeof raw !== 'object' || !('kind' in raw) || !('path' in raw)) continue;
       const { kind, path } = raw;
       if ((kind !== 'file' && kind !== 'directory' && kind !== 'tree')
