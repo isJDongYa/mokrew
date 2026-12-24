@@ -119,8 +119,9 @@ export function applyXlsxWorkbookAstCommand(ast: SpreadsheetSnapshot, command: S
     if(!result.changed)return result;
     const edits=compactTableRules(ast,result.ast.gridEdits.at(-1));
     for(const edit of edits){
-      const apply=(edit as Record<string, any>).ruleId?applyConditionalFormattingMutation:applyDataValidationMutation;
-      const updated=apply(result.ast,edit,options.allocateObjectIdentity);
+      const updated=edit.kind==='sheet.deleteConditionalFormattingRule'||edit.kind==='sheet.setConditionalFormattingRule'
+        ? applyConditionalFormattingMutation(result.ast,edit,options.allocateObjectIdentity)
+        : applyDataValidationMutation(result.ast,edit,options.allocateObjectIdentity);
       if(!updated.changed)continue;
       result=Object.freeze({...result,ast:updated.ast,
         changedNodeIds:Object.freeze([...new Set([...result.changedNodeIds,...updated.changedNodeIds])]),
@@ -131,8 +132,13 @@ export function applyXlsxWorkbookAstCommand(ast: SpreadsheetSnapshot, command: S
   if (command.kind === 'sheet.setConditionalFormattingRule' || command.kind === 'sheet.deleteConditionalFormattingRule') {
     return applyConditionalFormattingMutation(ast, command, options.allocateObjectIdentity);
   }
-  if (command.kind === 'sheet.setDataValidation' || command.kind === 'sheet.deleteDataValidation') {
-    return applyDataValidationMutation(ast, command, options.allocateObjectIdentity);
+  if (command.kind === 'sheet.setDataValidation') {
+    const {sheetId,source,ranges,type} = command;
+    return applyDataValidationMutation(ast, {...command,kind:command.kind,sheetId,source,ranges,type}, options.allocateObjectIdentity);
+  }
+  if (command.kind === 'sheet.deleteDataValidation') {
+    const {sheetId,validationId} = command;
+    return applyDataValidationMutation(ast, {...command,kind:command.kind,sheetId,validationId}, options.allocateObjectIdentity);
   }
   if (command.kind === 'sheet.setAutoFilterColumn' ||
       command.kind === 'sheet.setAutoFilter' && !ast.worksheets.get(command.sheetId)?.pages)
@@ -410,7 +416,7 @@ function conditionalStyle(input: Record<string, any>) {
   });
 }
 
-function applyDataValidationMutation(ast: SpreadsheetSnapshot, command: SpreadsheetEdit, allocateObjectIdentity: any) {
+function applyDataValidationMutation(ast: SpreadsheetSnapshot, command: Parameters<typeof planXlsxDataValidationEdit>[1], allocateObjectIdentity: Parameters<typeof planXlsxDataValidationEdit>[2]) {
   const sheet = ast.worksheets.get(command.sheetId);
   if (!sheet || sheet.opaqueSource) throw new Error(`XLSX worksheet is unavailable: ${command.sheetId}`);
   const { validations, collections, existing, rule, uid, edit = command } = planXlsxDataValidationEdit(sheet, command, allocateObjectIdentity);
@@ -418,7 +424,9 @@ function applyDataValidationMutation(ast: SpreadsheetSnapshot, command: Spreadsh
       && JSON.stringify(collections) === JSON.stringify(sheet.dataValidationCollections)) {
     return Object.freeze({ ...noChange(ast), validateMaterialization: true });
   }
-  const nodeId = `xlsx:validation:${rule?.id ?? existing.id}`;
+  const target = rule ?? existing;
+  if (!target) throw new Error('XLSX validation edit needs an existing or replacement rule');
+  const nodeId = `xlsx:validation:${target.id}`;
   const meta = markXlsxNodeEdited(ast.meta);
   const worksheets = new Map(ast.worksheets);
   worksheets.set(sheet.id, Object.freeze({ ...sheet, meta: markXlsxNodeEdited(sheet.meta),

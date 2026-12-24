@@ -136,7 +136,6 @@
   "packages/growth.document.xlsx/src/engine/xlsxRuntime/spreadsheet/analysisReportEditor.ts": {"unsafe-value":6},
   "packages/growth.document.xlsx/src/engine/xlsxRuntime/spreadsheet/commandProtocol.ts": {"explicit-any":52,"unsafe-value":88},
   "packages/growth.document.xlsx/src/engine/xlsxRuntime/spreadsheet/dataCompactionEditor.ts": {"unsafe-value":10},
-  "packages/growth.document.xlsx/src/engine/xlsxRuntime/spreadsheet/dataValidationEditor.ts": {"explicit-any":12,"unsafe-value":70},
   "packages/growth.document.xlsx/src/engine/xlsxRuntime/spreadsheet/dynamicSpillCommands.ts": {"unsafe-value":81,"explicit-any":8},
   "packages/growth.document.xlsx/src/engine/xlsxRuntime/spreadsheet/layoutMetrics.ts": {"explicit-any":21,"unsafe-value":110},
   "packages/growth.document.xlsx/src/engine/xlsxRuntime/spreadsheet/mergedCellEditor.ts": {"explicit-any":9,"unsafe-value":39},

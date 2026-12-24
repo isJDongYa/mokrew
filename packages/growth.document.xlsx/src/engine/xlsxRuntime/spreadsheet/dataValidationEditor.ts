@@ -51,7 +51,7 @@ function validationTarget(sheet: XlsxWorksheetModel, edit: XlsxSetDataValidation
     }
     if (moving && sheet.dataValidations.some(rule => rule.source === 'base' && rule.uid === existing.uid))
         throw new Error('XLSX quoted validation would duplicate a base rule UID');
-    return { ...edit, source: 'base', collection, referenceState: undefined };
+    return { ...edit, source: 'base' as const, collection, referenceState: undefined };
 }
 export function applyXlsxSetDataValidationEdit(entries: Map<string, Uint8Array>, edit: XlsxSetDataValidationEdit, plannedUid?: string): readonly string[] {
     const before = snapshotXlsxPartState(entries);
@@ -106,30 +106,39 @@ export function applyXlsxDeleteDataValidationEdit(entries: Map<string, Uint8Arra
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function planXlsxDataValidationEdit(sheet: Record<string, any>, edit: Record<string, any>, allocateObjectIdentity = newXlsxObjectIdentity) {
-    const existing = sheet.dataValidations.find(({ id }: { id: string }) => id === edit.validationId);
-    if (edit.validationId !== undefined && !existing)
-        throw new Error(`XLSX data validation was not found: ${edit.validationId}`);
-    if (edit.kind === 'sheet.deleteDataValidation') {
+type Collections = XlsxWorksheetModel['dataValidationCollections'];
+export type ValidationEdit =
+    | XlsxSetDataValidationEdit & {kind:'sheet.setDataValidation'}
+    | XlsxDeleteDataValidationEdit & {kind:'sheet.deleteDataValidation'};
+export function planXlsxDataValidationEdit(sheet: XlsxWorksheetModel, command: ValidationEdit, allocateObjectIdentity = newXlsxObjectIdentity) {
+    const existing = sheet.dataValidations.find(({id}) => id === command.validationId);
+    if (command.validationId !== undefined && !existing)
+        throw new Error(`XLSX data validation was not found: ${command.validationId}`);
+    if (command.kind === 'sheet.deleteDataValidation') {
         if (!existing) throw new Error('XLSX data validation ID is required');
-        return { validations: indexedRules(sheet.dataValidations.filter((rule: any) => rule !== existing)),
-            collections: updateCollections(sheet.dataValidationCollections, existing.source,
-                sheet.dataValidations.filter((rule: Record<string, any>) => rule !== existing && rule.source === existing.source).length), existing };
+        const validations = indexedRules(sheet.dataValidations.filter(rule => rule !== existing));
+        return {validations, collections: updateCollections(sheet.dataValidationCollections, existing.source,
+            validations.filter(rule=>rule.source===existing.source).length), existing};
     }
-    validateXlsxDataValidationRule(edit as Parameters<typeof validateXlsxDataValidationRule>[0]);
-    validateCollectionEdit(edit.collection);
-    edit = validationTarget(sheet as XlsxWorksheetModel, edit as XlsxSetDataValidationEdit, existing);
-    if (edit.type === 'custom' && edit.formula1 !== existing?.formula1) parseXlsxFormula(edit.formula1);
+    validateXlsxDataValidationRule(command);
+    validateCollectionEdit(command.collection);
+    const edit = {...validationTarget(sheet, command, existing),kind:command.kind};
+    if (edit.type === 'custom' && edit.formula1 !== existing?.formula1) {
+        if (typeof edit.formula1 !== 'string') throw new TypeError('XLSX custom validation requires a formula');
+        parseXlsxFormula(edit.formula1);
+    }
     const uid = existing?.uid ?? allocateObjectIdentity();
     const ns = OOXML_NAMESPACE.spreadsheetml;
     const root = ooxmlElement(ooxmlName('', 'worksheet', ns));
     const container = ensureValidationContainer(root, ns, edit.source);
-    container.children.push(createValidationElement(root, container, ns, edit as XlsxSetDataValidationEdit, uid));
+    container.children.push(createValidationElement(root, container, ns, edit, uid));
     const semantic = edit.source === 'base' && edit.listText
         ? processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_XLSX_NAMESPACES).children[0] : root;
-    const rule = parseXlsxWorksheetDataValidations(semantic as OoxmlXmlElement, sheet.id, ns, root).validations[0]!;
+    if (semantic?.kind !== 'element') throw new Error('Missing XLSX data validation worksheet');
+    const rule = parseXlsxWorksheetDataValidations(semantic, sheet.id, ns, root).validations[0];
+    if (!rule) throw new Error('Missing XLSX data validation rule');
     const sameCollection = existing?.source === edit.source;
-    const candidates = sheet.dataValidations.flatMap((item: any) => item === existing ? sameCollection ? [rule] : [] : [item]);
+    const candidates = sheet.dataValidations.flatMap(item => item === existing ? sameCollection ? [rule] : [] : [item]);
     if (!sameCollection) candidates.push(rule);
     const validations = indexedRules(candidates);
     const collections = { ...sheet.dataValidationCollections };
@@ -138,26 +147,26 @@ export function planXlsxDataValidationEdit(sheet: Record<string, any>, edit: Rec
         if (left) collections[existing.source] = withCount(collections[existing.source], left);
         else delete collections[existing.source];
     }
-    collections[edit.source] = editedCollection(collections[edit.source], edit as XlsxSetDataValidationEdit,
-        validations.filter(item => item.source === edit.source).length);
-    return { validations, collections: Object.freeze(collections), uid, existing, edit,
-        rule: validations.find(item => item.source === rule.source && item.index === (sameCollection
-            ? existing.index : validations.filter(item => item.source === rule.source).length - 1)) };
+    const count = validations.filter(item=>item.source===edit.source).length;
+    collections[edit.source] = editedCollection(collections[edit.source], edit, count);
+    const index = sameCollection && existing ? existing.index : count - 1;
+    const assigned = validations.find(item => item.source === rule.source && item.index===index);
+    if (!assigned) throw new Error('Missing XLSX data validation identity');
+    return { validations, collections: Object.freeze(collections), uid, existing, edit, rule: assigned };
 }
-function withCount(collection: any, count: number) {
+function withCount(collection: XlsxDataValidationCollectionModel|undefined, count: number) {
+    if (!collection) throw new Error('Missing XLSX data validation collection');
     return Object.freeze({ ...collection, count, actualCount: count });
 }
-function updateCollections(collections: any, source: any, count: number) {
+function updateCollections(collections: Collections, source: XlsxDataValidationSource, count: number) {
     const next = { ...collections };
     if (count) next[source] = withCount(next[source], count);
     else delete next[source];
     return Object.freeze(next);
 }
-function indexedRules(rules: any[]) {
+function indexedRules(rules: readonly XlsxDataValidationModel[]) {
     return Object.freeze(['base', 'x14'].flatMap(source => rules.filter(rule => rule.source === source)
-        .map((rule, index: number) => {
-            return index === rule.index ? rule : Object.freeze({ ...rule, index });
-        })));
+        .map((rule, index) => index === rule.index ? rule : Object.freeze({ ...rule, index }))));
 }
 function editedCollection(previous: XlsxDataValidationCollectionModel | undefined, edit: XlsxSetDataValidationEdit, count?: number) {
     const xWindow = edit.collection?.xWindow === null ? undefined :
@@ -165,7 +174,7 @@ function editedCollection(previous: XlsxDataValidationCollectionModel | undefine
     const yWindow = edit.collection?.yWindow === null ? undefined :
         edit.collection?.yWindow ?? (previous?.explicitYWindow ? previous.yWindow : undefined);
     return dataValidationCollection(edit.source, edit.collection?.disablePrompts ?? previous?.disablePrompts ?? false,
-        xWindow, yWindow, count, count!);
+        xWindow, yWindow, count, count ?? 0);
 }
 function resolveContext(entries: Map<string, Uint8Array>, sheetId: string): WorksheetContext {
     if (!sheetId)
@@ -286,7 +295,8 @@ export function writeValidationUid(root: OoxmlXmlElement, element: OoxmlXmlEleme
     ensureIgnorablePrefix(root, prefix);
 }
 export function retainXlsxValidationIdentities(root: OoxmlXmlElement, spreadsheetNamespace: string, rules: Iterable<{index:number;uid?:string;source:string}>) {
-    for (const [source, collection] of Map.groupBy(rules, rule => (rule as { source: any }).source)) {
+    for (const [source, collection] of Map.groupBy(rules, rule => rule.source)) {
+        if (source !== 'base' && source !== 'x14') throw new Error('Unexpected XLSX validation source: '+source);
         const container = findValidationContainer(root, spreadsheetNamespace, source);
         for (const { index, uid } of collection) {
             const element = validationElement(container, index);
@@ -366,7 +376,7 @@ function insertWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, eleme
         && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, element);
 }
-function applyCollectionAttributes(element: OoxmlXmlElement, value: { readonly disablePrompts: boolean; readonly xWindow?: number; readonly yWindow?: number; explicitXWindow?: any; explicitYWindow?: any }): void {
+function applyCollectionAttributes(element: OoxmlXmlElement, value: XlsxDataValidationCollectionModel): void {
     setOoxmlAttribute(element, ooxmlName('', 'disablePrompts', ''), value.disablePrompts ? '1' : undefined);
     setOoxmlAttribute(element, ooxmlName('', 'xWindow', ''), value.explicitXWindow ? String(value.xWindow) : undefined);
     setOoxmlAttribute(element, ooxmlName('', 'yWindow', ''), value.explicitYWindow ? String(value.yWindow) : undefined);
@@ -377,10 +387,10 @@ function validateCollectionEdit(value: XlsxDataValidationCollectionEdit | undefi
     if (value.disablePrompts !== undefined && typeof value.disablePrompts !== 'boolean') {
         throw new TypeError('XLSX data validation disablePrompts must be boolean');
     }
-    for (const name of ['xWindow', 'yWindow']) {
-        const coordinate = value[name as keyof typeof value];
+    for (const name of ['xWindow', 'yWindow'] as const) {
+        const coordinate = value[name];
         if (coordinate !== undefined && coordinate !== null
-            && (!Number.isInteger(coordinate) || (coordinate as number) < 0 || (coordinate as number) > 65_535)) {
+            && (!Number.isInteger(coordinate) || coordinate < 0 || coordinate > 65_535)) {
             throw new RangeError(`XLSX data validation ${name} must be an integer from 0 through 65535`);
         }
     }
