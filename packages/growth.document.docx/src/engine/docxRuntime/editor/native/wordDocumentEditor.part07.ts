@@ -157,19 +157,21 @@ function setTableCellGridSpan(context: WordAstView, cell: OoxmlXmlElement, span:
 // Insert inside a wrapper only when both neighbours belong to it. At
 // either end the new band is a sibling and keeps its own metadata.
 export function insertWordTableMember(parent: OoxmlXmlElement, members: readonly OoxmlXmlElement[], index: number, node: OoxmlXmlElement) {
-    const path = (member: OoxmlXmlNode) => {
-        const chain: OoxmlXmlElement['children'][number][] = [];
-        while (member && member !== parent) {
+    const path = (member: OoxmlXmlElement) => {
+        const chain: OoxmlXmlElement[] = [];
+        while (member !== parent) {
             chain.unshift(member);
-            member = findParent(parent, member) as OoxmlXmlNode;
-            if (!member) throw new Error('DOCX table member is detached');
+            const ancestor = findParent(parent, member);
+            if (!ancestor) throw new Error('DOCX table member is detached');
+            member = ancestor;
         }
         return chain;
     };
     const before = path(itemAt(members, index - 1)), after = path(itemAt(members, index));
     let owner = parent;
-    while (before.length && before[0] === after[0]) {
-        owner = before.shift() as OoxmlXmlElement;
+    while (before[0] && before[0] === after[0]) {
+        owner = before[0];
+        before.shift();
         after.shift();
     }
     const at = after.length ? owner.children.indexOf(itemAt(after, 0))
@@ -538,20 +540,20 @@ function insertWordSectionBreak(context: WordAstContext, command: WordCommand<'w
     if (directWordChild(properties, 'sectPr')) {
         throw new Error(`DOCX paragraph already ends a section: ${paragraphId}`);
     }
-    const followingSection = context.body.children.slice(bodyIndex + 1).find((node) => {
+    const followingSection = context.body.children.slice(bodyIndex + 1).find((node): node is OoxmlXmlElement => {
         if (node.kind !== 'element')
             return false;
         if (isWord(node, 'sectPr'))
             return true;
         return isWord(node, 'p') && Boolean(directWordChild(directWordChild(node, 'pPr') ?? node, 'sectPr'));
     });
-    const source = followingSection && isWord(followingSection as OoxmlXmlElement, 'sectPr')
+    const source = followingSection && isWord(followingSection, 'sectPr')
         ? followingSection
-        : followingSection && directWordChild((directWordChild(followingSection as OoxmlXmlElement, 'pPr') ?? followingSection) as OoxmlXmlElement, 'sectPr');
+        : followingSection && directWordChild(directWordChild(followingSection, 'pPr') ?? followingSection, 'sectPr');
     const section = source
         ? cloneOoxmlNode(source)
         : wordElement(context, 'sectPr');
-    removeDirectWordChild(section as OoxmlXmlElement, 'sectPrChange');
+    removeDirectWordChild(section, 'sectPrChange');
     const revision = directWordChild(properties, 'pPrChange');
     properties.children.splice(revision ? properties.children.indexOf(revision) : properties.children.length, 0, section);
     const nextSection = source ?? ensureWordChild(context, context.body, 'sectPr');
@@ -560,33 +562,33 @@ function insertWordSectionBreak(context: WordAstContext, command: WordCommand<'w
     // it becomes the first blank sheet. Link the following section and any
     // blank cloned from it by inheritance so unlinking forks the story.
     for (const name of ['headerReference','footerReference']) {
-        for (const ref of directWordChildrenInEngine(nextSection as OoxmlXmlElement,name)) removeNode(nextSection as OoxmlXmlElement,ref);
+        for (const ref of directWordChildrenInEngine(nextSection,name)) removeNode(nextSection,ref);
     }
     const originalFirst = bodyIndex === context.body.children.findIndex(node=>node.kind==='element' && !isWord(node,'sectPr'));
     const initialBlank = insertBlank && originalFirst && command.offset === 0;
     const followingBlocks = context.body.children.slice(bodyIndex+1).filter(node=>node.kind==='element'&&!isWord(node,'sectPr'));
     const finalBlank = insertBlank && followingBlocks.length===1 && command.atDocumentEnd;
-    let type = directWordChild(nextSection as OoxmlXmlElement, 'type');
+    let type = directWordChild(nextSection, 'type');
     if (!type) {
         type = wordElement(context, 'type');
-        insertWordPropertyChild(context, nextSection as OoxmlXmlElement, type);
+        insertWordPropertyChild(context, nextSection, type);
     }
     setOoxmlAttribute(type, wordName(context, 'val'), command.sectionStart);
-    const numbering = directWordChild(nextSection as OoxmlXmlElement, 'pgNumType');
+    const numbering = directWordChild(nextSection, 'pgNumType');
     if (numbering) {
         setOoxmlAttribute(numbering, wordName(context, 'start'), undefined);
-        if (!numbering.attributes.length) removeNode(nextSection as OoxmlXmlElement, numbering);
+        if (!numbering.attributes.length) removeNode(nextSection, numbering);
     }
     if (insertBlank) {
         let blank = initialBlank ? section : nextSection;
         if (!initialBlank && !finalBlank) {
             blank = cloneOoxmlNode(nextSection);
-            removeDirectWordChild(blank as OoxmlXmlElement,'sectPrChange');
+            removeDirectWordChild(blank,'sectPrChange');
             const page = createParagraph(context,[]);
             ensureWordChild(context,page,'pPr',0).children.push(blank);
             context.body.children.splice(bodyIndex+1,0,page);
         }
-        const index = bodySectionProperties(context).indexOf(blank as OoxmlXmlElement);
+        const index = bodySectionProperties(context).indexOf(blank);
         if (index<0) throw new Error('Blank DOCX section could not be located');
         patchSectionLayout(context,{kind:'word.setSectionLayout',sectionId:'word:section:'+index,orientation:command.blankOrientation});
     }
@@ -879,15 +881,14 @@ function insertWordNote(documentPartPath: string, context: WordAstContext, comma
     const brackets=command.brackets===true && !mark;
     if (typeof mark !== 'string' || [...mark].length > 10 || /[\s\p{Cc}]/u.test(mark)) throw new Error('Invalid DOCX custom note mark');
     notes.root.children.push(createWordNoteElement(story, command.noteType, noteId, text, mark, brackets));
-    const referenceRun = wordElement(context, 'r', [], [
-        wordElement(context, `${command.noteType}Reference`, [wordAttribute(context, 'id', noteId)]),
-    ]);
+    const reference = wordElement(context, `${command.noteType}Reference`, [wordAttribute(context, 'id', noteId)]);
+    const referenceRun = wordElement(context, 'r', [], [reference]);
     const properties = wordElement(context, 'rPr', [], [
         wordElement(context, 'rStyle', [wordAttribute(context, 'val', command.noteType === 'footnote' ? 'FootnoteReference' : 'EndnoteReference')]),
     ]);
     if (mark) {
-        (itemAt(referenceRun.children, 0) as OoxmlXmlElement).attributes.push(wordAttribute(context,'customMarkFollows','1'));
-        referenceRun.children.push(...createRun(context,{text:mark}).children.filter(node=>isWord(node as OoxmlXmlElement,'t')));
+        reference.attributes.push(wordAttribute(context,'customMarkFollows','1'));
+        referenceRun.children.push(...createRun(context,{text:mark}).children.filter(node=>node.kind==='element' && isWord(node,'t')));
     }
     if (brackets) {
         referenceRun.children.unshift(wordElement(context,'t',[],[textNode('[')]));
@@ -1095,12 +1096,12 @@ function openWordNotesPart(documentPartPath: string, context: WordAstContext, no
     if (!partPath)
         return undefined;
     const document = context.partChanges.read(partPath);
-    const root = document.children.find((node) => (node.kind === 'element'
+    const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element'
         && node.name.namespaceUri === context.wordNamespace
-        && node.name.localName === plural));
+        && node.name.localName === plural);
     if (!root)
         throw new Error(`DOCX ${plural} root is missing: ${partPath}`);
-    return { partPath, document, root: root as OoxmlXmlElement };
+    return { partPath, document, root };
 }
 
 export function writeWordNotePart(context: WordAstContext, { partPath, document }: Pick<WordNotesPart,'partPath'|'document'>) {
@@ -1123,7 +1124,7 @@ function ensureWordNotesPart(documentPartPath: string, context: WordAstContext, 
     const partPath = path.posix.join(path.posix.dirname(documentPartPath), `${plural}.xml`);
     const root = wordElement(context, plural);
     ensureNamespace(root, context.wordPrefix, context.wordNamespace);
-    const document = { kind: 'document', children: [root] };
+    const document: OoxmlXmlDocument = { kind: 'document', children: [root] };
     root.children.push(createWordSpecialNote(context, noteType, '-1', 'separator'), createWordSpecialNote(context, noteType, '0', 'continuationSeparator'));
     const relationshipBase = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships'
@@ -1131,7 +1132,7 @@ function ensureWordNotesPart(documentPartPath: string, context: WordAstContext, 
     ensurePartRelationship(context.partChanges, documentPartPath, `${relationshipBase}/${plural}`, path.posix.relative(path.posix.dirname(documentPartPath), partPath), undefined);
     ensureContentTypeOverride(context.partChanges, `/${partPath}`, `application/vnd.openxmlformats-officedocument.wordprocessingml.${plural}+xml`);
     ensureWordSpecialNoteSettings(documentPartPath, context, noteType, root);
-    return { partPath, document: document as OoxmlXmlDocument, root };
+    return { partPath, document, root };
 }
 
 function ensureWordSpecialNoteSettings(documentPartPath: string, context: WordAstContext, noteType: 'footnote' | 'endnote', notesRoot: OoxmlXmlElement): void {
@@ -1172,7 +1173,7 @@ function createWordNoteElement(context: WordAstContext, noteType: 'footnote' | '
             wordElement(context, 'r', [], [
                 wordElement(context, 'rPr', [], [wordElement(context, 'rStyle', [wordAttribute(context, 'val', referenceStyle)])]),
                 ...(brackets?[wordElement(context,'t',[],[textNode('[')])]:[]),
-                ...(mark ? createRun(context,{text:mark}).children.filter(node=>isWord(node as OoxmlXmlElement,'t')) : [wordElement(context, `${noteType}Ref`)]),
+                ...(mark ? createRun(context,{text:mark}).children.filter(node=>node.kind==='element' && isWord(node,'t')) : [wordElement(context, `${noteType}Ref`)]),
                 ...(brackets?[wordElement(context,'t',[],[textNode(']')])]:[]),
             ]),
             wordElement(context, 'r', [], [wordElement(context, 'tab')]),
@@ -1674,7 +1675,7 @@ export function insertWordChart(documentPartPath: string, context: WordAstContex
     }, (values, strict) => partChanges.createWorkbook(workbookPath, values, strict));
     ensureContentTypeOverride(partChanges, '/' + chartPath, 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml');
     ensureContentTypeOverride(partChanges, '/' + workbookPath, CHART_WORKBOOK_TYPE);
-    partChanges.write(chartPath, created.chart as OoxmlXmlDocument);
+    partChanges.write(chartPath, created.chart);
     const occupied = new Set(descendantElementsByLocalName(context.root, 'docPr')
         .map(node => getOoxmlAttribute(node, undefined, 'id')));
     const drawingId = nextNumericId(occupied, 1);

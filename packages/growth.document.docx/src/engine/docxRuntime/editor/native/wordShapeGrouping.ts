@@ -1,5 +1,4 @@
 import { isList, itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { wordShapeTextNode } from '../../ast/shapeLabel.js';
 import { drawingIdentity } from './wordNativeVersions.js';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -28,7 +27,7 @@ const foreground = new Set<string>([wsh, ns.picture, ns.strictPicture, wpg]);
 const placement = new Set<string>([ns.wordprocessingDrawing, ns.strictWordprocessingDrawing]);
 
 export const isWordShapeGroupCommand = (command: Command) => command.kind === grouped || command.kind === ungrouped || command.kind===transformMembers;
-const child = (node: Xml | undefined, local: string): Xml | undefined => (node && childOoxmlElements(node, undefined, local)[0]) as Xml;
+const child = (node: Xml | undefined, local: string): Xml | undefined => node && childOoxmlElements(node, undefined, local)[0];
 const children = (node: Xml): Xml[] => childOoxmlElements(node, undefined, undefined);
 const attr = (node: Xml | undefined, local: string): string | undefined => getOoxmlAttribute(node, undefined, local);
 const set = (node: Xml, local: string, value: string | number | undefined) =>
@@ -130,14 +129,14 @@ function releasePicture(identity:Xml) {
   if (!entry || !source || source.name.namespaceUri!==pictureLabels) return identity;
   list.children.splice(list.children.indexOf(entry),1);
   if (!list.children.length) identity.children.splice(identity.children.indexOf(list),1);
-  const frame=cloneOoxmlNode(identity as OoxmlXmlNode);
+  const frame=cloneOoxmlNode(identity);
   for (const key of labels) set(identity,key,attr(source,key));
   return frame;
 }
 
 function frameSource(frame: FloatingShape, drawingPart: Xml, box: Rect, id: string, name: string, z: number, alternate?: Xml): Xml {
-  const output = cloneOoxmlNode(frame.drawing as OoxmlXmlNode);
-  const anchor = children(output as Xml).find(node=>placement.has(node.name.namespaceUri) && node.name.localName==='anchor');
+  const output = cloneOoxmlNode(frame.drawing);
+  const anchor = children(output).find(node=>placement.has(node.name.namespaceUri) && node.name.localName==='anchor');
   if (!anchor) throw new Error('缺少浮动对象锚点');
   const identity = childAt(anchor,'docPr');
   set(anchor,'relativeHeight',z);
@@ -149,7 +148,7 @@ function frameSource(frame: FloatingShape, drawingPart: Xml, box: Rect, id: stri
   anchor.attributes = anchor.attributes.filter(item=>!drawingIdentity(anchor,item.name));
   const attributes = alternate?.attributes ?? [];
   set(identity,'id',id); set(identity,'name',name);
-  identity.children = alternate ? (cloneOoxmlNode(alternate as OoxmlXmlNode) as OoxmlXmlElement).children : [];
+  identity.children = alternate ? cloneOoxmlNode(alternate).children : [];
   for (const property of ['title','descr']) {
     set(identity,property,attributes.find(value=>value.name.localName===property)?.value);
   }
@@ -162,7 +161,7 @@ function frameSource(frame: FloatingShape, drawingPart: Xml, box: Rect, id: stri
   const data = childAt(childAt(anchor,'graphic'),'graphicData');
   set(data,'uri',drawingPart.name.namespaceUri);
   data.children = [drawingPart];
-  return output as Xml;
+  return output;
 }
 
 function bindShapeNamespaces(root: Xml): void {
@@ -217,7 +216,7 @@ function allocateId(live: Set<string>, requested?: string): string {
 
 function eligible(context: Context, frame: FloatingShape): boolean {
   const shape = frame.shape;
-  if (!drawingTransform(shape) || findAncestor(context.root,frame.drawing as OoxmlXmlNode,(node:Xml)=>isWord(node,'txbxContent'))) return false;
+  if (!drawingTransform(shape) || findAncestor(context.root,frame.drawing,(node:Xml)=>isWord(node,'txbxContent'))) return false;
   if (shape.name.namespaceUri === wsh) return !child(shape,'linkedTxbx') && (!child(shape,'txbx') || !!wordShapeTextNode(shape));
   return foreground.has(shape.name.namespaceUri);
 }
@@ -377,7 +376,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
     const members = inCommonSpace(ids.map(find).sort((first,last)=>first.z-last.z || drawings.indexOf(first.drawing)-drawings.indexOf(last.drawing)),command);
     for(const item of members)checkDrawingLocks(item.shape,['noSelect','noGrp','noMove']);
     if (itemAt(members, 0).coordinateSpace.startsWith('column:paragraph:')) {
-      const paragraph=(member:FloatingShape)=>findAncestor(context.root,member.drawing as OoxmlXmlNode,(node:Xml)=>isWord(node,'p'));
+      const paragraph=(member:FloatingShape)=>findAncestor(context.root,member.drawing,(node:Xml)=>isWord(node,'p'));
       const owner=paragraph(itemAt(members, 0));
       if (!owner || members.some(member=>paragraph(member)!==owner)) {
         throw new Error('相对于栏和段落定位的对象需要锚定到同一段落');
@@ -415,10 +414,10 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
     ]);
     ensureNamespace(group,'a',namespace);
     const output=frameSource(head,group,{x:left,y:top,width,height},groupId,'Group ' + groupId,itemAt(members, members.length - 1).z);
-    const parent=findParent(context.root,head.drawing as OoxmlXmlNode);
+    const parent=findParent(context.root,head.drawing);
     if (!parent) throw new Error('无法定位组合的原生锚点');
-    parent.children.splice(parent.children.indexOf(head.drawing as OoxmlXmlNode),1,output as OoxmlXmlNode);
-    for (const tail of members.slice(1)) removeNode(context.root,tail.drawing as OoxmlXmlNode);
+    parent.children.splice(parent.children.indexOf(head.drawing),1,output);
+    for (const tail of members.slice(1)) removeNode(context.root,tail.drawing);
     return;
   }
   const group=find(command.drawingId ?? '');
@@ -438,8 +437,8 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
   const cosine=Math.cos(radians), sine=Math.sin(radians);
   const baseLayer=Math.max(0,group.z-parts.length+1);
   const layers=parts.map((part,index)=>{
-    const child=cloneOoxmlNode(part as OoxmlXmlNode);
-    const change=drawingTransform(child as Xml);
+    const child=cloneOoxmlNode(part);
+    const change=drawingTransform(child);
     if (!change) throw new Error('组内对象缺少几何尺寸');
     const [x,y]=point(change,'off','x','y');
     const [width,height]=point(change,'ext','cx','cy');
@@ -455,18 +454,18 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
     if (flipY===-1) set(change,'flipV',boolean(attr(change,'flipV')) ? undefined : '1');
     if (rotation || childRotation !== undefined) set(change,'rot',(rotation % 21600000 + 21600000) % 21600000);
     setBox(change,{...position,x:0,y:0});
-    if ((child as OoxmlXmlElement).name.namespaceUri===wpg) (child as OoxmlXmlElement).name=ooxmlName((child as OoxmlXmlElement).name.prefix,'wgp',wpg);
-    const identity=leafIdentity(child as Xml);
+    if (child.name.namespaceUri===wpg) child.name=ooxmlName(child.name.prefix,'wgp',wpg);
+    const identity=leafIdentity(child);
     // Word stores non-visual properties on the anchor for stand-alone shapes and groups.
-    if (identity && ((child as OoxmlXmlElement).name.namespaceUri === wsh || (child as OoxmlXmlElement).name.namespaceUri === wpg)) {
-      (child as OoxmlXmlElement).children.splice((child as OoxmlXmlElement).children.indexOf(identity as OoxmlXmlNode),1);
+    if (identity && (child.name.namespaceUri === wsh || child.name.namespaceUri === wpg)) {
+      child.children.splice(child.children.indexOf(identity),1);
     }
     const id=allocateId(used,nativeId(attr(identity,'id')));
-    const frame=identity && identity===pictureIdentity(child as Xml) ? releasePicture(identity) : identity;
-    bindShapeNamespaces(child as Xml);
-    return frameSource(group,child as Xml,position,id,attr(frame as Xml,'name') || 'Shape ' + id,baseLayer+index,frame as Xml);
+    const frame=identity && identity===pictureIdentity(child) ? releasePicture(identity) : identity;
+    bindShapeNamespaces(child);
+    return frameSource(group,child,position,id,attr(frame,'name') || 'Shape ' + id,baseLayer+index,frame);
   });
-  const parent=findParent(context.root,group.drawing as OoxmlXmlNode);
+  const parent=findParent(context.root,group.drawing);
   if (!parent) throw new Error('无法定位组合的原生锚点');
-  parent.children.splice(parent.children.indexOf(group.drawing as OoxmlXmlNode),1,...layers);
+  parent.children.splice(parent.children.indexOf(group.drawing),1,...layers);
 }
