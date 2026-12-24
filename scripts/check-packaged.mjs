@@ -90,7 +90,12 @@ async function waitFor(check, description) {
 async function checkTui(promote = false, expectedMode = 'tui') {
   let screen = '';
   let exit;
-  const terminal = spawnTerminal(executable, [cli, 'tui'], { name: 'xterm-256color', cols: 110, rows: 35, env: cliEnv });
+  const options = { name: 'xterm-256color', cols: 110, rows: 35, env };
+  // On Windows a console parent must own the pseudo-terminal for the GUI
+  // subsystem executable. Exercise the same command launcher users run.
+  const terminal = windows
+    ? spawnTerminal(join(env.SystemRoot, 'System32', 'cmd.exe'), ['/d', '/c', 'mokrew.cmd', 'tui'], { ...options, cwd: bin })
+    : spawnTerminal(join(bin, 'mokrew'), ['tui'], options);
   const display = tuiScreen(terminal, 110, 35);
   terminal.onData(data => { screen += data });
   terminal.onExit(result => { exit = result });
@@ -119,7 +124,12 @@ async function checkTui(promote = false, expectedMode = 'tui') {
     if (!windows) assert.ok(screen.includes('\x1b[?1049l'), 'TUI 应恢复终端屏幕');
     if (promote || expectedMode !== 'tui') assert.equal(JSON.parse(call('status', '--json')).runtime.pid, start.pid);
     else assert.throws(() => call('status', '--json'), /运行端未启动/);
-  } finally { if (!exit) terminal.kill() }
+  } catch (error) {
+    throw new Error('TUI ' + (exit ? 'exit ' + exit.exitCode : 'active') + '\n' + display.text().trim().slice(-1600), { cause: error });
+  } finally {
+    display.dispose();
+    if (!exit) terminal.kill();
+  }
 }
 
 async function checkWorkspaceThemes(evaluate, request) {

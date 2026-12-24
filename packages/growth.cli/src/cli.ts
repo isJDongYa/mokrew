@@ -12,6 +12,8 @@
 import { readAccountStatus, readRuntimeConnection } from '@mokrew/contracts/action-results';
 import { omitUndefined, itemAt, isObject } from '@mokrew/contracts/field-values';
 import { choice, finite, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
+import { closeSync, fstatSync, openSync } from 'node:fs';
+import { isatty, ReadStream } from 'node:tty';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import type { AccountStatus } from '@mokrew/contracts/account';
@@ -182,7 +184,21 @@ async function runService(): Promise<number> {
   finally { process.off('SIGINT', stop); process.off('SIGTERM', stop) }
 }
 
+// Windows GUI Electron attaches console output but leaves stdin on the null
+// device. Reopen the attached console once for both CLI prompts and the TUI.
+// Redirected files and pipes must still reach their original consumers.
+function attachConsoleInput(): void {
+  if (process.platform !== 'win32' || !process.versions.electron || !process.stdout.isTTY || process.stdin.isTTY) return;
+  if (!fstatSync(0).isCharacterDevice()) return;
+  let fd: number;
+  try { fd = openSync('\\\\.\\CONIN$', 'r+') }
+  catch { return }
+  if (!isatty(fd)) { closeSync(fd); return }
+  Object.defineProperty(process, 'stdin', { configurable: true, enumerable: true, value: new ReadStream(fd) });
+}
+
 async function main(args: string[]): Promise<number> {
+  attachConsoleInput();
   if (args[0] === '--terminal-attach' && args.length === 2) {
     await (await import('./terminal-attach.js')).attachTerminal(itemAt(args, 1));
     return 0;

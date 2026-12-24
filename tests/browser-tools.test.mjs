@@ -234,7 +234,8 @@ test('real Chrome combines packaged Native Messaging with CDP for windows, tabs 
         '--vmodule=launch_context*=1,native_message*=1',
         '--enable-unsafe-extension-debugging', '--remote-debugging-pipe', '--remote-debugging-port=0',
         '--user-data-dir=' + profile, 'about:blank'], {
-        env: { ...process.env, CFFIXED_USER_HOME: home }, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
+        // Only Mokrew needs the profile hint. Chrome disallows debugging its default data directory.
+        env: { ...process.env, CHROME_USER_DATA_DIR: undefined, CFFIXED_USER_HOME: home }, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
       });
       child.stderr.on('data', chunk => { chromeError = (chromeError + chunk).slice(-9000); });
       const loaded = await loadUnpacked(child, path);

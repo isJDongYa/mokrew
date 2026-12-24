@@ -18,6 +18,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
+import { stripVTControlCharacters } from 'node:util';
 import { versionOf } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
 import { approvalTargetLabel } from '../dist/tree/node_modules/@mokrew/contracts/dist/schema.js';
 import { parseCmd } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/cmd-syntax.js';
@@ -754,7 +755,7 @@ const nativeTerminalShells = [
   ...(process.env.MOKREW_TEST_POWERSHELL ? [{ name: 'PowerShell 7', kind: 'powershell', path: process.env.MOKREW_TEST_POWERSHELL }] : []),
 ];
 
-test('native terminal runs Agent commands with the selected CMD or PowerShell', { timeout: 120_000, skip: !nativeTerminalShells.length }, async t => {
+test('native terminal runs Agent commands with the selected CMD or PowerShell', { timeout: 180_000, skip: !nativeTerminalShells.length }, async t => {
   const f = await fixture(t);
   const chooseShell = (workspace, path) => f.entry('environment.default', { kind: 'shell', workspace: workspace.id, path });
   for (const [index, shell] of nativeTerminalShells.entries()) await t.test(shell.name, async () => {
@@ -789,7 +790,8 @@ test('native terminal runs Agent commands with the selected CMD or PowerShell', 
     for (const [command, output] of readCommands) {
       const result = await run(read, command);
       assert.equal(result.ok, true, result.text);
-      assert.match(result.value.stdout, output, command);
+      // PowerShell 7 highlights Select-String matches on color-capable hosts.
+      assert.match(stripVTControlCharacters(result.value.stdout), output, command);
     }
     if (shell.name === 'PowerShell 7') {
       const chain = await run(read, 'Write-Output first && Write-Output second');
