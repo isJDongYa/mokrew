@@ -36,4 +36,5 @@ export function docxLayoutTarget(target:{product:string;version:string;platform:
 export function implicitDigitWrap(profile:DocxLayoutProfile, text:string) {
   if (profile.digits==='whole-then-split' && /[0-9]{2}/u.test(text))
     return {wordBreak:'normal',overflowWrap:'anywhere',source:'consecutive-digits'} as const;
+  return undefined;
 }

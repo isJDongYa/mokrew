@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { WordTablePen } from './word-table-border-panel.js';
@@ -54,7 +54,7 @@ export function mountWordTableBorderTool(root: HTMLElement, signal: AbortSignal,
         : Math.abs(box.left - rect.left) + Math.abs(box.right - rect.right);
       if (aligns > 2) return;
     }
-    return { cell, peer, tableId, side, box };
+    return { cell, ...optionalField('peer', peer), tableId, side, box };
   }
 
   function divider(event:PointerEvent){

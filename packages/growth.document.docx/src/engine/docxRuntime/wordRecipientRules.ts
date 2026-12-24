@@ -27,6 +27,7 @@ export function wordMergeReferenceId(element: WordChild) {
   if (!element) return;
   const namespace = wordMergeRelationshipNamespace(element.name.namespaceUri);
   if (namespace) return getOoxmlAttribute(element, namespace, 'id');
+  return undefined;
 }
 
 // The recipient part and the reference in mail-merge settings use both names in published documents.
@@ -36,6 +37,7 @@ export function wordMergeRelationshipRole(type: string, wordNamespace: string) {
   if (type === namespace + '/mailMergeSource') return 'data';
   if (type === namespace + '/mailMergeHeaderSource') return 'header';
   if (type === namespace + '/recipientData' || type === namespace + '/mailMergeRecipientData') return 'recipients';
+  return undefined;
 }
 
 export function readWordMergeRelationship(pkg: WordMergePartReader, settingsPart: string, id: string) {

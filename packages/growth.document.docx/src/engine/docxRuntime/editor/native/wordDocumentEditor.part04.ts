@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   WordAstContext, WordAstView, WordDocumentEditCommand, WordMoveRange, WordPartChanges, WordSettingsPart,
   WordTextRunEdit,
@@ -526,7 +526,7 @@ export function activeWordElements(context: Pick<WordAstView,'document'|'wordNam
     const elements = new Set<OoxmlXmlElement>();
     const locked: OoxmlXmlElement[] = [];
     processMarkupCompatibility(context.document, new Set([...SUPPORTED_DOCX_NAMESPACES,...modelNamespaces]), {
-        onAlternate,
+        ...optionalField('onAlternate', onAlternate),
         onElement: (source: OoxmlXmlElement) => {
             const {namespaceUri, localName} = source.name;
             if (namespaceUri === context.wordNamespace) elements.add(source);

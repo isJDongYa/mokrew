@@ -1,4 +1,4 @@
-import { itemAt, object as field, records } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as field, records } from '@mokrew/contracts/field-values';
 import { wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 type Field = Record<string, unknown>;
 type Block = Field & { type: string; id?: string; text?: string };
@@ -185,7 +185,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
     properties?: FormatDifference[]): void {
     if (edit && permissions && !permissions.comparison(edit)) edit = undefined;
     const id = 'word-change-' + (changes.length + 1);
-    changes.push({ id, kind, row, left, right, before, after, mergeable: Boolean(edit), ...(properties?.length ? { properties } : {}) });
+    changes.push({ id, kind, row, ...optionalField('left', left), ...optionalField('right', right), before, after, mergeable: Boolean(edit), ...(properties?.length ? { properties } : {}) });
     if (edit) edits.set(id, edit);
   }
 
@@ -301,7 +301,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
           const style = string(next.styleId);
           const safe = body && next.type === 'paragraph' && next.id && plain(next) && !style && (previous?.id || following?.id);
           add(row, next.type === 'paragraph' ? 'insert-paragraph' : 'structure', '', blockText(next), safe && next.id
-            ? { kind: 'insert-paragraph', afterId: previous?.id, beforeId: following?.id, runs: newRuns(next),
+            ? { kind: 'insert-paragraph', ...optionalField('afterId',previous?.id), ...optionalField('beforeId', following?.id), runs: newRuns(next),
               format: comparableFormat(field(next.directParagraphFormat), paragraphFormatKeys), paragraphId: next.id } : undefined);
           if(next.type==='table')itemAt(changes, changes.length - 1).areas=['tables'];
         }
@@ -334,7 +334,7 @@ export function compareWordDocuments(original: Counterpart, revised: Counterpart
     c.before=c.after;
     c.properties=[{name:'row',before:old.row+1,after:c.row+1}];
     edits.set(c.id,{kind:c.kind,paragraphId:a.id,expected:c.after,
-      beforeId:destination.beforeId,afterId:destination.afterId});
+      ...optionalField('beforeId', destination.beforeId),...optionalField('afterId',destination.afterId)});
     consumed.add(old.id);
     edits.delete(old.id);
   }

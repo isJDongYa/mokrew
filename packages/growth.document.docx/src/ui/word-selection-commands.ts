@@ -9,7 +9,7 @@ import { wordTableSelectionToolbar } from './word-table-tools.js';
 import { wordVmlResize } from './word-vml-shape.js';
 import { defaultWordPaste } from './word-paste-options.js';
 import { wordParagraphSelection } from './word-paragraphs.js';
-import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { officeLabel, officeLinkTarget, type Caption } from '@mokrew/workbench/ui/values';
 import { cursor, element, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -30,7 +30,7 @@ export type WordInteractionHost = {
   properties: HTMLElement;
   pen: WordTablePen;
   readonly previewBorder: ReturnType<typeof wordTableBorderPreview>;
-  readonly signal?: AbortSignal;
+  readonly signal: AbortSignal | undefined;
   statusAnchor: HTMLElement;
   readonly comments: ReturnType<typeof createWordComments>;
   readonly equations: ReturnType<typeof createWordEquationEditor>;
@@ -220,6 +220,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
       documentRoot.focus({ preventScroll: true });
       wordEditing.painter.set({ ...sample, persistent });
     });
+    return undefined;
   }
 
   function wordQuickFormatToolbar(selected: WordQuickSelection, word: Fields): HTMLElement | undefined {
@@ -231,13 +232,13 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     const joined=activeWordRanges();
     const formatted=joined ? {...selected,range:joined.captured,parts:joined.parts} : selected;
     return wordSelectionFormatBar(wordQuickTools(formatted, true), formatted.parts, word, {
-      ribbon:tools, typography:wordView.wordTypography, previewFont:context.selection.preview.previewWordFont,
+      ribbon:tools, ...optionalField('typography', wordView.wordTypography), previewFont:context.selection.preview.previewWordFont,
       previewColor:context.selection.preview.previewWordColor, hold:context.selection.preview.holdWordColorTarget,
       copy:() => app.act(() => wordEditing.clipboard.copy(selected.plain, selected.html, selected.range)),
-      cut:clipboard && (() => write(() => wordEditing.clipboard.cut(clipboard,selected,selected.range))),
-      paste:clipboard && (() => write(() => wordEditing.clipboard.paste(defaultWordPaste(app),undefined,clipboard,selected.range))),
+      ...optionalField('cut', clipboard && (() => write(() => wordEditing.clipboard.cut(clipboard,selected,selected.range)))),
+      ...optionalField('paste', clipboard && (() => write(() => wordEditing.clipboard.paste(defaultWordPaste(app),undefined,clipboard,selected.range)))),
       options:anchor => app.act(() => wordEditing.clipboard.special(anchor,true,selected)),
-      available:clipboard && wordPasteFormats(!wordEditing.clipboard.localPaste(selected.range)).then(value=>value?.any), paint:selectionPainter(selected),
+      ...optionalField('available', clipboard && wordPasteFormats(!wordEditing.clipboard.localPaste(selected.range)).then(value=>value?.any)), ...optionalField('paint', selectionPainter(selected)),
     });
   }
 
@@ -306,7 +307,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
       }
     }
     const cellRange=wordTarget.cellRange ?? wordCellRange(cell,cell,true);
-    const toolbar=wordTableSelectionToolbar(tools,{...wordTarget,cellRange},word,ops.previewBorder,ops.pen);
+    const toolbar=wordTableSelectionToolbar(tools,omitUndefined({...wordTarget,cellRange}),word,ops.previewBorder,ops.pen);
     if (toolbar) toolbar.style.position='static';
     return toolbar;
   }
@@ -335,7 +336,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     return wordContextMenu(event, target, {
       graphics: context.graphics, menuCommands: ops.menuCommands,
       view: wordView, root: documentRoot, word: context.model, current: wordTarget,
-      nodes: wordNodes, controlParagraphs: wordControlParagraphs, selection,
+      nodes: wordNodes, controlParagraphs: wordControlParagraphs, ...optionalField('selection', selection),
       revision: () => context.document?.revision, editable: wordEditable, selectionTools: wordQuickTools,
       apply: (command, retained) => context.write({ command }, retained && { before: retained, after: retained }),
       updateContents: async command => context.write({ command: await ops.settleFields(command) }),
@@ -350,7 +351,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
       },
       picture: {
         drawings: context.pictures, crop: ops.crop, select: context.selection.selectWord,
-        next: nextDrawing ? () => context.selection.selectWordFloatingObject(nextDrawing) : undefined,
+        ...optionalField('next', nextDrawing ? () => context.selection.selectWordFloatingObject(nextDrawing) : undefined),
         resource: ops.resource,
         properties: ops.openProperties,
       },
@@ -392,7 +393,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
       ...choices.map(choice => ({ label: names.get(text(choice.name)) === 1 ? text(choice.name)
         : text(choice.name) + ' · ' + (text(choice.category) || text(choice.id)),
         run: () => app.act(() => tools.dispatch({ kind: 'word.selectAutoTextFieldEntry', fieldId, entryId: choice.id })), })),
-    ], { word: true, toolbar: wordTableMenuToolbar(target) });
+    ], { word: true, ...optionalField('toolbar', wordTableMenuToolbar(target)) });
   }
 
   function openKeyboardMenu(point: { clientX: number; clientY: number }, target: Element) {
@@ -400,7 +401,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     const event = new MouseEvent('contextmenu', { ...point, button: 2 });
     const items = wordContextActions(event, target);
     if (items.length) app.popups.menu(new DOMRect(point.clientX, point.clientY, 0, 0), items,
-      { word: true, preserveFocus: true, toolbar: wordTableMenuToolbar(target) });
+      { word: true, preserveFocus: true, ...optionalField('toolbar', wordTableMenuToolbar(target)) });
   }
 
   return {

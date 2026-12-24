@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   OpenWordContentControl, WordAltChunkMaterializedBlock, WordAltChunkMaterializedRun,
   WordAltChunkTarget, WordAstContext, WordCommand, WordDocumentEditCommand, WordPartChanges, WordTextRunEdit,
@@ -217,9 +217,9 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         const paragraph = requireParagraph(context, command.paragraphId);
         if (trackChanges) {
             replaceTrackedParagraphContent(context, paragraph, command.runs, {
-                author: command.revisionAuthor,
-                date: command.revisionDate,
-                adjacentInsertionId: command.adjacentInsertionId,
+                ...optionalField('author', command.revisionAuthor),
+                ...optionalField('date', command.revisionDate),
+                ...optionalField('adjacentInsertionId', command.adjacentInsertionId),
             });
         }
         else {
@@ -243,8 +243,8 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         const paragraph = requireParagraph(context, command.paragraphId);
         if (trackChanges) {
             patchTrackedParagraphFormat(context, paragraph, command.paragraphFormat, {
-                author: command.revisionAuthor,
-                date: command.revisionDate,
+                ...optionalField('author', command.revisionAuthor),
+                ...optionalField('date', command.revisionDate),
             });
         }
         else {
@@ -265,7 +265,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         });
         for (const { edit, paragraph } of targets) {
             if (trackChanges) {
-                const metadata = { author: command.revisionAuthor, date: command.revisionDate };
+                const metadata = { ...optionalField('author', command.revisionAuthor), ...optionalField('date', command.revisionDate) };
                 replaceTrackedParagraphContent(context, paragraph, edit.runs, metadata);
                 if (edit.paragraphFormat)
                     patchTrackedParagraphFormat(context, paragraph, edit.paragraphFormat, metadata);
@@ -332,13 +332,13 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
     }
     else if (command.kind === 'word.setTableProperties') {
         const table = requireTable(context, command.tableId);
-        setWordTableProperties(context, table, command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
+        setWordTableProperties(context, table, command.properties, trackChanges, { ...optionalField('author', command.revisionAuthor), ...optionalField('date', command.revisionDate) });
         if (!trackChanges) ensureTableStyleBands(context, table, command.properties.look);
     }
     else if (command.kind === 'word.setTableRowProperties') {
         const table = requireTable(context, command.tableId);
         const row = editableTableMember(table, 'row', command.rowId);
-        setWordTableRowProperties(context, table, row, command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
+        setWordTableRowProperties(context, table, row, command.properties, trackChanges, { ...optionalField('author', command.revisionAuthor), ...optionalField('date', command.revisionDate) });
     }
     else if (command.kind === 'word.patchTableCellBorders') {
         if (trackChanges) throw new Error('Turn off tracking before drawing Word table borders');
@@ -348,7 +348,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
     else if (command.kind === 'word.setTableCellProperties') {
         const table = requireTable(context, command.tableId);
         const cell = editableTableMember(table, 'cell', command.cellId);
-        setWordTableCellProperties(context, cell, command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
+        setWordTableCellProperties(context, cell, command.properties, trackChanges, { ...optionalField('author', command.revisionAuthor), ...optionalField('date', command.revisionDate) });
     }
     else if (isWordTableContentEdit(command)) {
         writeWordTableContentEdit(context, command);
@@ -363,8 +363,8 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         const inserted = insertWordTableRow(context, table, rowIndex + (command.position === 'after' ? 1 : 0), rowIndex);
         if (trackChanges) {
             markWordTableRowRevision(context, inserted, 'ins', {
-                author: command.revisionAuthor,
-                date: command.revisionDate,
+                ...optionalField('author', command.revisionAuthor),
+                ...optionalField('date', command.revisionDate),
             });
         }
     }
@@ -373,8 +373,8 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         const rowIndex = requireTableRowIndex(table, command.rowId);
         if (trackChanges) {
             markWordTableRowRevision(context, itemAt(tableRows(table), rowIndex), 'del', {
-                author: command.revisionAuthor,
-                date: command.revisionDate,
+                ...optionalField('author', command.revisionAuthor),
+                ...optionalField('date', command.revisionDate),
             });
         }
         else {
@@ -392,8 +392,8 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
                 throw new Error('Tracked DOCX column insertion cannot split a horizontally merged cell');
             }
             markWordTableCellRevision(context, insertedCells, 'cellIns', {
-                author: command.revisionAuthor,
-                date: command.revisionDate,
+                ...optionalField('author', command.revisionAuthor),
+                ...optionalField('date', command.revisionDate),
             });
         }
     }
@@ -402,8 +402,8 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         const columnIndex = requireTableCellPosition(table, command.cellId).gridColumnIndex;
         if (trackChanges) {
             markWordTableColumnDeletion(context, table, columnIndex, {
-                author: command.revisionAuthor,
-                date: command.revisionDate,
+                ...optionalField('author', command.revisionAuthor),
+                ...optionalField('date', command.revisionDate),
             });
         }
         else {
@@ -645,7 +645,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         writeWordHeadingContents(context, command);
     }
     else if (command.kind === 'word.applyFieldEdits' || command.kind === 'word.applyBibliographyStyle') {
-        if (command.reference) markLinkedFieldRefresh(context, {...command.reference,revisionDate:command.revisionDate});
+        if (command.reference) markLinkedFieldRefresh(context, omitUndefined({...command.reference,revisionDate:command.revisionDate}));
         applyWordFieldEdits(context, command.edits);
     }
     else if (command.kind === 'word.updateField') {
@@ -1123,7 +1123,7 @@ function updateWordContentControlOptions(entries: OoxmlDraftEntries, pkg: Office
     }
     list.children = [...list.children.filter(node => !isWord(node, 'listItem')), ...choices.map(choice =>
         wordElement(context, 'listItem', [wordAttribute(context, 'value', choice.value), wordAttribute(context, 'displayText', choice.displayText)]))];
-    updateWordContentControlValue(entries, pkg, context, target, { value: command.selectedValue });
+    updateWordContentControlValue(entries, pkg, context, target, { ...optionalField('value', command.selectedValue) });
 }
 
 function setWordContentControlBinding(entries: OoxmlDraftEntries, pkg: OfficePackage, context: WordAstContext, command: WordCommand<'word.setContentControlBinding'>) {
@@ -1438,7 +1438,7 @@ function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePa
         if (edit.runs && (type!=='rich-text' || !isList(edit.runs) || edit.runs.map(run=>run.text).join('')!==text)) {
             throw new Error('The content control does not accept this formatted text');
         }
-        const style = edit.runs ? {runs:edit.runs,styleMode:edit.styleMode}
+        const style = edit.runs ? {runs:edit.runs,...optionalField('styleMode', edit.styleMode)}
             : type === 'rich-text' && edit.format ? { runs: [{ text, format: edit.format }], styleMode: 'destination' } : { text };
         writeWordTextSelectionEdit(mainContext, { kind: 'word.editTextSelection', startOffset, endOffset, ...style }, selection.owner);
     } else if (multiline && type === 'plain-text') {

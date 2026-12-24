@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, hasKey, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { ParseContext, InlineContext, ParseLocation, WordRelationships, RunProperties, InlineResult, InlineState, Mark, WordField, WordDrawing, WordControl, WordRun } from './model.js';
 import type { TableLook, TableProperties, TableStyle } from './model.js';
 import type { OfficePackage, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
@@ -75,7 +75,7 @@ function parseInlineNodes(nodes: OoxmlXmlNode[], state: InlineState, context: In
             const linkTip = wordAttribute(node, 'tooltip');
             const linkHistory = wordAttribute(node, 'history') === undefined ? undefined : onOffAttribute(node,'history');
             const href = relationshipId ? state.relationships.get(relationshipId)?.target : anchor ? `#${anchor}` : undefined;
-            mergeInline(runs, images, parseInlineNodes(node.children, { ...state, ...(href ? { href, linkTip, linkHistory } : {}) }, context, sourcePartPath, location));
+            mergeInline(runs, images, parseInlineNodes(node.children, { ...state, ...(href ? { href, ...optionalField('linkTip', linkTip), ...optionalField('linkHistory', linkHistory) } : {}) }, context, sourcePartPath, location));
             continue;
         }
         const revisionType = revisionKind(node);
@@ -125,7 +125,7 @@ function parseInlineNodes(nodes: OoxmlXmlNode[], state: InlineState, context: In
                 const children = parseInlineNodes(content.children, state, context, sourcePartPath, {
                     ...location, parentContentControlId: control.contentControlId,
                 });
-                for (const run of children.runs) run.contentControl ??= { id: control.contentControlId, type: control.type, title: control.title };
+                for (const run of children.runs) run.contentControl ??= { id: control.contentControlId, type: control.type, ...optionalField('title', control.title) };
                 mergeInline(runs, images, children);
             }
             continue;
@@ -171,7 +171,7 @@ function resolveRunFormat(properties: OoxmlXmlElement | undefined, paragraphRun:
     // A direct East Asian font supplies a fallback alias within rPr, but
     // does not replace the Latin family inherited from a character style.
     if (direct.eastAsiaFont && !direct.asciiFont && !direct.highAnsiFont) {
-        format.fontFamily = format.asciiFont ?? format.highAnsiFont ?? format.eastAsiaFont;
+        format.fontFamily = format.asciiFont ?? format.highAnsiFont ?? direct.eastAsiaFont;
     }
     // w:color replaces the entire inherited color. A fixed RGB has no theme
     // reference, and explicit auto has no resolved RGB to inherit either.
@@ -198,7 +198,7 @@ function parseRun(run: OoxmlXmlParent, state: InlineState, context: InlineContex
         runs.push({
             text,
             ...format,
-            ...(supplemental?{symbol:{codePoint:text.codePointAt(0),character:text,fontFamily:direct.asciiFont}}:{}),
+            ...(supplemental?{symbol:{...optionalField('codePoint', text.codePointAt(0)),character:text,...optionalField('fontFamily', direct.asciiFont)}}:{}),
             ...linkMetadata(state),
             ...(state.revision ? { revision: state.revision } : {}),
         });
@@ -280,7 +280,7 @@ function parseRun(run: OoxmlXmlParent, state: InlineState, context: InlineContex
                 text: '\n',
                 ...format,
                 break: { kind, source, ...(clear ? { clear } : {}) },
-                ...(kind !== 'line' ? { hardBreakOrdinal: state.hardBreaks?.get(child) } : {}),
+                ...(kind !== 'line' ? { ...optionalField('hardBreakOrdinal', state.hardBreaks?.get(child)) } : {}),
                 ...(binding ? fieldRunMetadata(binding.field, binding.continuation) : {}),
                 ...(!binding?.field.href ? linkMetadata(state) : {}),
                 ...(state.revision ? { revision: state.revision } : {}),
@@ -300,7 +300,7 @@ function parseRun(run: OoxmlXmlParent, state: InlineState, context: InlineContex
             runs.push({
                 text: '\uFFFC',
                 ...format,
-                dynamicBlock: { kind: wordDynamicBlockKind(child) },
+                dynamicBlock: { ...optionalField('kind', wordDynamicBlockKind(child)) },
                 ...linkMetadata(state),
                 ...(state.revision ? { revision: state.revision } : {}),
             });
@@ -404,7 +404,7 @@ function linkMetadata(state?: Pick<InlineState,'href'|'linkTip'|'linkHistory'>) 
 }
 
 function fieldRunMetadata(field: WordField | undefined, continuation = false, instruction = field?.instruction) {
-    return { field: instruction, ...(field ? { fieldId: field.id } : {}), ...(field?.locked ? { fieldLocked: true } : {}),
+    return { ...optional('field',instruction), ...(field ? { fieldId: field.id } : {}), ...(field?.locked ? { fieldLocked: true } : {}),
         ...(field?.code ? { fieldCode: field.code } : {}), ...(continuation ? { fieldContinuation: true } : {}),
         ...linkMetadata(field),
         ...(field?.directive ? { fieldDirective: field.directive } : {}),
@@ -414,7 +414,7 @@ function fieldRunMetadata(field: WordField | undefined, continuation = false, in
 function wordDynamicBlockKind(element: OoxmlXmlElement) {
     if (!wordNamespaces.has(element.name.namespaceUri))
         return undefined;
-    const kinds: Readonly<Record<string,string>> = {
+    const kinds = {
         dayShort: 'day-short',
         dayLong: 'day-long',
         monthShort: 'month-short',
@@ -423,7 +423,7 @@ function wordDynamicBlockKind(element: OoxmlXmlElement) {
         yearLong: 'year-long',
         pgNum: 'page-number',
     };
-    return kinds[element.name.localName];
+    return hasKey(kinds, element.name.localName) ? kinds[element.name.localName] : undefined;
 }
 
 function parseWordPositionalTab(element: OoxmlXmlElement) {
@@ -566,7 +566,7 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
         return { paragraph: mergeParagraphFormats(context.defaultParagraph,style?.paragraph),
             run: {...context.defaultRun,...style?.run} };
     };
-    const group = groupContainer && readWordDrawingGroup(groupContainer, { width, height }, id => {
+    const group = groupContainer && readWordDrawingGroup(groupContainer, { ...optionalField('width', width), ...optionalField('height', height) }, id => {
         const target = internalDocxTarget(relationships.get(id));
         const resourceId = target && context.addResource(target);
         return resourceId ? { resourceId, relationshipId: id } : undefined;
@@ -790,7 +790,7 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
         }
         const chartContent = partPath ? parseWordChartContent(context.pkg, partPath, context.themeFonts?.drawingPalette) : undefined;
         if (chartContent?.userShapes?.issue)
-            context.partDiagnostics?.push({code:chartContent.userShapes.issue,part:chartContent.userShapes.partPath??partPath,
+            context.partDiagnostics?.push({code:chartContent.userShapes.issue,...optionalField('part', chartContent.userShapes.partPath??partPath),
                 drawingId,relationshipId:chartContent.userShapes.relationshipId,recovery:'source-retained'});
         output.push({
             type: 'drawing' as const,
@@ -828,16 +828,16 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
         const colorsRelationshipId = relationshipAttribute(relIds, 'cs');
         const diagramContent = parseWordDiagramContent(context.pkg, {
             namespace: relIds.name.namespaceUri,
-            palette: context.themeFonts?.themePalette?.authored ? context.themeFonts.drawingPalette : undefined,
-            data: partPath,
+            ...optionalField('palette', context.themeFonts?.themePalette?.authored ? context.themeFonts.drawingPalette : undefined),
+            ...optionalField('data', partPath),
             relationships,
             size: { width: (width ?? 0) * 12_700, height: (height ?? 0) * 12_700 },
-            layout: layoutRelationshipId ? internalDocxTarget(relationships.get(layoutRelationshipId)) : undefined,
-            quickStyle: quickStyleRelationshipId ? internalDocxTarget(relationships.get(quickStyleRelationshipId)) : undefined,
-            colors: colorsRelationshipId ? internalDocxTarget(relationships.get(colorsRelationshipId)) : undefined,
+            ...optionalField('layout', layoutRelationshipId ? internalDocxTarget(relationships.get(layoutRelationshipId)) : undefined),
+            ...optionalField('quickStyle', quickStyleRelationshipId ? internalDocxTarget(relationships.get(quickStyleRelationshipId)) : undefined),
+            ...optionalField('colors', colorsRelationshipId ? internalDocxTarget(relationships.get(colorsRelationshipId)) : undefined),
         });
         for (const definition of diagramContent?.definitions ?? []) {
-            if (definition.issue && diagramContent) context.partDiagnostics?.push({code:definition.issue,part:Object.entries(diagramContent.parts).find(([key])=>key===definition.part)?.[1],
+            if (definition.issue && diagramContent) context.partDiagnostics?.push({code:definition.issue,...optional('part',hasKey(diagramContent.parts,definition.part) ? diagramContent.parts[definition.part] : undefined),
                 drawingId,recovery:'source-retained'});
         }
         output.push({
@@ -870,6 +870,7 @@ function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string,
         const story = readWordTextBox(isWord(source, 'drawing') ? source : drawingElement, theme, (child) => {
             const placement = childOoxmlElements(child).find(n => ['anchor', 'inline'].includes(n.name.localName));
             if (wordPicturePart(placement)) return parseRunImages(child, relationships, context, sourcePartPath)[0];
+            return undefined;
         }, context.numbering, {
             paragraph: labelStyle,
             run: (properties, defaults) => resolveRunFormat(properties, defaults, context),
@@ -1099,10 +1100,10 @@ function parseTable(table: OoxmlXmlElement, relationships: WordRelationships, co
                     const styledText = cellConditions.reduce((current, condition) => ({
                         paragraph: { ...current.paragraph, ...condition.paragraph },
                         run: { ...current.run, ...condition.run },
-                    }), {
+                    }), omitUndefined({
                         paragraph: resolvedStyle.paragraph,
                         run: resolvedStyle.run,
-                    });
+                    }));
                     const directCellProperties = parseTableCellSurface(cellProperties);
                     const resolvedCell = themedWordSurface(theme, mergeTableCellSurface(styledCell, directCellProperties));
                     const cellId = stableWordNodeId('cell', getOoxmlAttribute(cell, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')
@@ -1117,7 +1118,7 @@ function parseTable(table: OoxmlXmlElement, relationships: WordRelationships, co
                         ...optional('tableStyleBorders', styledCell?.borders && themedWordSurface(theme, styledCell).borders),
                         ...optional('borderDeclarations', borderDeclarations(directWordChild(cellProperties, 'tcBorders'))),
                         directCellProperties,
-                        inheritedCellProperties: styledCell,
+                        ...optionalField('inheritedCellProperties', styledCell),
                         styleTrace: {
                             regions,
                             lookSource: rowExceptionProperties.look ? 'row' : directTableProperties.look ? 'table'
@@ -1205,7 +1206,7 @@ function parseTableCellSurface(properties: OoxmlXmlElement | undefined) {
     const verticalAlign = wordAttribute(directWordChild(properties, 'vAlign'), 'val');
     return {
         ...optional('width', parseTableWidth(directWordChild(properties, 'tcW'))),
-        ...(['top', 'center', 'bottom', 'both'].includes(verticalAlign ?? '') ? { verticalAlign } : {}),
+        ...(verticalAlign && ['top', 'center', 'bottom', 'both'].includes(verticalAlign) ? { verticalAlign } : {}),
         ...optional('textDirection', wordAttribute(directWordChild(properties, 'textDirection'), 'val')),
         ...optional('shading', parseShading(directWordChild(properties, 'shd'))),
         ...optional('borders', parseTableBorders(directWordChild(properties, 'tcBorders'))),

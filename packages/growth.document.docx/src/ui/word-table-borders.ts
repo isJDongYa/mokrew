@@ -1,6 +1,6 @@
 import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { itemAt, isList, numeric, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, numeric, object, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 const sides = ['top', 'right', 'bottom', 'left'] as const;
 type Side = typeof sides[number];
@@ -134,7 +134,7 @@ function edgeFor(owner: Owner, side: Side, source: Fields, edges: Edge[]): Edge 
   const across = side === 'top' || side === 'bottom';
   const first = across ? owner.column : owner.row;
   const edge: Edge = { owner, side, first, last: first + (across ? owner.node.colSpan : owner.node.rowSpan),
-    segments: [], authored: edgeBorder(owner.source, side, source) };
+    segments: [], ...optionalField('authored', edgeBorder(owner.source, side, source)) };
   owner.edges[side] = edge;
   edges.push(edge);
   return edge;

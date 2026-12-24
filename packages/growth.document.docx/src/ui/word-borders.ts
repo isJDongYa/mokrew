@@ -239,6 +239,7 @@ export function openWordSurfaceBorders(tools:OfficeTools,owner:HTMLElement,targe
     if(['fill','pattern','ink'].some(edited))props.shading=draft[id+'pattern']==='nil'?{pattern:'nil'}:
       {pattern:draft[id+'pattern'],fill:draft[id+'fill'],color:draft[id+'ink']};
     if(Object.keys(props).length)return target.apply(props);
+    return undefined;
   },(node,d)=>{
     const id=d.surface;
     const current=Number(node.closest('form')?.querySelectorAll('.word-settings-tabs [role=tab]')[1]?.ariaSelected==='true');

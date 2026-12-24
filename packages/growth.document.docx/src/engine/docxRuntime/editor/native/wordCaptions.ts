@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { findOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -50,7 +51,7 @@ export function writeWordCaptionReference(context: WordAstContext, command: Word
         const start = caption.children.indexOf((simple ? sequence.field : controlRun(sequence.begin)));
         const end = caption.children.indexOf((simple ? sequence.field : controlRun(sequence.end)));
         if (start < 0 || end < start) throw new Error('Cannot isolate a nested caption sequence');
-        bounds = { start:command.includeLabel ? undefined : start, end };
+        bounds = { ...optionalField('start', command.includeLabel ? undefined : start), end };
     }
     if (command.descriptionStart !== undefined) bounds = { from:command.descriptionStart, to:command.descriptionStart+command.result.length };
     const name = command.bookmark ?? bookmarkCaption(context, caption, bounds);

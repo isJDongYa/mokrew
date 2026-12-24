@@ -1,7 +1,7 @@
 import { docxParagraphLeading } from '@mokrew/docx-shared/reflow';
 import { wordDisplayedInsets } from './word/render/word-paragraph-width.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTab, OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -62,7 +62,7 @@ export function wordStyleShortcuts(word: Fields): { id: string; name: string; le
     const id = stringValue(item.id), name = stringValue(item.name) || id;
     const match = /^(?:heading|标题)\s*([1-9])$/iu.exec(name) ?? /^heading([1-9])$/iu.exec(id);
     const level = match ? Number(match[1]) - 1 : typeof item.outlineLevel === 'number' ? item.outlineLevel : undefined;
-    return [{ id, name, level, format: object(definition?.runFormat) }];
+    return [{ id, name, ...optionalField('level', level), format: object(definition?.runFormat) }];
   });
   if (wordStylePriorityOrder(word)) {
     const priorities=new Map(definitions.map(item=>[item.id,wordStylePriority(item)]));

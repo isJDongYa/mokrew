@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { WordConformance, WordConversion, WordConversionIssue } from '@mokrew/contracts/word-conformance';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, parseOoxmlXml, serializeOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -52,6 +53,7 @@ function strictPercentage(element: XmlElement, attribute: XmlAttribute): string 
     const fraction=String((value%50)*2).padStart(2,'0').replace(/0+$/u,'');
     return (steps<0?'-':'')+Math.floor(value/50)+(fraction?'.'+fraction:'')+'%';
   }
+  return undefined;
 }
 
 const lexicalBoolean = new Map([['on', 'true'], ['off', 'false']]);
@@ -192,7 +194,7 @@ export function convertWordConformance(entries: ReadonlyMap<string, Uint8Array>,
   }
   const changes = new Map(report.changes.map(item=>[item.part,item]));
   report.parts = model.parts.map(({path,contentType})=>({
-    part:path,contentType,normalizedValues:(changes.get(path)?.onOff??0)+(percentages.get(path)??0),
+    part:path,...optionalField('contentType', contentType),normalizedValues:(changes.get(path)?.onOff??0)+(percentages.get(path)??0),
     disposition:blocked.has(path)?'blocked':changes.has(path)?'convert':'preserve',
   }));
   report.ready = report.issueCount === 0;

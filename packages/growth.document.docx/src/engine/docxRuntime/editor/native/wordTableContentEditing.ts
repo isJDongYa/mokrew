@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { WordAstContext, WordCommand } from '../../wordTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -314,12 +314,12 @@ function dateKey(text: string) {
 
 function sortBy(values: OoxmlXmlElement[], key: (element:OoxmlXmlElement) => string, command: WordCommand<'word.sortTableRows' | 'word.sortParagraphs'>) {
     // Decorate once. Equal records retain the paragraph's original order, including its pPr.
-    const fields = command.keys ?? [{ column: 0, order: command.order, dataType: command.dataType }];
+    const fields = command.keys ?? [{ column: 0, ...optionalField('order', command.order), ...optionalField('dataType', command.dataType) }];
     if (!isList(fields) || !fields.length || fields.length > 3) throw new TypeError('Invalid DOCX sort keys');
     const separator = requiredSeparator(command.separator ?? 'tab');
     const keys = fields.map(field => {
         if (!Number.isInteger(field.column) || field.column < 0 || field.column > 256) throw new TypeError('Invalid DOCX sort column');
-        return {column:field.column,...sortKey({ ...field, caseSensitive: command.caseSensitive, locale: command.locale })};
+        return {column:field.column,...sortKey({ ...field, ...optionalField('caseSensitive', command.caseSensitive), ...optionalField('locale', command.locale) })};
     });
     const decorated = values.map(value => {
         const text = key(value);

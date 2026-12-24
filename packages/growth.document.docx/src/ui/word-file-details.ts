@@ -1,7 +1,7 @@
 import { wordVersionPreview } from './word-version-preview.js';
 import { openOfficeFileVersions } from '@mokrew/document/ui/office-file-versions';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -119,6 +119,6 @@ export function openWordFileDetails(app: Workbench, source: Info, content: Field
 export function inspectBackgroundWord(app: Workbench, scope: Fields & {workspace?: string}, source: Info & {revision: number},
   content: Fields, signal: AbortSignal, page: 'properties' | 'history', open: (path: string) => Promise<void>) {
   return page === 'properties'
-    ? openWordFileDetails(app, source, content, signal, page, undefined, undefined, {workspace: scope.workspace})
+    ? openWordFileDetails(app, source, content, signal, page, undefined, undefined, {...optionalField('workspace', scope.workspace)})
     : openOfficeFileVersions(app, scope, source, signal, open, {format:'docx', preview:wordVersionPreview, page});
 }

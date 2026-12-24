@@ -1,4 +1,4 @@
-import { strings, isList } from '@mokrew/contracts/field-values';
+import { optionalField, strings, isList } from '@mokrew/contracts/field-values';
 import { recognitionPng, type imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import { docxPolicy } from './engine/docxRuntime/compatibility/profile.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
@@ -25,7 +25,7 @@ function isReference(value: unknown): value is () => unknown {
 export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoResourceBytes=64*1024*1024}={},
   recognition?:ReturnType<typeof imageRecognition>) {
   return new NativeFormat<WordSession>('docx', {
-    device,
+    ...optionalField('device', device),
     compatibility:docxCompatibility,
     scopedReads:true,
     policy:docxPolicy,
@@ -170,7 +170,7 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
         ...((reviewMode === 'final' || reviewMode === 'original') ? { reviewMode } : {}) });
     },
     async open({ name, bytes, password, signal, cleanCursor }) {
-      const settings = { signal, recoveryBaseIsDirty:cleanCursor === -1, maxUndoEntries, maxUndoResourceBytes };
+      const settings = { ...optionalField('signal', signal), recoveryBaseIsDirty:cleanCursor === -1, maxUndoEntries, maxUndoResourceBytes };
       signal?.throwIfAborted();
       const engine = await import('./engine/docxRuntime/session.js');
       const container = engine.inspectDocxContainer(bytes);

@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -185,9 +185,9 @@ async function load(paths:(string|undefined)[],retryRow?:Row){
     const skipped:string[]=[];
     for(const requested of paths){
       if(!dialog.open)return;
-      const row:Row=retryRow??{path:requested,checked:toggle(['选择文档','Select document'],true),
+      const row:Row=retryRow??{...optionalField('path', requested),checked:toggle(['选择文档','Select document'],true),
         from:number(['起始页','From page'],1),to:number(['结束页','To page'],1),issue:element('div','word-output-issue')};
-      row.error=undefined;
+      delete row.error;
       if(!retryRow)rows.push(row);
       draw();
       try{

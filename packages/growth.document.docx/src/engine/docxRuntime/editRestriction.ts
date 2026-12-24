@@ -8,6 +8,7 @@ function encoded(value: unknown): Buffer | undefined {
   if (typeof value !== 'string' || !value || value.length > 512) return;
   const bytes = Buffer.from(value,'base64');
   if (bytes.toString('base64') === value) return bytes;
+  return undefined;
 }
 
 // Edit restrictions are independent of file encryption. Only a single salted

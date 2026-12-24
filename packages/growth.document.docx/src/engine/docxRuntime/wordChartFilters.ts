@@ -49,6 +49,7 @@ export function chartFilterReferences(source: Node) {
         }
         if (Object.keys(result).length) return result;
     }
+    return undefined;
 }
 
 function position(ser: Node, ns: string, key: string) {

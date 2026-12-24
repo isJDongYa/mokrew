@@ -1,6 +1,6 @@
 // Domain data only. No document paths, relationship IDs, unrelated styles,
 // hidden text or raw XML should cross the local clipboard boundary.
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { findParagraphLocation } from './documentTree.js';
 import type { WordSessionSnapshot } from '../wordTypes.js';
 import type { WordParagraph, WordRun } from './wordModel.js';
@@ -79,7 +79,7 @@ export function docxClipboardFragment(ast:WordSessionSnapshot,range:unknown,reso
         size+=data.length;
         if(size>limit)return;
         images.push({index:paragraphs.length,offset:at-from,base64:Buffer.from(data).toString('base64'),
-          mimeType,width:image.width,height:image.height,alt:image.alt});
+          mimeType,...optionalField('width', image.width),...optionalField('height', image.height),...optionalField('alt', image.alt)});
       }
       if(at>=to||cursor<=from)continue;
       const text=r.text.slice(Math.max(0,from-at),to-at);
@@ -94,16 +94,16 @@ export function docxClipboardFragment(ast:WordSessionSnapshot,range:unknown,reso
             .map(key=>[key,r.directFormat?.[key]]))}
         : undefined;
       if(r.symbol && text!==r.symbol.character)return;
-      const symbol=r.symbol && {codePoint:r.symbol.codePoint,fontFamily:r.symbol.fontFamily,
+      const symbol=r.symbol && {...optionalField('codePoint', r.symbol.codePoint),...optionalField('fontFamily', r.symbol.fontFamily),
         ...(r.symbol.extended?{extended:true}:{})};
-      runs.push({text,format,href:r.href,...(named?{named}:{}),...(symbol?{symbol}:{})});
+      runs.push({text,format,...optionalField('href', r.href),...(named?{named}:{}),...(symbol?{symbol}:{})});
     }
     indices.set(block.id,paragraphs.length);
     const style=block.styleId === undefined ? undefined : styles.get(block.styleId);
     const paragraphStyle=style?.type==='paragraph'
       ? { name:style.name,runFormat:style.runFormat,paragraphFormat:style.paragraphFormat } : undefined;
-    paragraphs.push({runs,paragraphStyle,numberingId:block.numberingId,numberingLevel:block.numberingLevel,
-      listValue:block.listMarker?.kind==='text' ? block.listMarker.fieldCounters[block.numberingLevel??0] : undefined,numberingDefinition:block.numberingDefinition});
+    paragraphs.push({runs,...optionalField('paragraphStyle', paragraphStyle),...optionalField('numberingId', block.numberingId),...optionalField('numberingLevel', block.numberingLevel),
+      ...optionalField('listValue', block.listMarker?.kind==='text' ? block.listMarker.fieldCounters[block.numberingLevel??0] : undefined),...optionalField('numberingDefinition', block.numberingDefinition)});
   }
   const marks: { name: string; begin: number; finish: number; start: number; end: number }[]=[];
   for(const b of bookmarks){

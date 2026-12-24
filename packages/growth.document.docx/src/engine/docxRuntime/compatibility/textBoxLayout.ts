@@ -49,6 +49,7 @@ function linkedSize(raw:string, extent:Element, inner:Element) {
         });
     }
     if (axes.size===2) return ()=>edits.every(edit=>edit()) ? fields.join(';') : undefined;
+    return undefined;
 }
 
 // A prior divergence in either dimension or flow disqualifies the entire pair.

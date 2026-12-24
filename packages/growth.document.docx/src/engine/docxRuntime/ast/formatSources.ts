@@ -1,4 +1,4 @@
-import { stringFields, isObject } from '@mokrew/contracts/field-values';
+import { optionalField, stringFields, isObject } from '@mokrew/contracts/field-values';
 type Format = Record<string,unknown>;
 function format(value: unknown) { return isObject(value) ? value : undefined }
 type Formatting = {
@@ -93,7 +93,7 @@ export function wordFormatOwners(paragraph:Paragraph & {id:string;styleId?:strin
             if(!owner)continue;
             const theme=themes[key];
             if(theme && format(authored?.fontReferences)?.[theme]!==undefined)name='rFonts/@'+theme;
-            result[key]={partPath:direct?partPath:sheet?.partPath,owner,layer,
+            result[key]={...optionalField('partPath', direct?partPath:sheet?.partPath),owner,layer,
                 property:(run?'rPr/':'pPr/')+name,...(direct && typeof run?.runIndex === 'number' ? {runIndex:run.runIndex} : {})};
         }
         return result;

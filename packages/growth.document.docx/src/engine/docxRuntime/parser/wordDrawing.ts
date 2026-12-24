@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   OfficePackage, OfficeWordChartAxis, OfficeWordChartContent,
   OfficeWordChartPlot, OfficeWordChartPlotType, OfficeWordChartSeries,
@@ -91,6 +91,7 @@ export function parseWordChartContent(pkg: OfficePackage, partPath: string, pale
                         !target || !pkg.readXmlPart || !pkg.hasPart(target) || pkg.partTypes?.get(target)!=='application/inkml+xml') return;
                     const model=parseInkMl(pkg.readXmlPart(target).tree,target);
                     if (model?.traces.length) return model;
+                    return undefined;
                 });
             } catch { userShapes.issue='chart-drawing-structure' }
         }
@@ -371,7 +372,7 @@ function parseChartExAxis(element: OoxmlXmlElement): OfficeWordChartAxis {
         ...stringProperty('numberFormat', valueOf(numberFormat, 'formatCode')),
         ...(booleanAttribute(numberFormat, 'sourceLinked') === undefined
             ? {}
-            : { sourceLinked: booleanAttribute(numberFormat, 'sourceLinked') }),
+            : { ...optionalField('sourceLinked', booleanAttribute(numberFormat, 'sourceLinked')) }),
         ...(hidden === undefined ? {} : { hidden }),
         ...(gapWidth === undefined ? {} : { gapWidth }),
     };
@@ -611,7 +612,7 @@ function parseDiagramNode(element: OoxmlXmlElement): OfficeWordDiagramNode {
         ...stringProperty('styleLabel', valueOf(properties, 'styleLbl')),
         ...(booleanAttribute(properties, 'phldr') === undefined
             ? {}
-            : { placeholder: booleanAttribute(properties, 'phldr') }),
+            : { ...optionalField('placeholder', booleanAttribute(properties, 'phldr')) }),
     };
 }
 function parseDiagramConnection(element: OoxmlXmlElement): OfficeWordDiagramConnection {

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { assertTextMarkup, type retainTextMarkup } from '../ast/textPreservation.js';
 import { readDocxPackageModel } from '../opc/xmlPolicy.js';
 import { assertDocxProjection } from '../ast/projectionBinding.js';
@@ -72,7 +73,7 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
     // even when the bound data did not change in the editor.
     refreshStoreChecksums(source?.contentControls,path=>{
       const bytes=entries.get(path),before=resources.get(path);
-      return bytes && (!before||!Buffer.from(before).equals(bytes))?{bytes,before:part(path)}:undefined;
+      return bytes && (!before||!Buffer.from(before).equals(bytes))?{bytes,...optionalField('before', part(path))}:undefined;
     },{
       readPart:path=>createDocxXmlPartDraft(requiredPart(path)).tree,
       write:(path,tree)=>entries.set(path,serializeDocxXmlTree({...requiredPart(path),tree})),

@@ -13,7 +13,7 @@ import { wordTableCells } from './word-table-selection.js';
 import { wordFloatingPlacement } from './word/render/word-floating-layout.js';
 import { paintWordParagraphBorders, prepareWordParagraphSurface } from './word/render/word-paragraph-surface.js';
 import { wordNoteParagraphId, wordParagraphSelection } from './word-paragraphs.js';
-import { stringValue as text } from '@mokrew/contracts/field-values';
+import { optionalField, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
@@ -71,6 +71,7 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
     const held = () => {
       if (context.document?.id === owner && context.document?.revision === revision &&
           wordEditing.typing.interaction === interaction) return range;
+      return undefined;
     };
     if (switching) pickerRange = range && !cells ? held : undefined;
     return () => {
@@ -158,7 +159,7 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
     canRestoreWordOutline: ops.canRestoreWordOutline,
     selectFieldSource: ops.fieldSource,
     openWordBookmark:name=>ops.nav.openBookmark(name),
-    wordLinkLocation:()=>({path:context.document?.path,workspace:context.tab.workspaceId}),
+    wordLinkLocation:()=>({...optionalField('path', context.document?.path),...optionalField('workspace', context.tab.workspaceId)}),
     wordGoTo:ops.goto, wordStepNote:stepWordNote,
     wordNavigationPosition:()=>show('navigation')?ops.nav.side:'hidden',
     wordDockNavigation:position=>{
@@ -174,8 +175,8 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
     },
     ...wordMediaActions(context, tools, wordEditing, wordFileReturn, syncRibbon),
     wordDocumentOutput: (anchor, mode) => openWordOutput(context, tools, anchor, mode, ops.openDocument),
-    wordImportPdf: ops.importPdf,
-    wordExportPdf:window.mokrew?.wordPrintPdf?()=>app.act(ops.exportPdf):undefined,
+    ...optionalField('wordImportPdf', ops.importPdf),
+    ...optionalField('wordExportPdf', window.mokrew?.wordPrintPdf ? ()=>app.act(ops.exportPdf) : undefined),
     wordSectionNavigation:()=>{
       if (show('navigation') && ops.nav.mode==='sections') {toggle('navigation'); return}
       wordView.wordNavigationPane?.('sections');
@@ -193,12 +194,14 @@ export function createWordWorkspace(context: WordEditingContext, wordEditing: Re
       officeRibbon.activate(id,true);
     },
     wordPen: paperPen,
-    pickWordColor:window.mokrew?.wordClip?(apply,release)=>{
-      const id=context.document?.id,revision=context.document?.revision;
-      sampleWordColor(documentRoot,context.lifetime,tools,()=>wordEditable()&&context.document?.id===id&&
-        context.document?.revision===revision&&!!documentRoot.getClientRects().length,apply,release);
-    }:undefined,
-    wordClip:window.mokrew?.wordClip?target=>clipWordPaper(documentRoot,context.lifetime,tools,target):undefined,
+    ...(window.mokrew?.wordClip ? {
+      pickWordColor: (apply,release) => {
+        const id=context.document?.id,revision=context.document?.revision;
+        sampleWordColor(documentRoot,context.lifetime,tools,()=>wordEditable()&&context.document?.id===id&&
+          context.document?.revision===revision&&!!documentRoot.getClientRects().length,apply,release);
+      },
+      wordClip: target=>clipWordPaper(documentRoot,context.lifetime,tools,target)
+    } : {}),
     wordTaskPane(name) {
       const range=currentWordRange();
       if (name!=='styles') stylesPane.close();

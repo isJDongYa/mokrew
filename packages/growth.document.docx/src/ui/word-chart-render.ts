@@ -1,6 +1,6 @@
 import { wordValues } from './word-values.js';
 import { element } from '@mokrew/workbench/ui/elements';
-import { itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { renderOfficeChart as renderSlideChart } from '@mokrew/document/ui/office-chart';
 import { chartDateAxis, paintChartEquationLabels, paintLinearTrendline, paintRadarChart, paintStockChart, readChartTrendlines, type ChartSeries } from '@mokrew/document/ui/office-chart-special';
 import { chartDataLabelOptions, chartValueScales, paintChartDataLabels, paintFixedErrorBars } from '@mokrew/document/ui/office-chart-presentation';
@@ -104,7 +104,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
         const x = Math.min(...points.map(point => itemAt(point, 0))), y = Math.min(...points.map(point => itemAt(point, 1)));
         regions.push({ id: 'point:0:' + index, parent: 'series:0', kind: 'point', x, y,
           width: Math.max(...points.map(point => itemAt(point, 0))) - x, height: Math.max(...points.map(point => itemAt(point, 1))) - y,
-          name: first.labels[index], sector: { centerX, centerY, radius, start: angle, end } });
+          ...optionalField('name', first.labels[index]), sector: { centerX, centerY, radius, start: angle, end } });
       }
       angle = end;
     }
@@ -182,7 +182,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
     const mode = plots.length > 1 ? item.mode : kind;
     const points: OfficeChartRegion[] | undefined = regions && [];
     const report = (index: number, x: number, y: number, width: number, height: number) => points?.push({
-      id: 'point:' + line + ':' + index, parent: 'series:' + line, kind: 'point', name: item.labels[index],
+      id: 'point:' + line + ':' + index, parent: 'series:' + line, kind: 'point', ...optionalField('name', item.labels[index]),
       x, y, width, height,
     });
     if (mode.includes('line') || mode.includes('area')) {

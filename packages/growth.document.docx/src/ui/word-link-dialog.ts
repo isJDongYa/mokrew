@@ -1,6 +1,6 @@
 import type { WordWorkbench, WordSelection } from './word-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { changes } from './word-settings.js';
@@ -59,7 +59,7 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
     const history=typeof run.linkHistory==='boolean'?run.linkHistory:undefined;
     const last=spans.at(-1);
     if(last && last.end===from && last.href===href && last.tip===tip && last.history===history)last.end=offset;
-    else spans.push({href,tip,history,start:from,end:offset});
+    else spans.push({href,tip,...optionalField('history', history),start:from,end:offset});
   }
   const editing=picture ? (link.href ? {href:stringValue(link.href),tip:stringValue(link.tip),
     history:typeof link.history==='boolean'?link.history:undefined,start:0,end:0} : undefined) : spans.find(s=>start>=s.start && end<=s.end && start<s.end);
@@ -142,7 +142,7 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
   const browse=button(label(['选择本地文件','Choose local file']),()=>{
     const path=location?.path;
     if (!path) return;
-    openPathPicker(tools.app,{kind:'file',path,workspace:location?.workspace,
+    openPathPicker(tools.app,{kind:'file',path,...optionalField('workspace', location?.workspace),
       title:label(['选择链接文件','Choose link target']),accept:tools.app.tr('confirm'),
       confirm:async([file])=>{
         if (!dialog.open || mode!==0 || release?.isCurrent?.()===false) return;

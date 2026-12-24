@@ -126,7 +126,7 @@ const whole=():Region=>({x:0,y:0,width:image.naturalWidth,height:image.naturalHe
   }
   function change(page:Page,area:Region){
     page.region=area;page.order=order.value;
-    page.original=undefined;page.edited='';edit.value=raw.value='';
+    delete page.original;page.edited='';edit.value=raw.value='';
     draw(area);sync();message.textContent=hint();
   }
   function select(index:number){

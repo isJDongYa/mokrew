@@ -47,6 +47,7 @@ export function wordPaperSelectionBand(root: HTMLElement, signal: AbortSignal, o
       const line = paragraph.getBoundingClientRect();
       if (y >= line.top && y < line.bottom) return paragraph;
     }
+    return undefined;
   }
 
   function lineAt(paragraph: HTMLElement, y: number): PaperLine | undefined {

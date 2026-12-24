@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   HtmlNode, InlineFormat, ParsedWordAltChunkSource, WordAltChunkMaterializedBlock,
   WordAltChunkMaterializedRun, WordAltChunkSourceKind,
@@ -212,7 +212,7 @@ function htmlInlineRuns(nodes: readonly HtmlNode[], format: InlineFormat = {}): 
             ...(['i', 'em', 'cite'].includes(name) || /font-style\s*:\s*italic/u.test(style) ? { italic: true } : {}),
             ...(name === 'u' || /text-decoration[^;]*underline/u.test(style) ? { underline: true } : {}),
             ...(['s', 'strike', 'del'].includes(name) || /text-decoration[^;]*line-through/u.test(style) ? { strike: true } : {}),
-            ...(name === 'a' && htmlAttribute(node, 'href') ? { href: htmlAttribute(node, 'href') } : {}),
+            ...(name === 'a' && htmlAttribute(node, 'href') ? { ...optionalField('href', htmlAttribute(node, 'href')) } : {}),
         };
         if (name === 'img') {
             const alt = htmlAttribute(node, 'alt');

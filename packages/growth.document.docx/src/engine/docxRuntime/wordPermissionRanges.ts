@@ -8,7 +8,7 @@ type Block = { runs?:Array<{fieldId?:string;text?:string}>; type?: string; id?: 
 type Word = {
   blocks: readonly Block[];
   fields?: Array<{id:string;sourcePartPath:string;paragraphId:string;ordinal:number;result?:string;hiddenByParent?:boolean;nestedFieldIds?:string[]}>;
-  contentControls?: Array<{ contentControlId?: string; type?: string; lock?: string }>;
+  contentControls?: Array<{ contentControlId: string; type: string | undefined; lock?: string }>;
   editableRanges?: PermissionRange[];
   settings?: Pick<import('@mokrew/document/opc/ooxml/index').OfficeWordDocumentSettings, 'documentProtection'>;
 };

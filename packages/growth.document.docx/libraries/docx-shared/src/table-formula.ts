@@ -70,6 +70,7 @@ function locate(blocks:readonly Block[], paragraphId:string):Location|undefined 
       if (nested) return nested;
     }
   }
+  return undefined;
 }
 
 export function wordTableFormula(blocks:readonly Block[], paragraphId:string, instruction:string):string | undefined {
@@ -193,7 +194,7 @@ function bounds(location:Location,from:string,to?:string) {
 const precedence = new Map([['=',1],['<>',1],['<',1],['>',1],['<=',1],['>=',1],
   ['+',2],['-',2],['*',3],['/',3],['^',4]]);
 export type FormulaCell={address:string;kind:'blank'|'number'|'text'|'error'};
-export type FormulaDetails = {target:string;range:string;numeric:number;blank:number;text:number;result?:string};
+export type FormulaDetails = {target:string;range:string;numeric:number;blank:number;text:number;result:string|undefined};
 type Evaluation = { cells?:FormulaCell[]; syntax?:WordFormulaSyntax; unsupportedFormat?:boolean; details?:FormulaDetails; error?:FormulaError; paragraphs:Set<string>; bookmarks:Set<string> };
 export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,instruction:string,context:Context={}):Evaluation {
   const answer:Evaluation={paragraphs:new Set<string>(),bookmarks:new Set<string>()};

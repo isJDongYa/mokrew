@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { TextBoxWarning } from '../compatibility/textBoxAlternatives.js';
 import { reconcileWordNativeVersions } from './native/wordNativeVersions.js';
 import { assertProtectedControls } from './controlProtection.js';
@@ -232,9 +233,9 @@ export function createDocxDrafts(ast:WordSessionSnapshot, sourceEntries: Readonl
     importCache,
     sourcePackage: ast.container,
     documentPart: ast.mainPart.path,
-    numberingPart: ast.word?.numbering?.partPath,
-    tableSettings: ast.word?.settings,
-    stylePart: ast.word?.styleSheet?.partPath,
+    ...optionalField('numberingPart', ast.word?.numbering?.partPath),
+    ...optionalField('tableSettings',ast.word?.settings),
+    ...optionalField('stylePart', ast.word?.styleSheet?.partPath),
     definitionPart(role: 'numbering' | 'styles', conventional: string) {
       // Creating a missing definition is allowed. Adopting an unrelated XML
       // part or trying to repair an invalid relationship is a separate edit.
@@ -272,7 +273,7 @@ export function createDocxDrafts(ast:WordSessionSnapshot, sourceEntries: Readonl
         update(updates: readonly ChartCell[]) {
           if (base) readDocxResourceInput('embedded-workbook', () => base.validate(updates));
           for (const cell of updates) changes.set(cell.sheet.toLowerCase() + '!' + cell.cell, cell);
-          embedded.set(path, freezeDocxTree({ path, seed, changes:[...changes.values()] }));
+          embedded.set(path, freezeDocxTree({ path, ...optionalField('seed', seed), changes:[...changes.values()] }));
           changedParts.add(path);
         },
       };

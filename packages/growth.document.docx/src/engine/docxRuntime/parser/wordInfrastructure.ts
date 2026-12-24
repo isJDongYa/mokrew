@@ -1,3 +1,4 @@
+import { optionalField as optional } from '@mokrew/contracts/field-values';
 import type {
   OfficePackage, OfficeWordDocumentSettings, OfficeWordFontDefinition, OfficeWordInfrastructureElement,
   OfficeWordInfrastructureNode, OfficeWordMailMerge, OfficeWordWebSettings, OoxmlXmlElement,
@@ -144,10 +145,11 @@ export function parseWordDocumentSettings(partPath: string, root: OoxmlXmlElemen
             : reference.type !== namespace + '/' + role || reference.targetMode !== 'External' ? 'invalid-relationship'
             : links?.[0]?.diagnostic;
         if (code) {
-            if (report) diagnostics.push({ part: partPath, code, role, id });
+            if (report) diagnostics.push({ part: partPath, code, role, ...optional('id', id) });
             return;
         }
         if (reference) return { id, type: reference.type, target: reference.target, targetMode: reference.targetMode };
+        return undefined;
     };
     const template = external(directChild(root, 'attachedTemplate'), 'attachedTemplate', false);
     const transformElement = directChild(root, 'saveThroughXslt');
@@ -442,9 +444,4 @@ function relatedPartPath(element: OoxmlXmlElement | undefined, relationships: Re
 function numericOrText(value: string): string | number {
     const number = Number(value);
     return value.trim() !== '' && Number.isFinite(number) ? number : value;
-}
-function optional<K extends string, V>(key: K, value: V | undefined): Partial<Record<K, V>> {
-    const result: Partial<Record<K,V>> = {};
-    if (value !== undefined) result[key] = value;
-    return result;
 }

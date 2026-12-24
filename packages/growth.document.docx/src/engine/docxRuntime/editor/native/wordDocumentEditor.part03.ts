@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type {
   WordAstContext, WordCommand, WordDocumentEditCommand, WordFieldTarget, WordMathExpressionEdit, WordPartChanges,
   WordTextRunEdit,
@@ -1430,8 +1430,8 @@ function moveWordText(context: WordAstContext, command: Extract<WordDocumentEdit
         return;
     }
     const { author, date } = validatedRevisionMetadata({
-        author: command.revisionAuthor,
-        date: command.revisionDate,
+        ...optionalField('author', command.revisionAuthor),
+        ...optionalField('date', command.revisionDate),
     });
     const usedIds = usedWordRevisionIds(context);
     const nextId = () => {
@@ -1542,8 +1542,8 @@ function moveWordParagraphs(context: WordAstContext, command: Extract<WordDocume
         }
     }
     const { author, date } = validatedRevisionMetadata({
-        author: command.revisionAuthor,
-        date: command.revisionDate,
+        ...optionalField('author', command.revisionAuthor),
+        ...optionalField('date', command.revisionDate),
     });
     const usedIds = usedWordRevisionIds(context);
     const nextId = () => {

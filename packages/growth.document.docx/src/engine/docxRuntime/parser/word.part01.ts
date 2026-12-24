@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, hasKey, optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { CommentRange, WordPackage, ParseContext, ParseLocation, SourceNodes, SourceLocation, FieldScan, ScannedField, WordField, LegacyRevision, Revision, WordBlock, WordRun, WordRelationships, ParagraphInput, InlineLiteral } from './model.js';
 import type { AddResource, ParagraphProperties, RunProperties, CellProperties, ListAbstract, ListContext, ListInstance, ListLevel, ListPicture, StyleProperties, TableProperties, TableStyle, WordDiagnostic, WordStyle, WordTheme } from './model.js';
 import type { OfficeWordInfrastructureElement, OfficePackage, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
@@ -318,7 +318,7 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
     let altChunkTargets: ReturnType<typeof wordAltChunkTargets> | undefined;
     const context: ParseContext = {
         paragraphIndex: 0,
-        defaultDpi: documentSettings?.officeSettings?.defaultImageDpi,
+        ...optionalField('defaultDpi', documentSettings?.officeSettings?.defaultImageDpi),
         openTypeEnabled: documentSettings?.officeSettings?.enableOpenTypeFeatures === true,
         tableStyleOverride: documentSettings?.officeSettings?.overrideTableStyleFontSizeAndJustification === true,
         multirowHeaderStyle: documentSettings?.officeSettings?.differentiateMultirowTableHeaders === true,
@@ -346,12 +346,12 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
         pkg,
         addResource,
         styles: styleModel.styles,
-        defaultParagraphStyle: styleModel.defaultParagraphStyle,
+        ...optionalField('defaultParagraphStyle', styleModel.defaultParagraphStyle),
         defaultParagraph: styleModel.defaultParagraph,
         defaultRun: styleModel.defaultRun,
         themeFonts,
         numbering: numbering.levelsByInstance,
-        restartAfterSection: numbering.restartAfterSection,
+        ...optionalField('restartAfterSection', numbering.restartAfterSection),
         listCounters: new Map<string, (number | undefined)[]>(),
         contentControls: [],
         hiddenFieldText: new WeakSet<OoxmlXmlElement>(),
@@ -395,7 +395,7 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
     });
     const contentsTables = collectWordContentsGroups(body).flatMap(group => {
         const start = context.nativeParagraphIds.get(group.start);
-        const paragraphs = group.paragraphs.map(node => context.nativeParagraphIds.get(node)).filter(Boolean);
+        const paragraphs = group.paragraphs.map(node => context.nativeParagraphIds.get(node)).filter((id): id is string => !!id);
         if (!start || paragraphs.length !== group.paragraphs.length) return [];
         const props = childOoxmlElements(group.start, undefined, 'pPr')[0];
         const tabs = props && childOoxmlElements(props, undefined, 'tabs')[0];
@@ -407,8 +407,8 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
             .some((field) => /^PAGEREF\s/iu.test(wordAttribute(field, 'instr') ?? ''));
         const alignRight = tab?.attributes.some((a)=>a.name?.localName==='val' && a.value==='right') ?? !hasLabels;
         const owner=owners.find(o=>!o.manual&&o.content===group.parent&&o.rows[0]===group.start);
-        return [{ ...(owner?ownerInfo(owner):{}),leader, alignRight, id: 'word:contents:' + start, startParagraphId: start, paragraphIds: paragraphs,
-            instruction: group.instruction, locked: group.locked || !!owner?.locked, headingOptions: wordHeadingContentsOptions(group.instruction) }];
+        return [{ ...(owner?ownerInfo(owner):{}),...optionalField('leader',leader), alignRight, id: 'word:contents:' + start, startParagraphId: start, paragraphIds: paragraphs,
+            instruction: group.instruction, locked: group.locked || !!owner?.locked, ...optionalField('headingOptions',wordHeadingContentsOptions(group.instruction)) }];
     });
     const legacyNumberingRevisions: LegacyRevision[] = [];
     const revisions = parseRevisionSummaries(body, sourceNodes, legacyNumberingRevisions);
@@ -452,7 +452,8 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
             ...(declaration ? { name: declaration.name, source: declaration.source } : {}) };
     });
     for (const {field,start,end,paragraphs} of context.fieldSpans) {
-        field.endParagraphId = context.nativeParagraphIds.get(end);
+        const endId = context.nativeParagraphIds.get(end);
+        if (endId !== undefined) field.endParagraphId = endId;
         if (field.preserveReason==='field-cross-paragraph' && /^INDEX(?:\s|$)/iu.test(field.instruction)
             && !field.hiddenByParent && !field.locked && !trackChanges && !documentSettings?.documentProtection?.enforcement) {
             const cache=readWordIndexCache(body,start,field.instruction);
@@ -466,7 +467,8 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
         }
         field.boundaries?.forEach((boundary,index) => {
             const owner = paragraphs[index];
-            if (owner) boundary.paragraphId = context.nativeParagraphIds.get(owner);
+            const ownerId = owner && context.nativeParagraphIds.get(owner);
+            if (ownerId !== undefined) boundary.paragraphId = ownerId;
         });
     }
     attachControlLinks(pkg,documentPart,context.contentControls);
@@ -487,7 +489,7 @@ export function parseWordContent(pkg: WordPackage, addResource: AddResource, doc
         } } : {}),
         evenAndOddHeaders,
         defaultTabStop,
-        defaultLanguage: { language: context.defaultRun.language, eastAsia: context.defaultRun.eastAsiaLanguage, bidi: context.defaultRun.bidiLanguage },
+        defaultLanguage: omitUndefined({ language: context.defaultRun.language, eastAsia: context.defaultRun.eastAsiaLanguage, bidi: context.defaultRun.bidiLanguage }),
         themeFonts: Object.fromEntries((['major','minor'] as const).map(name => {
             const font = themeFonts[name];
             return [name, { ...font, scripts: Object.fromEntries(font.scripts) }] as const;
@@ -564,7 +566,7 @@ function parseWordGlossary(pkg: OfficePackage, documentRelationships: Map<string
     const local: ParseContext = { ...context, listCounters: new Map<string, (number | undefined)[]>(), storyOwner: partPath,
         commentRanges: new Map<string, CommentRange>(), noteReferences: new Map<string, string>(),
         ...(styleModel.styleSheet ? {
-            styles: styleModel.styles, defaultParagraphStyle: styleModel.defaultParagraphStyle,
+            styles: styleModel.styles, ...optionalField('defaultParagraphStyle', styleModel.defaultParagraphStyle),
             defaultParagraph: styleModel.defaultParagraph, defaultRun: styleModel.defaultRun,
         } : {}),
         ...(numbering.summary ? { numbering: numbering.levelsByInstance, restartAfterSection: numbering.restartAfterSection } : {}),
@@ -718,7 +720,7 @@ function collapseWordMoveRevisionSide(revisions: Revision[], type: string) {
     return {
         ...representative,
         type,
-        moveMembers: members.map(({ id, author, paragraphId }) => ({ id, author, paragraphId })),
+        moveMembers: members.map(({ id, author, paragraphId }) => omitUndefined({ id, author, paragraphId })),
         ...(text ? { text } : {}),
     };
 }
@@ -750,7 +752,7 @@ function revisionSummaryType(element: OoxmlXmlElement, parent: OoxmlXmlElement, 
         return 'cell-insert';
     if (element.name.localName === 'cellDel')
         return 'cell-delete';
-    const types: Readonly<Record<string,string>> = {
+    const types = {
         ins: 'insert',
         del: 'delete',
         moveFrom: 'move-from',
@@ -764,7 +766,7 @@ function revisionSummaryType(element: OoxmlXmlElement, parent: OoxmlXmlElement, 
         tcPrChange: 'cell-format',
         sectPrChange: 'section-format',
     };
-    return types[element.name.localName];
+    return hasKey(types, element.name.localName) ? types[element.name.localName] : undefined;
 }
 
 function wordRevisionMarkers(properties: OoxmlXmlElement | undefined, previousParent?: OoxmlXmlElement) {
@@ -897,8 +899,8 @@ function parseStyles(document: OoxmlXmlDocument | undefined, themeFonts: WordThe
                 paragraph: mergeParagraphFormats(base?.paragraph, own.paragraph),
                 run: { ...(base?.run ?? {}), ...own.run },
                 // An explicitly equal value on a derived style is not a default.
-                defaultSize: own.run.fontSize === undefined ? base?.defaultSize : isDefault,
-                defaultJustification: own.paragraph.alignment === undefined ? base?.defaultJustification : isDefault,
+                ...optionalField('defaultSize', own.run.fontSize === undefined ? base?.defaultSize : isDefault),
+                ...optionalField('defaultJustification', own.paragraph.alignment === undefined ? base?.defaultJustification : isDefault),
                 ...((base?.table || own.table) ? { table: mergeTableStyle(base?.table, own.table) } : {}),
                 directProperties: own.directProperties,
                 computedProperties: mergeStylePropertySets(defaultProperties, base?.computedProperties, own.directProperties),
@@ -1268,7 +1270,7 @@ function resolveNumberingInstances(instances: ListInstance[], abstracts: Map<str
     const byId = new Map<string, ListInstance | undefined>();
     for (const instance of instances) {
         if (byId.has(instance.id)) {
-            diagnostics.push({code:'numbering-duplicate-instance',part,id:instance.id});
+            diagnostics.push({code:'numbering-duplicate-instance',...optionalField('part', part),id:instance.id});
             byId.set(instance.id, undefined);
         } else byId.set(instance.id, instance);
     }
@@ -1283,7 +1285,7 @@ function resolveNumberingInstances(instances: ListInstance[], abstracts: Map<str
                 break;
             }
             if (seen.has(id)) {
-                diagnostics.push({code:'numbering-style-cycle',part,id,ids:[...seen]});
+                diagnostics.push({code:'numbering-style-cycle',...optionalField('part', part),id,ids:[...seen]});
                 break;
             }
             seen.add(id);
@@ -1299,7 +1301,7 @@ function resolveNumberingInstances(instances: ListInstance[], abstracts: Map<str
             const target = style?.summary.type === 'numbering' ? style.paragraph.numberingId : undefined;
             const linked = target && byId.get(target);
             if (!linked) {
-                diagnostics.push({code:'numbering-style-target',part,id,styleId,target});
+                diagnostics.push({code:'numbering-style-target',...optionalField('part', part),id,styleId,target});
                 break;
             }
             instance.linkedNumberingId = linked.id;
@@ -1614,8 +1616,8 @@ function parseParagraph(paragraph: OoxmlXmlElement, relationships: WordRelations
         inlineIds.set(anchor.source, id);
     }
     const editableSource = sourcePartPath === context.documentPart && !location.parentContentControlId ? anchor?.source : undefined;
-    bindParagraphInputs(block.runs, { source: editableSource, input: { id, paragraphRun, relationships,
-        defaultRun: context.defaultRun, tableRun: tableTextStyle?.run, styleRun: paragraphStyleRun,
+    bindParagraphInputs(block.runs, { ...optionalField('source', editableSource), input: { id, paragraphRun, relationships,
+        defaultRun: context.defaultRun, ...optionalField('tableRun', tableTextStyle?.run), ...optionalField('styleRun', paragraphStyleRun),
         formatSources: [context.defaultParagraph, tableTextStyle?.paragraph, numberingDefinition?.paragraphFormat, styleFormat],
         styles: context.styles, themeFonts: context.themeFonts, documentPart: context.documentPart } });
     // VML/OLE and retained drawings have a separate display block, but

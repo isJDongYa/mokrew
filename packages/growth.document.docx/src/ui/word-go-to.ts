@@ -1,5 +1,5 @@
 import { type Caption } from '@mokrew/workbench/ui/values';
-import { itemAt, type Fields, numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt, type Fields, numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { openWordSettings, opt } from './word-settings.js';
@@ -16,7 +16,7 @@ function destinations(word:Fields,pages:HTMLElement[],current:Point) {
   const paragraphs:HTMLElement[]=[];
   const add=(kind:string,id:string,offset=0,name='',comment?:string)=>{
     const p=position(id,offset);
-    if (p) (items[kind] ??= []).push({...p,offset,name:name||p.name,comment});
+    if (p) (items[kind] ??= []).push(omitUndefined({...p,offset,name:name||p.name,comment}));
   };
   for(const [i,page] of pages.entries()) {
     const lines=[...page.querySelectorAll<HTMLElement>('p[data-paragraph]')].filter(p=>
@@ -54,6 +54,7 @@ function destinations(word:Fields,pages:HTMLElement[],current:Point) {
         if(nested) return nested;
       }
     }
+    return undefined;
   };
   const blocks=records(word.blocks);
   for (const s of records(word.sections)) {

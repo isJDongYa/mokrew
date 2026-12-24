@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { wordFieldText, wordFieldValue, type WordFieldElement as Element } from '../../wordFieldNodes.js';
 import { cloneOoxmlNode } from './wordDocumentEditor.part03.js';
 import { createRun, insertWordPropertyChild } from './wordDocumentEditor.part06.js';
@@ -30,7 +30,7 @@ function readRow(p:Element):PriorRow|undefined {
     if(key==='tab')label=true;
     if(key==='t'){
       if(label)page??=style;
-      else title.push({text:wordFieldText(n),style});
+      else title.push({text:wordFieldText(n),...optionalField('style', style)});
       return;
     }
     if(key==='r')style=child(n,'rPr');
@@ -38,7 +38,7 @@ function readRow(p:Element):PriorRow|undefined {
   };
   scan(p);
   if(!title.length||addresses.size>1)return;
-  return {paragraph:child(p,'pPr'),title,page,anchor:[...addresses][0]};
+  return {...optionalField('paragraph', child(p,'pPr')),title,...optionalField('page', page),...optionalField('anchor', [...addresses][0])};
 }
 
 // Match identity before formatting. Shared anchors (e.g. multiple TC fields
@@ -62,7 +62,7 @@ export function previousContentsRows(group:Group|undefined){
 // Keep exact runs in an unchanged title. If a title changed, preserve its
 // common prefix and suffix by Unicode scalar, including locally styled words.
 function titlePieces(prior:Piece[],next:string):Piece[]{
-  if(prior.length<2)return [{text:next,style:prior[0]?.style}];
+  if(prior.length<2)return [{text:next,...optionalField('style', prior[0]?.style)}];
   const old=prior.flatMap(r=>Array.from(r.text,c=>({c,style:r.style})));
   const fresh=Array.from(next),limit=Math.min(old.length,fresh.length);
   let start=0,end=0;
@@ -73,7 +73,7 @@ function titlePieces(prior:Piece[],next:string):Piece[]{
     const original=i<start?i:i>=fresh.length-end?i+old.length-fresh.length:Math.min(start,old.length-1);
     const style=old[original]?.style,last=result.at(-1);
     if(last&&last.style===style)last.text+=itemAt(fresh, i);
-    else result.push({text:itemAt(fresh, i),style});
+    else result.push({text:itemAt(fresh, i),...optionalField('style', style)});
   }
   return result;
 }

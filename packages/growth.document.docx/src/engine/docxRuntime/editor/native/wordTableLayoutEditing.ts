@@ -370,6 +370,7 @@ function reshapeTable(context: WordAstContext,table: OoxmlXmlElement,{action,cel
   } else throw new Error('Unknown cell shift direction');
   rows.forEach((row,i)=>put(row,itemAt(matrix, i)));
   relayout(table,columns,width);
+  return undefined;
 }
 
 function moveTable(context: WordAstContext, table: OoxmlXmlElement, paragraphId: string | undefined, position: string, placement: WordCommand<'word.moveTable'>['floatingPosition']) {

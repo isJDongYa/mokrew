@@ -1,4 +1,4 @@
-import { isList as isArrayValue } from '@mokrew/contracts/field-values';
+import { optionalField, isList as isArrayValue } from '@mokrew/contracts/field-values';
 import type { ListInstance, ListLevel } from '../parser/model.js';
 import type { DocxParagraph, DocxBlock } from '../ast/documentAst.js';
 import type { WordCommand, WordSessionSnapshot, WordListInstance, WordNumberingChange } from '../wordTypes.js';
@@ -55,7 +55,7 @@ export function applyWordListCommand(ast: WordSessionSnapshot, command: WordComm
           || !Number.isFinite(indent) || indent<0 || indent>720 || !Number.isFinite(hanging) || hanging<0 || hanging>indent
           || (styleId && !ast.word.styles.some(s=>s.id===styleId&&s.type==='paragraph'))
           || (font && (typeof font!=='string'||font.length>100))) throw new TypeError('Invalid DOCX list definition at level '+(i+1));
-        return {format,pattern,start,restart,suffix,indent,hanging,font,styleId};
+        return {format,pattern,start,restart,suffix,indent,hanging,...optionalField('font', font),...optionalField('styleId',styleId)};
       });
       create={listType:command.listType,levels};
       const { paragraphLevels } = command;
@@ -135,7 +135,7 @@ export function applyWordListCommand(ast: WordSessionSnapshot, command: WordComm
   if (create?.starts) Object.freeze(create.starts);
   for (const item of continuations) Object.freeze(item.starts);
   const writeCommand = bindDerivedPlan(ast, { kind: 'word.applyListEdits',
-    edits: freezeItems(edits), create: create && Object.freeze(create),
+    edits: freezeItems(edits), ...optionalField('create',create && Object.freeze(create)),
     continuations: freezeItems(continuations) });
   return Object.freeze({ ast, changed: true, reparseAfterWrite: true, changedNodeIds,
     structuralChanges: Object.freeze(changedNodeIds.map((nodeId: string) => Object.freeze({ kind: 'replace', nodeId }))),
@@ -217,5 +217,5 @@ function countersFor(block:DocxParagraph) {
 }
 
 function edit(block: DocxParagraph, numberingId?: string, level = block.numberingLevel ?? 0) {
-  return { paragraphId: block.id, nodeId: block.meta.nodeId, numberingId, level };
+  return { paragraphId: block.id, nodeId: block.meta.nodeId, ...optionalField('numberingId', numberingId), level };
 }

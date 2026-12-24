@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { type OoxmlXmlElement, type OoxmlXmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns, SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import type { DocxXmlPart } from './xmlPart.js';
@@ -51,6 +52,7 @@ function relationshipKind(tag:Tag, attribute:string, word:boolean,parent?:Tag) {
     if(local==='relIds')return diagramLinks.get(attribute);
     if(local==='shape'&&attribute==='blip')return 'image';
   }
+  return undefined;
 }
 
 const wordTag=(name:Tag)=>name.namespaceUri===ns.wordprocessingml || name.namespaceUri===ns.strictWordprocessingml;
@@ -98,7 +100,7 @@ function nativeIndex(part:DocxXmlPart) {
       :word&&['headerReference','footerReference','attachedTemplate','subDoc','printerSettings'].includes(local)?['id']:[];
     for(const attribute of required){
       if(!node.attributes.some(a=>a.name.localName===attribute&&(a.name.namespaceUri===ns.relationshipAttributes||a.name.namespaceUri===ns.strictRelationshipAttributes)))
-        index.references.push({id:'',owner:local+'/@'+attribute,expected:relationshipKind(tag,attribute,word,parent),absent:true});
+        index.references.push({id:'',owner:local+'/@'+attribute,...optionalField('expected', relationshipKind(tag,attribute,word,parent)),absent:true});
     }
     for (const attribute of node.attributes) {
       const {name,value}=attribute;
@@ -108,7 +110,7 @@ function nativeIndex(part:DocxXmlPart) {
       if (name.namespaceUri !== ns.relationshipAttributes && name.namespaceUri !== ns.strictRelationshipAttributes) continue;
       const expected = relationshipKind(tag, name.localName, word,parent);
       if (!expected && !['id','embed','link'].includes(name.localName)) continue;
-      index.references.push({id:value,owner:local + '/@' + name.localName,expected});
+      index.references.push({id:value,owner:local + '/@' + name.localName,...optionalField('expected', expected)});
     }
     for (const child of node.children) if(child.kind==='element') visit(child,tag,text);
   }
@@ -153,7 +155,7 @@ export function docxReferenceProblems(parts: Iterable<DocxXmlPart, void, void>, 
   }
   for (const {path,contentType,retainedDigest} of registry) {
     if (contentType || path === '[Content_Types].xml') continue;
-    problems.set(path,Object.freeze({part:path,kind:'missing-content-type',id:path,owner:'[Content_Types].xml',count:1,retainedDigest}));
+    problems.set(path,Object.freeze({part:path,kind:'missing-content-type',id:path,owner:'[Content_Types].xml',count:1,...optionalField('retainedDigest', retainedDigest)}));
   }
   return Object.freeze([...problems.values()]);
 }

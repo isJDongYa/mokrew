@@ -3,7 +3,7 @@ import { wordReviewBalloons } from './word-review-balloons.js';
 import { wordRevisionAuthors, wordRevisionForMember, wordRevisionMembers, wordLogicalRevisions } from '@mokrew/docx-shared/revision-selection';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { itemAt, stringValue, records, object, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, stringValue, records, object, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export const wordReviewModes = [
@@ -154,7 +154,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
 
   function showModes(anchor: HTMLElement): void {
     app.popups.menu(anchor, wordReviewModes.map(([value, name]) => ({
-      label: label(name), icon: value === mode ? 'check' : undefined,
+      label: label(name), ...optionalField('icon', value === mode ? 'check' : undefined),
       run: () => { if (mode !== value) openMode(value) },
     })));
   }
@@ -197,7 +197,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
       [undefined, ['关闭审阅窗格', 'Close reviewing pane']],
     ] as const;
     app.popups.menu(anchor, options.map(([value, caption]) => ({
-      label: label(caption), icon: orientation === value ? 'check' : undefined,
+      label: label(caption), ...optionalField('icon', orientation === value ? 'check' : undefined),
       run: () => setOrientation(value),
     })));
   }

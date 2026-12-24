@@ -1,4 +1,4 @@
-import { isObject, isList, itemAt } from '@mokrew/contracts/field-values';
+import { hasKey, optionalField, isObject, isList, itemAt } from '@mokrew/contracts/field-values';
 import { wordSymbolField } from './wordIntrinsicFields.js';
 import { metadataFields, namedProperties } from './wordPropertyFields.js';
 import { wordStatistics } from '@mokrew/docx-shared/word-statistics';
@@ -107,9 +107,9 @@ function referenceInputs(ast: FieldAst, pagination?: WordPageMap) {
     fields: ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart),
     bookmarks: ast.word.bookmarks,
     paragraphs: paragraphs(ast.word.blocks),
-    styles: ast.word.styles,
+    ...optionalField('styles', ast.word.styles),
     pages: pagination?.paragraphs ?? {},
-    fieldPages: pagination?.fields,
+    ...optionalField('fieldPages', pagination?.fields),
   };
 }
 
@@ -118,7 +118,7 @@ export function evaluateWordReferenceField(ast: FieldAst, instruction: string, o
   const local = referenceInputs(ast,options.pagination);
   // Preserve the cache if a routine update cannot read the linked entries.
   if (!reference && local.fields.some(f=>!f.hiddenByParent && /^RD(?:\s|$)/iu.test(f.instruction.trim()))) return;
-  return wordReferenceFieldResult(instruction,{...local,locale:options.locale,indexRow},
+  return wordReferenceFieldResult(instruction,{...local,...optionalField('locale', options.locale),...optionalField('indexRow', indexRow)},
     reference && referenceInputs(reference.document,reference.pagination));
 }
 
@@ -251,7 +251,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
             const page = block.id ? wordPageAt(options.pagination, block.id, start)?.physical : undefined;
             if (restart === 'eachSect' && section !== previous) uncertain = false;
             if (restart === 'eachPage' && page === undefined) uncertain = true;
-            const number = next({ section, page });
+            const number = next({ section, ...optionalField('page', page) });
             if (!uncertain) label = pageNumberText(number.value, number.format);
             previous = section;
           }
@@ -299,7 +299,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     }
     if (command === 'DATE' || command === 'TIME') return now;
     if (wordMergeOpcodes.has(command)) return mailMerge?.evaluate(instruction);
-    if (args.length === 0 && (command==='USERNAME'||command==='USERINITIALS'||command==='USERADDRESS')) return profile[userFieldNames[command]];
+    if (args.length === 0 && hasKey(userFieldNames,command)) return profile[userFieldNames[command]];
     if (command === 'CITATION' || command === 'BIBLIOGRAPHY') return evaluateWordBibliography(ast.word.bibliography, source);
     if (command === 'XE' || command === 'TA' || command === 'TC') return readWordReferenceEntry(source) ? '' : undefined;
     if (command === 'INDEX' || command === 'TOA' || command === 'TOC') return evaluateWordReferenceField(ast, source, options);
@@ -533,9 +533,9 @@ function fieldUserProfile(input: unknown): { name?: string; initials?: string; a
     return value || undefined;
   };
   return {
-    name: clean('name', 256, /[\u0000-\u001f]/u),
-    initials: clean('initials', 32, /[\u0000-\u001f]/u),
-    address: clean('address', 4096, /[\u0000-\u0008\u000b-\u001f]/u),
+    ...optionalField('name', clean('name', 256, /[\u0000-\u001f]/u)),
+    ...optionalField('initials', clean('initials', 32, /[\u0000-\u001f]/u)),
+    ...optionalField('address', clean('address', 4096, /[\u0000-\u0008\u000b-\u001f]/u)),
   };
 }
 

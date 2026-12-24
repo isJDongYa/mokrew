@@ -61,6 +61,7 @@ export function wordTableBandDrag(root: HTMLElement, tableId: string, axis: Axis
       if (!guide.isConnected) root.append(guide);
       root.dataset.wordBandAction = guide.dataset.wordBandAction;
       if (available) return { kind: 'word.reorderTableBand', tableId, axis, fromId, toId, position: after ? 'after' : 'before', copy };
+      return undefined;
     },
     clear() {
       guide.remove();

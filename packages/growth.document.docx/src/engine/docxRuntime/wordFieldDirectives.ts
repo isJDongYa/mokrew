@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { parseWordFieldInstruction, wordFieldSwitchName, wordFieldTokens } from '@mokrew/docx-shared/field-syntax';
 
 type PrintOperand =
@@ -54,7 +54,7 @@ export function readWordFieldDirective(instruction: string, containsFields = fal
     kind: 'advance',
     horizontal: (offsets.get('r') ?? 0) - (offsets.get('l') ?? 0),
     vertical: (offsets.get('d') ?? 0) - (offsets.get('u') ?? 0),
-    ...(offsets.has('x') ? { absoluteX: offsets.get('x') } : {}),
-    ...(offsets.has('y') ? { absoluteY: offsets.get('y') } : {}),
+    ...optionalField('absoluteX', offsets.get('x')),
+    ...optionalField('absoluteY', offsets.get('y')),
   };
 }

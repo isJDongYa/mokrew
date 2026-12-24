@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 // MS-DOCX 2.8.2 and 5.4. A commentId always uses ST_LongHexNumber.
 // Numbering has both the decimaldurableId attribute group and a global
 // hexadecimal attribute with the same QName; plain decimal digits overlap.
@@ -5,6 +6,7 @@ export function commentDurableId(value?: string) {
   if (!value || !/^[0-9a-f]{8}$/iu.test(value)) return;
   const id = value.toUpperCase();
   if (id > '00000000' && id < '7FFFFFFF') return id;
+  return undefined;
 }
 
 type NumberingInstance = {
@@ -25,11 +27,11 @@ export function numberingIdentityIndex(part: string, issues: Pick<Issue[], 'push
     const isDecimal = decimal > 0 && decimal < 0x7fffffff;
     const hex = commentDurableId(lexical);
     if (!isDecimal && !hex) {
-      issues.push({part, code:'invalid-numbering-durable-id', id, durableId:raw});
+      issues.push({part, code:'invalid-numbering-durable-id', ...optionalField('id', id), durableId:raw});
       return;
     }
     if (!instance) {
-      issues.push({part, code:'orphan-numbering-durable-id', id, durableId:raw});
+      issues.push({part, code:'orphan-numbering-durable-id', ...optionalField('id', id), durableId:raw});
       return;
     }
     const hexValue = hex ? Number.parseInt(hex,16) : undefined;
@@ -37,7 +39,7 @@ export function numberingIdentityIndex(part: string, issues: Pick<Issue[], 'push
     if (value === undefined) return;
     const prior = owners.get(value);
     if (prior) {
-      issues.push({part, code:'duplicate-numbering-durable-id', id, durableId:raw, otherId:prior.id});
+      issues.push({part, code:'duplicate-numbering-durable-id', ...optionalField('id', id), durableId:raw, otherId:prior.id});
       delete prior.durableId;
       delete prior.durableIdValue;
       delete prior.durableIdEncoding;

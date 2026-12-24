@@ -145,7 +145,7 @@ export type ControlProperties = {
   }> | undefined; webExtension?: WebExtension; formattingAllowed?: boolean; entityPicker?: boolean;
   selectedValue?: string; listItems?: {
     value?: string; displayText?: string;
-  }[] | undefined; dataBinding?: {
+  }[]; dataBinding?: {
     value?: string; matchedNodeCount: number; targetPath?: string; customXmlPartPath?: string;
     diagnostic?: string; connected: boolean; prefixMappings?: string; xpath?: string; storeItemChecksum?: string;
     storeItemId?: string;
@@ -302,7 +302,7 @@ export type GlossaryDefinitions = {
   styleCompanions?: StyleCompanion[]; numbering?: Numbering; styleSheet?: WordStyleSheet; webSettings?: OfficeWordWebSettings;
   settings?: (OfficeWordDocumentSettings & {
     compatibilityMode?: string;
-  }) | undefined; fontTable?: {
+  }); fontTable?: {
     owner: string; partPath: string; relationshipId: string; relationshipType: string;
   }; fontTableAst?: OfficeWordInfrastructureElement; fonts?: OfficeWordFontDefinition[]; partPath: string;
 };
@@ -402,7 +402,7 @@ export type WordDocument = {
   webSettings?: OfficeWordWebSettings;
   mathSettings?: ReturnType<typeof parseOfficeMathElement>;
   mailMergeSource?: WordMailMergeSource;
-  settings?: (OfficeWordDocumentSettings & { compatibilityMode?: string; }) | undefined;
+  settings?: OfficeWordDocumentSettings & { compatibilityMode?: string; };
   outline: { paragraphId: string; level: number; text: string; }[];
   bibliography?: WordBibliography;
   manualContents?: {
@@ -410,15 +410,15 @@ export type WordDocument = {
     page: boolean; ownerParagraphIds: string[];
   }[] | undefined;
   contentsTables?: {
-    leader: string | undefined; alignRight: boolean; id: string; startParagraphId: string; paragraphIds: (string | undefined)[];
+    leader?: string; alignRight: boolean; id: string; startParagraphId: string; paragraphIds: string[];
     instruction: string; locked: boolean; headingOptions?: {
       caption?: string; styles?: {
         name: string; level: number;
       }[] | undefined; hyperlinks: boolean; styleOnly?: boolean; entryId?: string; levels: [number, number];
       omit: [number, number] | undefined;
     }; page?: boolean; ownerParagraphIds?: string[];
-  }[] | undefined;
-  fieldDiagnostics?: (Issue & { sourcePartPath: string; paragraphId: string; })[] | undefined;
+  }[];
+  fieldDiagnostics?: (Issue & { sourcePartPath: string; paragraphId: string; })[];
   contentControls: WordControl[];
   customXmlParts: WordCustomXmlStoreSummary[];
   bookmarks: Bookmark[];
@@ -455,11 +455,7 @@ export type WordDocument = {
   characterSpacingControl?: string;
   evenAndOddHeaders: boolean;
   defaultTabStop: number;
-  defaultLanguage: {
-    language: string | undefined; eastAsia: string | undefined; bidi: string | undefined;
-  } | {
-    language: string | undefined; eastAsia: string | undefined; bidi: string | undefined;
-  };
+  defaultLanguage: {language?:string; eastAsia?:string; bidi?:string};
   themeFonts: {
     [k: string]: {
       readonly scripts: {
@@ -478,7 +474,7 @@ export type WordDocument = {
     } | {
       source: string; lastRefresh: string; sha256: string; encoding: string;
     }; ordinal: number; instruction: string; locked: boolean;
-  }[] | undefined;
+  }[];
   trackChanges: boolean;
   documentPart: string;
 };

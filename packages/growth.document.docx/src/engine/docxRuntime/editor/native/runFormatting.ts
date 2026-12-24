@@ -1,4 +1,4 @@
-import { isList, object as parseFields } from '@mokrew/contracts/field-values';
+import { optionalField, isList, object as parseFields } from '@mokrew/contracts/field-values';
 import type { WordRunPatch, WordDirectRunPatch } from '../../wordCommandInputs.js';
 import type { WordAstContext } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -186,7 +186,7 @@ export function formatWordRunRange(context: WordAstContext, paragraph: OoxmlXmlE
             const old = directWordChild(selected, 'rPr');
             if (old) removeNode(selected, old);
             if (revisionIds) {
-                const { author, date } = validatedRevisionMetadata({ author: command.revisionAuthor, date: command.revisionDate });
+                const { author, date } = validatedRevisionMetadata({ ...optionalField('author', command.revisionAuthor), ...optionalField('date', command.revisionDate) });
                 const id = nextNumericId(revisionIds, 0);
                 revisionIds.add(id);
                 updated.children.push(wordElement(context, 'rPrChange', [wordAttribute(context, 'id', id),

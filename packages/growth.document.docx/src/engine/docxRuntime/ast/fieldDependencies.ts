@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { evaluateWordFormula, type WordFormulaSyntax,type FormulaDetails,type FormulaCell } from '@mokrew/docx-shared/table-formula';
 import { wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
@@ -46,7 +46,7 @@ export function bookmarkFragments(block:Block, start=0, end=block.text?.length ?
       if (prior && run.fieldId && prior.fieldId===run.fieldId) {
         prior.text+=part;
         prior.whole &&= next<=end;
-      } else fragments.push({text:part,fieldId:run.fieldId,whole:offset>=start && next<=end});
+      } else fragments.push({text:part,...optionalField('fieldId', run.fieldId),whole:offset>=start && next<=end});
     }
     offset=next;
   }

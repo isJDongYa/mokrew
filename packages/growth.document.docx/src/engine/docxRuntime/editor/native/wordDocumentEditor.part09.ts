@@ -489,6 +489,7 @@ export function reusableWordPicture(entries: OoxmlEntrySource & {matchResource?(
         }
         if (declarations.length === 1 && getOoxmlAttribute(declarations[0], undefined, 'ContentType') === mimeType) return file;
     }
+    return undefined;
 }
 
 function ensureImageContentType(partChanges: WordPartChanges, extension: string, mimeType: string, imagePath: string): void {

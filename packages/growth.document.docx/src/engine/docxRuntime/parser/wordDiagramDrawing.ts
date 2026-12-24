@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import { canInsertProcessNode as canAppendWordProcessNode } from '@mokrew/document/drawing/process-diagram';
@@ -97,9 +98,9 @@ function shapeList(tree: XmlElement, theme: Record<string, string>, depth: numbe
     const line = child(properties, 'ln');
     const label = parseLabel(node, theme);
     const paths = line && properties && child(properties, 'noFill') ? strokePaths(properties, box) : [];
-    return [{ ...box, kind: 'shape', modelId: attr(node, 'modelId'),
+    return [{ ...box, kind: 'shape', ...optionalField('modelId', attr(node, 'modelId')),
       geometry: attr(child(properties, 'prstGeom'), 'prst') ?? '',
-      fill: paint(properties, theme), stroke: paint(line, theme), strokeWidth: Math.max(0, bounded(numberAttr(line, 'w'))),
+      ...optionalField('fill', paint(properties, theme)), ...optionalField('stroke',paint(line,theme)), strokeWidth: Math.max(0, bounded(numberAttr(line, 'w'))),
       ...(paths.length ? { vectorPaths: paths } : {}),
       ...(label ? { label } : {}), }];
   });
@@ -140,7 +141,7 @@ export function parseLabel(node: XmlElement, theme: Record<string, string>): Dia
   const alignment = attr(pPr, 'algn') ?? 'ctr';
   const fontReference = child(child(node, 'style'), 'fontRef');
   const color = paint(runProperties, theme) ?? paint(defaults, theme) ?? diagramColor(children(fontReference)[0], theme);
-  return { text, color,
+  return { text, ...optionalField('color', color),
     bold: ['true', '1'].includes(attr(runProperties, 'b') ?? attr(defaults, 'b') ?? ''),
     alignment, ...(fontSize && { fontSize: Math.min(96, fontSize / 100) }),
     ...(frame?.width && frame.height ? { frame } : {}) };

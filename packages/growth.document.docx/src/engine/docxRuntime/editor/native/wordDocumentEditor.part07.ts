@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { ImageData } from '../../wordCommandInputs.js';
 import type { WordPlacement, StoredAnchor } from '../../wordAnchor.js';
 import type { WordAstContext, WordAstView, WordCommand, WordDocumentEditCommand, WordNotesPart, WordPartChanges } from '../../wordTypes.js';
@@ -968,7 +968,7 @@ function updateWordNote(entries: OoxmlDraftEntries, documentPartPath: string, co
                     } else if (item.kind === 'word.insertImage' && position(item.offset) && item.paragraphId === command.paragraphId
                         && typeof item.base64 === 'string' && (encoded += item.base64.length) <= 14_000_000) {
                         const { fileName, mimeType, base64, width, height, alt } = item;
-                        const image = addWordImage(entries, notes.partPath, story, { fileName, mimeType, base64, width, height, alt });
+                        const image = addWordImage(entries, notes.partPath, story, { ...optionalField('fileName', fileName), mimeType, base64, ...optionalField('width', width), ...optionalField('height', height), ...optionalField('alt', alt) });
                         placeInlineImage(story, paragraph, item.offset, image);
                     } else throw new Error('DOCX note clipboard object is outside the pasted text');
                 }
@@ -1569,7 +1569,11 @@ function patchWordImageProperties(entries: OoxmlDraftEntries, documentPartPath: 
             attributes: [...placement.attributes],
             children: [...placement.children],
         };
-        if (requestedPlacement === 'inline') replacement.formerAnchor = rememberAnchor(placement);
+        if (requestedPlacement === 'inline') {
+            const saved = rememberAnchor(placement);
+            if (saved) replacement.formerAnchor = saved;
+            else delete replacement.formerAnchor;
+        }
         parent.children.splice(parent.children.indexOf(placement), 1, replacement);
         placement = replacement;
         patchDrawingPlacementAttributes(placement, requestedPlacement);

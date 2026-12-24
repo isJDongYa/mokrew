@@ -1,5 +1,5 @@
 import { readWordPreference } from './word-values.js';
-import { isList, records } from '@mokrew/contracts/field-values';
+import { optionalField, isList, records } from '@mokrew/contracts/field-values';
 import type { WordMenuEntry } from './word-native-menu.js';
 import { button, element, field, icon, input, resourceIcon } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -22,7 +22,7 @@ function savedFiles(app: Workbench, workspace?: string): RecentFile[] {
       const size = typeof entry.size === 'number' && Number.isSafeInteger(entry.size) && entry.size >= 0 ? entry.size : undefined;
       const modifiedAt = typeof entry.modifiedAt === 'string' && Number.isFinite(Date.parse(entry.modifiedAt))
         ? entry.modifiedAt : undefined;
-      files.push({ path: entry.path, size, modifiedAt });
+      files.push({ path: entry.path, ...optionalField('size', size), ...optionalField('modifiedAt', modifiedAt) });
     }
     return files;
   } catch { return [] }
@@ -35,7 +35,7 @@ export function rememberWordDocument(app: Workbench, workspace: string | undefin
   const { size, modifiedAt } = file ?? files[previous] ?? {};
   if (previous === 0 && files[0]?.size === size && files[0]?.modifiedAt === modifiedAt) return;
   if (previous >= 0) files.splice(previous, 1);
-  files.unshift({ path, size, modifiedAt });
+  files.unshift({ path, ...optionalField('size', size), ...optionalField('modifiedAt', modifiedAt) });
   try { localStorage.setItem(historyKey(app, workspace), JSON.stringify(files.slice(0, historyLimit))) }
   catch { /* Open tabs are still available without persistent storage. */ }
 }
@@ -204,6 +204,7 @@ export function openWordDocument(app: Workbench, workspace: string | undefined,
     if (/^(?:[A-Za-z]:[\\/]|\/|\\\\)/u.test(value)) return value;
     const candidates = recent.filter(item => item.name === value);
     if (candidates.length === 1) return candidates[0]?.path;
+    return undefined;
   }
   function sync(): void {
     confirm.disabled = opening || !target();
@@ -245,7 +246,7 @@ export function openWordDocument(app: Workbench, workspace: string | undefined,
     dialog.close();
     dialog.remove();
     openPathPicker(app, {
-      kind: 'file', workspace, title, path: folderHint ?? path, accept,
+      kind: 'file', ...optionalField('workspace', workspace), title, ...optionalField('path', folderHint ?? path), accept,
       extra: field(typeLabel, filter), accepts: name => matches(name, filter.value),
       confirm: async ([file]) => {
         await open(file);

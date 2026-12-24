@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { WordSourceAttribute, WordSourceAttributes, WordSourcePart } from '@mokrew/contracts/word-conformance';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { originalDocxXmlPartBytes, type DocxXmlPart } from './ast/xmlPart.js';
@@ -46,7 +46,7 @@ function* listAttributes(nodes: Node[], locations?: WeakMap<object, Location>, p
     const name = expandedName(owner.name);
     const occurrence = (counts.get(name) ?? 0) + 1;
     counts.set(name, occurrence);
-    const path = { parent, segment: owner.name.qualifiedName + '[' + occurrence + ']' };
+    const path = { ...optionalField('parent', parent), segment: owner.name.qualifiedName + '[' + occurrence + ']' };
     for (const attribute of owner.attributes) {
       const location = locations ? locations.get(attribute)
         : { start: cursor.ordinal++, valueStart: 0, valueEnd: attribute.value.length };

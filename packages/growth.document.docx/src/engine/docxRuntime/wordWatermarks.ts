@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
 export type WordWatermarkXmlElement = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
@@ -36,7 +37,7 @@ export function wordWatermarkNodes(root: WordWatermarkXmlElement): WordWatermark
         const anchor = descend(host,'anchor',drawingNS)[0];
         const info = anchor && descend(anchor,'docPr',drawingNS)[0];
         if (anchor && standardId.test(attribute(info,'name') ?? '')) {
-          found.push({host,owner,model:anchor,variant:'drawing',relationshipId:relationId(descend(anchor,'blip')[0])});
+          found.push({host,owner,model:anchor,variant:'drawing',...optionalField('relationshipId', relationId(descend(anchor,'blip')[0]))});
           continue;
         }
       }
@@ -44,7 +45,7 @@ export function wordWatermarkNodes(root: WordWatermarkXmlElement): WordWatermark
         const shape = descend(host,'shape',new Set([OOXML_NAMESPACE.vml])).find(node =>
           standardId.test(attribute(node,'id') ?? '') || standardId.test(attribute(node,'title') ?? ''));
         if (shape) {
-          found.push({host,owner,model:shape,variant:'vml',relationshipId:relationId(descend(shape,'imagedata')[0])});
+          found.push({host,owner,model:shape,variant:'vml',...optionalField('relationshipId', relationId(descend(shape,'imagedata')[0]))});
           continue;
         }
       }
@@ -102,9 +103,9 @@ function drawingMark(mark: WordWatermarkNode): Omit<Watermark,'kind'|'resourceId
     ...(lum && attribute(lum,'bright')==='70000' && attribute(lum,'contrast')==='-70000'?{washout:true}:{}),
     opacity:opacity(filter && (attribute(filter,'amt') ?? getOoxmlAttribute(filter,undefined,'val')), mark.relationshipId ? .27 : .2,100000),
     rotation:rotation > 180 ? rotation - 360 : rotation,
-    color:ink && getOoxmlAttribute(ink,ink.name.namespaceUri,'val'),
-    font:font && getOoxmlAttribute(font,font.name.namespaceUri,'ascii'),
-    fontSize:size && fixed(getOoxmlAttribute(size,size.name.namespaceUri,'val'),2),
+    ...optionalField('color', ink && getOoxmlAttribute(ink,ink.name.namespaceUri,'val')),
+    ...optionalField('font', font && getOoxmlAttribute(font,font.name.namespaceUri,'ascii')),
+    ...optionalField('fontSize', size && fixed(getOoxmlAttribute(size,size.name.namespaceUri,'val'),2)),
     bold:Boolean(content && descend(content,'b',wordNS).length),
     behind:['1','true','on'].includes(attribute(anchor,'behindDoc') ?? ''),
     x:axis('positionH'), y:axis('positionV'),
@@ -123,12 +124,12 @@ function vmlMark(mark: WordWatermarkNode): Omit<Watermark,'kind'|'resourceId'> {
     return {relative:style.get('mso-position-'+direction+'-relative') ?? 'page',
       ...(align && align !== 'absolute' ? {align} : offset === undefined ? {align:'center'} : {offset}) };
   };
-  return { text:attribute(label,'string'), name:attribute(shape,'id') ?? 'Legacy watermark',
+  return { ...optionalField('text', attribute(label,'string')), name:attribute(shape,'id') ?? 'Legacy watermark',
     width:length(style.get('width')) ?? 380, height:length(style.get('height')) ?? 112,
     rotation:value(style.get('rotation')), opacity:opacity(attribute(fill,'opacity') ?? style.get('opacity'),.23),
-    color:attribute(shape,'fillcolor') ?? attribute(fill,'color'),
-    font:font.get('font-family')?.replace(/^['"]|['"]$/gu,''),
-    fontSize:length(font.get('font-size')), bold:font.get('font-weight')==='bold', behind:value(style.get('z-index'))<=0, x:axis('horizontal','left'), y:axis('vertical','top') };
+    ...optionalField('color', attribute(shape,'fillcolor') ?? attribute(fill,'color')),
+    ...optionalField('font', font.get('font-family')?.replace(/^['"]|['"]$/gu,'')),
+    ...optionalField('fontSize', length(font.get('font-size'))), bold:font.get('font-weight')==='bold', behind:value(style.get('z-index'))<=0, x:axis('horizontal','left'), y:axis('vertical','top') };
 }
 
 export function readWordWatermarks(nodes: readonly WordWatermarkNode[], relations: ReadonlyMap<string,Relation>,

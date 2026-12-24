@@ -1247,6 +1247,7 @@ function ownedChartWorkbook(partChanges: WordPartChanges, target: string) {
         .some(namespace => link.type === namespace + '/package')) return;
     const resolved = resolveOoxmlInternalRelationshipTarget(target, link.target);
     if (/\.xlsx$/iu.test(resolved)) return createOoxmlPartLookup(partChanges)(resolved);
+    return undefined;
 }
 
 function removeRelationshipAndUnusedPart(partChanges: WordPartChanges, sourcePartPath: string, relationshipId: string): void {

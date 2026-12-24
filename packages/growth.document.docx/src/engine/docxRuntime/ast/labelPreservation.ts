@@ -12,6 +12,7 @@ function only(node:Element|undefined, uri:string, local?:string) {
   if (!node) return;
   const [item,extra] = elements(node);
   if (item && !extra && item.name.namespaceUri===uri && (!local || item.name.localName===local)) return item;
+  return undefined;
 }
 
 // Restrict edits to a single direct shape, outside nested choices and opaque wrappers.

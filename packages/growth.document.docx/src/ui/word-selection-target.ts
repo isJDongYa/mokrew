@@ -33,7 +33,7 @@ export type TargetHost = {
   readonly pages: readonly HTMLElement[];
   readonly review: Pick<WordReview, 'activeId' | 'orientation' | 'select'>;
   readonly model: Fields;
-  readonly file?: { format: string; mode: string; revision: number };
+  readonly file: { format: string; mode: string; revision: number } | undefined;
   readonly signal: AbortSignal;
   wordEditable(): boolean;
   equationAt(node: Element): WordEquationAddress | undefined;
@@ -92,16 +92,20 @@ export function wordSelectionTarget(host: TargetHost) {
       const control = node.closest<HTMLElement>('[data-word-control-id]')
         ?? (position && node.contains(position) ? position.closest<HTMLElement>('[data-word-control-id]') : null);
       const previous=host.focus.control, previousGroup=host.focus.group;
-      host.focus.group=node.closest<HTMLElement>('[data-word-group-id]')??undefined;
-      host.focus.control = control && (!selection || selection.isCollapsed ||
-        control.contains(selection.anchorNode) && control.contains(selection.focusNode)) ? control : undefined;
+      const group=node.closest<HTMLElement>('[data-word-group-id]');
+      if(group)host.focus.group=group;
+      else delete host.focus.group;
+      if (control && (!selection || selection.isCollapsed ||
+        control.contains(selection.anchorNode) && control.contains(selection.focusNode))) host.focus.control = control;
+      else delete host.focus.control;
       if(previous!==host.focus.control||previousGroup!==host.focus.group) scheduleRibbon();
     }
     const field = node.closest<HTMLElement>('[data-word-field-id]:not([hidden])')
       ?? (position && node.contains(position) ? position.closest<HTMLElement>('[data-word-field-id]:not([hidden])') : null) ?? undefined;
     if (field !== host.focus.field) {
       host.focus.field?.removeAttribute('data-word-field-focused');
-      host.focus.field = field;
+      if (field) host.focus.field = field;
+      else delete host.focus.field;
       host.focus.field?.setAttribute('data-word-field-focused', '');
     }
     const visibleChange = node.closest<HTMLElement>('[data-word-revision-visible="true"]');
@@ -152,8 +156,9 @@ export function wordSelectionTarget(host: TargetHost) {
     const equationElement = equation && node.closest<HTMLElement>('[data-word-equation-ordinal]');
     const equationChanged = equation?.paragraphId !== host.focus.equation?.paragraphId || equation?.ordinal !== host.focus.equation?.ordinal;
     if (equationChanged) {
-      if (!equation) host.focus.term=undefined;
-      host.focus.equation = equation;
+      if (!equation) delete host.focus.term;
+      if (equation) host.focus.equation = equation;
+      else delete host.focus.equation;
       scheduleRibbon();
     }
     let start = retained?.start ?? 0;
@@ -201,7 +206,8 @@ export function wordSelectionTarget(host: TargetHost) {
       && wordTarget.cellRange?.gridRowId === cellRange?.gridRowId && wordTarget.cellRange?.gridColumn === cellRange?.gridColumn
       && host.focus.section === section && (!activeObject || activeObject.hasAttribute('data-selected'))
       && (!selected || selected.classList.contains('office-active-object'))) return;
-    host.focus.section = section;
+    if (section!==undefined) host.focus.section = section;
+    else delete host.focus.section;
     // A keyboard selection can be followed by a toolbar click in the same
     // frame. Replace the old typing command before that click is dispatched.
     const textSelectionChanged = (start !== end || wordTarget.start !== wordTarget.end || listRange || wordTarget.listRange) &&

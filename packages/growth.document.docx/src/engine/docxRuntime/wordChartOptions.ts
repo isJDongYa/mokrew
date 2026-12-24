@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { NativeElement as Element } from './ast/wordNodes.js';
@@ -15,10 +15,10 @@ type Binding = { node: Element; attribute: string; rule: Rule; raw?: string; key
 type Option = { key: string; value: Scalar; defaulted?: true; unit?: 'percent' };
 const rules = new Map<string, Map<string,Rule>>();
 const uint = 4294967295;
-const choices = (values:string,initial?:string):Rule => ({type:'choice',choices:values.split(' '),initial});
-const count = (low:number,high:number,initial?:number):Rule => ({type:'integer',low,high,initial});
-const percent = (low:number,high:number,initial?:number):Rule => ({type:'percentage',low,high,initial});
-const decimal = (low?:number,high?:number):Rule => ({type:'decimal',low,high});
+const choices = (values:string,initial?:string):Rule => ({type:'choice',choices:values.split(' '),...optionalField('initial', initial)});
+const count = (low:number,high:number,initial?:number):Rule => ({type:'integer',low,high,...optionalField('initial', initial)});
+const percent = (low:number,high:number,initial?:number):Rule => ({type:'percentage',low,high,...optionalField('initial', initial)});
+const decimal = (low?:number,high?:number):Rule => ({type:'decimal',...optionalField('low', low),...optionalField('high', high)});
 const flag = (initial=true):Rule => ({type:'flag',initial});
 function register(parents:string, fields:string, rule:Rule, attribute='val') {
   for (const parent of parents.split(' ')) for (const field of fields.split(' ')) {
@@ -183,7 +183,7 @@ function bindings(root:Element) {
       if (schema) for (const [attribute,rule] of schema) {
         const raw=getOoxmlAttribute(child,'',attribute);
         if (raw!==undefined || rule.initial!==undefined) {
-          result.push({node:child,attribute,rule,raw,key:key+(attribute==='val'?'':'@'+attribute)});
+          result.push({node:child,attribute,rule,...optionalField('raw', raw),key:key+(attribute==='val'?'':'@'+attribute)});
         }
       }
       if (members?.has(field)) visit(child,field,key+'.');

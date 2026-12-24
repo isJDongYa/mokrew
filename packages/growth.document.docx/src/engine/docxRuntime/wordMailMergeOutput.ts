@@ -1,5 +1,5 @@
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import type { DocxBlock } from './ast/documentAst.js';
 import type { WordAstContext, WordSessionSnapshot } from './wordTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -103,7 +103,7 @@ async function separateWithReport(ast: WordSessionSnapshot,entries: OoxmlArchive
   const files = new Map<string, Buffer>();
   const records: MergeReportItem[] = [];
   let total=0,sequence=1;
-  const options={rows,locale:request.locale,fillInAnswers:request.fillInAnswers};
+  const options={rows,...optionalField('locale', request.locale),...optionalField('fillInAnswers', request.fillInAnswers)};
   const selected=new Set(rows);
   const excluded=(request.rows??source.records.map((_, i)=>i)).filter(row=>!selected.has(row));
   for (const [index, row] of rows.entries()) {

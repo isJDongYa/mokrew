@@ -1,5 +1,5 @@
 import { selectMatch } from '@mokrew/document/ui/document-search';
-import { itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -181,7 +181,7 @@ export function createWordSearch(context:WordSearchHost) {
     const page = story?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage;
     const note = story?.querySelector<HTMLElement>('[data-word-note-back]')?.dataset.wordNoteBack;
     wordFindStory = story && page ? {
-      name: note?.split(':', 1)[0] || story.dataset.wordStory || (story.tagName === 'HEADER' ? 'header' : 'footer'), page, note,
+      name: note?.split(':', 1)[0] || story.dataset.wordStory || (story.tagName === 'HEADER' ? 'header' : 'footer'), page, ...optionalField('note', note),
     } : undefined;
   }
   documentRoot.addEventListener('pointerdown', event => {
@@ -201,8 +201,8 @@ export function createWordSearch(context:WordSearchHost) {
   function searchOrigin() {
     const revision = context.revision() ?? -1;
     if (navOrigin?.revision !== revision) navOrigin = {
-      revision, range: currentWordRange(), story: wordFindStory,
-      format: wordFindFormatting(wordFindRuns(wordTarget.paragraph), wordTarget.start ?? 0, wordTarget.end ?? 0),
+      revision, ...optionalField('range', currentWordRange()), story: wordFindStory,
+      ...optionalField('format', wordFindFormatting(wordFindRuns(wordTarget.paragraph), wordTarget.start ?? 0, wordTarget.end ?? 0)),
     };
     return navOrigin;
   }
@@ -220,9 +220,9 @@ export function createWordSearch(context:WordSearchHost) {
     const selectedFormat = origin ? origin.format : wordFindFormatting(wordFindRuns(wordTarget.paragraph), wordTarget.start ?? 0, wordTarget.end ?? 0);
     return {
       revision:()=>context.revision() ?? -1,
-      state, hasSelection: Boolean(capturedSelection && (capturedSelection.start.paragraphId !== capturedSelection.end.paragraphId || capturedSelection.start.offset !== capturedSelection.end.offset)),
+      ...optionalField('state', state), hasSelection: Boolean(capturedSelection && (capturedSelection.start.paragraphId !== capturedSelection.end.paragraphId || capturedSelection.start.offset !== capturedSelection.end.offset)),
       story: storyName(origin ? origin.story : wordFindStory),
-      format: selectedFormat,
+      ...optionalField('format', selectedFormat),
       search(query, currentStory, options) {
         const position = live ? searchOrigin() : origin;
         const selectedStory = position ? position.story : wordFindStory;
@@ -234,7 +234,7 @@ export function createWordSearch(context:WordSearchHost) {
             ? '.word-note-entry:has([data-word-note-back="' + CSS.escape(selectedStory.note) + '"])'
             : page + ' .word-page-story[data-word-story="' + CSS.escape(selectedStory.name) + '"]';
           const paragraphs = [...documentRoot.querySelectorAll<HTMLElement>(story + ' p')].map(node => ({
-            nodes: [node], id: node.dataset.paragraph, text: node.textContent || '', runs:wordFindRuns(wordNodes.get(node.dataset.paragraph ?? '')),
+            nodes: [node], ...optionalField('id', node.dataset.paragraph), text: node.textContent || '', runs:wordFindRuns(wordNodes.get(node.dataset.paragraph ?? '')),
           }));
           groups.push({ story: storyCaption, paragraphs });
         } else {
@@ -337,7 +337,7 @@ export function createWordSearch(context:WordSearchHost) {
     const fromNav = context.navigationFind();
     if (!fromNav) syncWordSearchSelection();
     const state: WordFindState = fromNav ?? (compact && wordLastFind ? {
-      ...wordLastFind,index:-1,options:wordLastFind.options && {...wordLastFind.options,format:undefined,selection:false},
+      ...wordLastFind,index:-1,...(wordLastFind.options ? {options:omitUndefined({...wordLastFind.options,format:undefined,selection:false})} : {}),
       scope:wordFindStory?'current':'main',
     } : {query:'',index:-1,scope:wordFindStory?'current':'main',direction:'all'});
     if (compact && !fromNav) {

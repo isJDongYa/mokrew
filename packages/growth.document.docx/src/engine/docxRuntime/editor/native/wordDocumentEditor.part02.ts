@@ -1,4 +1,4 @@
-import { itemAt, isList as isArrayValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList as isArrayValue } from '@mokrew/contracts/field-values';
 import type {
   CommentsExtendedPart, CommentsIdsPart, DocumentTasksPart, WordAstContext, WordCommentTaskUserEdit,
   WordCommand, WordDocumentEditCommand, WordPartChanges,
@@ -96,8 +96,8 @@ function pasteWordParagraphs(context: WordAstContext, entries: OoxmlDraftEntries
     assertWordLastRenderedPageBreaksPreserved([paragraph, ...removalTargets], replacementRuns);
     if (wordTrackChangesEnabled(context.partChanges, partPath)) {
         replaceTrackedParagraphContent(context, paragraph, firstRuns, {
-            author: command.revisionAuthor,
-            date: command.revisionDate,
+            ...optionalField('author', command.revisionAuthor),
+            ...optionalField('date', command.revisionDate),
         }, {
             noteReferencesValidated: true,
             dynamicBlocksValidated: true,
@@ -1039,7 +1039,7 @@ function evaluateDocumentTaskState(task: OoxmlXmlElement): {
         else if (action.name.localName === 'Undelete')
             deleted = false;
     }
-    return { startDate, dueDate, deleted };
+    return { ...optionalField('startDate', startDate), ...optionalField('dueDate', dueDate), deleted };
 }
 
 function undoneDocumentTaskEventIds(events: readonly OoxmlXmlElement[]): Set<string> {

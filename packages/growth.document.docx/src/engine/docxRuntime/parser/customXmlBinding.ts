@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   ResolvedWordCustomXmlBinding, WordCustomXmlSelection, WordCustomXmlStore, WordCustomXmlStoreSummary,
   XPathStep,
@@ -42,8 +42,8 @@ export function parseWordCustomXmlStores(pkg: OfficePackage, readData = (partPat
                 partPath,
                 ...(propertiesPartPath ? { propertiesPartPath } : {}),
                 ...(properties ? {
-                    storeItemId: getOoxmlAttribute(properties, storeNamespace, 'itemID')
-                        ?? getOoxmlAttribute(properties, undefined, 'itemID'),
+                    ...optionalField('storeItemId', getOoxmlAttribute(properties, storeNamespace, 'itemID')
+                        ?? getOoxmlAttribute(properties, undefined, 'itemID')),
                 } : {}),
                 schemaUris,
                 rootName: root.name.localName,

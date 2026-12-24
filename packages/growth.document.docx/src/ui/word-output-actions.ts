@@ -1,5 +1,5 @@
 import { readPath } from './word-action-results.js';
-import { object as obj, stringValue as text } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, stringValue as text } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -30,14 +30,14 @@ export function openWordOutput(context: WordEditingContext, tools: OfficeTools, 
       host.append(surface);
       try{
         return pages.measure({path:text(identity.path),name:text(identity.name),version:text(identity.version),
-          revision:saved?undefined:result.document.revision},word,context.pagination.renderWordPapers(word,surface,context.review.mode==='markup',true,true));
+          ...optionalField('revision', saved?undefined:result.document.revision)},word,context.pagination.renderWordPapers(word,surface,context.review.mode==='markup',true,true));
       }finally{surface.remove()}
     },
-    files:accept=>openPathPicker(app,{kind:'file',extensions:['docx'],multiple:true,workspace:scope.workspace,
-      title:local(['添加文件','Add files']),accept:app.tr('confirm'),initialDirectory:parent(context.document?.path),
+    files:accept=>openPathPicker(app,{kind:'file',extensions:['docx'],multiple:true,...optionalField('workspace', scope.workspace),
+      title:local(['添加文件','Add files']),accept:app.tr('confirm'),...optionalField('initialDirectory', parent(context.document?.path)),
       confirm:async paths=>accept(paths)}),
-    folder:accept=>openPathPicker(app,{kind:'directory',workspace:scope.workspace,
-      title:local(['选择目录','Choose directory']),accept:app.tr('confirm'),initialDirectory:parent(context.document?.path),
+    folder:accept=>openPathPicker(app,{kind:'directory',...optionalField('workspace', scope.workspace),
+      title:local(['选择目录','Choose directory']),accept:app.tr('confirm'),...optionalField('initialDirectory', parent(context.document?.path)),
       confirm:async ([path])=>accept(path)}),
     write:async(inputs,folder,name,deadline)=>{
       const result=await app.api('document.save',{...scope,copy:'word-pages',name,inputs:inputs.map(pages.input),folder,deadline}).then(readPath);
@@ -46,7 +46,7 @@ export function openWordOutput(context: WordEditingContext, tools: OfficeTools, 
     },
     open:async(path,directory)=>{
       if(!directory)return openLocalWordDocument(path);
-      openPathPicker(app,{kind:'file',workspace:scope.workspace,initialDirectory:parent(path),extensions:['docx'],
+      openPathPicker(app,{kind:'file',...optionalField('workspace', scope.workspace),...optionalField('initialDirectory', parent(path)),extensions:['docx'],
         title:local(['输出目录','Output directory']),accept:local(['打开','Open']),confirm:async ([target])=>openLocalWordDocument(target)});
     },
   });

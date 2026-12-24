@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import { localFieldSource } from './wordLinkedFields.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
@@ -39,7 +39,7 @@ export function scanWordDatabaseFields(body: WordFieldElement): TableGroup[] {
     const endNodes = fieldNodes(end);
     if (endNodes.length !== 1 || wordFieldValue(itemAt(endNodes, 0), 'fldCharType') !== 'end') continue;
     const locked = /^(?:1|on|true)$/iu.test(wordFieldValue(flag, 'fldLock') ?? '');
-    found.push({ start, end, table, flag, instruction, locked });
+    found.push({ start, end, ...optionalField('table', table), flag, instruction, locked });
   }
   return found;
 }

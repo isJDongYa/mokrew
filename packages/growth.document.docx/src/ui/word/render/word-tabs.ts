@@ -1,5 +1,5 @@
 import { measureScaledWordText, trimWordLineStarts } from './word-typography-layout.js';
-import { itemAt, numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, object, records, type Fields } from '@mokrew/contracts/field-values';
 
 type Stop = { position: number; alignment: string; leader?: string };
 type TabLayout = { stops: Stop[]; distance: number; separator: string };
@@ -98,7 +98,7 @@ export function layoutWordTabs(root: HTMLElement): void {
         const side = rule.dataset.wordPositionalTab;
         const target = side === 'center' ? (left + right) / 2 : side === 'right' ? right : left;
         const alignment = side === 'center' ? 'center' : (side === 'right') !== rtl ? 'end' : 'start';
-        stop = { position: (rtl ? origin - target : target - origin) * 3 / 4, alignment, leader: rule.dataset.wordTabFill };
+        stop = { position: (rtl ? origin - target : target - origin) * 3 / 4, alignment, ...optionalField('leader', rule.dataset.wordTabFill) };
       }
       const anchor = followingAnchor(paragraph, tab, tabs[index + 1], stop, layout.separator);
       // Print preview applies fractional CSS zoom after pagination. At the
@@ -195,7 +195,7 @@ const measuredSpans=(root:HTMLElement)=>
   [...root.querySelectorAll<HTMLElement>('[data-word-tab],.word-leading-punctuation')];
 
 export function captureWordInlineStyles(root:HTMLElement):InlineStyle[] {
-  return measuredSpans(root).map(span=>({css:span.style.cssText,leader:span.dataset.wordTabLeader}));
+  return measuredSpans(root).map(span=>({css:span.style.cssText,...optionalField('leader', span.dataset.wordTabLeader)}));
 }
 
 export function restoreWordInlineStyles(root:HTMLElement, styles:readonly InlineStyle[]):void {

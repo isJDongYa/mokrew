@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -39,6 +39,7 @@ export function wordChartReferenceIssue(placement:Element|undefined,ref:Element,
   if (!data || one(data,chart,'chart')!==ref || attr(data,'uri')!==chart) return 'chart-host';
   if (!getOoxmlAttribute(ref,relations,'id') || elements(ref).length) return 'chart-reference';
   if (type && type!==relations+'/chart') return 'chart-relationship-type';
+  return undefined;
 }
 
 export function chartDrawingLink(root:Element) {
@@ -118,6 +119,7 @@ function tableModel(frame:Element,main:string):Table|undefined {
     rows.push({...row,cells});
   }
   if (rows.length) return {grid,table,columns,rows};
+  return undefined;
 }
 
 function tableSummary(model:Table,main:string) {
@@ -199,7 +201,7 @@ function drawingProjection(root:Element,namespace:string,resolve?:ResolveInk){
   };
   const selected=projected.children[0];
   if (selected?.kind !== 'element') throw new Error('Missing active chart drawing');
-  return {root:selected,view:{native,resolve}};
+  return {root:selected,view:{native,...optionalField('resolve', resolve)}};
 }
 
 function chartContent(node:Element,parent:Element,namespace:string,view:Projection):Content {
@@ -335,6 +337,7 @@ function point(marker:Element|undefined,namespace:string) {
   };
   const x=value('x'),y=value('y');
   if (x>=0 && x<=1 && y>=0 && y<=1) return {x,y};
+  return undefined;
 }
 
 function parts(root:Element,namespace:string,resolve?:ResolveInk) {

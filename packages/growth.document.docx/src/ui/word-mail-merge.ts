@@ -1,7 +1,7 @@
 import { wordDictionary } from './word-values.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
-import { itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { openWordSettings } from './word-settings.js';
 import type { WordWorkbench } from './word-workbench.js';
@@ -299,7 +299,7 @@ export function createWordMailMerge(view: WordWorkbench, actions: WordMergeActio
       actions.pickSource(revision, async source => {
         if (!source.workbook) return connect(source);
         const sheets = records(source.sheets).map(sheet=>({value:stringValue(sheet.id),label:stringValue(sheet.name)}));
-        tools.app.form(anchor, [{ id:'sheet',label:local(['工作表','Worksheet']),value:sheets[0]?.value,options:sheets }],
+        tools.app.form(anchor, [{ id:'sheet',label:local(['工作表','Worksheet']),...optionalField('value', sheets[0]?.value),options:sheets }],
           async values => connect(await actions.worksheet({
             workbook:source.workbook, version:source.version, sheetId:values.sheet, revision,
           })));

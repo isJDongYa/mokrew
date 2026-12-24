@@ -18,7 +18,7 @@ export type TableNavigationHost = Pick<TargetHost, 'documentRoot' | 'model' | 'w
   revealPage(page: number): void;
   place(range: WordHistorySelection, reveal: boolean): boolean | undefined;
   command(plan: Fields): void;
-  formatBar?: () => void;
+  formatBar: (() => void) | undefined;
 };
 
 export function wordTableNavigation(host: TableNavigationHost, selection: ReturnType<typeof wordSelectionTarget>) {

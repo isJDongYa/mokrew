@@ -1,5 +1,5 @@
 import { readCompression, readPath, readPaths, readTextLines, readWordAsset } from './word-action-results.js';
-import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { blobBase64, decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { downloadFile } from '@mokrew/workbench/ui/download';
@@ -38,7 +38,7 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
       &&word.trackChanges!==true&&obj(obj(word.settings).documentProtection).enforcement!==true;
     if(!valid()||!signal||signal.aborted)return;
     wordPictureBatch(tools,word,task,id,{signal,valid,
-      copy:copy?{
+      ...(copy ? {copy:{
         measure:async(plan,cancel)=>{
           const result=await app.api('document.preview',
             {...scope,view:'word-compression',...plan},cancel).then(readCompression);
@@ -50,7 +50,7 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
           if(!context.document)return;
           const name=context.document.name.replace(/\.do[ct][xm]$/iu,'')+local(['-压缩','-compressed'])+'.docx';
           let saved:string|undefined;
-          openPathPicker(app,{workspace:scope.workspace,title,kind:'save',name,path:context.document?.path,accept:app.tr('save'),
+          openPathPicker(app,{...optionalField('workspace', scope.workspace),title,kind:'save',name,...optionalField('path', context.document?.path),accept:app.tr('save'),
             confirm:async([path])=>{
               if(!valid())throw new Error(local(['文稿已更改，请重新选择。','The document changed. Select it again.']));
               if(path===context.document?.path)throw new Error(local(['请使用其他名称，保留原稿。','Choose a different name to keep the source.']));
@@ -61,7 +61,7 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
             accepted:async()=>{if(saved){finish();app.refreshFiles([saved]);await app.openPath(saved,tab.workspaceId,undefined,tab)}},
           });
         },
-      }:undefined,
+      }} : {}),
       save(pictures,single){
         if(!valid()||!pictures.length)return;
         const title=local(['导出图片','Export pictures']);
@@ -71,9 +71,9 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
             {...scope,copy:'word-pictures',revision,path,pictures,directory:!single},signal).then(readPaths);
           if(single&&result.paths[0]!==path)app.alert(local(['已保存为 ','Saved as '])+result.paths[0]);
         };
-        const options={workspace:scope.workspace,title,confirm,accept:local(['导出','Export'])};
-        openPathPicker(app,single?{...options,kind:'save',name:itemAt(pictures, 0).name,path:context.document?.path}
-          :{...options,kind:'directory',initialDirectory:context.document?.path?.replace(/[\\/][^\\/]+$/u,'')});
+        const options={...optionalField('workspace',scope.workspace),title,confirm,accept:local(['导出','Export'])};
+        openPathPicker(app,single?{...options,kind:'save',name:itemAt(pictures, 0).name,...optionalField('path',context.document?.path)}
+          :{...options,kind:'directory',...optionalField('initialDirectory', context.document?.path?.replace(/[\\/][^\\/]+$/u,''))});
       },
       read:resource=>app.api('document.resource',{...scope,resource,revision},signal).then(readWordAsset)});
   }
@@ -168,7 +168,7 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
       valid();
       await editing.clipboard.paste('plain',{plain:value},selected,range);
     };
-    wordImageText(tools,{mode,scope,signal,source,cancel,insert,
+    wordImageText(tools,{mode,scope,signal,...optionalField('source', source),cancel,...optionalField('insert', insert),
       create:async(value)=>{
         valid();
         if(!await app.newWordDraft(tab,value))throw new Error(local(['未能新建文字文稿。','Could not create a document.']));
@@ -177,12 +177,12 @@ export function wordMediaActions(context: WordEditingContext, tools: OfficeTools
 
   return {
     wordPictureImage,
-    wordImageText:app.localRuntime?openWordImageText:undefined,
-    wordCapture:app.localRuntime&&window.mokrew?.captureScreen?{
+    ...optionalField('wordImageText', app.localRuntime?openWordImageText:undefined),
+    ...(app.localRuntime&&window.mokrew?.captureScreen ? {wordCapture:{
       get hidden(){return hideForCapture},
       hide:hidden=>{hideForCapture=hidden;syncRibbon()},
       open:(shape,readText)=>app.act(()=>captureWord(shape,readText)),
-    }:undefined,
+    }} : {}),
     async readWordVector(drawingId,resource) {
       const revision=context.document?.revision;
       const valid=()=>!context.lifetime.aborted&&context.document?.revision===revision&&wordEditable()&&wordTarget.picture?.drawingId===drawingId

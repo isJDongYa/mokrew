@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { resolveWordThemeColor, wordThemeSlotName } from '@mokrew/docx-shared/theme-tone';
 import { readThemeFormats, type ThemeFormats } from './wordThemeFormats.js';
 import { docxSharedValue } from '../ast/sharedValues.js';
@@ -78,6 +78,7 @@ function themeFamily(root: WordThemeElement) {
   const name = getOoxmlAttribute(family,'','name');
   const id = themeGuid(family,'','id'), variantId = themeGuid(family,'','vid');
   if (typeof name==='string' && id && variantId) return {name,id,variantId};
+  return undefined;
 }
 
 // The document maps references, never the slots displayed by the palette editor.
@@ -122,7 +123,7 @@ export function parseWordThemePalette(document: WordThemeDocument|undefined, map
     ...(obsoleteId ? {obsoleteId} : {}),
     ...(root ? { drawingOptions:themeDrawingOptions(root) } : {}),
     ...(format ? { formats:readThemeFormats(format,drawingPalette) } : {}),
-    palette, authored: Boolean(colors), colorName: getOoxmlAttribute(colors,undefined,'name'), fontName: getOoxmlAttribute(fonts,undefined,'name'),
+    palette, authored: Boolean(colors), ...optionalField('colorName', getOoxmlAttribute(colors,undefined,'name')), ...optionalField('fontName', getOoxmlAttribute(fonts,undefined,'name')),
     mappings,
   };
   return {themePalette,drawingPalette};

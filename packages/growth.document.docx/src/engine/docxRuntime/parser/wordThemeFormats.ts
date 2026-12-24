@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns, childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { diagramColor, paint } from './wordDiagramDrawing.js';
 
@@ -13,6 +14,7 @@ const number=(source:string|undefined,max:number)=>{
   if(source===undefined||!/^\d+$/u.test(source))return;
   const n=Number(source);
   if(Number.isSafeInteger(n)&&n<=max)return n;
+  return undefined;
 };
 function shadow(effects:Xml|undefined,palette:Palette):Shadow|undefined {
   const outer=child(effects,'outerShdw');
@@ -49,7 +51,7 @@ export function shapeStyleReferences(shape:Xml|undefined,properties:Xml|undefine
   const inherited=formats?.lines[line.index-1];
   const own=child(properties,'effectLst');
   const outer=own?shadow(own,palette):child(properties,'effectDag')?undefined:formats?.shadows[effects.index-1];
-  return {fill:fill.color,stroke:inherited?.color??line.color,strokeWidth:inherited?.width,
+  return {...optionalField('fill', fill.color),...optionalField('stroke',inherited?.color??line.color),...optionalField('strokeWidth',inherited?.width),
     ...(effects.index&&!own&&!child(properties,'effectDag')?{themeEffectIndex:effects.index}:{}),
     ...(outer?{outerShadow:outer}:{})};
 }

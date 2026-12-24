@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { object as obj, records as list, stringValue as text, numeric as number, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, object as obj, records as list, stringValue as text, numeric as number, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, officeLinkTarget, officePoints as points, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { docxParagraphGap, docxParagraphLeading, docxLineRules, docxVerticalParagraph, type DocxLayoutProfile } from '@mokrew/docx-shared/reflow';
@@ -134,11 +134,11 @@ export function createWordBlockRenderer(host: BlockHost) {
     return {
       label: local(shape ? ['调整形状大小', 'Resize shape'] : ['调整图片大小', 'Resize picture']),
       rotationLabel: local(shape ? ['旋转形状', 'Rotate shape'] : ['旋转图片', 'Rotate picture']),
-      signal, floating: Boolean(floating), rotatedFrame: shape,
-      resize: shape && (drawing.noResize === true || isDrawingLinePreset(drawing.geometry) && drawing.noEditPoints===true)
-        ? undefined : resize,
-      rotate: shape && drawing.noRotate === true ? undefined
-        : rotation => editor.applyCommand({ command: { kind: 'word.setImageProperties', drawingId, rotation } }),
+      ...optionalField('signal', signal), floating: Boolean(floating), rotatedFrame: shape,
+      ...optionalField('resize', shape && (drawing.noResize === true || isDrawingLinePreset(drawing.geometry) && drawing.noEditPoints===true)
+        ? undefined : resize),
+      ...(shape && drawing.noRotate === true ? {}
+        : {rotate: (rotation:number) => editor.applyCommand({ command: { kind: 'word.setImageProperties', drawingId, rotation } })}),
       failed: error => app.act(() => { throw error }),
     };
   }
@@ -626,8 +626,8 @@ export function createWordBlockRenderer(host: BlockHost) {
               signal, label: index => local(['调整形状 ' + index, 'Adjust shape ' + index]),
               commit: (handle, values) => editor.command({ command: { kind: 'word.setImageProperties', drawingId: graphicId, shapeAdjustment: { handle, values } } }),
               pathLabel: local, editPath: shapePathPoint => editor.command({ command: { kind: 'word.setImageProperties', drawingId: graphicId, shapePathPoint } }),
-              transform: !image.connector && (image.noResize !== true || image.noRotate !== true)
-                ? wordDrawingControls(editor, image, graphicId, float, true) : undefined,
+              ...optionalField('transform', !image.connector && (image.noResize !== true || image.noRotate !== true)
+                ? wordDrawingControls(editor, image, graphicId, float, true) : undefined),
             } : undefined)
           : legacyShape ? renderWordVmlShape(image, local(['旧图形', 'Legacy shape']), !story && !printing && wordEditable()
             && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true)
@@ -636,10 +636,10 @@ export function createWordBlockRenderer(host: BlockHost) {
             canEditPicture && !protectedPicture && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
             ...wordDrawingControls(editor, image, pictureId, float),
             ratio: () => image.lockAspect===true,
-            quick: image.pictureUnavailable ? undefined : {local,
-              recognize:editor.view.wordImageText&&resource&&!image.vectorResourceId&&!obj(image.pictureSources).linked?()=>{
+            ...(image.pictureUnavailable ? {} : {quick:{local,
+              ...(editor.view.wordImageText&&resource&&!image.vectorResourceId&&!obj(image.pictureSources).linked?{recognize:()=>{
                 if(editor.selectedPicture()===pictureId&&wordEditable())editor.view.wordImageText?.('text',selectedPicture);
-              }:undefined,
+              }}:{}),
               crop:()=>editor.crop(pictureId), rotate:()=>editor.command({command:{
               kind:'word.setImageProperties', drawingId:pictureId, rotation:(number(image.rotation)+90)%360,
             }}),more:anchor=>{
@@ -650,7 +650,7 @@ export function createWordBlockRenderer(host: BlockHost) {
                 {label:local(['旋转','Rotate']),icon:'rotate-cw',children:wordPictureTurns(editor.view,image),run:()=>{}},
                 {label:local(['文字环绕','Wrap text']),icon:'text-wrap',children:wordPictureWrapActions(editor.view,image,true),run:()=>{}},
               ]);
-            }},
+            }}}),
             layout: {
               label: local(['布局选项', 'Layout options']),
               open: anchor => {
@@ -704,10 +704,10 @@ export function createWordBlockRenderer(host: BlockHost) {
           const resizeSurface = surface ?? (frame.dataset.wordArt ? frame : undefined);
           if (resizeSurface && signal && image.noResize !== true && word.trackChanges !== true
             && obj(obj(word.settings).documentProtection).enforcement !== true && number(image.width)>0 && number(image.height)>0) {
-            mountWordDrawingControls(frame, resizeSurface, image, number(image.width), number(image.height), {
+            mountWordDrawingControls(frame, resizeSurface, image, number(image.width), number(image.height), omitUndefined({
               ...wordDrawingControls(editor, image, graphicId, float, true),
               label: local(['调整文本框大小', 'Resize text box']), rotate: undefined,
-            });
+            }));
           }
           requestAnimationFrame(() => {
             if (!frame.isConnected) return;
