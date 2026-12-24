@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { conversationEvidenceVersion, DiagnosticError } from '@mokrew/contracts/diagnostics';
 import { ModelLimitError, type ModelRequestBudget } from '@mokrew/contracts/model-providers';
@@ -67,12 +68,12 @@ function summaryEvidence(summary: HistorySummary): Evidence {
 
 function prefixCosts(costs: number[]): number[] {
   const sums = [0];
-  for (const value of costs) sums.push(sums.at(-1)! + value);
+  for (const value of costs) sums.push(itemAt(sums, sums.length - 1) + value);
   return sums;
 }
 
 function costOf(sums: number[], { start, end }: Span): number {
-  return sums[end]! - sums[start]!;
+  return itemAt(sums, end) - itemAt(sums, start);
 }
 
 // The same ordered cover is used for the main transcript and for compression input.
@@ -88,19 +89,19 @@ function cover<T>(span: Span, raw: T[], costs: number[], cached: Piece<T>[], lim
   const minimum = [0];
   const cheapest: Piece<T>[] = [];
   for (let i = start; i < end; i++) {
-    let piece: Piece<T> = { start: i, end: i + 1, value: raw[i]!, cost: costs[i]! };
+    let piece: Piece<T> = { start: i, end: i + 1, value: itemAt(raw, i), cost: itemAt(costs, i) };
     for (const candidate of ending.get(i + 1) ?? []) {
-      if (minimum[candidate.start - start]! + candidate.cost < minimum[piece.start - start]! + piece.cost) piece = candidate;
+      if (itemAt(minimum, candidate.start - start) + candidate.cost < itemAt(minimum, piece.start - start) + piece.cost) piece = candidate;
     }
     cheapest.push(piece);
-    minimum.push(minimum[piece.start - start]! + piece.cost);
+    minimum.push(itemAt(minimum, piece.start - start) + piece.cost);
   }
 
   const selected: Piece<T>[] = [];
-  let room = Math.max(limit, minimum.at(-1)!);
+  let room = Math.max(limit, itemAt(minimum, minimum.length - 1));
   for (let i = end; i > start;) {
-    const original = { start: i - 1, end: i, value: raw[i - 1]!, cost: costs[i - 1]! };
-    const piece = minimum[i - 1 - start]! + original.cost <= room + 1e-6 ? original : cheapest[i - 1 - start]!;
+    const original = { start: i - 1, end: i, value: itemAt(raw, i - 1), cost: itemAt(costs, i - 1) };
+    const piece = itemAt(minimum, i - 1 - start) + original.cost <= room + 1e-6 ? original : itemAt(cheapest, i - 1 - start);
     selected.push(piece);
     room -= piece.cost;
     i = piece.start;
@@ -131,8 +132,10 @@ class History {
     }
     for (const summary of session.summaries ?? []) {
       if (summary.evidenceVersion !== conversationEvidenceVersion) continue;
-      const first = this.boundary.get(summary.turnIds[0]!);
-      const last = this.boundary.get(summary.turnIds.at(-1)!);
+      const firstId = summary.turnIds[0], lastId = summary.turnIds.at(-1);
+      if (!firstId || !lastId) continue;
+      const first = this.boundary.get(firstId);
+      const last = this.boundary.get(lastId);
       if (!first || !last || last.turnIndex < first.turnIndex) continue;
       const turns = session.turns.slice(first.turnIndex, last.turnIndex + 1);
       const span = { start: first.start + (summary.blocks?.first ?? 0),
@@ -150,11 +153,11 @@ class History {
   }
 
   range(span: Span): Pick<HistorySummary, 'turnIds' | 'blocks'> {
-    const first = this.blocks[span.start]!;
-    const last = this.blocks[span.end - 1]!;
+    const first = itemAt(this.blocks, span.start);
+    const last = itemAt(this.blocks, span.end - 1);
     const turnIds = [first.turn.id];
     for (let i = span.start + 1; i < span.end; i++) {
-      const id = this.blocks[i]!.turn.id;
+      const id = itemAt(this.blocks, i).turn.id;
       if (id !== turnIds.at(-1)) turnIds.push(id);
     }
     return { turnIds, blocks: { first: first.position, last: last.position } };
@@ -164,7 +167,7 @@ class History {
     const cost = messageCost(summaryMessage(summary));
     const same = this.summaries.findIndex(piece => piece.start === span.start && piece.end === span.end);
     if (same < 0) this.summaries.push({ ...span, value: summary, cost });
-    else if (cost < this.summaries[same]!.cost) this.summaries[same] = { ...span, value: summary, cost };
+    else if (cost < itemAt(this.summaries, same).cost) this.summaries[same] = { ...span, value: summary, cost };
   }
 
   transcript(): Piece<ModelMessage[]>[] {
@@ -172,13 +175,13 @@ class History {
     const cached = this.summaries.filter(piece => !costOf(required, piece))
       .map(piece => ({ ...piece, value: [summaryMessage(piece.value)] }));
     return cover({ start: 0, end: this.blocks.length }, this.blocks.map(block => block.messages),
-      this.blocks.map((_, i) => this.weights[i + 1]! - this.weights[i]!), cached);
+      this.blocks.map((_, i) => itemAt(this.weights, i + 1) - itemAt(this.weights, i)), cached);
   }
 }
 
 function compressionHeader(history: History, span: Span, locale: string, budget: number, mixed: boolean): string {
-  const first = history.blocks[span.start]!.turn.id;
-  const last = history.blocks[span.end - 1]!.turn.id;
+  const first = itemAt(history.blocks, span.start).turn.id;
+  const last = itemAt(history.blocks, span.end - 1).turn.id;
   const kind = mixed ? 'SOURCE SUMMARIES AND HISTORY' : 'RAW HISTORY';
   return 'Language: ' + locale + '\nCovered turns: ' + first + ' … ' + last +
     '\nTarget output tokens: ' + budget + '\n[' + kind + ']\n';
@@ -246,7 +249,7 @@ class Compression {
     const room = this.room(span, budget, true);
     const childAllowance = budget * 2 + 48;
     if (room < 2 * childAllowance) return undefined;
-    const raw = this.history.raw[span.start]!.text;
+    const raw = itemAt(this.history.raw, span.start).text;
     const parts: Call[] = [];
     let text = '', size = 0, fragment = 1;
     const append = () => {
@@ -270,7 +273,7 @@ class Compression {
       const parents: Call[] = [];
       for (let i = 0; i < layer.length; i += fanout) {
         const children = layer.slice(i, i + fanout);
-        parents.push(children.length === 1 ? children[0]! : { parts: children, budget,
+        parents.push(children.length === 1 ? itemAt(children, 0) : { parts: children, budget,
           calls: 1 + children.reduce((sum, item) => sum + item.calls, 0) });
       }
       layer = parents;
@@ -367,7 +370,7 @@ function combineJobs(jobs: Job[], allowed: Span, size: number, goal: number, com
       while (low <= high) {
         const end = Math.floor((low + high) / 2);
         const children = inside.slice(start, end);
-        const span = { start: children[0]!.span.start, end: children.at(-1)!.span.end };
+        const span = { start: itemAt(children, 0).span.start, end: itemAt(children, children.length - 1).span.end };
         const { minimum, options, history } = compression;
         const removed = displayedCost(span);
         const overhead = summaryCost(history, span);
@@ -383,7 +386,7 @@ function combineJobs(jobs: Job[], allowed: Span, size: number, goal: number, com
       }
     }
     if (!best) break;
-    jobs.splice(jobs.indexOf(best.children[0]!), best.children.length, best.parent);
+    jobs.splice(jobs.indexOf(itemAt(best.children, 0)), best.children.length, best.parent);
     size = best.size;
   }
   return size;
@@ -401,11 +404,15 @@ function planCompression(projection: Piece<ModelMessage[]>[], compression: Compr
       : best.size > goal && plan.size < best.size)) best = plan;
     return plan.size <= goal && plan.calls === 1;
   };
-  const spanOf = (start: number, end: number): Span => ({ start: projection[start]!.start, end: projection[end - 1]!.end });
+  const spanOf = (start: number, end: number): Span => ({ start: itemAt(projection, start).start, end: itemAt(projection, end - 1).end });
   const available = (span: Span) => !compression.savedRanges.has(keyOf(span));
   const boundaries = new Map(projection.map((piece, index) => [piece.start, index]));
   boundaries.set(history.blocks.length, projection.length);
-  const displayedCost = (span: Span) => costOf(displayed, { start: boundaries.get(span.start)!, end: boundaries.get(span.end)! });
+  const displayedCost = (span: Span) => {
+    const start = boundaries.get(span.start), end = boundaries.get(span.end);
+    if (start === undefined || end === undefined) throw new Error('摘要区间未对齐到会话片段');
+    return costOf(displayed, { start, end });
+  };
 
   for (const priority of [0, 1, 2]) {
     const runs = eligibleRanges(projection, history, priority);
@@ -499,19 +506,19 @@ function localProjection(history: History, projection: Piece<ModelMessage[]>[], 
     remaining -= cost;
     // Retain an already compacted prefix when later batches fail.
     let start = run.start;
-    while (start < run.end && saved.has(keyOf(projection[start]!)) && projection[start]!.cost <= allowance * .4) {
-      const piece = projection[start++]!;
+    while (start < run.end && saved.has(keyOf(itemAt(projection, start))) && itemAt(projection, start).cost <= allowance * .4) {
+      const piece = itemAt(projection, start++);
       selected.push(...piece.value);
       allowance -= piece.cost;
       space -= piece.cost;
     }
     // Prefer complete recent blocks. Leave space for anchored excerpts of older evidence.
     let first = run.end;
-    const keep = costs[run.end]! - costs[start]! <= allowance ? allowance : allowance * .6;
-    while (first > start && costs[run.end]! - costs[first - 1]! <= keep) first--;
-    const recent = costs[run.end]! - costs[first]!;
+    const keep = itemAt(costs, run.end) - itemAt(costs, start) <= allowance ? allowance : allowance * .6;
+    while (first > start && itemAt(costs, run.end) - itemAt(costs, first - 1) <= keep) first--;
+    const recent = itemAt(costs, run.end) - itemAt(costs, first);
     if (first > start) {
-      const span = { start: projection[start]!.start, end: projection[first - 1]!.end };
+      const span = { start: itemAt(projection, start).start, end: itemAt(projection, first - 1).end };
       const budget = Math.min(8192, Math.floor(allowance - recent - summaryCost(history, span)));
       if (budget > 0) {
         const text = localDigest(history.blocks.slice(span.start, span.end), budget * 3);

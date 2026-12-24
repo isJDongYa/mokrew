@@ -64,7 +64,8 @@ export function workspaceSearch(files: FileEnvironment, directory: string, root:
   let skipped = 0;
   while (pending.length) {
     signal.throwIfAborted();
-    const path = pending.pop()!;
+    const path = pending.pop();
+    if (path === undefined) break;
     if (inside(directory, path) || files.realpathSync(path) !== path) continue;
     const info = files.statSync(path);
     const name = relative(root, path).split(sep).join('/') || basename(path);

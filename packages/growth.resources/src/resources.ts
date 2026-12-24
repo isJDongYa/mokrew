@@ -81,7 +81,11 @@ export class Resources {
       lifetime.throwIfAborted();
       const budget=64*1024*1024;
       if(bytes.byteLength>budget) throw new Error('内容超出临时资源上限。');
-      while(this.transientResources.size>=32 || this.transientBytes+bytes.byteLength>budget) this.transientResources.values().next().value!.clear();
+      while(this.transientResources.size>=32 || this.transientBytes+bytes.byteLength>budget) {
+        const oldest=this.transientResources.values().next();
+        if (oldest.done) throw new Error('临时资源用量不一致。');
+        oldest.value.clear();
+      }
       const {workspaceId,sessionId}=scope;
       const asset:Resource={id,name:basename(name),mime,file:'memory-'+id,workspaceId,sessionId};
       const buffer=Buffer.from(bytes);

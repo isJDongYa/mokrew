@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { itemAt, isObject } from '@mokrew/contracts/field-values';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
@@ -12,8 +12,8 @@ function xdgUserLocations(source: string, home: string): Locations {
   for (const line of source.split(/\r?\n/u)) {
     const match = /^\s*XDG_(DESKTOP|DOCUMENTS|DOWNLOAD)_DIR="((?:[^"\\]|\\.)*)"\s*(?:#.*)?$/u.exec(line);
     if (!match) continue;
-    const name = match[1]!;
-    const value = match[2]!;
+    const name = itemAt(match, 1);
+    const value = itemAt(match, 2);
     const unescape = (text: string) => text.replace(/\\(["\\$\x60])/gu, '$1');
     const path = /^\$HOME(?=\/|$)/u.test(value) ? home + unescape(value.slice(5)) : unescape(value);
     if (!posix.isAbsolute(path) || path.includes('\0')) continue;

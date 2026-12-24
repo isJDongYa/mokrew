@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PromptTemplateVariable } from '@mokrew/contracts/schema';
 
 const variables = {
@@ -71,7 +72,7 @@ export function compilePrompt(source: string): (values: PromptValues) => string 
     const expression = source.slice(start + 2, end).trim();
     const condition = /^#if\s+(.*)$/su.exec(expression);
     if (condition) {
-      const node: Branch = { kind: 'if', name: variableName(condition[1]!.trim(), source, start), yes: [] };
+      const node: Branch = { kind: 'if', name: variableName(itemAt(condition, 1).trim(), source, start), yes: [] };
       current.push(node);
       branches.push({ node, parent: current, offset: start });
       current = node.yes;

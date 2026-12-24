@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Catalog } from '@mokrew/contracts/catalog';
@@ -62,7 +63,7 @@ export class ToolKit {
     const value = string(input, '路径');
     const root = this.workspace(context)?.path;
     if (!root && !isAbsolute(value)) throw new Error('当前会话需要可用的工作区目录或绝对路径');
-    const absolute = isAbsolute(value) ? resolve(value) : resolve(root!, value);
+    const absolute = root ? resolve(root, value) : resolve(value);
     const parent = dirname(absolute);
     const path = access?.followTargetSymlink === false && parent !== absolute
       ? join(canonical(parent, this.files), basename(absolute))
@@ -196,8 +197,9 @@ export class ToolKit {
     if (result.page || result.transientPdf) return result;
     // Only a fresh, authorized projection of a specific live PPTX revision
     // can reuse its immutable detail file. Each tool call still runs in full.
-    const value = result.value as { document?: Args; content?: Args } | undefined;
-    const doc = value?.document, ast = value?.content;
+    const value = result.value;
+    const doc = isObject(value) && isObject(value.document) ? value.document : undefined;
+    const ast = isObject(value) && isObject(value.content) ? value.content : undefined;
     const repeatable = toolName === 'document_read' && result.ok && doc?.format === 'pptx' &&
       doc.readSource === 'live' && typeof doc.id === 'string' && doc.id && Number.isSafeInteger(doc.revision) &&
       ast?.kind === 'pptx.ast-selection' && typeof ast.snapshot === 'string' && ast.snapshot &&

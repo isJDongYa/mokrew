@@ -1,4 +1,4 @@
-import { finite, isList, isObject } from '@mokrew/contracts/field-values';
+import { itemAt, finite, isList, isObject } from '@mokrew/contracts/field-values';
 import { delimiter } from 'node:path';
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
 
@@ -88,7 +88,7 @@ export class MediaDecoder {
       const time = line.match(/best_effort_timestamp_time=([^|]+)/u);
       if (!time) continue;
       const pts = Number(time[1]);
-      if (!Number.isFinite(pts) || (frames.length && pts < frames.at(-1)!.pts)) throw new Error('缺少可靠的帧显示时间戳');
+      if (!Number.isFinite(pts) || (frames.length && pts < itemAt(frames, frames.length - 1).pts)) throw new Error('缺少可靠的帧显示时间戳');
       frames.push({ pts, duration: Number(line.match(/duration_time=([^|]+)/u)?.[1]) || 0 });
     }
     if (!frames.length) throw new Error('未找到可解码的视频帧');
@@ -113,7 +113,7 @@ export class MediaDecoder {
 }
 
 export function frameEnd(frames: Frame[], index: number) {
-  const frame = frames[index]!;
+  const frame = itemAt(frames, index);
   return frames[index + 1]?.pts ?? (frame.pts + frame.duration);
 }
 

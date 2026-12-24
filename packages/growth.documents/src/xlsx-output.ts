@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import {randomUUID} from 'node:crypto';
 import type {DocumentEngine,DocumentFields,OpenDocument} from '@mokrew/contracts/document-engine';
 import {record,string} from '@mokrew/contracts/schema';
@@ -22,7 +22,7 @@ export async function compileWorksheetOutput(engine:DocumentEngine,blank:Uint8Ar
   await engine.open(output);
   try{
     const sheetId=string((await tabs(output.id))[0]?.id,'初始表');
-    if(record(imports[0]!.transfer).namespace==='http://purl.oclc.org/ooxml/spreadsheetml/main')
+    if(record(itemAt(imports, 0).transfer).namespace==='http://purl.oclc.org/ooxml/spreadsheetml/main')
       engine.apply(output.id,{kind:'document.setConformance',conformance:'strict'});
     signal.throwIfAborted();
     engine.apply(output.id,{kind:'document.batch',commands:[

@@ -179,8 +179,8 @@ export class Models {
         next.providers = [...next.providers.filter(entry => entry.id !== provider.id), provider];
         for (const kind of ['image', 'audio'] as const) {
           const route = next.mediaModels?.[kind];
-          if (route?.providerId === provider.id && (previous?.url !== provider.url || previous.protocol !== provider.protocol ||
-            !providerModels(provider).some(model => model.id === route.modelId) && provider.modelSource === 'custom')) delete next.mediaModels![kind];
+          if (next.mediaModels && route?.providerId === provider.id && (previous?.url !== provider.url || previous.protocol !== provider.protocol ||
+            !providerModels(provider).some(model => model.id === route.modelId) && provider.modelSource === 'custom')) delete next.mediaModels[kind];
         }
         if (provider.modelSource === 'custom' && next.defaultModel?.providerId === provider.id) {
           next.defaultModel = selectedModel({ activeProviderId: provider.id, defaultModel: next.defaultModel, providers: [provider] });
@@ -266,14 +266,15 @@ export class Models {
     const media = capabilities(args.media);
     validateCapabilities(provider.protocol, media);
     return this.store.write(next => {
-      const saved = next.providers.find(entry => entry.id === provider.id)!;
+      const saved = next.providers.find(entry => entry.id === provider.id);
+      if (!saved) throw new Error('未找到提供商');
       saved.mediaOverrides = { ...saved.mediaOverrides, [id]: media };
       for (const kind of ['image', 'audio'] as const) {
         const selected = next.mediaModels?.[kind];
         const enabled = kind === 'image' ? media.imageOutput : media.audioOutput;
         const use = args[kind + 'Default'];
         if (use === true && enabled) (next.mediaModels ??= {})[kind] = { providerId: saved.id, modelId: id };
-        else if ((!enabled || use === false) && selected?.providerId === saved.id && selected.modelId === id) delete next.mediaModels![kind];
+        else if (next.mediaModels && (!enabled || use === false) && selected?.providerId === saved.id && selected.modelId === id) delete next.mediaModels[kind];
       }
       return media;
     });
@@ -299,7 +300,11 @@ export class Models {
   }
   private rememberModel(provider: Provider, model: Provider['models'][number]): void {
     if (provider.manualModels.some(item => item.id === model.id)) return;
-    this.store.write(next => { next.providers.find(item => item.id === provider.id)!.manualModels.push(model) });
+    this.store.write(next => {
+      const saved = next.providers.find(item => item.id === provider.id);
+      if (!saved) throw new Error('未找到提供商');
+      saved.manualModels.push(model);
+    });
   }
   useProvider(reference: string) {
     const provider = this.withCatalog(this.provider(reference));

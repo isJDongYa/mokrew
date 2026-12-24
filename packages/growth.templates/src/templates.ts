@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import { release } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -145,7 +146,7 @@ export class Templates {
     const found = named(catalog.map(item => item.template), reference, '模板');
     const matches = catalog.filter(item => item.template.id === found.id);
     if (matches.length !== 1) throw new Error('模板 ID 重复，请检查模板目录');
-    return matches[0]!;
+    return itemAt(matches, 0);
   }
 
   template(reference: string, locale?: string, exact = false): Template {

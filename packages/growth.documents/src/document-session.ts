@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { evictOldest, isObject } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import type { DocumentEngine, DocumentFields, Format } from '@mokrew/contracts/document-engine';
 
@@ -9,11 +9,15 @@ type History = { id: string; cursor: number; cleanCursor: number; lineage?: stri
 // Index 0 is the imported root. A typing group can replace its last node at
 // the same cursor. Undo and redo move between existing nodes without editing them.
 export function historyNode(entry: History, cursor = entry.cursor): string | undefined {
-  return cursor < 0 ? undefined : entry.lineage?.[cursor] ?? entry.id + '/' + cursor;
+  return cursor < 0 ? undefined : historyKey(entry, cursor);
+}
+
+function historyKey(entry: History, cursor: number): string {
+  return entry.lineage?.[cursor] ?? entry.id + '/' + cursor;
 }
 
 export function branchHistory(entry: History, cursor: number): string[] {
-  return [...Array.from({length: cursor}, (_, i) => historyNode(entry, i)!), randomUUID()];
+  return [...Array.from({length: cursor}, (_, i) => historyKey(entry, i)), randomUUID()];
 }
 
 type Replay = { fingerprint: string; response: Promise<unknown> };
@@ -45,6 +49,12 @@ export class DocumentSessions<TBinding extends Binding = Binding> {
   }
 
   /** A provider can be rebound without a content revision change. */
+  requireGeneration(id: string) {
+    const value = this.generation(id);
+    if (!value) throw new Error('文档绑定已变更，请重新读取');
+    return value;
+  }
+
   guard(entry: Version, provider: DocumentEngine) {
     const { id, format, revision, version, path } = entry;
     const binding = this.bindings.get(id);
@@ -111,7 +121,7 @@ export class DocumentSessions<TBinding extends Binding = Binding> {
     void response.then(() => {
       // An evicted request still carries its original revision; replay after
       // any change must fail the optimistic write check.
-      if (ledger.size > 256) ledger.delete(ledger.keys().next().value!);
+      if (ledger.size > 256) evictOldest(ledger);
     }, () => ledger.delete(key));
     return response.then(value => structuredClone(value));
   }

@@ -303,7 +303,9 @@ export class Persistence {
         replica.push([id, change]);
       }
     }
-    const main = diff(this.rows.get(global) ?? new Map(), rows.get(global)!);
+    const globalRows = rows.get(global);
+    if (!globalRows) throw new Error('缺少全局存储数据');
+    const main = diff(this.rows.get(global) ?? new Map(), globalRows);
     // Workspace payloads stay in their databases. The global commit records only which
     // prepared changes to apply, including operations spanning many workspaces.
     const id = randomUUID();

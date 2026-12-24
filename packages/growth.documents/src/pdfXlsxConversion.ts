@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import {randomUUID} from 'node:crypto';
 import type {DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engine';
 
@@ -48,7 +48,7 @@ function worksheet(page:number,lastPage:number,omittedHeaders:number,cells:Field
   for(const cell of cells) {
     const r=num(cell.rowIndex)-1,c=num(cell.columnIndex)-1;
     const h=num(cell.rowSpan),w=num(cell.columnSpan);
-    values[r]![c]=cellValue(cell,mode);
+    itemAt(values, r)[c]=cellValue(cell,mode);
     if(cell.role==='TH') headers.push(address(r,c));
     if(h>1||w>1) merges.push(address(r,c)+':'+address(r+h-1,c+w-1));
   }
@@ -69,11 +69,11 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
   const warnings:Fields[]=[];
   for(let start=0;start<pages.length;start++) {
     signal.throwIfAborted();
-    const first=pages[start]!;
+    const first=itemAt(pages, start);
     if(layout==='continuous'){
-      while(start+1<pages.length && pages[start+1]===pages[start]!+1)start++;
+      while(start+1<pages.length && pages[start+1]===itemAt(pages, start)+1)start++;
     }
-    const last=pages[start]!;
+    const last=itemAt(pages, start);
     const report=obj(await source.project(id,{view:'pdf-output-tables',page:first,
       ...(layout==='continuous'?{lastPage:last}:{})},signal));
     if(report.documentId!==full.documentId || report.revision!==full.revision)
@@ -124,7 +124,7 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
     const region=isList(first?.rect)?'，区域 ['+first.rect.join(', ')+']':'';
     throw new Error('所选 PDF 页面中没有可转换的可靠表格。请检查第 '+(first?.page??pages[0])+' 页'+region+'。');
   }
-  if(tables.length>40||tables.reduce((sum,{values})=>sum+values.length*values[0]!.length,0)>50_000) {
+  if(tables.length>40||tables.reduce((sum,{values})=>sum+values.length*itemAt(values, 0).length,0)>50_000) {
     throw new RangeError('请选择更少的 PDF 表格或页码。');
   }
   const edit=randomUUID(),reopened=randomUUID();
@@ -156,8 +156,8 @@ export async function convertPdfToXlsx(source:DocumentEngine,id:string,target:Do
         data:{row:number;column:number;value:unknown;bold:boolean}[];
       }[] = [];
       for(const [i,table] of tables.entries()) {
-        const sheet=projected[i]!;
-        const rows=table.values.length,columns=table.values[0]!.length;
+        const sheet=itemAt(projected, i);
+        const rows=table.values.length,columns=itemAt(table.values, 0).length;
         const grid=obj(await target.project(reopened,{view:'grid',sheet:sheet.id,rowStart:1,columnStart:1,rowCount:rows,columnCount:columns},signal));
         worksheets.push({name:str(sheet.name),mode:table.mode,page:table.page,rows,columns,
           ...(table.omittedHeaders?{lastPage:table.lastPage,omittedHeaders:table.omittedHeaders}:{}),

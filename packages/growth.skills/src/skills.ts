@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -95,7 +96,7 @@ export class Skills {
   editorRoot(path: string, recursive = false): { root: string; readOnly: boolean } | undefined {
     if (recursive && inside(path, this.bundled)) return { root: this.bundled, readOnly: true };
     if (inside(this.bundled, path)) {
-      return { root: join(this.bundled, relative(this.bundled, path).split(sep)[0]!), readOnly: true };
+      return { root: join(this.bundled, itemAt(relative(this.bundled, path).split(sep), 0)), readOnly: true };
     }
     for (const [scope, directory] of this.globalSources()) {
       if (!inside(directory, path) || path === directory) continue;

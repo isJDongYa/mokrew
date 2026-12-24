@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { UncertainToolError } from '@mokrew/contracts/tool';
@@ -66,11 +67,11 @@ export class MediaOutputCollector {
   image(item: Obj, fallback = 'image/png') {
     const uri = str(obj(item.image_url).url) ?? str(item.image_url) ?? str(item.url);
     const inline = uri?.startsWith('data:') ? uri.indexOf(';base64,') : -1;
-    const data = str(item.b64_json) ?? str(item.data) ?? str(item.result) ?? (inline > 0 ? uri!.slice(inline + 8) : undefined);
+    const data = str(item.b64_json) ?? str(item.data) ?? str(item.result) ?? (uri && inline > 0 ? uri.slice(inline + 8) : undefined);
     const id = str(item.id);
     if (id && this.seen.has(id)) return;
     if (id) this.seen.add(id);
-    const part: Pending = { type: 'image', mime: inline > 0 ? uri!.slice(5, inline) : fallback,
+    const part: Pending = { type: 'image', mime: uri && inline > 0 ? uri.slice(5, inline) : fallback,
       data: [], url: !data ? uri : undefined, file: str(item.file_id) };
     if (data) this.addData(part, data);
     this.blocks.push(part);
@@ -120,7 +121,8 @@ export class MediaOutputCollector {
   private async fetch(part: Pending) {
     const file = !part.url && part.file && /^[a-zA-Z0-9_-]+$/u.test(part.file);
     const base = endpoint(this.provider, '/');
-    const url = file ? endpoint(this.provider, '/files/' + part.file + '/content') : new URL(part.url!, base);
+    if (!file && !part.url) throw new Error('提供商没有返回媒体下载地址');
+    const url = !part.url ? endpoint(this.provider, '/files/' + part.file + '/content') : new URL(part.url, base);
     if (url.username || url.password || url.origin !== base.origin) throw new Error('提供商返回的下载地址不在已配置的服务范围内');
     const signal = this.options.signal;
     for (let i = 0; ; i++) {
@@ -149,7 +151,7 @@ export class MediaOutputCollector {
         });
         let data: Buffer | undefined = chunks.length ? Buffer.concat(chunks) : part.file || part.url ? await this.fetch(part) : undefined;
         if (!data?.length) throw new Error('未收到成品数据');
-        let mime = part.mime.split(';')[0]!;
+        let mime = itemAt(part.mime.split(';'), 0);
         if (/^audio\/(pcm|l16|pcm16|raw)$/iu.test(mime)) {
           if (data.toString('ascii', 0, 4) !== 'RIFF') data = pcmWave(data, Number(/rate=(\d+)/u.exec(part.mime)?.[1] ?? 24000),
             Number(/channels=(\d+)/u.exec(part.mime)?.[1] ?? 1));
@@ -219,7 +221,8 @@ async function generateOrResume(provider: ProviderEndpoint, key: string | undefi
 
 export async function dedicatedMedia(provider: ProviderEndpoint, key: string | undefined, model: Model, options: ContextOptions,
   request: RequestMedia): Promise<ModelReply> {
-  const { type, voice, size } = options.generate!;
+  if (!options.generate) throw new Error('未指定媒体生成参数');
+  const { type, voice, size } = options.generate;
   const prompt = options.messages.at(-1);
   if (prompt?.role !== 'user' || prompt.images?.length || prompt.media?.length) throw new Error('该专用接口仅支持文字输入');
   const image = type === 'image';
@@ -232,14 +235,15 @@ export async function dedicatedMedia(provider: ProviderEndpoint, key: string | u
   options.onMedia?.({ type, phase: 'receiving' });
   const output = new MediaOutputCollector(provider, key, options, request);
   const bytes = await receive(response);
-  if (image && response.headers.get('content-type')?.startsWith('image/')) {
-    output.image({ data: bytes.toString('base64') }, response.headers.get('content-type')!);
+  const contentType = response.headers.get('content-type');
+  if (image && contentType?.startsWith('image/')) {
+    output.image({ data: bytes.toString('base64') }, contentType);
   } else if (image) {
     const data = array(decodeJson(bytes.toString(),obj).data);
     if (!data.length) throw new UncertainToolError('提供商没有返回可保存的图片。请核对原任务结果。');
     for (const part of data) output.image(obj(part));
   }
-  else output.sound({ data: bytes.toString('base64') }, response.headers.get('content-type')?.startsWith('audio/')
-    ? response.headers.get('content-type')! : 'audio/mpeg');
+  else output.sound({ data: bytes.toString('base64') }, contentType?.startsWith('audio/')
+    ? contentType : 'audio/mpeg');
   return { text: '', calls: [], content: await output.finish() };
 }

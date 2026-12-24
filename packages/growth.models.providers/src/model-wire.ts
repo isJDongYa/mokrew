@@ -13,7 +13,8 @@ import type { Obj } from '@mokrew/contracts/json-values';
 
 function at(record: Obj, path: string, value: unknown): void {
   const keys = path.split('.');
-  const last = keys.pop()!;
+  const last = keys.pop();
+  if (last === undefined) throw new Error("模型设置字段路径为空");
   let target = record;
   for (const key of keys) {
     const next = obj(target[key]);

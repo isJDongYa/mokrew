@@ -1,3 +1,4 @@
+import { itemAt, isList, isObject, strings, finite } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { DiagnosticError, diagnosticMessage, rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice, DiagnosticPublisher, DiagnosticReader } from '@mokrew/contracts/diagnostics';
@@ -62,6 +63,24 @@ function modelTitle(text: string): string {
   const line = text.split(/\r?\n/u).map(value => value.trim()).find(value => value && !value.startsWith('\x60\x60\x60')) ?? '';
   return boundedTitle(line.replace(/^(?:#+\s+|(?:标题|Title)\s*[:：]\s*)/iu, '')
     .replace(/^[“”"'‘’「」『』]+|[“”"'‘’「」『』]+$/gu, ''));
+}
+
+function isGoalCheckResult(value: unknown): value is GoalCheckResult {
+  if (!isObject(value)) return false;
+  const { outcome, evidence, gaps, skipped, notes } = value;
+  return (outcome === 'complete' || outcome === 'continue' || outcome === 'partial' || outcome === 'blocked')
+    && strings(evidence) && strings(gaps) && (notes === undefined || strings(notes))
+    && (skipped === undefined || isList(skipped) && skipped.every(entry => isObject(entry)
+      && typeof entry.item === 'string' && typeof entry.reason === 'string' && typeof entry.evidence === 'string'));
+}
+
+function isReplyBlock(block: unknown): block is ReplyBlock {
+  if (!isObject(block)) return false;
+  if (block.type === 'text') return typeof block.text === 'string';
+  return (block.type === 'image' || block.type === 'audio')
+    && typeof block.resource === 'string' && typeof block.name === 'string' && typeof block.mime === 'string'
+    && (block.transcript === undefined || typeof block.transcript === 'string')
+    && [block.duration, block.width, block.height].every(value => value === undefined || finite(value));
 }
 
 function current(session: Session): Turn | undefined {
@@ -201,12 +220,14 @@ function newSession(args: Record<string, unknown>, next: State, templateFor: (re
   if (templateKey && (args.commandDraft || args.composer) && template?.id !== templateKey) {
     throw new Error('所选系统提示词已不可用，请重新选择');
   }
+  const systemPrompt = explicitPrompt ?? template?.body;
+  if (systemPrompt === undefined) throw new Error('未找到系统提示词');
   const name = parent ? string(args.name, '子会话标题') : optionalString(args.name, '会话名') ?? unnamedSession;
   const created = now();
   return {
     id: randomUUID(), name,
     createdAt: created, updatedAt: created, parentId: parent?.id, workspaceId,
-    systemPrompt: explicitPrompt ?? template!.body, promptLanguage: locale,
+    systemPrompt, promptLanguage: locale,
     template: template ? { id: template.id, name: template.name, language: template.language, version: template.version } : undefined,
     permissionMode: args.permissionMode === undefined ? sessionPermissionMode(parent ?? {}) : parsePermissionMode(args.permissionMode),
     model: parent?.model, queue: [], turns: [],
@@ -279,7 +300,8 @@ export class Sessions {
     }, (context, job) => {
       if (!context.callId || context.signal.aborted) return;
       this.change(context.session.id, context.turnId, (_next, _live, active) => {
-        const call = toolsIn(active)[context.callIndex!];
+        if (context.callIndex === undefined) return;
+        const call = toolsIn(active)[context.callIndex];
         if (call && call.id === context.callId && call.state === 'running') call.mediaJob = job;
       });
     });
@@ -359,7 +381,7 @@ export class Sessions {
   modelForSession(id: string): ModelSelection | undefined { return this.get(id).model }
   setModelForSession(reference: string, selection: ModelSelection): ModelSelection {
     const id = this.get(reference).id;
-    return this.store.write(next => { next.sessions.find(item => item.id === id)!.model = selection; return selection });
+    return this.store.write(next => { named(next.sessions, id, '会话').model = selection; return selection });
   }
   async setPermissionMode(reference: string, input: unknown): Promise<Session> {
     const mode = parsePermissionMode(input);
@@ -443,7 +465,7 @@ export class Sessions {
     if (!source || !turn || turn.id !== turnId || turn.status !== 'waiting' || this.stopping.has(sessionId) || source.replacement ||
       !call || !request || request.decision || (!request.once && sessionPermissionMode(source) !== 'approval') ||
       sessionPermissionMode(source) === 'read-only' ||
-      (approvalId === undefined ? pending!.length !== 1 : request.id !== approvalId)) {
+      (approvalId === undefined ? pending?.length !== 1 : request.id !== approvalId)) {
       throw new Error('授权请求已变化，请查看最新会话状态');
     }
 
@@ -553,7 +575,7 @@ export class Sessions {
       ...(session.queuePaused && receipt.state === 'queued' && session.queue.some(input =>
         input.requestId === receipt.requestId && queuedUserInput(input)) ? { queuePaused: true } : {}),
       ...(thinking ? { thinking: true } : {}), startedAt: turn?.startedAt, finished,
-      ...(review ? { reviewId: review.authorization?.id ?? active!.id + ':' + review.id } : {}),
+      ...(review ? { reviewId: review.authorization?.id ?? active.id + ':' + review.id } : {}),
       questionIds: pendingQuestions(session).map(batch => batch.requestId),
       ...(goalId ? { goal: goal ?? null } : {}),
       diagnostic: this.recentDiagnostic(receipt.requestId),
@@ -588,7 +610,7 @@ export class Sessions {
   rename(reference: string, name: string): Session {
     const id = this.get(reference).id;
     const renamed = this.store.write(next => {
-      const session = next.sessions.find(entry => entry.id === id)!;
+      const session = named(next.sessions, id, '会话');
       session.name = name;
       session.updatedAt = now();
       return session;
@@ -599,7 +621,7 @@ export class Sessions {
   associate(reference: string, workspace: string): Session {
     const id = this.get(reference).id;
     return this.store.write(next => {
-      const session = next.sessions.find(entry => entry.id === id)!;
+      const session = named(next.sessions, id, '会话');
       if (!canAssociateWorkspace(session)) {
         throw new Error('此会话当前无法更改工作区关联');
       }
@@ -653,7 +675,8 @@ export class Sessions {
     const created = selected.session ? undefined
       : newSession(selected.sender ? { ...data, language: selected.sender.promptLanguage } : data, initial,
         (ref, language) => this.catalog.template(ref, language), delegation ? selected.sender : undefined);
-    const target = selected.session ?? created!;
+    const target = selected.session ?? created;
+    if (!target) throw new Error('找不到目标会话');
     const pendingUser = source.kind === 'user' && selected.session?.id;
     if (pendingUser) this.submittingUsers.set(pendingUser, (this.submittingUsers.get(pendingUser) ?? 0) + 1);
     try {
@@ -672,8 +695,8 @@ export class Sessions {
       if (repeated) return repeated;
       const outcome = this.store.write(next => {
         const { session: live, sender, originating } = selectTarget(next);
-        const session = live ?? created!;
-        if (session.id !== target.id || session.workspaceId !== target.workspaceId || sender?.workspaceId !== selected.sender?.workspaceId) {
+        const session = live ?? created;
+        if (!session || session.id !== target.id || session.workspaceId !== target.workspaceId || sender?.workspaceId !== selected.sender?.workspaceId) {
           throw new Error('会话工作区已变化，请重新发送');
         }
         for (const item of references) if (item.kind === 'document') {
@@ -742,7 +765,7 @@ export class Sessions {
           next.drafts = next.drafts.filter(draft => draft.kind !== 'message' || draft.target !== target || draft.slot !== submitted.slot
             || draft.version !== submitted.version || draft.submission?.requestId !== requestId);
         }
-        if (delegation) originating!.children.push({ sessionId: session.id, requestId });
+        if (delegation && originating) originating.children.push({ sessionId: session.id, requestId });
         const interrupted = source.kind === 'user' ? detachGoalCheck(session) : undefined;
         return { receipt: queued, interrupted, title: titleSelection
           ? { selection: titleSelection, requestId, fallback: session.name, text: Array.from(titleText).slice(0, 2000).join('') } : undefined };
@@ -832,7 +855,7 @@ export class Sessions {
       if (!name) throw new DiagnosticError('title-empty', session.promptLanguage === 'en-US'
         ? 'The model returned no usable title.' : '模型未返回可用标题。');
       if (name === fallback) return;
-      this.store.write(next => { next.sessions.find(item => item.id === id)!.name = name });
+      this.store.write(next => { named(next.sessions, id, '会话').name = name });
     }).catch((error: unknown) => {
       if (this.closing || controller.signal.aborted) return;
       const session = currentTitle();
@@ -869,7 +892,7 @@ export class Sessions {
         input = replacing.input;
         session.turns.splice(index, 1);
         delete session.replacement;
-      } else input = session.queue.splice(nextInputIndex(session), 1)[0]!;
+      } else input = itemAt(session.queue.splice(nextInputIndex(session), 1), 0);
       if (session.goal?.pendingRequestId === input.requestId) delete session.goal.pendingRequestId;
       if (input.source.kind === 'user' && session.goal?.status === 'blocked') activateGoal(session);
       if (session.workspaceId === undefined && session.parentId) {
@@ -988,7 +1011,8 @@ export class Sessions {
   }
 
   private queueGoal(next: State, session: Session, gaps: string[], turn?: Turn): void {
-    const input = goalInput(randomUUID(), goalContinuation(session, session.goal!.objective, gaps), { kind: 'goal', turnId: turn?.id },
+    if (!session.goal) throw new Error('会话没有目标');
+    const input = goalInput(randomUUID(), goalContinuation(session, session.goal.objective, gaps), { kind: 'goal', turnId: turn?.id },
       turn && turnEntry(turn));
     session.queue.push(input);
     next.receipts.push({ sessionId: session.id, requestId: input.requestId, state: 'queued' });
@@ -1012,7 +1036,8 @@ export class Sessions {
     parent.updatedAt = now();
     check.status = state;
     const call = toolsIn(checkTurn).find(item => item.name === 'goal_check_result' && item.result?.ok);
-    const result = call?.result?.value as GoalCheckResult | undefined;
+    const value = call?.result?.value;
+    const result = isGoalCheckResult(value) ? value : undefined;
     if (state === 'stopped') {
       goal.status = 'paused';
     } else if (!result || state === 'failed') {
@@ -1309,7 +1334,8 @@ export class Sessions {
     const existing = find(this.store.read());
     if (!existing || existing.usageAttempts?.some(item => item.id === attempt.id)) return;
     this.store.write(next => {
-      const turn = find(next)!;
+      const turn = find(next);
+      if (!turn) return;
       const reported = attempt.usage;
       const total = reported?.total ?? (reported?.input !== undefined && reported.output !== undefined ? reported.input + reported.output : undefined);
       const usage = reported && { ...reported, total };
@@ -1331,7 +1357,7 @@ export class Sessions {
       const snapshot = current(live);
       const currentStep = snapshot?.steps.findLast(item => item.kind === 'assistant');
       if (!snapshot || snapshot.id !== turn.id || snapshot.status !== 'running' || currentStep?.kind !== 'assistant') return false;
-      const call = currentStep.tools[index]!;
+      const call = itemAt(currentStep.tools, index);
       if (call.state === 'done') continue;
       if (call.state !== 'pending') throw new Error('工具调用状态无效');
       const callIndex = toolsIn(snapshot).indexOf(call);
@@ -1464,9 +1490,9 @@ export class Sessions {
       completeCall(call, result);
       if (question && result.ok) call.question = question;
       if (call.name === 'image_generate' || call.name === 'audio_generate') {
-        const blocks = (result.value as { blocks?: ReplyBlock[] } | undefined)?.blocks;
+        const blocks = isObject(result.value) ? result.value.blocks : undefined;
         const step = active.steps.findLast(s => s.kind === 'assistant');
-        if (step && blocks?.length && mediaIds(blocks).length) {
+        if (step && isList(blocks) && blocks.every(isReplyBlock) && mediaIds(blocks).length) {
           (step.content ??= step.text ? [{ type: 'text', text: step.text }] : []).push(...blocks);
           step.text = step.content.flatMap(b => b.type === 'text' ? [b.text] : []).join('');
         }
@@ -1562,7 +1588,7 @@ export class Sessions {
     if (current(session)?.input.requestId === requestId) { await this.stop(id); return }
     if (session.queue.some(entry => entry.requestId === requestId)) {
       this.store.write(next => {
-        const target = next.sessions.find(item => item.id === id)!;
+        const target = named(next.sessions, id, '会话');
         target.queue = target.queue.filter(entry => entry.requestId !== requestId);
         setReceipt(next, requestId, 'cancelled');
       });
@@ -1591,7 +1617,8 @@ export class Sessions {
     this.catalog.refresh();
     return this.store.write(next => {
       const session = named(next.sessions, id, '归档会话');
-      const archive = session.archive!;
+      const archive = session.archive;
+      if (!archive) throw new Error('会话未归档');
       if (archive.workspaceId) {
         const workspace = this.catalog.restoreIn(next, archive.workspaceId, archive.workspaceName);
         session.workspaceId = workspace.id;

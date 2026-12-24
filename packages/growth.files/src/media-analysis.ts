@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { MediaDecoder } from './media-decoder.js';
 
 // All positions are decoded sample frames, never interleaved sample offsets.
@@ -18,7 +19,7 @@ export async function audioAnalysis(decoder: MediaDecoder, args: string[], chann
     if (rows.length * channels >= 20000) throw new Error('窗口过多，请增大 window 或缩小范围');
     const result = stats.map(({ min, max, power, peak, peakSample, jump, jumpSample, clipped, pcm }) => {
       const rms = Math.sqrt(power / (end - position));
-      if (mode === 'spectrum') return { rms, frequencies: spectrum(i => pcm[i]!, pcm.length, rate) };
+      if (mode === 'spectrum') return { rms, frequencies: spectrum(i => itemAt(pcm, i), pcm.length, rate) };
       return mode === 'waveform' ? { min, max, rms } : { peak, peakSample, jump, jumpSample, rms, clipped };
     });
     rows.push({ start: position, end, channels: result });
@@ -41,13 +42,13 @@ export async function audioAnalysis(decoder: MediaDecoder, args: string[], chann
     let at = 0;
     for (let sample = start + offset; sample < limit; sample++) {
       for (let c = 0; c < channels; c++, at += 8) {
-        const x = raw.readDoubleLE(at), s = stats[c]!;
+        const x = raw.readDoubleLE(at), s = itemAt(stats, c);
         s.min = Math.min(s.min, x);
         s.max = Math.max(s.max, x);
         s.power += x * x;
         if (Math.abs(x) >= 1) s.clipped++;
         if (Math.abs(x) > s.peak) { s.peak = Math.abs(x); s.peakSample = sample }
-        const diff = sample === start ? 0 : Math.abs(x - previous[c]!);
+        const diff = sample === start ? 0 : Math.abs(x - itemAt(previous, c));
         if (diff > s.jump) { s.jump = diff; s.jumpSample = sample }
         if (mode === 'spectrum') s.pcm.push(x);
         previous[c] = x;
@@ -76,16 +77,16 @@ function spectrum(value: (i: number) => number, length: number, rate: number) {
       const cos = Math.cos(a), sin = Math.sin(a);
       for (let i = k; i < n; i += width) {
         const j = i + width / 2;
-        const x = cos * re[j]! - sin * im[j]!, y = sin * re[j]! + cos * im[j]!;
-        re[j] = re[i]! - x;
-        im[j] = im[i]! - y;
-        re[i] = re[i]! + x;
-        im[i] = im[i]! + y;
+        const x = cos * itemAt(re, j) - sin * itemAt(im, j), y = sin * itemAt(re, j) + cos * itemAt(im, j);
+        re[j] = itemAt(re, i) - x;
+        im[j] = itemAt(im, i) - y;
+        re[i] = itemAt(re, i) + x;
+        im[i] = itemAt(im, i) + y;
       }
     }
   }
-  const bins = Array.from({ length: n / 2 + 1 }, (_, i) => ({ hz: i * rate / n, amplitude: Math.hypot(re[i]!, im[i]!) * 4 / length }));
-  return bins.filter((b, i) => i && b.amplitude > bins[i - 1]!.amplitude && b.amplitude >= (bins[i + 1]?.amplitude ?? 0))
+  const bins = Array.from({ length: n / 2 + 1 }, (_, i) => ({ hz: i * rate / n, amplitude: Math.hypot(itemAt(re, i), itemAt(im, i)) * 4 / length }));
+  return bins.filter((b, i) => i && b.amplitude > itemAt(bins, i - 1).amplitude && b.amplitude >= (bins[i + 1]?.amplitude ?? 0))
     .sort((a, b) => b.amplitude - a.amplitude).slice(0, 8);
 }
 
@@ -101,16 +102,16 @@ export async function frameAnalysis(decoder: MediaDecoder, args: string[], start
       const frame = start + offset + at / pixels;
       let sum = 0, difference = 0;
       for (let i = 0; i < pixels; i++) {
-        const value = raw[at + i]!;
+        const value = itemAt(raw, at + i);
         sum += value;
-        difference += Math.abs(value - prior[i]!);
+        difference += Math.abs(value - itemAt(prior, i));
         prior[i] = value;
       }
       const brightness = sum / pixels;
       const row = { frame, ordinal: frame + 1, pts: timestamp(frame), brightness,
         change: frame === start ? 0 : brightness - last, difference: frame === start ? 0 : difference / pixels };
       rows?.push(row);
-      if (largestChanges.length < 16 || row.difference > largestChanges.at(-1)!.difference) {
+      if (largestChanges.length < 16 || row.difference > itemAt(largestChanges, largestChanges.length - 1).difference) {
         largestChanges.push(row);
         largestChanges.sort((a, b) => b.difference - a.difference);
         if (largestChanges.length > 16) largestChanges.pop();

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { byteChunks } from '@mokrew/contracts/streams';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -94,7 +95,7 @@ function staticFile(path: string, response: ServerResponse, platform: ServerPlat
   }
   const scriptPath = /^\/_ui\/([a-z][a-z0-9-]{0,63})\/((?:[\w-]+\/)*[\w.-]+\.js)$/u.exec(path);
   if (scriptPath) {
-    const body = entries.script(scriptPath[1]!, scriptPath[2]!);
+    const body = entries.script(itemAt(scriptPath, 1), itemAt(scriptPath, 2));
     if (!body) return false;
     response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8',
       'x-content-type-options': 'nosniff', 'cache-control': 'no-cache' });
@@ -108,7 +109,7 @@ function staticFile(path: string, response: ServerResponse, platform: ServerPlat
   }
   const png = /^\/([a-z][a-z0-9-]{0,63})\/([A-Za-z0-9_-]{1,160}\.png)$/u.exec(path);
   if (png) {
-    const body = entries.image(png[1]!, png[2]!);
+    const body = entries.image(itemAt(png, 1), itemAt(png, 2));
     if (!body) return false;
     response.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-cache' });
     response.end(body);
@@ -130,8 +131,8 @@ function staticFile(path: string, response: ServerResponse, platform: ServerPlat
   else if (/^\/preview-mermaid\/(?:mermaid\.esm\.min|chunks\/mermaid\.esm\.min\/[\w-]+)\.mjs$/u.test(path)) file = material(webAssets + path.slice(1));
   else if (path.startsWith('/_pkg/')) {
     const match = path.match(/^\/_pkg\/([a-z][a-z\d.-]*)\/dist\/([\w./-]+)$/u);
-    if (!match || match[2]!.split('/').some(part => !part || part === '.' || part === '..')) return false;
-    const source = match[2]!;
+    if (!match || itemAt(match, 2).split('/').some(part => !part || part === '.' || part === '..')) return false;
+    const source = itemAt(match, 2);
     file = material('node_modules/@mokrew/' + match[1] + '/dist/' + (source.endsWith('.js') ? source : source + '.js'));
   } else if (path.startsWith('/vendor/')) {
     const resources: Record<string, string> = {
@@ -150,7 +151,7 @@ function staticFile(path: string, response: ServerResponse, platform: ServerPlat
     }
     if (target) {
       const dependency = target.split('/').slice(0, target.startsWith('@') ? 2 : 1).join('/');
-      file = vendor.resolve.paths(dependency)?.map(directory => join(directory, target!)).find(path => existsSync(path));
+      file = vendor.resolve.paths(dependency)?.map(directory => join(directory, target)).find(path => existsSync(path));
     }
   }
   if (!file || !existsSync(file) || !statSync(file).isFile()) return false;
@@ -189,8 +190,8 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
           state: searchParams.get('state'), code: searchParams.get('code'), iss: searchParams.get('iss'),
         };
         const pending = args.state ? oauth.get(args.state) : undefined;
-        if (pending) {
-          oauth.delete(args.state!);
+        if (pending && args.state) {
+          oauth.delete(args.state);
           if (pending.expires > Date.now()) {
             const reply = await pending.relay.request('web', 'POST', '/api/action',
               JSON.stringify({ action: 'mcp.oauth.callback', args }), cancellation.signal);
@@ -412,7 +413,7 @@ class RuntimeServer implements ServerEntry {
         if (fits(ipc)) {
           mkdirSync(ipc, { recursive: true, mode: 0o700 });
           const info = statSync(ipc);
-          if (info.uid !== process.getuid!() || (info.mode & 0o077) !== 0) throw new Error('本机通信目录权限无效');
+          if (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) throw new Error('本机通信目录权限无效');
           parent = ipc;
         } else if (!fits(parent)) parent = '/tmp';
         temp = mkdtempSync(join(parent, 'mokrew-'));
@@ -432,7 +433,7 @@ class RuntimeServer implements ServerEntry {
       if (!secure && !localWeb) {
         throw new Error('非本机监听需要 TLS 证书和私钥');
       }
-      const tls = secure ? { cert: readFileSync(listener.cert!), key: readFileSync(listener.key!) } : undefined;
+      const tls = secure && listener.cert && listener.key ? { cert: readFileSync(listener.cert), key: readFileSync(listener.key) } : undefined;
       const scheme = secure ? 'https' : 'http';
       const server = await platform.listen(handle(this.entries, token, true, platform, ready, oauth, listener.desktopHostToken, localWeb ? scheme : undefined),
         { host, port: listener.port ?? 4321 }, tls);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { homedir } from 'node:os';
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { setImmediate as yieldHost } from 'node:timers/promises';
@@ -22,7 +23,7 @@ function position(files: FileEnvironment, base: string, input: string, data: str
   if (input.endsWith('/') || sep === '\\' && input.endsWith('\\')) trimmed.push('');
   let parent = base;
   while (trimmed.length > 1) {
-    const next = directory(files, resolve(parent, trimmed[0]!), data, scope);
+    const next = directory(files, resolve(parent, itemAt(trimmed, 0)), data, scope);
     if (!next) break;
     parent = next;
     trimmed.shift();
@@ -65,7 +66,7 @@ export async function completePaths(files: FileEnvironment, data: string, state:
   for (let offset = 0; offset < queue.length; offset++) {
     signal.throwIfAborted();
     if (offset % 12 === 0) await yieldHost(undefined, { signal });
-    const current = queue[offset]!;
+    const current = itemAt(queue, offset);
     const canonical = directory(files, current.path, data, scope);
     if (!canonical) continue;
     const search = JSON.stringify([canonical, current.folders.slice(current.matched)]);

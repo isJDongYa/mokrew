@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {randomUUID} from 'node:crypto';
 import {record} from '@mokrew/contracts/schema';
 import type {DocumentAsset,DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engine';
@@ -55,7 +56,7 @@ export async function convertPdfToPptx(source:DocumentEngine,id:string,target:Do
   if(!pages.length || pages.length>80 || pages.some(page=>!Number.isSafeInteger(page)||page<1||page>pageSizes.length)) {
     throw new RangeError('请选择 1 至 80 个有效 PDF 页码。');
   }
-  const dimensions=slideFitsPage(size(pageSizes[pages[0]!-1]));
+  const dimensions=slideFitsPage(size(pageSizes[itemAt(pages, 0)-1]));
   const editId=randomUUID(),reopenedId=randomUUID();
   await target.open(open(editId,filename,blank));
   try {
@@ -80,7 +81,7 @@ export async function convertPdfToPptx(source:DocumentEngine,id:string,target:Do
         if(!(result.bytes instanceof Uint8Array)) throw new Error('缺少 PDF 页面背景。');
         total+=result.bytes.byteLength;
         if(total>imageLimit) throw new RangeError('转换后的页面图像总量超过 48 MiB，请缩小转换范围。');
-        const slide=structure.slides[i]!;
+        const slide=itemAt(structure.slides, i);
         target.apply(editId,{kind:'presentation.addImage',slideId,name:'PDF · '+page+'.png',mimeType:'image/png',
           dataBase64:Buffer.from(result.bytes).toString('base64'),bounds});
         const labels=list(result.labels);
@@ -158,7 +159,7 @@ export async function convertPdfToPptx(source:DocumentEngine,id:string,target:Do
         signal.throwIfAborted();
         const elements=list(slide.elements);
         const expected=report.objects.filter(row=>row.slideId===slide.id);
-        if(mode==='layers' ? elements.length!==1+counts[i]! || elements[0]?.type!=='image'
+        if(mode==='layers' ? elements.length!==1+itemAt(counts, i) || elements[0]?.type!=='image'
           : elements.length!==expected.length||elements.some((item,index)=>item.id!==expected[index]?.shapeId))
           throw new Error('PPTX 副本重开后对象数量或叠放顺序发生变化。');
         if(mode==='editable'){
@@ -168,7 +169,7 @@ export async function convertPdfToPptx(source:DocumentEngine,id:string,target:Do
             if(!asset)throw new Error('Missing editable slide image');
             media.push({key:entry.resourceId,asset});
           }
-          slides.push({page:pages[i]!,bounds:contain(dimensions,size(pageSizes[pages[i]!-1])),model:slide,media});
+          slides.push({page:itemAt(pages, i),bounds:contain(dimensions,size(pageSizes[itemAt(pages, i)-1])),model:slide,media});
           continue;
         }
         const shape=list(slide.elements).find(item=>item.type==='image');
@@ -184,7 +185,7 @@ export async function convertPdfToPptx(source:DocumentEngine,id:string,target:Do
           if(!(rendered.bytes instanceof Uint8Array))throw new Error('无法读取转换后的幻灯片预览。');
           preview={bytes:rendered.bytes,mimeType:'image/png'};
         }
-        slides.push({page:pages[i]!,bounds:{x,y,...size(extent)},image,preview,editableLabels});
+        slides.push({page:itemAt(pages, i),bounds:{x,y,...size(extent)},image,preview,editableLabels});
       }
       return {filename,dimensions:final.dimensions,slides,bytes,report};
     } finally { target.close(reopenedId); }

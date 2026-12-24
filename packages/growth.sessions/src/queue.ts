@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import type { Input, Session, State } from '@mokrew/contracts/schema';
 import { now, record, string } from '@mokrew/contracts/schema';
@@ -156,7 +157,7 @@ export async function changeQueue(owner: Sessions, args: Record<string, unknown>
       ordered.splice(to - 1, 0, input);
       const slots = new Set(ordered);
       let i = 0;
-      live.queue = live.queue.map(entry => slots.has(entry) ? ordered[i++]! : entry);
+      live.queue = live.queue.map(entry => slots.has(entry) ? itemAt(ordered, i++) : entry);
     } else if (action === 'steer') {
       if (!active || active.id !== args.turnId || active.status !== 'running' || live.replacement) throw new Error('目标轮次已变化或正在停止');
       live.queue = live.queue.filter(entry => entry.requestId !== input.requestId);

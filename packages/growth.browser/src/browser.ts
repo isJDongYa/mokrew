@@ -1,4 +1,4 @@
-import { isList, isObject } from '@mokrew/contracts/field-values';
+import { evictOldest, itemAt, isList, isObject } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -619,8 +619,8 @@ export class Browser {
         await wire.send('DOM.scrollIntoViewIfNeeded', { nodeId: node.nodeId });
         const box = array(obj((await wire.send('DOM.getBoxModel', { nodeId: node.nodeId })).model).content).map(Number);
         if (box.length !== 8) throw new Error('无法定位页面元素');
-        x = (box[0]! + box[4]!) / 2;
-        y = (box[1]! + box[5]!) / 2;
+        x = (itemAt(box, 0) + itemAt(box, 4)) / 2;
+        y = (itemAt(box, 1) + itemAt(box, 5)) / 2;
       }
       if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error('页面坐标无效');
       for (const type of ['mousePressed', 'mouseReleased']) {
@@ -722,7 +722,7 @@ export class Browser {
       const id = randomUUID();
       views.delete(context.session.id);
       views.set(context.session.id, { id, turn: context.turnId, page: page.id, url: page.url });
-      if (views.size > 128) views.delete(views.keys().next().value!);
+      if (views.size > 128) evictOldest(views);
       return id;
     };
     const checked = (args: Obj, context: ToolContext, kind: Driver['kind']) => {

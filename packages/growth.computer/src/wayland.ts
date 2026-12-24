@@ -1,6 +1,5 @@
 import { rejectIfAborted } from '@mokrew/contracts/diagnostics';
 import { isObject } from '@mokrew/contracts/field-values';
-import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
 
@@ -11,7 +10,7 @@ export function waylandSession(env: NodeJS.ProcessEnv): boolean {
 }
 
 export class WaylandComputer {
-  private child?: ChildProcess;
+  private child?: ReturnType<WaylandComputer['start']>;
   private queue: Promise<unknown> = Promise.resolve();
   private closing = false;
 
@@ -24,10 +23,10 @@ export class WaylandComputer {
     return response;
   }
 
-  private start(): ChildProcess {
+  private start() {
     const child = this.spawn(this.python, ['-I', this.script], { stdio: ['pipe', 'pipe', 'ignore'] });
     this.child = child;
-    child.stdin!.on('error', () => {});
+    child.stdin.on('error', () => {});
     child.on('error', () => {});
     child.once('close', () => { if (this.child === child) this.child = undefined });
     return child;
@@ -46,7 +45,7 @@ export class WaylandComputer {
         child.kill();
       };
       const end = (error?: unknown, value?: Data) => {
-        child.stdout!.removeListener('data', receive);
+        child.stdout.removeListener('data', receive);
         child.removeListener('close', stopped);
         child.removeListener('error', stopped);
         deadline.removeEventListener('abort', abort);
@@ -77,11 +76,11 @@ export class WaylandComputer {
           end(error instanceof Error ? error : new Error(String(error)));
         }
       };
-      child.stdout!.setEncoding('utf8').on('data', receive);
+      child.stdout.setEncoding('utf8').on('data', receive);
       child.once('close', stopped);
       child.once('error', stopped);
       deadline.addEventListener('abort', abort, { once: true });
-      child.stdin!.write(JSON.stringify(request) + '\n', error => { if (error) stopped() });
+      child.stdin.write(JSON.stringify(request) + '\n', error => { if (error) stopped() });
     });
   }
 
@@ -91,7 +90,7 @@ export class WaylandComputer {
     if (!child) return;
     const done = once(child, 'close').catch(() => undefined);
     const escalation = setTimeout(() => child.kill('SIGKILL'), 5000);
-    child.stdin!.end();
+    child.stdin.end();
     child.kill();
     try { await done } finally { clearTimeout(escalation) }
   }

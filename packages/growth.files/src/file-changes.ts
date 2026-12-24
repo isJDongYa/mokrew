@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { Stats } from 'node:fs';
 import { dirname, isAbsolute, join, normalize, resolve } from 'node:path';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
@@ -210,7 +210,7 @@ export class FileChanges {
     // Bound the synchronous probes per tick, including on large workspaces.
     const count = Math.min(32, directories.length);
     for (let i = 0; i < count; i++) {
-      const [path, stamp] = directories[search.cursor]!;
+      const [path, stamp] = itemAt(directories, search.cursor);
       search.cursor = (search.cursor + 1) % directories.length;
       try {
         if (this.files.realpathSync(path) !== path || directoryStamp(this.files.statSync(path)) !== stamp) return true;

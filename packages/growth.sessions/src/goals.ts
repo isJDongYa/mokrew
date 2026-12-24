@@ -1,4 +1,4 @@
-import { isList, object } from '@mokrew/contracts/field-values';
+import { itemAt, isList, object } from '@mokrew/contracts/field-values';
 import { readFileSync } from 'node:fs';
 import type { GoalCheckResult, Input, Session, SkippedGoalItem, Turn } from '@mokrew/contracts/schema';
 import { inlineToolResultBytes, optionalString } from '@mokrew/contracts/schema';
@@ -130,7 +130,7 @@ export function installGoalTools(owner: Sessions): void {
     const id = optionalString(args.turnId, '轮次 ID') ?? check.input.source.turnId;
     const index = parent.turns.findIndex(turn => turn.id === id);
     if (last < 0 || index < 0 || index > last) throw new Error('该轮次不在本次核验的范围内');
-    const turn = parent.turns[index]!;
+    const turn = itemAt(parent.turns, index);
     const summary = { turnId: turn.id, previousTurnId: parent.turns[index - 1]?.id, status: turn.status,
       input: { text: turn.input.text, references: turn.input.references, source: turn.input.source.kind },
       steps: turn.steps.map(step => step.kind === 'supplement'
@@ -150,7 +150,9 @@ export function installGoalTools(owner: Sessions): void {
       } } },
     notes: { ...items, description: '不会影响最终判定的观察。此字段不触发续跑。' },
   }, ['outcome'], (args, context) => {
-    const value = verdict(args, context.session, owner.get(context.session.parentId!));
+    const parentId = context.session.parentId;
+    if (!parentId) throw new Error('找不到目标检查的主会话');
+    const value = verdict(args, context.session, owner.get(parentId));
     return { canRetry: true, execute: () => ({ ok: true, text: value.outcome, value }) };
   }, true), enabled });
 }

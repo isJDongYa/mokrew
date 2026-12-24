@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { randomUUID } from 'node:crypto';
 import type { Draft, WorkbenchRecord } from '@mokrew/contracts/schema';
@@ -61,7 +62,7 @@ export class Drafts {
       const entries = next.workbench ??= [];
       const index = entries.findIndex(item => item.key === key);
       if (kind === 'composer' && data.composerRevision !== undefined && data.composerRevision !== (entries[index]?.revision ?? 0)) {
-        if (index !== -1 && JSON.stringify(entries[index]!.value) === JSON.stringify(data.value)) return entries[index]!;
+        if (index !== -1 && JSON.stringify(itemAt(entries, index).value) === JSON.stringify(data.value)) return itemAt(entries, index);
         throw new Error('其他窗口已修改草稿，已保留本地内容，请核对后再发送');
       }
       if (localFile && data.editorRevision !== undefined && data.editorRevision !== (entries[index]?.revision ?? 0)) {
@@ -197,19 +198,19 @@ export class Drafts {
       if (requestId && saved.pendingRequestId && saved.pendingRequestId !== requestId) throw new Error('请先确认上一条消息是否已送达');
       saved.submission ??= { version: saved.version, requestId: requestId ?? saved.pendingRequestId ?? randomUUID() };
       if (kind === 'message') saved.submission.submissionId ??= String(saved.version);
-      return saved;
+      return { ...saved, submission: saved.submission };
     });
     let result: unknown;
     let retainDraft = false;
     if (kind === 'message') {
       const session = target !== 'new' && !target.startsWith('workspace:') ? target : undefined;
       const workspace = target.startsWith('workspace:') ? target.slice('workspace:'.length) : undefined;
-      const previous = this.store.read().receipts.find(item => item.requestId === draft.submission!.requestId);
+      const previous = this.store.read().receipts.find(item => item.requestId === draft.submission.requestId);
       const receipt = previous ?? await this.sessions.submit({ session, workspace,
         text: draft.body, references: draft.references, directive: draft.directive, clientEntry: data.clientEntry,
         template: session ? undefined : draft.template, language: data.language, permissionMode: data.permissionMode,
-        requestId: draft.submission!.requestId,
-        submissionId: draft.submission!.submissionId,
+        requestId: draft.submission.requestId,
+        submissionId: draft.submission.submissionId,
         mode: data.steer !== undefined ? 'steer' : data.replace === true ? 'replace' : 'send', turnId: data.steer,
         queueOnly: data.queueOnly === true, commandDraft: { version: draft.version, slot },
         expectedTurnId: draft.copyFrom?.turnId, expectedInputId: draft.copyFrom?.requestId,
@@ -220,8 +221,8 @@ export class Drafts {
       const values = decodeJson(draft.body, record);
       if (kind === 'provider') result = await this.models.setProvider({
         ...values, id: target, key: draft.secret ? this.credentials.get(draft.secret) : values.key === '' ? '' : undefined,
-      }, draft.submission!.requestId);
-      else result = this.settings.apply(values, target, draft.submission!.requestId);
+      }, draft.submission.requestId);
+      else result = this.settings.apply(values, target, draft.submission.requestId);
     }
     this.store.write(next => {
       if (retainDraft) {

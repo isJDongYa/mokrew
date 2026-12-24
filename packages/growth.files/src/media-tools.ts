@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { evictOldest, itemAt, isList } from '@mokrew/contracts/field-values';
 import { basename } from 'node:path';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import { fileKind } from '@mokrew/contracts/file-format';
@@ -32,8 +32,9 @@ function bounds(args: Args, precise: string) {
     if (typeof value === 'string' && /^\d+:[0-5]\d:[0-5]\d(?:\.\d+)?$/u.test(value)) {
       return value.split(':').reduce((s, v) => s * 60 + Number(v), 0);
     }
-    if (typeof value !== 'number' || value < 0 || !Number.isFinite(value * units[unit]!)) throw new Error('媒体时间或单位无效');
-    return value * units[unit]!;
+    const factor = units[unit];
+    if (typeof value !== 'number' || value < 0 || !factor || !Number.isFinite(value * factor)) throw new Error('媒体时间或单位无效');
+    return value * factor;
   };
   if (args.duration !== undefined && args.end !== undefined) throw new Error('end 和 duration 只能选择一项');
   const start = convert(args.start ?? 0);
@@ -57,7 +58,7 @@ function atTime(frames: Frame[], time: number) {
   let lo = 0, hi = frames.length;
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
-    if (frames[mid]!.pts <= time + 1e-9) lo = mid + 1;
+    if (itemAt(frames, mid).pts <= time + 1e-9) lo = mid + 1;
     else hi = mid;
   }
   return lo - 1;
@@ -111,15 +112,15 @@ export function installMediaTools(tools: Pick<ToolKit, 'register' | 'scope' | 'p
           let frames = cache.get(key);
           if (!frames) {
             frames = await decoder.index(videoTrack);
-            if (cache.size >= 4) cache.delete(cache.keys().next().value!);
+            if (cache.size >= 4) evictOldest(cache);
             if (frames.length <= 200000) cache.set(key, frames);
           }
           return frames;
         };
         if (name === 'media_inspect') {
           const frames = args.index === true ? await indexFrames() : undefined;
-          const times = frames?.slice(1).map((f, i) => f.pts - frames[i]!.pts);
-          const variable = times?.some(t => Math.abs(t - times[0]!) > .000002);
+          const times = frames?.slice(1).map((f, i) => f.pts - itemAt(frames, i).pts);
+          const variable = times?.some(t => Math.abs(t - itemAt(times, 0)) > .000002);
           return result(filename, { format: format.format_name, bytes: stat.size, duration: Number(format.duration) || undefined,
             startTime: Number(format.start_time ?? 0), tracks: streams.map(s => ({
               type: s.codec_type, track: (s.codec_type === 'audio' ? audio : videos).indexOf(s), codec: s.codec_name,
@@ -127,7 +128,7 @@ export function installMediaTools(tools: Pick<ToolKit, 'register' | 'scope' | 'p
               channels: s.channels, layout: s.channel_layout, sampleRate: Number(s.sample_rate) || undefined,
               width: s.width, height: s.height, averageRate: s.avg_frame_rate, declaredFrames: Number(s.nb_frames) || undefined,
               cover: !!s.disposition?.attached_pic,
-            })), index: frames && { track, count: frames.length, variable, firstPts: frames[0]!.pts, lastPts: frames.at(-1)!.pts } });
+            })), index: frames && { track, count: frames.length, variable, firstPts: itemAt(frames, 0).pts, lastPts: itemAt(frames, frames.length - 1).pts } });
         }
         if (name === 'audio_listen') {
           const stream = audio[track];
@@ -142,13 +143,13 @@ export function installMediaTools(tools: Pick<ToolKit, 'register' | 'scope' | 'p
           const b = bounds(args, 'sample');
           const sample = (n: number) => b.exact ? integer(n) : ceilSample(n, rate);
           let start = chosen?.[0] ?? sample(b.start);
-          let end = chosen ? chosen.at(-1)! + 1 : b.end === undefined ? undefined : sample(b.end);
+          let end = chosen ? itemAt(chosen, chosen.length - 1) + 1 : b.end === undefined ? undefined : sample(b.end);
           if (args.videoFrame !== undefined) {
             if (chosen || args.start !== undefined || b.end !== undefined || b.every) throw new Error('对应视频帧与其他采样区间不能同时指定');
             const frames = await indexFrames(integer(args.videoTrack ?? 0));
             const frame = integer(args.videoFrame, 0, frames.length - 1);
             const offset = Number(stream.start_time ?? 0);
-            start = ceilSample(Math.max(0, frames[frame]!.pts - offset), rate);
+            start = ceilSample(Math.max(0, itemAt(frames, frame).pts - offset), rate);
             end = ceilSample(Math.max(0, frameEnd(frames, frame) - offset), rate);
             if (end <= start) throw new Error('该显示帧没有对应的音轨采样');
           }
@@ -186,8 +187,8 @@ export function installMediaTools(tools: Pick<ToolKit, 'register' | 'scope' | 'p
             return result(filename + ' · ' + parts.length + ' 段试听', { track, rate, channel, segments }, segments.map(s => s.resource));
           }
           const analysis = native ? undefined : await audioAnalysis(decoder, decode, count, start, rate, String(mode), window, chosen);
-          const raw = analysis ? undefined : await decoder.decode(decode);
-          const length = analysis?.length ?? raw!.length / (count * 2);
+          const decoded = analysis ?? { raw: await decoder.decode(decode) };
+          const length = 'raw' in decoded ? decoded.raw.length / (count * 2) : decoded.length;
           if (!length || !Number.isInteger(length) || (end !== undefined && start + length !== end)) {
             throw new Error(`音频范围越界，可读区间 [${start},${start + length})`);
           }
@@ -196,11 +197,11 @@ export function installMediaTools(tools: Pick<ToolKit, 'register' | 'scope' | 'p
             sourceStart: Number(stream.start_time ?? 0) + start / rate, sourceEnd: Number(stream.start_time ?? 0) + (start + length) / rate,
             videoFrame: args.videoFrame };
           const label = `${filename} · 音轨 ${track} · [${start},${start + length}) @ ${rate} Hz`;
-          if (raw) return result(label, meta, [save('.wav', pcmWave(raw, rate, count), 'audio/wav', duration)]);
-          return result(label, { ...meta, data: analysis!.rows });
+          if ('raw' in decoded) return result(label, meta, [save('.wav', pcmWave(decoded.raw, rate, count), 'audio/wav', duration)]);
+          return result(label, { ...meta, data: decoded.rows });
         }
         const frames = await indexFrames();
-        const origin = frames[0]!.pts;
+        const origin = itemAt(frames, 0).pts;
         const last = frameEnd(frames, frames.length - 1);
         const b = bounds(args, 'frame');
         const chosen = selected(args, 'frame', 32);
@@ -208,11 +209,11 @@ export function installMediaTools(tools: Pick<ToolKit, 'register' | 'scope' | 'p
         if (args.at !== undefined && (args.start !== undefined || b.end !== undefined || b.every || b.exact)) throw new Error('at 仅用于按时间读取单帧');
         const firstTime = args.at !== undefined ? bounds({ ...args, start: args.at }, 'frame').start : b.start;
         const from = chosen?.[0] ?? (b.exact ? integer(b.start) : atTime(frames, origin + firstTime));
-        const end = chosen ? chosen.at(-1)! + 1 : args.at !== undefined ? from + 1 : b.end === undefined ? frames.length
+        const end = chosen ? itemAt(chosen, chosen.length - 1) + 1 : args.at !== undefined ? from + 1 : b.end === undefined ? frames.length
           : b.exact ? integer(b.end) : atTime(frames, origin + b.end - 1e-8) + 1;
-        if (from < 0 || from >= end || end > frames.length || (!b.exact && (origin + firstTime >= last && last > frames.at(-1)!.pts ||
+        if (from < 0 || from >= end || end > frames.length || (!b.exact && (origin + firstTime >= last && last > itemAt(frames, frames.length - 1).pts ||
           (b.end !== undefined && origin + b.end > last + .000001)))) throw new Error(`视频范围越界，共 ${frames.length} 帧`);
-        const startTime = !b.exact && args.start !== undefined ? origin + b.start : frames[from]!.pts;
+        const startTime = !b.exact && args.start !== undefined ? origin + b.start : itemAt(frames, from).pts;
         const endTime = !b.exact && b.end !== undefined ? origin + b.end : frameEnd(frames, end - 1);
         const meta = { mode, track, start: from, end, sourceStart: startTime, sourceEnd: endTime };
         const label = `${filename} · 视频轨 ${track} · [${from},${end})`;
@@ -237,21 +238,21 @@ export function installMediaTools(tools: Pick<ToolKit, 'register' | 'scope' | 'p
             '-fps_mode', 'passthrough', '-c:v', 'png', '-f', 'image2pipe']);
           const images = splitPng(raw);
           if (images.length !== indices.length) throw new Error('解码帧数与索引不一致');
-          const observed = indices.map((frame, i) => ({ frame, ordinal: frame + 1, pts: frames[frame]!.pts,
-            seconds: frames[frame]!.pts - origin, endPts: frameEnd(frames, frame), resource: save(`-${frame + 1}.png`, images[i]!, 'image/png') }));
+          const observed = indices.map((frame, i) => ({ frame, ordinal: frame + 1, pts: itemAt(frames, frame).pts,
+            seconds: itemAt(frames, frame).pts - origin, endPts: frameEnd(frames, frame), resource: save(`-${frame + 1}.png`, itemAt(images, i), 'image/png') }));
           return result(label, { ...meta, frames: observed }, observed.map(f => f.resource));
         }
         if (chosen || b.every || args.at !== undefined) throw new Error('单帧、离散或间隔取帧请使用 frames 模式');
         if (mode === 'analysis') {
           const analysis = await frameAnalysis(decoder, [...map, '-vf', trim + ',scale=64:36,format=gray',
-            '-fps_mode', 'passthrough', '-f', 'rawvideo'], from, end, i => frames[i]!.pts);
+            '-fps_mode', 'passthrough', '-f', 'rawvideo'], from, end, i => itemAt(frames, i).pts);
           return { ...result(label, { ...meta, ...analysis }), summary: { ...meta, scanned: analysis.scanned, largestChanges: analysis.largestChanges } };
         }
         if (mode !== 'native' || endTime <= startTime) throw new Error('视频模式无效或显示时长未知');
         const duration = endTime - startTime;
         // Fragmented MP4 otherwise repeats the previous frame duration on the final VFR packet.
-        const lastMicros = Math.max(1, Math.round((endTime - Math.max(startTime, frames[end - 1]!.pts)) * 1e6));
-        const firstMicros = Math.round((startTime - frames[from]!.pts) * 1e6);
+        const lastMicros = Math.max(1, Math.round((endTime - Math.max(startTime, itemAt(frames, end - 1).pts)) * 1e6));
+        const firstMicros = Math.round((startTime - itemAt(frames, from).pts) * 1e6);
         const filters = [...map, '-vf', trim + ',settb=AVTB,setpts=max(0\\,PTS-STARTPTS-' + firstMicros + ')' +
           scale + ',pad=ceil(iw/2)*2:ceil(ih/2)*2', '-fps_mode', 'passthrough', '-c:v', 'libx264', '-preset', 'veryfast',
           '-bf', '0', '-enc_time_base', '1:1000000', '-video_track_timescale', '1000000', '-pix_fmt', 'yuv420p',

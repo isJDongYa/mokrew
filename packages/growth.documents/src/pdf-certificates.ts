@@ -53,7 +53,8 @@ export class PdfCertificateRegistry {
     const entry = this.store.read().pdfSigningCertificates?.find(item => item.id === id);
     if (!entry) return this.list();
     if (!entry.deleting) this.store.write(state => {
-      state.pdfSigningCertificates!.find(item => item.id === id)!.deleting = true;
+      const saved = state.pdfSigningCertificates?.find(item => item.id === id);
+      if (saved) saved.deleting = true;
     });
     this.finishRemoval(entry);
     return this.list();

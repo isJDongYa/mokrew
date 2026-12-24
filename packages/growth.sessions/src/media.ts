@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { fileKind } from '@mokrew/contracts/file-format';
 import { errorText, optionalString, selectedModel, string } from '@mokrew/contracts/schema';
@@ -55,7 +55,7 @@ export function saveBlocks(owner: Sessions, scope: { workspaceId?: string; sessi
       if (part.type === 'image' && received.length) {
         const hash = createHash('sha256').update(bytes).digest('hex');
         const index = received.findIndex(b => owner.resources.get(b.resource, scope).file === hash);
-        if (index >= 0) return received.splice(index, 1)[0]!;
+        if (index >= 0) return itemAt(received.splice(index, 1), 0);
       }
       const info = identify(bytes, part.type);
       const filename = `${part.type}-${Date.now()}-${index + 1}.${extensions[info.mime]}`;

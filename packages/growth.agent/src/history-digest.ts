@@ -1,5 +1,5 @@
 import { decodeJson, obj } from '@mokrew/contracts/json-values';
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { Input, ToolCall } from '@mokrew/contracts/schema';
 import type { HistoryBlock } from './history-compression.js';
 
@@ -30,7 +30,7 @@ export function condenseDraft(text: string, bytes: number): string {
   const characters = Array.from(text.slice(-tailBudget));
   let start = characters.length, size = 0;
   while (start > 0) {
-    const cost = digestBytes(characters[start - 1]!);
+    const cost = digestBytes(itemAt(characters, start - 1));
     if (size + cost > tailBudget) break;
     size += cost;
     start--;
@@ -126,7 +126,7 @@ export function localDigest(blocks: HistoryBlock[], bytes: number): string {
   const seen = new Set<string>();
   const latest = new Set<string>();
   for (let i = blocks.length - 1; i >= 0; i--) {
-    const { turn, position } = blocks[i]!;
+    const { turn, position } = itemAt(blocks, i);
     const step = turn.steps[position - 1];
     const add = (priority: number, role: string, text: string) => {
       const content = text.trim();

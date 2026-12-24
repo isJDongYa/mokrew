@@ -136,7 +136,8 @@ export class Environment {
     } else if (action === 'remove' || args.path !== null) {
       path = string(args.path, '程序路径');
       if (action === 'default') {
-        const candidate = (await this.candidates(current, kind)).find(item => keyOf(item.path) === keyOf(path!) && !item.problem);
+        const requested = keyOf(path);
+        const candidate = (await this.candidates(current, kind)).find(item => keyOf(item.path) === requested && !item.problem);
         if (!candidate) throw new Error('请从清单选择有效的 ' + programName[kind] + ' 程序');
         path = candidate.path;
       }
@@ -151,7 +152,10 @@ export class Environment {
       this.store.write(next => {
         if (workspace && !next.workspaces.some(item => item.id === workspace)) throw new Error('工作区已移除');
         const prefs = next.environment ??= blank();
-        if (action === 'register') prefs.registrations.push({ kind, path: path! });
+        if (action === 'register') {
+          if (!path) throw new Error('缺少程序路径');
+          prefs.registrations.push({ kind, path });
+        }
         else if (action === 'remove') {
           prefs.registrations.splice(index, 1);
           for (const scope of [prefs.defaults, ...Object.values(prefs.workspaces)]) if (matches(scope[kind])) delete scope[kind];

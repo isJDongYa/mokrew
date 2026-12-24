@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isBox, isMatrix } from '@mokrew/contracts/pdf-values';
 import {randomUUID} from 'node:crypto';
 import type {DocumentEngine,OpenDocument} from '@mokrew/contracts/document-engine';
@@ -49,7 +49,7 @@ function runningStories(data:Fields[]){
       if(lines.every((line,i)=>line==='Page '+(i+1)+' of '+data.length))
         stories.push({kind,story:'footer',text:'Page ',pageNumber:'pageOfPages'});
       else if(lines.every((line,i)=>line===String(i+1)))stories.push({kind,story:'footer',text:'',pageNumber:'page'});
-    }else if(lines.every(line=>!!line&&line===lines[0]))stories.push({kind,story:kind,text:lines[0]!});
+    }else if(lines.every(line=>!!line&&line===lines[0]))stories.push({kind,story:kind,text:itemAt(lines, 0)});
   }
   return stories;
 }
@@ -97,14 +97,14 @@ function horizontalRules(paper:Fields){
   const rows:Rule[][]=[];
   for (const segment of segments.sort((a,b)=>b.y-a.y)){
     const prev=rows.at(-1);
-    if (prev && Math.abs(prev[0]!.y-segment.y)<.4)prev.push(segment);
+    if (prev && Math.abs(itemAt(prev, 0).y-segment.y)<.4)prev.push(segment);
     else rows.push([segment]);
   }
   return rows.flatMap(row=>{
     if (row.length<2||row.length>63)return [];
     row.sort((a,b)=>a.left-b.left);
-    if (row.some((part,i)=>i>0 && Math.abs(row[i-1]!.right-part.left)>.5))return [];
-    return [{y:row[0]!.y,edges:[row[0]!.left,...row.map(item=>item.right)]}];
+    if (row.some((part,i)=>i>0 && Math.abs(itemAt(row, i-1).right-part.left)>.5))return [];
+    return [{y:itemAt(row, 0).y,edges:[itemAt(row, 0).left,...row.map(item=>item.right)]}];
   });
 }
 
@@ -114,11 +114,11 @@ function ruledTable(page:number,content:Fields,paper:Fields,blocks:Fields[],repo
       num(obj(content.area).rotation)!==0) return [];
   const lines=horizontalRules(paper);
   if (lines.length!==3) return [];
-  const top=lines[0]!,middle=lines[1]!,bottom=lines[2]!;
+  const top=itemAt(lines, 0),middle=itemAt(lines, 1),bottom=itemAt(lines, 2);
   const columns=top.edges.length-1;
   const header=top.y-middle.y,body=middle.y-bottom.y;
   if (header<6 || body<2*header || [middle,bottom].some(rule=>rule.edges.length!==top.edges.length ||
-      rule.edges.some((x,i)=>Math.abs(x-top.edges[i]!)>.5))) return [];
+      rule.edges.some((x,i)=>Math.abs(x-itemAt(top.edges, i))>.5))) return [];
   const data=Array.from({length:columns},()=>[] as {block:Fields;y:number}[]);
   const titles=new Map<number,Fields>();
   const seen=new Set<string>();
@@ -129,18 +129,18 @@ function ruledTable(page:number,content:Fields,paper:Fields,blocks:Fields[],repo
     if (rects.length!==parts.length)return [];
     let xMin=Infinity,xMax=-Infinity,yMin=Infinity,yMax=-Infinity;
     for (const rect of rects){
-      xMin=Math.min(xMin,rect[0]!);xMax=Math.max(xMax,rect[2]!);
-      yMin=Math.min(yMin,rect[1]!);yMax=Math.max(yMax,rect[3]!);
+      xMin=Math.min(xMin,itemAt(rect, 0));xMax=Math.max(xMax,itemAt(rect, 2));
+      yMin=Math.min(yMin,itemAt(rect, 1));yMax=Math.max(yMax,itemAt(rect, 3));
     }
     const y=(yMin+yMax)/2;
-    if(y>top.y || y<bottom.y || xMax<=top.edges[0]! || xMin>=top.edges[columns]!)continue;
-    const col=top.edges.findIndex((edge,i)=>i<columns && xMin>=edge-.5 && xMax<=top.edges[i+1]!+.5);
+    if(y>top.y || y<bottom.y || xMax<=itemAt(top.edges, 0) || xMin>=itemAt(top.edges, columns))continue;
+    const col=top.edges.findIndex((edge,i)=>i<columns && xMin>=edge-.5 && xMax<=itemAt(top.edges, i+1)+.5);
     if(col<0 || !str(block.text).trim() || level(block) || parts.some(p=>!key(p) || seen.has(key(p)))) return [];
     for (const p of parts)seen.add(key(p));
     if(y>=middle.y){
       if (titles.has(col) || yMin<middle.y-1 || yMax>top.y+1)return [];
       titles.set(col,block);
-    }else data[col]!.push({block,y});
+    }else itemAt(data, col).push({block,y});
   }
   const rows=Math.max(...data.map(c=>c.length));
   if (titles.size!==columns || rows<3 || (rows+1)*columns>3000 || data.filter(c=>c.length===rows).length<2 ||
@@ -246,7 +246,7 @@ export async function convertPdfToDocx(source:DocumentEngine,id:string,target:Do
       const rows=Math.max(...cells.map(({block:b})=>num(b.rowIndex)+num(b.rowSpan)-1));
       const columns=Math.max(...cells.map(({block:b})=>num(b.columnIndex)+num(b.columnSpan)-1));
       if(rows>1000||columns>63||rows*columns>3000){
-        report.omitted.push({page:cells[0]!.page,kind:'table-grid',id:cells[0]!.block.table,reason:'word-grid-limit'});
+        report.omitted.push({page:itemAt(cells, 0).page,kind:'table-grid',id:itemAt(cells, 0).block.table,reason:'word-grid-limit'});
         for(const c of cells)put(c);
         return;
       }
@@ -254,11 +254,12 @@ export async function convertPdfToDocx(source:DocumentEngine,id:string,target:Do
       blankAvailable=false;
       const grid=list((await word()).blocks).at(-1);
       if(grid?.type!=='table')throw new Error('无法创建 Word 表格。');
-      const at=(row:number,column:number)=>list(list(grid.rows)[row-1]?.cells)[column-1]!;
+      const at=(row:number,column:number)=>list(list(grid.rows)[row-1]?.cells)[column-1];
       const merges:Fields[]=[];
       for(const cell of cells){
         const b=cell.block,r=num(b.rowIndex),c=num(b.columnIndex),h=num(b.rowSpan),w=num(b.columnSpan);
         const start=at(r,c),end=at(r+h-1,c+w-1);
+        if (!start || !end) throw new Error('无法定位 Word 表格单元格。');
         put(cell,str(list(start.blocks)[0]?.id));
         if(h>1||w>1)merges.push({kind:'word.mergeTableCells',tableId:grid.id,startCellId:start.id,endCellId:end.id});
       }
@@ -289,7 +290,7 @@ export async function convertPdfToDocx(source:DocumentEngine,id:string,target:Do
       signal.throwIfAborted();
       if(mode==='fixed'){
         // Each PDF page needs its own paper and page-relative origin, including mixed sizes.
-        const paper=sizes[page-1]!;
+        const paper=itemAt(sizes, page-1);
         let section=sectionId;
         if(index){
           const next='word:para:'+(0x54000000+index).toString(16).toUpperCase();
@@ -311,7 +312,8 @@ export async function convertPdfToDocx(source:DocumentEngine,id:string,target:Do
         report.missingText.push({page,kind:'page',reason:str(skip?.reason)||'unreadable'});
         continue;
       }
-      const pageData=list(obj(await source.project(id,{view:'pdf-output-input',page,pageOffset:page-1,pageLimit:1},signal)).pages)[0]!;
+      const pageData=list(obj(await source.project(id,{view:'pdf-output-input',page,pageOffset:page-1,pageLimit:1},signal)).pages)[0];
+      if(!pageData) throw new Error('无法读取 PDF 第 ' + page + ' 页。');
       const blocks=list(content.paragraphs),images=list(pageData.images);
       if(!blocks.length&&images.length){
         await picture(page,pageData);
@@ -375,7 +377,7 @@ export async function convertPdfToDocx(source:DocumentEngine,id:string,target:Do
         const sections=list(word.sections);
         const images=blocks.filter(b=>b.type==='image');
         for(const [i,page] of pages.entries()){
-          const layout=obj(sections[i]?.pageLayout),paper=sizes[page-1]!;
+          const layout=obj(sections[i]?.pageLayout),paper=itemAt(sizes, page-1);
           for(const dimension of ['width','height']){
             const expected=num(paper[dimension]);
             if(Math.abs(num(layout[dimension])-expected)>.026||Math.abs(num(images[i]?.[dimension])-expected)>.001)

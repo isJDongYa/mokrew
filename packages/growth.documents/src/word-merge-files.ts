@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import {basename,extname} from 'node:path';
 import {record} from '@mokrew/contracts/schema';
 import {readWorkbookAst} from './xlsx-read.js';
@@ -51,7 +51,7 @@ export async function readRecipientWorksheet(source:Workbook, request:Fields, pr
   if(rows.size<2)throw new Error('请在工作表中添加列名和至少一条收件人记录。');
   const fields=(row:Map<number,string>)=>Array.from({length:right-left+1},(_,i)=>row.get(i+left)??'');
   const data=[...rows.entries()].sort(([a],[b])=>a-b).map(([,row])=>fields(row));
-  const columns=data[0]!.map(value=>value.trim());
+  const columns=itemAt(data, 0).map(value=>value.trim());
   if(columns.some(name=>!name) || new Set(columns.map(name=>name.toLowerCase())).size!==columns.length)
     throw new Error('第一行必须为不重复的列名。');
   const csv=data.map(row=>row.map(value=>'"'+value.replaceAll('"','""')+'"').join(',')).join('\r\n');

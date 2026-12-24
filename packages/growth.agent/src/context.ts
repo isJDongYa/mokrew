@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isObject, isList } from '@mokrew/contracts/field-values';
 import type { ContextOptions, HistorySummary, ImagePart, MediaCapabilities, MediaInput, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
 import { defaultPromptId, sessionPermissionMode } from '@mokrew/contracts/schema';
 import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
@@ -100,7 +100,7 @@ export class ContextBuilder {
               const asset = this.resources.get(id, scope);
               if (asset.mediaOrigin !== 'observation' || !/^(audio|video)\//u.test(asset.mime)) continue;
               const type = asset.mime.startsWith('video/') ? 'video' : 'audio';
-              const sound = (original?.value as { includeAudio?: boolean } | undefined)?.includeAudio;
+              const sound = isObject(original?.value) && original.value.includeAudio === true;
               if (type === 'audio' ? !capabilities?.audioInput : !capabilities?.videoInput || sound && !capabilities.videoAudio) {
                 note = '模型不支持该原生媒体或所选音轨，未发送。请改用独立帧、单独音轨或本地数值分析，并说明实际依据。';
                 continue;

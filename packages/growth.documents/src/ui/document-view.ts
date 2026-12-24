@@ -49,7 +49,8 @@ type WordSelectionChange = { before?: WordHistorySelection; after?: WordHistoryS
 const wordTabPositions = new WeakMap<Tab, WordTabPosition>();
 
 export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement, unavailable: () => void): Panel {
-  const id = tab.resource!;
+  if (!tab.resource) throw new Error('文档标签页缺少资源标识');
+  const id = tab.resource;
   const editorUI = documentInterface(host.ownerDocument);
   const local = (caption: Caption) => officeLabel(app, caption);
   host.classList.add('document-pane');

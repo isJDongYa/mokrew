@@ -75,7 +75,7 @@ export class Agent {
           select: selection, system: context.system, messages: context.messages, tools, signal, ...output, budget: context.outputBudget,
           allowImageTool: !session.goalChecker && mode === 'full' && target.model.media?.tools !== false &&
             !tools.some(tool => tool.name === 'image_generate'),
-          onMedia: output.onMedia && (progress => { receivingMedia = true; output.onMedia!(progress) }),
+          onMedia: output.onMedia && (progress => { receivingMedia = true; output.onMedia?.(progress) }),
           onUsage: onUsage && (attempt => onUsage({ ...attempt, kind: session.goalChecker ? 'goal-check' : 'conversation' })),
         }, onRetry);
         if (target.model.media?.tools === false && reply.calls.length) throw new DiagnosticError('model-configuration', '所选模型已关闭工具调用');

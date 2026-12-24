@@ -1,4 +1,4 @@
-import { isList, isObject, strings } from '@mokrew/contracts/field-values';
+import { evictOldest, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import type { Operations } from '@mokrew/contracts/operations';
 import type { ApprovalTarget, ToolResult } from '@mokrew/contracts/schema';
@@ -151,7 +151,7 @@ export class ComputerUse implements ToolSource {
     }
     this.windowLists.delete(context.session.id);
     this.windowLists.set(context.session.id, { turn: context.turnId, windows });
-    if (this.windowLists.size > 64) this.windowLists.delete(this.windowLists.keys().next().value!);
+    if (this.windowLists.size > 64) evictOldest(this.windowLists);
     return data;
   }
   private async screen(context: ToolContext, display?: string, windowId?: string): Promise<ToolResult> {
@@ -186,7 +186,7 @@ export class ComputerUse implements ToolSource {
     const asset = this.resources.create('桌面截图.png', bytes, this.tools.scope(context), 'image/png');
     this.frames.delete(context.session.id);
     this.frames.set(context.session.id, frame);
-    if (this.frames.size > 64) this.frames.delete(this.frames.keys().next().value!);
+    if (this.frames.size > 64) evictOldest(this.frames);
     const info = { frameId: frame.id, display: frame.display, width: frame.pixelWidth,
       height: frame.pixelHeight, activeWindow: frame.activeWindow ?? null };
     return { ...result(info), resources: [asset.id] };

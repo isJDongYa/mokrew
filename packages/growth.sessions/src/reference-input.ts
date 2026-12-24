@@ -14,7 +14,7 @@ const selectionLimit = 100_000;
 function fileStat(owner: Sessions, path: string) {
   try { return owner.files.statSync(path) }
   catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
+    const code = error instanceof Error && 'code' in error ? error.code : undefined;
     if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
     throw new Error('引用路径不存在：' + path);
   }
