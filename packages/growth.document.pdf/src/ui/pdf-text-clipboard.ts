@@ -1,3 +1,4 @@
+import { readPdfTarget, type PdfEdit, type PdfOperation } from './pdf-edit.js';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { itemAt, object as obj, records as list, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -21,11 +22,11 @@ type ClipboardHost = {
   commandControl(tab: string, command: string): HTMLElement | undefined;
   referenceAction(target: Element, separated?: boolean): MenuAction | undefined;
   read(fields: Fields, signal?: AbortSignal): Promise<{ document: { id: string; revision: number }; content: Fields }>;
-  apply(edit: Fields): Promise<void>;
+  apply(edit: PdfEdit): Promise<void>;
 };
 
-function replace({ range, target, pageNumber }: Selection, text: string): Fields {
-  return { operation: 'replaceText', pageNumber, target, replacements: [{ ...range, text }] };
+function replace({ range, target, pageNumber }: Selection, text: string): PdfEdit {
+  return { operation: 'replaceText', pageNumber, target: readPdfTarget(target), replacements: [{ ...range, text }] };
 }
 
 export function createPdfTextClipboard(context: ClipboardHost, output: Pick<ReturnType<typeof createPdfOutput>, 'selection'>) {
@@ -45,7 +46,7 @@ export function createPdfTextClipboard(context: ClipboardHost, output: Pick<Retu
     const { id, revision, name } = document;
     const current = () => !lifetime.aborted && !signal?.aborted && context.document?.id === id
       && context.document.mode === 'edit' && context.document.revision === revision;
-    const apply = async (edit: Fields) => {
+    const apply = async (edit: PdfEdit) => {
       if (current() && canEdit()) await context.apply(edit);
     };
 
@@ -75,7 +76,7 @@ export function createPdfTextClipboard(context: ClipboardHost, output: Pick<Retu
           || block.text.slice(start,end)!==selection.selected) {
           throw new Error(local(['这段文字的现有样式只支持单行粘贴。','This text’s formatting supports single-line paste.']));
         }
-        await apply({operation:'setTextBlockGeometry',pageNumber:selection.pageNumber,target:block.target,
+        await apply({operation:'setTextBlockGeometry',pageNumber:selection.pageNumber,target:readPdfTarget(block.target),
           text:block.text.slice(0,start)+plain+block.text.slice(end)});
         return;
       }
@@ -86,7 +87,7 @@ export function createPdfTextClipboard(context: ClipboardHost, output: Pick<Retu
       const box=isBox(bounds?.cropBox) ? bounds.cropBox : [0,0,612,792] as const;
       const location=target.point ?? {x:itemAt(box, 0)+28,y:itemAt(box, 3)-44};
       const lines=plain.split('\n');
-      const commands=lines.flatMap((line,index)=>line
+      const commands=lines.flatMap<PdfOperation>((line,index)=>line
         ? [{operation:'appendText',pageNumber:page,text:line,x:location.x,y:location.y-index*17,fontSize:12}] : []);
       await apply(commands.length === 1 ? itemAt(commands, 0) : { operation: 'batch', edits: commands });
     }

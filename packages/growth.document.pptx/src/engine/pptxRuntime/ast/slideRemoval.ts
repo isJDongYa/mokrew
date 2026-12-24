@@ -1,5 +1,6 @@
 import { optionalField } from '@mokrew/contracts/field-values';
 import type { Presentation, Shape, Slide } from './agentView.js';
+type ActionOwner = Pick<import('../presentation/drawingModel.js').PresentationRun, 'hyperlink' | 'clickAction' | 'hoverAction'>;
 type ActionShape = Pick<Shape, 'id' | 'textBody' | 'rows'> & {
   readonly children?: readonly ActionShape[];
   readonly clickAction?: Shape['clickAction'];
@@ -64,9 +65,9 @@ export function pptxSlideRemoval(presentation: ActionPresentation, target: Actio
     if (slide.id === target.id) continue;
     function visit(shapes: readonly ActionShape[]) {
       for (const shape of shapes) {
-        const inspect = (owner: Readonly<Record<string, unknown>>, cellId?: string, paragraph?: number, run?: number) => {
+        const inspect = (owner: ActionOwner | ActionShape, cellId?: string, paragraph?: number, run?: number) => {
           for (const trigger of ['click','hover'] as const) {
-            const action = trigger === 'click' ? owner.clickAction ?? owner.hyperlink : owner.hoverAction;
+            const action = trigger === 'click' ? owner.clickAction ?? ('hyperlink' in owner ? owner.hyperlink : undefined) : owner.hoverAction;
             if (!action || typeof action !== 'object') continue;
             const setting = 'actionSetting' in action && action.actionSetting;
             const numeric = setting && typeof setting === 'object' && 'kind' in setting && setting.kind === 'slideNumber'

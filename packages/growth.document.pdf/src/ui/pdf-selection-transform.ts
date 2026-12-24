@@ -10,7 +10,7 @@ type Grip = readonly [Anchor, Anchor];
 type Placement = { x:number; y:number; width:number; height:number; rotation:number; flipX:boolean; skewX?:number };
 type DragPoint = Pick<PointerEvent,'clientX'|'clientY'|'shiftKey'|'altKey'|'ctrlKey'|'metaKey'>;
 type Labels = { grip: (grip: Grip) => string; shortcut: string; rotate?: string; rotateHint?:string };
-type ApplyPlacement = (position:Fields)=>Promise<void>;
+type ApplyPlacement = (position:Placement)=>Promise<void>;
 type Band = {
   onPaper: (point:Point) => Point;
   fromScreen: (x:number,y:number) => Point;

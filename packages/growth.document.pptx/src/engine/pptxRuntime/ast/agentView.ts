@@ -1,7 +1,6 @@
 import { optionalField, isObject, itemAt, isList } from '@mokrew/contracts/field-values';
 import { playbackVisibility } from './agentPlayback.js';
 import { chartSharing } from './chartSharing.js';
-import type { CustomXmlItem } from './customXml.js';
 import { extendedType } from './extendedProperties.js';
 import { resolvePptxTable } from '@mokrew/pptx-shared/pptx-table-style';
 import { sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
@@ -13,7 +12,6 @@ import { pptxShowOrder } from '@mokrew/pptx-shared/pptx-show';
 import { editablePptxExtensionTransition, PPTX_STANDARD_TRANSITION_TYPES } from '../presentation/transitionValidation.js';
 import { pptxTransitionDuration, pptxTransitionPlayback } from '@mokrew/pptx-shared/pptx-transition';
 import { drawingShapeHandleAxes } from '@mokrew/document/drawing/shape-geometry';
-import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry';
 import { effectivePptxRun } from './textCascade.js';
 import { inspectTextStyles, objectCapabilities, slideTemplate } from './inspection.js';
 import { inspectPptxRegion } from './region.js';
@@ -21,164 +19,32 @@ import { inspectPptxQuality } from './quality.js';
 import { textBoundaries } from './textBoundaries.js';
 import { pptxSearchMatches } from './search.js';
 import { pptxTimingRecords } from './timingStructure.js';
-import type { TimingSlide } from './timingStructure.js';
 import { assertPptxPresentationAst } from './model.js';
 import type { PptxPresentationSnapshot } from './model.js';
-import type { PptxPaperSize } from './auxiliaryPaper.js';
 import { inspectChartAxisIds } from './chartAxisIds.js';
 import { validChartStyle } from './chartAppearance.js';
-import type { PptxChartSeriesSources, PptxChartLabels, PptxChartLabelExtensions } from './chartSources.js';
-import type { PptxChartAppearance, PptxChartSeriesFilter } from './chartAppearance.js';
+import type { PptxChartLabels, PptxChartLabelExtensions } from './chartSources.js';
 import { staticMediaReview } from './agentPageReview.js';
-import type { PptxDrawingAction } from './drawingAction.js';
 import { tableIdentity, isCellKey } from './tableIdentity.js';
-import { projectZoom,type PptxZoom } from './slideAlternatives.js';
-import { staticModelPreview, type PptxModel3d } from './model3d.js';
+import { projectZoom } from './slideAlternatives.js';
+import { staticModelPreview } from './model3d.js';
 import { pptxMathOverview, selectPptxOfficeMath } from './mathSelection.js';
-import type { PptxMathProjection } from './mathSelection.js';
-import type { PresentationDrawing } from '../presentationTypes.js';
+import type { PresentationDrawing, PresentationSlide, PresentationCell, PresentationSnapshot, PresentationTheme } from '../presentationTypes.js';
 
 type Fields = Readonly<Record<string, unknown>>;
-type TextRun = Fields & import('../presentationTypes.js').PresentationCharacterStyle & { readonly text?: string; readonly math?: PptxMathProjection };
-type TextBody = {
-  readonly properties?: Fields;
-  readonly paragraphs: readonly (Fields & { readonly text?: string; readonly defaultRunProperties?: import('../presentationTypes.js').PresentationCharacterStyle; readonly defaultRunSources?:Fields; readonly runs?: readonly TextRun[] })[];
-};
-type Cell = Fields & {
-  readonly id: string; readonly row: number; readonly column: number; readonly text?: string;
-  readonly textBody?: TextBody; readonly rowSpan?: number; readonly columnSpan?: number;
-};
-export type Shape = Fields & {
-  readonly ink?: {
-    partPath: string;
-    brushes: readonly { id?: string; color?: string; width?: number; height?: number; properties?: readonly Fields[] }[];
-    traces: readonly { id?: string; type?: string; brushRef?: string; points: readonly { x: number; y: number }[] }[];
-    bounds?: Fields;
-  };
-  readonly placeholder?: { readonly type?: string };
-  readonly locks?: { readonly noSelect?: boolean };
-  readonly embeddedObject?: Fields & { readonly fallback?: Fields; readonly sourcePartPath?: string };
-  readonly childBounds?: import('@mokrew/pptx-shared/drawing-frame').DrawingBounds;
-  readonly workbookAst?: import('@mokrew/document/drawing/chart-workbook').ChartWorkbookAst;
-  readonly bounds?: import('@mokrew/pptx-shared/drawing-frame').DrawingBounds;
-  readonly zoom?:PptxZoom;
-  readonly drawingExtensions?: readonly import('./drawingExtensions.js').DrawingExtension[];
-  readonly designMetadata?: import('./designMetadata.js').DesignMetadata;
-  readonly geometry?: DrawingGeometrySource & { readonly handles?: readonly unknown[]; readonly unavailable?: Fields };
-  readonly id: string;
-  readonly type: string;
-  readonly name?: string;
-  readonly meta?: { readonly nodeId?: string; readonly sourceAnchor?: Fields };
-  readonly text?: string;
-  readonly textBody?: TextBody;
-  readonly clickAction?: PptxDrawingAction;
-  readonly hoverAction?: PptxDrawingAction;
-  readonly mediaCaptions?: readonly Fields[];
-  readonly mediaBookmarks?: readonly Fields[];
-  readonly pictureEffects?: readonly Fields[];
-  readonly effects?: readonly Fields[];
-  readonly children?: readonly Shape[];
-  readonly rows?: readonly { readonly id?: string; readonly height?: number; readonly cells: readonly Cell[] }[];
-  readonly columns?: readonly { readonly id?: string; readonly width?: number }[];
-  readonly titleFormula?: string;
-  readonly chartAppearance?: PptxChartAppearance;
-  readonly stylePart?: Fields;
-  readonly colorStyle?: Fields;
-  readonly seriesFilter?: PptxChartSeriesFilter;
-  readonly chartFields?: readonly import('./chartFields.js').ChartField[];
-  readonly seriesPaints?: Readonly<Record<string,Readonly<{ color?:string; scheme?:string }>>>;
-  readonly axes?: readonly (Fields & { readonly id: string; readonly crossAxisId?: string })[];
-  readonly plotAxisIds?: readonly string[];
-  readonly plots?: readonly { editableValues?: boolean; type:string; axisIds:readonly string[]; series:NonNullable<Shape['series']> }[];
-  readonly diagram?: PresentationDrawing['diagram'];
-  readonly series?: readonly (Fields & {
-    readonly categories?: readonly unknown[];
-    readonly values?: readonly unknown[];
-    readonly bubbleSizes?: readonly unknown[];
-    readonly sources?: PptxChartSeriesSources;
-    readonly labelExtensions?: PptxChartLabelExtensions;
-  })[];
-};
-type Comment = Fields & {
-  readonly id: string;
-  readonly text?: string;
-  readonly meta: { readonly nodeId: string; readonly sourceAnchor?: Fields };
-  readonly replies?: readonly Comment[];
-  readonly reactions?: readonly Fields[];
-  readonly taskHistory?: readonly Fields[];
-};
-export type Slide = TimingSlide & {
-  readonly designTags?: readonly import('./designMetadata.js').DesignTag[];
-  readonly creationId?:number;
-  readonly inferredName?: boolean;
-  readonly directElements?: readonly Shape[];
-  readonly id: string;
-  readonly name?: string;
-  readonly partPath: string;
-  readonly hidden?: boolean;
-  readonly elements: readonly Shape[];
-  readonly inheritedElements?: readonly Shape[];
-  readonly models3d?: readonly PptxModel3d[];
-  readonly animations?: readonly Fields[];
-  readonly timingNodeIds?: readonly string[];
-  readonly showRecording?: { readonly points:readonly Fields[]; readonly events:readonly Fields[]; readonly ambiguous?:boolean };
-  readonly comments?: readonly Comment[];
-  readonly modernComments?: readonly Comment[];
-  readonly notes?: { readonly partPath?: string; readonly text?: string; readonly bodyIssue?: string };
-  readonly layout?: { readonly partPath: string; readonly name?: string; readonly type?: string };
-  readonly master?: { readonly partPath: string; readonly name?: string };
-  readonly theme?: { readonly partPath?: string; readonly name?: string; readonly fonts?: Fields };
-  readonly background?: Fields;
-  readonly backgroundOrigin?: string;
-  readonly directBackground?: Fields;
-  readonly tableStyleThemeKey?: string;
-  readonly transition?: Fields;
-  readonly transitionFallback?: Fields;
-};
-type AuxiliaryMaster = {
-  readonly partPath: string;
-  readonly name?: string;
-  readonly elements: readonly Shape[];
-  readonly headerFooter?: Fields;
-  readonly printLayout?: Fields;
-};
-type SlideDesign = {
-  readonly id?: string;
-  readonly partPath: string;
-  readonly name?: string;
-  readonly type?: string;
-  readonly preserve?: boolean;
-  readonly background?: Fields;
-  readonly theme?: { readonly partPath?: string; readonly name?: string; readonly colorSchemeName?: string; readonly family?:Fields;
-    readonly colors?: Fields; readonly fontSchemeName?: string; readonly fonts?: Fields };
-  readonly elements: readonly Shape[];
-};
-type SlideMaster = SlideDesign & { readonly layoutPartPaths: readonly string[] };
-type SlideDesignLayout = SlideDesign & { readonly master?: { readonly partPath: string }; readonly effectiveElements?: readonly Shape[] };
-export type Presentation = {
-  readonly properties?: Fields;
-  readonly package?: { readonly customXml?: readonly CustomXmlItem[]; readonly properties?: { readonly custom?: readonly import('./customProperties.js').PptxCustomProperty[]; readonly extended?: Readonly<Record<string, unknown>> };
-    readonly specialParts?: { readonly signatures?: readonly unknown[] } };
-  readonly conformance: 'strict' | 'transitional';
-  readonly declaredConformance?: 'strict' | 'transitional' | 'unknown';
-  readonly partPath: string;
-  readonly slideSize: { readonly width: number; readonly height: number };
-  readonly notesSize: PptxPaperSize;
-  readonly notesMasters: readonly AuxiliaryMaster[];
-  readonly handoutMasters: readonly AuxiliaryMaster[];
-  readonly printProperties?: Fields;
-  readonly recentColors?: readonly import('./documentDefaults.js').RecentColor[];
-  readonly viewProperties?: Fields & { readonly guides: readonly Fields[]; readonly notesGuides: readonly Fields[] };
-  readonly chartTrackingRefBased?: boolean;
-  readonly showProperties?: Fields & { readonly selection?: Fields };
-  readonly customShows?: readonly { readonly id: string; readonly name: string; readonly slideIds: readonly string[] }[];
-  readonly sections?: readonly { readonly id: string; readonly name: string; readonly slideIds: readonly string[] }[];
-  readonly slides: readonly Slide[];
-  readonly masters: readonly SlideMaster[];
-  readonly layouts: readonly SlideDesignLayout[];
-  readonly themes: readonly unknown[];
-  readonly tableStyles?: { readonly defaultId?: string; readonly themes:Readonly<Record<string, Fields>> };
-};
+export type Presentation = PresentationSnapshot['presentation'];
+export type Shape = PresentationDrawing;
+export type Slide = PresentationSlide;
+type TextBody = NonNullable<Shape['textBody']>;
+type Cell = PresentationCell & { readonly lines?: NonNullable<PresentationCell['borders']> };
+type ChartSeries = Partial<import('../editor/chartSeries.js').Series> & Pick<import('../editor/chartSeries.js').Series, 'index'>;
+type LegacyComment = Slide['comments'][number];
+type Thread = Slide['modernComments'][number];
+type Reply = Thread['replies'][number];
+type Comment = LegacyComment | Thread | Reply;
+type SlideMaster = Presentation['masters'][number];
+type SlideDesignLayout = Presentation['layouts'][number];
+type SlideDesign = SlideMaster | SlideDesignLayout;
 type LocatedShape = { shape: Shape; parentShapeId?: string; groupPath: readonly string[]; position: number };
 
 function record(value: unknown): Fields {
@@ -205,14 +71,14 @@ function window<T, U>(values: readonly T[], offset: number, limit: number, proje
 function shapeGeometrySelection(shape: Shape, options: Fields, offset: number, limit: number) {
   const { geometry, bounds } = shape;
   if (!geometry || !bounds) return undefined;
-  const paths = geometry.source?.paths ?? [];
+  const paths = 'source' in geometry && geometry.source ? geometry.source.paths : [];
   const pathSummary = ({ width, height, fill, stroke, commands }: typeof paths[number], path: number) =>
     ({ path, width, height, fill, stroke, stepCount: commands.length });
   const summary = {
     kind: geometry.kind, preset: geometry.preset, pathCount: paths.length,
-    ...(geometry.unavailable ? {unavailable:geometry.unavailable} : {}),
+    ...('unavailable' in geometry ? { unavailable: geometry.unavailable } : {}),
     adjustments: window(geometry.adjustments, offset, limit, guide => guide),
-    handles: window(geometry.handles ?? [], offset, limit, (_, handle) => ({
+    handles: window('handles' in geometry ? geometry.handles : [], offset, limit, (_, handle) => ({
       handle, axes: drawingShapeHandleAxes(geometry, bounds.width, bounds.height, handle),
     })),
   };
@@ -325,7 +191,7 @@ function shapeSummary(slide: Slide, { shape, parentShapeId, groupPath, position 
 }
 
 function mediaSummary(shape: Shape, offset: number, limit: number) {
-  if (shape.type !== 'video' && shape.type !== 'audio') return shape.media;
+  if (shape.type !== 'video' && shape.type !== 'audio') return 'media' in shape ? shape.media : undefined;
   return {
     ...staticMediaReview(shape),
     externalSource: shape.externalSource,
@@ -348,13 +214,13 @@ function attachmentSummary(shape: Shape, detail: boolean, offset: number, limit:
         offset, limit, ({sheet, cell, data}) => {
           const {value, formula} = data;
           return {sheet:sheet.name, cell, value, formula,
-            writable: !!embedded.editableWorkbook && !shape.locks?.noSelect && !sheet.protected && !formula && value !== undefined};
+            writable: 'editableWorkbook' in embedded && !!embedded.editableWorkbook && !shape.locks?.noSelect && !sheet.protected && !formula && value !== undefined};
         }),
     } } : {}),
     kind: embedded.kind, name: embedded.name, programId: embedded.programId, showAsIcon: embedded.showAsIcon,
     sourcePartPath: embedded.sourcePartPath, sourceRelationshipType: embedded.sourceRelationshipType,
-    relationshipId: embedded.relationshipId, externalTarget: embedded.externalTarget,
-    mimeType: embedded.mimeType, ...(embedded.pendingWorkbook
+    relationshipId: embedded.relationshipId, externalTarget: 'externalTarget' in embedded ? embedded.externalTarget : undefined,
+    mimeType: embedded.mimeType, ...('pendingWorkbook' in embedded && embedded.pendingWorkbook
       ? {pendingWorkbook:true,originalByteLength:embedded.byteLength} : {byteLength:embedded.byteLength}),
     ...(fallback ? { fallback: { resourceId: fallback.resourceId, relationshipId: fallback.relationshipId, mimeType: fallback.mimeType } } : {}),
   };
@@ -392,7 +258,7 @@ function projectedChartLabels(labels:PptxChartLabelExtensions, offset:number, li
   };
 }
 
-function chartSeries(series: NonNullable<Shape['series']>[number], offset: number, limit: number, cacheLevel: number, indices?: readonly number[]) {
+function chartSeries(series: ChartSeries, offset: number, limit: number, cacheLevel: number, indices?: readonly number[]) {
   const pointCount = Math.max(series.categories?.length ?? 0, series.values?.length ?? 0, series.bubbleSizes?.length ?? 0);
   const points = Array.from({ length: Math.max(0, Math.min(limit, pointCount - offset)) }, (_, index) => {
     const position = index + offset;
@@ -416,14 +282,16 @@ function chartSeries(series: NonNullable<Shape['series']>[number], offset: numbe
 }
 
 function commentSummary(comment: Comment, textLimit: number) {
+  const thread = 'replies' in comment ? comment : undefined;
+  const status = 'status' in comment ? comment.status : undefined;
   return {
     commentId: comment.id, nodeId: comment.meta.nodeId, sourceAnchor: comment.meta.sourceAnchor,
-    kind: comment.kind === 'modern' || comment.status !== undefined ? 'modern' : 'legacy',
-    status: comment.status, authorId: comment.authorId, authorName: comment.authorName,
-    authorInitials: comment.authorInitials, createdAt: comment.createdAt, position: comment.position,
-    anchor: comment.anchor, title: comment.title, startDate: comment.startDate, dueDate: comment.dueDate,
-    assignedAuthorIds: comment.assignedAuthorIds, completionPercent: comment.completionPercent,
-    replyCount: comment.replies?.length ?? 0, reactionCount: comment.reactions?.length ?? 0,
+    kind: thread || status !== undefined ? 'modern' : 'legacy',
+    status, authorId: comment.authorId, authorName: comment.authorName,
+    authorInitials: comment.authorInitials, createdAt: comment.createdAt, position: 'position' in comment ? comment.position : undefined,
+    anchor: thread?.anchor, title: thread?.title, startDate: thread?.startDate, dueDate: thread?.dueDate,
+    assignedAuthorIds: thread?.assignedAuthorIds, completionPercent: thread?.completionPercent,
+    replyCount: thread?.replies.length ?? 0, reactionCount: 'reactions' in comment ? comment.reactions.length : 0,
     ...(comment.text === undefined ? {} : excerpt(comment.text, textLimit)),
   };
 }
@@ -433,7 +301,7 @@ function commentSelection(slide: Slide, options: Fields, offset: number, limit: 
   if (options.commentId === undefined) {
     return { comments: window(comments, offset, limit, comment => ({
       ...commentSummary(comment, 480),
-      ...(options.detail === true ? { replies: window(comment.replies ?? [], 0, 3, reply => ({
+      ...(options.detail === true ? { replies: window('replies' in comment ? comment.replies : [], 0, 3, reply => ({
         ...commentSummary(reply, 320), parentCommentId: comment.id, parentNodeId: comment.meta.nodeId,
       })) } : {}),
     })) };
@@ -443,20 +311,20 @@ function commentSelection(slide: Slide, options: Fields, offset: number, limit: 
   const matches = (comment: Comment) => comment.meta.nodeId === id || comment.id === id;
   for (const comment of comments) {
     if (matches(comment)) matching.push({ comment });
-    for (const reply of comment.replies ?? []) if (matches(reply)) matching.push({ comment: reply, parent: comment });
+    for (const reply of 'replies' in comment ? comment.replies : []) if (matches(reply)) matching.push({ comment: reply, parent: comment });
   }
   if (matching.length !== 1) throw new Error('PPTX 批注已失效、不存在或 ID 重复，请用列表中返回的 nodeId。');
   const { comment, parent } = itemAt(matching, 0);
   return {
     comment: { ...commentSummary(comment, 2000), ...(parent ? { parentCommentId: parent.id, parentNodeId: parent.meta.nodeId } : {}),
-      ...(comment.taskHistory ? {taskHistory:window(comment.taskHistory,offset,limit,event=>{
+      ...('taskHistory' in comment && comment.taskHistory ? {taskHistory:window(comment.taskHistory,offset,limit,event=>{
         const id=typeof event.commentId==='string' ? event.commentId.toUpperCase() : undefined;
         const owner=id===comment.id ? comment:comment.replies?.find(reply=>reply.id===id);
         return {...event,anchorStatus:id===undefined?'implicit':owner?'matched':'missing',
           ...(owner?{targetNodeId:owner.meta.nodeId}:{})};
       })}:{}),
-      ...(comment.reactions ? {reactions:window(comment.reactions,offset,limit,({type,authorId,createdAt})=>({type,authorId,createdAt}))}:{}) },
-    replies: window(comment.replies ?? [], offset, limit, reply => ({
+      ...('reactions' in comment && comment.reactions ? {reactions:window(comment.reactions,offset,limit,({type,authorId,createdAt})=>({type,authorId,createdAt}))}:{}) },
+    replies: window('replies' in comment ? comment.replies : [], offset, limit, reply => ({
       ...commentSummary(reply, 1000), parentCommentId: comment.id, parentNodeId: comment.meta.nodeId,
     })),
   };
@@ -468,7 +336,7 @@ function auxiliaryMasterSelection(presentation: Presentation, options: Fields, o
   const size = presentation.notesSize;
   const describeMaster = ({ kind, master }: typeof roster[number]) => ({
     kind, name: master.name, sourcePart: master.partPath, masterPartPath: master.partPath,
-    nodeId: `pptx:auxiliary-master:${master.partPath}`, headerFooter: master.headerFooter, printLayout: master.printLayout,
+    nodeId: `pptx:auxiliary-master:${master.partPath}`, headerFooter: master.headerFooter, printLayout: 'printLayout' in master ? master.printLayout : undefined,
   });
   if (options.masterPartPath === undefined) {
     if (options.shapeId !== undefined) throw new TypeError('读取辅助母版形状需要 masterPartPath。');
@@ -544,7 +412,7 @@ function validTextBoundary(text: string, start: number, end: number): boolean {
   return textBoundaries(text).valid(start, end);
 }
 
-function richTextSelection(body: TextBody | undefined, options: Fields, offset: number, limit: number, fonts?: Fields) {
+function richTextSelection(body: TextBody | undefined, options: Fields, offset: number, limit: number, fonts?: PresentationTheme['fonts']) {
   const paragraphs = body?.paragraphs ?? [];
   // Use the same absolute coordinates as Editor, including breaks and the
   // single line feed between paragraphs. Pagination never resets the offset.
@@ -710,22 +578,22 @@ function customShowMembers(presentation: Presentation, value: unknown, offset: n
 }
 
 function showDetails(presentation: Presentation, offset: number, limit: number) {
-  const { slides, customShows = [], sections = [], showProperties = {} } = presentation;
+  const { slides, customShows = [], sections = [], showProperties } = presentation;
   const indices = new Map(slides.map((s, i) => [s, i + 1]));
-  const order = pptxShowOrder(slides, customShows, showProperties.selection ?? {});
+  const order = pptxShowOrder(slides, customShows, showProperties?.selection ?? {});
   const membership = (item: { id: string; name: string; slideIds: readonly string[] }) => ({
     id: item.id, name: item.name, count: item.slideIds.length,
   });
   const affiliations = new Map<string, string>();
   for (const section of sections) for (const id of section.slideIds) affiliations.set(id, section.id);
   return {
-    showProperties,
+    showProperties: showProperties ?? {},
     sections: window(sections, offset, limit, membership),
     customShows: window(customShows, offset, limit, membership),
     showOrder: window(order, offset, limit, (s, i) => ({
       position: i + 1, slideId: s.id, page: indices.get(s), sectionId: affiliations.get(s.id), hidden: s.hidden === true,
       advanceOnClick: s.transition?.advanceOnClick !== false,
-      advanceAfterMs: showProperties.useTimings === false ? undefined : s.transition?.advanceAfterMs,
+      advanceAfterMs: showProperties?.useTimings === false ? undefined : s.transition?.advanceAfterMs,
     })),
   };
 }
@@ -871,6 +739,7 @@ export function readPptxAgentView(input: PptxPresentationSnapshot<Presentation>,
     const previous = presentation.slides[position - 1];
     const playback = nodes && slide.transition
       ? pptxTransitionPlayback(slide.transition, slide.transitionFallback, slide.elements, previous?.elements) : undefined;
+    type TransitionMatch = NonNullable<typeof playback>['matches'][number];
     const recording = nodes && slide.showRecording;
     return result({ slide: info, transition: slide.transition,
       ...(recording ? {showRecording:{
@@ -881,7 +750,7 @@ export function readPptxAgentView(input: PptxPresentationSnapshot<Presentation>,
       ...(playback ? { transitionPlayback: {
         writable: editablePptxExtensionTransition(slide.transition) || PPTX_STANDARD_TRANSITION_TYPES.includes(String(slide.transition?.type)),
         type: playback.type, mode: playback.mode, reason: playback.reason, durationMs: pptxTransitionDuration(playback.transition),
-        previousSlideId: previous?.id, matches: window<Fields, Fields>(playback.matches, offset, limit, item => item),
+        previousSlideId: previous?.id, matches: window<TransitionMatch, TransitionMatch>(playback.matches, offset, limit, item => item),
       } } : {}),
       ...(slide.transition ? { effectiveDurationMs: pptxTransitionDuration(slide.transition) } : {}),
       ...(slide.transitionFallback ? { transitionFallback: slide.transitionFallback } : {}),
@@ -925,13 +794,16 @@ export function readPptxAgentView(input: PptxPresentationSnapshot<Presentation>,
   const cellId = grid && isCellKey(options.cellId) ? grid.resolve(options.cellId) : options.cellId;
   const target = shapeSummary(slide, located, scope !== 'text' || options.range === undefined);
   if (scope === 'capabilities') {
-    if (options.plotIndex !== undefined) integer(options.plotIndex, 0, '图表绘图区序号必须为非负整数。');
-    if (options.seriesIndex !== undefined) integer(options.seriesIndex, 0, '图表系列序号必须为非负整数。');
-    if (options.pointIndex !== undefined) integer(options.pointIndex, 0, '图表数据点序号必须为非负整数。');
+    const query = {
+      plotIndex: options.plotIndex === undefined ? undefined : integer(options.plotIndex, 0, '图表绘图区序号必须为非负整数。'),
+      seriesIndex: options.seriesIndex === undefined ? undefined : integer(options.seriesIndex, 0, '图表系列序号必须为非负整数。'),
+      pointIndex: options.pointIndex === undefined ? undefined : integer(options.pointIndex, 0, '图表数据点序号必须为非负整数。'),
+      nodeId: typeof options.nodeId === 'string' ? options.nodeId : undefined,
+    };
     const cell = options.cellId === undefined ? undefined : tableCell(shape, cellId);
     const parents = capabilityParents(slide.elements, located.groupPath);
     return result({ slide: info, shape: target,
-      capabilities: objectCapabilities(presentation, shape, options, ast.signatureRemoval === true, cell, parents, slide.models3d) });
+      capabilities: objectCapabilities(presentation, shape, query, ast.signatureRemoval === true, cell, parents, slide.models3d) });
   }
   if (scope === 'diagram') {
     const diagram = shape.diagram;
@@ -969,7 +841,8 @@ export function readPptxAgentView(input: PptxPresentationSnapshot<Presentation>,
       const resultCell = describeCell(shape, cell, grid, true);
       if (options.detail !== true || cell.horizontalMerge || cell.verticalMerge) return result({ slide:info, shape:target, cell:resultCell });
       const appearance = resolvePptxTable(presentation, slide, shape);
-      const edges: Fields[] = [];
+      type Edge = Parameters<Parameters<typeof appearance.visitEdges>[0]>;
+      const edges: { segment: string; line: Edge[1]; coordinates: ReturnType<Edge[0]> }[] = [];
       const endRow = cell.row + (cell.rowSpan ?? 1), endColumn = cell.column + (cell.columnSpan ?? 1);
       let total = 0;
       appearance.visitEdges((position, line, segment) => {
@@ -1007,7 +880,7 @@ export function readPptxAgentView(input: PptxPresentationSnapshot<Presentation>,
     const plotIndex = integer(options.plotIndex,0,'图表绘图区序号必须为非负整数。');
     if (plotIndex >= Math.max(1,plots.length)) throw new Error('图表绘图区不存在。');
     const selected = plots[plotIndex]?.series ?? shape.series;
-    const series = selected?.[index];
+    const series: ChartSeries | undefined = selected?.[index];
     if (!series) throw new Error('PPTX 图表系列已失效或不存在。');
     const lookup = (name: string, reference: string) => {
       const book = shape.workbookAst;
@@ -1135,7 +1008,7 @@ export function readPptxAgentView(input: PptxPresentationSnapshot<Presentation>,
   } });
 }
 
-function imageSettings(presentation: Presentation, shape?: Fields) {
+function imageSettings(presentation: Presentation, shape?: Shape) {
   const { autoCompressPictures, defaultImageDpi, discardImageEditData } = presentation.properties ?? {};
   const settings = { autoCompressPictures, defaultImageDpi, discardImageEditData };
   if (!shape) return settings;

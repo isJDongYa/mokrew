@@ -1,8 +1,9 @@
+import type { WordDocumentEditCommand, WordShadingEdit } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import type { WordSelection } from './word-workbench.js';
 import { itemAt, type Fields, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { wordTableMergeTarget } from './word-table-tools.js';
 import { isWordTableBorderPreset, wordTableBorderCommands, type WordTablePen } from './word-table-border-panel.js';
 import { wordColorPalette, wordShadingColor } from './word-color-picker.js';
@@ -12,7 +13,7 @@ import { wordSplitButton } from './word-split-button.js';
 
 type Preset=Parameters<typeof wordTableBorderCommands>[2];
 type Stroke=NonNullable<WordTablePen['border']>;
-const fills=new WeakMap<WordTablePen,Fields|null>();
+const fills=new WeakMap<WordTablePen,WordShadingEdit|null>();
 const presets:readonly [Preset,Caption][]=[
   ['bottom',['下框线','Bottom border']],['top',['上框线','Top border']],
   ['left',['左框线','Left border']],['right',['右框线','Right border']],
@@ -33,16 +34,16 @@ function selection(target:WordSelection){
   const range=target.cellRange;
   return range&&range.startCellId!==range.endCellId?wordTableMergeTarget(target)?.cells??[]:target.cell?[target.cell]:[];
 }
-const fillCommands=(table:Fields,cells:Fields[],shading:Fields|null)=>cells.map(c=>({
-  kind:'word.setTableCellProperties',tableId:table.id,cellId:c.id,properties:{shading},
+const fillCommands=(table:Fields,cells:Fields[],shading:WordShadingEdit|null)=>cells.map(c=>({
+  kind:'word.setTableCellProperties' as const,tableId:stringValue(table.id),cellId:stringValue(c.id),properties:{shading},
 }));
 
-export function openWordCellBorders(tools:OfficeTools,target:WordSelection,anchor:HTMLElement,restore?:()=>void) {
+export function openWordCellBorders(tools:WordTools,target:WordSelection,anchor:HTMLElement,restore?:()=>void) {
   const table=target.table,cells=selection(target);
   if(!table||!cells.length)return;
   const scope=(id:'cell'|'table',name:Caption,source:Fields,options:Fields[]):SurfaceTarget=>({
     id,name,source,apply:properties=>{
-      const commands:Fields[]=[];
+      const commands:WordDocumentEditCommand[]=[];
       for(const [side,value] of Object.entries(object(properties.borders))){
         if(!isWordTableBorderPreset(side))continue;
         const edge=object(value);
@@ -85,10 +86,10 @@ function sample(stroke:Stroke) {
   }
   return line;
 }
-export function wordTablePaintButtons(tools:OfficeTools,target:WordSelection,word:Fields,pen:WordTablePen|undefined,compact=false) {
+export function wordTablePaintButtons(tools:WordTools,target:WordSelection,word:Fields,pen:WordTablePen|undefined,compact=false) {
   const table=target.table,cells=selection(target);
   const enabled=!!table&&!!pen&&cells.length>0;
-  const dispatch=(commands:Fields[])=>{
+  const dispatch=(commands:WordDocumentEditCommand[])=>{
     if(!enabled||!commands.length)return;
     if(compact)tools.app.popups.closeAll();
     tools.app.act(()=>tools.dispatch(changes(commands)));
@@ -119,7 +120,7 @@ export function wordTablePaintButtons(tools:OfficeTools,target:WordSelection,wor
   return {bucket:wordSplitButton(bucket,fillOptions,style),edges:wordSplitButton(edges,options,style),ink,enabled};
 }
 
-export function wordTableStylePaint(tools:OfficeTools,target:WordSelection,word:Fields,pen?:WordTablePen) {
+export function wordTableStylePaint(tools:WordTools,target:WordSelection,word:Fields,pen?:WordTablePen) {
   const {bucket,edges,ink,enabled}=wordTablePaintButtons(tools,target,word,pen);
   function update(values:Partial<Stroke>){
     if(!pen)return;

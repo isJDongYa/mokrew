@@ -1,3 +1,5 @@
+import { type WordTypingStyle } from './word-typing.js';
+import type { WordDocumentEditCommand, WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { wordTextControlEdit } from './word-control-design.js';
 import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { replaceRunText, textReplacement } from '@mokrew/document/ui/document-inline';
@@ -16,7 +18,7 @@ type PaperContext = {
   app: Workbench;
   word: Fields;
   paragraphs: WordParagraphIndex;
-  typing?: { paragraphId: string; offset: number; format: Fields };
+  typing?: WordTypingStyle;
   storyActive: boolean;
   inTable: boolean;
   markup: boolean;
@@ -26,7 +28,7 @@ type PaperContext = {
 // Plan one AST transaction against the current projection. The caller alone
 // submits it and restores the returned selection after the revision is accepted.
 export function planWordPaperEdit(context: PaperContext, input: WordPaperInput,
-    range: WordHistorySelection, target?: WordHistorySelection): {command: Fields; after: WordHistorySelection} | undefined {
+    range: WordHistorySelection, target?: WordHistorySelection): { command: WordDocumentEditCommand; after: WordHistorySelection } | undefined {
   const {app,word,paragraphs,typing:wordTyping,storyActive,inTable,markup,overtype}=context;
   const {wordNodes,wordControlParagraphs,wordPageStoryParagraphs,wordNoteParagraphs,wordTextBoxParagraphs}=paragraphs;
   const local = (caption: Caption) => officeLabel(app,caption);
@@ -91,12 +93,12 @@ export function planWordPaperEdit(context: PaperContext, input: WordPaperInput,
     throw new Error(local(['选区超出了允许编辑的区间，请仅选择可编辑的文字。','Select only text in an editable range.']));
   }
   const insert = input.type === 'insertLineBreak' ? '\n' : input.text;
-  const commands: Fields[] = [];
+  const commands: WordDocumentEditCommand[] = [];
   const typingFormat = wordTyping?.paragraphId === start.paragraphId && wordTyping.offset === start.offset
     ? wordTyping.format : undefined;
   const beforeInlinePictureId = inlinePicture && inlinePicture.side === 'before' && start.offset === end.offset
     ? inlinePicture.id : undefined;
-  const replace = (id: string, from: number, to: number, value: string) => {
+  const replace = (id: string, from: number, to: number, value: string): WordCommand<'word.editTextSelection'> => {
     const model = wordNodes.get(id);
     return { kind: 'word.editTextSelection', paragraphId: id, startOffset: from, endOffset: to,
       ...(!isWordTextEditable(list(model?.runs)) ? { expectedLength: text(model?.text).length } : {}),

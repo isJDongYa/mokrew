@@ -1,3 +1,4 @@
+import { pdfOperation, type PdfEdit } from './pdf-edit.js';
 import { readPageImport, readFormImport, readAnnotationImport } from './pdf-responses.js';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import { showPdfPageSources } from './pdf-page-sources.js';
@@ -18,7 +19,7 @@ type TransferHost = PdfOutputHost & {
   officePages(file: OfficeFile, signal: AbortSignal): Promise<{ input: Fields; details: string }>;
   status(signal: AbortSignal): Promise<Version>;
   pageCaption(page: number): string;
-  apply(edit: Fields, page?: number): Promise<void>;
+  apply(edit: PdfEdit, page?: number): Promise<void>;
 };
 
 export function createPdfTransfers(host: TransferHost) {
@@ -77,7 +78,7 @@ export function createPdfTransfers(host: TransferHost) {
           await host.pending;
           source.check();
           source.check(await host.status(source.signal));
-          const edits = sources.map(item => item.edit);
+          const edits = sources.map(item => pdfOperation(item.edit));
           await host.apply(edits.length === 1 ? itemAt(edits, 0) : { operation: 'batch', edits }, position);
         }, position => {
           if (sources[0]?.edit.replacePage) return local(['只替换原页 ', 'Replace only ']) + host.pageCaption(position);

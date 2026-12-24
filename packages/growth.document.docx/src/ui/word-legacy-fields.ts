@@ -1,4 +1,4 @@
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { WordTools } from './word-tools.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { itemAt, isList, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
@@ -9,7 +9,7 @@ const kinds: Record<string, Caption> = {
   dropdown: ['下拉列表', 'Drop-down list'],
 };
 
-export function wordLegacyFormTool(tools: OfficeTools, bodyFields: Fields[], editable: boolean) {
+export function wordLegacyFormTool(tools: WordTools, bodyFields: Fields[], editable: boolean) {
   const fields = bodyFields.filter(f => f.legacyForm);
   if (!fields.length) return;
   const available = fields.filter(f => {

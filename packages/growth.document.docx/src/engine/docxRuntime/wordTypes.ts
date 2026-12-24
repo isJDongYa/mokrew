@@ -57,7 +57,10 @@ type WordEditorInputs = WordAdditionalInputs & {
   'word.replaceFileAttachment': WordFileReplacement;
   'word.setEmbeddedObjectPreview': WordEmbeddedPreview;
   'word.insertDiagramNode': {drawingId:string;nodeId?: string; position?: 'child' | 'before' | 'after'; text: string};
-  'word.changeDiagramLevel': {drawingId:string;nodeId: string; direction: 'promote' | 'demote'};
+  'word.changeDiagramLevel': {drawingId:string;nodeId:string} & (
+    { direction:'promote'|'demote'|'earlier'|'later' } |
+    { direction:'move'; parentId:string; index?:number }
+  );
 };
 
 type WordExtensionCommand = {
@@ -354,13 +357,11 @@ type WordCoreCommand =
       readonly brush: WordInkBrushEdit;
       readonly traces: readonly WordInkTraceEdit[];
     }>
-  | Readonly<{
-      readonly kind: 'word.updateInk';
-      traceId?:string;removeRecognition?:import('./wordInkRecognition.js').Recognition;points?:WordInkPointEdit[];
-      readonly drawingId: string;
-      readonly brush: WordInkBrushEdit;
-      readonly traces: readonly WordInkTraceEdit[];
-    }>
+  | Readonly<{ kind: 'word.updateInk'; drawingId: string } & (
+      | { removeRecognition: import('./wordInkRecognition.js').Recognition; traceId?:undefined; points?:undefined; brush?:undefined; traces?:undefined }
+      | { traceId: string; points: WordInkPointEdit[]; removeRecognition?:undefined; brush?:undefined; traces?:undefined }
+      | { brush: WordInkBrushEdit; traces: readonly WordInkTraceEdit[]; traceId?:undefined; points?:undefined; removeRecognition?:undefined }
+    )>
   | Readonly<{
       readonly kind: 'word.updateChart';
       readonly [selectedChartRelationship]?: string;
@@ -737,7 +738,7 @@ export interface WordMathAstTextEdit {
 export interface WordParagraphFormatEdit {
   readonly keepNext?: boolean;
   readonly styleId?: string | null;
-  readonly alignment?: 'left' | 'center' | 'right' | 'justify' | null;
+  readonly alignment?: 'left' | 'center' | 'right' | 'justify' | 'distribute' | 'start' | 'end' | null;
   readonly lineSpacing?: number | null;
   readonly lineRule?: 'auto' | 'exact' | 'atLeast' | null;
   readonly spaceBefore?: number | null;
@@ -917,8 +918,8 @@ export interface WordChartSeriesEdit {
 }
 
 export type WordMathExpressionEdit =
-  | Readonly<{ kind: 'fence'; open: string; close: string; items: readonly WordMathExpressionEdit[] }>
-  | Readonly<{ kind: 'sequence'; items: readonly WordMathExpressionEdit[] }>
+  | Readonly<{ kind: 'fence'; open: string; close: string; items: readonly (string | WordMathExpressionEdit)[] }>
+  | Readonly<{ kind: 'sequence'; items: readonly (string | WordMathExpressionEdit)[] }>
   | Readonly<{ kind: 'unicodeMath'; text: string }>
   | Readonly<{ readonly kind: 'text'; readonly text: string }>
   | Readonly<{ readonly kind: 'fraction'; readonly style?: 'small' | 'lin' | 'skw' | 'noBar' | 'bar'; readonly numerator: string | WordMathExpressionEdit; readonly denominator: string | WordMathExpressionEdit }>

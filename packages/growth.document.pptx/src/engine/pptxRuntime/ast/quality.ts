@@ -5,7 +5,14 @@ import { area, clip, clipToRectangle, corners, envelope, lineIntersects } from '
 import type { PptxDrawingAction } from './drawingAction.js';
 
 type Size = { width: number; height: number };
-type Shape = Readonly<Record<string, unknown>> & {
+type Shape = {
+  readonly hidden?: boolean;
+  readonly opacity?: number;
+  readonly decorative?: boolean;
+  readonly rotation?: number;
+  readonly flipHorizontal?: boolean;
+  readonly flipVertical?: boolean;
+  readonly resourceId?: string;
   readonly id: string;
   readonly type: string;
   readonly name?: string;
@@ -22,12 +29,32 @@ type Page = {
   readonly id: string;
   readonly partPath?: string;
   readonly hidden?: boolean;
-  readonly comments?: readonly unknown[];
-  readonly modernComments?: readonly unknown[];
+  readonly comments?: { readonly length: number };
+  readonly modernComments?: { readonly length: number };
   readonly elements: readonly Shape[];
 };
 type Subject = { page: number; slideId: string; shapeId?: string; nodeId: string; groupPath?: readonly string[]; name?: string };
-type Issue = Subject & { code: string; severity: 'info' | 'warning' | 'error'; [key: string]: unknown };
+type Issue = Subject & {
+  code: 'hidden-slide' | 'comments' | 'broken-link' | 'missing-resource' | 'unsupported' | 'invalid-frame'
+    | 'outside' | 'bleed' | 'overflow' | 'incomplete' | 'text-overlap';
+  severity: 'info' | 'warning' | 'error';
+  count?: number;
+  trigger?: 'click' | 'hover';
+  targetSlideId?: string;
+  resourceId?: string;
+  relationshipId?: string;
+  role?: keyof NonNullable<Shape['pictureSources']>;
+  bounds?: DrawingBounds;
+  excess?: { left: number; right: number; top: number; bottom: number };
+  visibleRatio?: number;
+  reason?: 'pair-limit';
+  otherShapeId?: string;
+  otherNodeId?: string;
+  ratio?: number;
+  lowerFraction?: number;
+  upperFraction?: number;
+  basis?: 'visible-text-frames';
+};
 type Frame = { subject: Subject; polygon: Point[]; area: number; box: DrawingBounds; layer: number };
 
 export const qualityCodes = ['hidden-slide', 'comments', 'invalid-frame', 'outside', 'overflow', 'bleed',
@@ -163,7 +190,7 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
         const ratio = Math.min(1, intersection / Math.min(first.area, second.area));
         if (intersection < 1 || ratio < 0.05) continue;
         const [lower, upper] = first.layer < second.layer ? [first, second] : [second, first];
-        add({ ...lower.subject, code: 'text-overlap', severity: 'warning', otherShapeId: upper.subject.shapeId,
+        add({ ...lower.subject, code: 'text-overlap', severity: 'warning', ...optionalField('otherShapeId', upper.subject.shapeId),
           otherNodeId: upper.subject.nodeId, ratio, lowerFraction: Math.min(1, intersection / lower.area),
           upperFraction: Math.min(1, intersection / upper.area), basis: 'visible-text-frames' });
       }

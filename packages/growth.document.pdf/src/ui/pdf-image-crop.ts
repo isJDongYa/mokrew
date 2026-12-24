@@ -1,3 +1,4 @@
+import { type PdfImageCrop, type PdfPlacement } from './pdf-edit.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { numbers, itemAt, numeric, object } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -12,7 +13,7 @@ const boxPoints=([l,b,r,t]:Box)=>[{x:l,y:t},{x:r,y:t},{x:r,y:b},{x:l,y:b}];
 
 export function mountPdfImageCrop(options:{image:Fields;bitmap:string;surface:HTMLElement;viewport:HTMLElement;unit:number;
   signal:AbortSignal;toPaper:(point:Point)=>Point;fromScreen:(x:number,y:number)=>Point;
-  local:(label:Caption)=>string;apply:(crop:Fields,move?:Fields)=>Promise<void>;finished:()=>void}) {
+  local:(label:Caption)=>string;apply:(crop:PdfImageCrop,move?:PdfPlacement)=>Promise<void>;finished:()=>void}) {
   const {image,surface,viewport,local}=options;
   const transform=image.transform;
   if (!numbers(transform) || transform.length!==6 || !options.bitmap) return;
@@ -77,9 +78,10 @@ export function mountPdfImageCrop(options:{image:Fields;bitmap:string;surface:HT
     const crop={left:Math.max(0,l-offset.x),bottom:Math.max(0,b-offset.y),right:Math.max(0,1-r+offset.x),top:Math.max(0,1-t+offset.y)};
     const rotation=numeric(placement.rotation)*Math.PI/180;
     const second=rotation-numeric(placement.skewX)*Math.PI/180;
-    const horizontal=numeric(placement.width)*offset.x*(placement.flipX===true ? -1 : 1);
-    const vertical=numeric(placement.height)*offset.y;
-    const move=offset.x || offset.y ? {...placement,x:numeric(placement.x)+Math.cos(rotation)*horizontal-Math.sin(second)*vertical,
+    const width=numeric(placement.width),height=numeric(placement.height);
+    const horizontal=width*offset.x*(placement.flipX===true ? -1 : 1);
+    const vertical=height*offset.y;
+    const move=offset.x || offset.y ? {...placement,width,height,x:numeric(placement.x)+Math.cos(rotation)*horizontal-Math.sin(second)*vertical,
       y:numeric(placement.y)+Math.sin(rotation)*horizontal+Math.cos(second)*vertical} : undefined;
     try { await options.apply(crop,move);close() }
     catch (error) {

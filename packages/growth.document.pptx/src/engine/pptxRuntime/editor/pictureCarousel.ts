@@ -5,7 +5,13 @@ import { resolvePptxPictureSelection } from '../ast/pictureBatch.js';
 type Snapshot = Parameters<typeof resolvePptxPictureSelection>[0] & {
   readonly presentation: { readonly slideSize?: {readonly width:number;readonly height:number} };
 };
-type Edit = Record<string, unknown> & {kind: string; slideId: string; shapeId: string};
+type Edit = {slideId: string; shapeId: string} & (
+  | {kind: 'presentation.duplicateShape'}
+  | {kind: 'presentation.setShapeTransform'; bounds: NonNullable<import('../presentationTypes.js').PresentationDrawing['bounds']>}
+  | {kind: 'presentation.reorderShape'; position: number}
+  | {kind: 'presentation.addAnimation'; preset: 'motion-path'; motionPath: string; durationMs: number; repeatTimes: number;
+    trigger: PictureCarouselOptions['trigger'] | 'withPrevious'}
+);
 
 // Reserve identities using the regular copy planner. Native ids can be sparse or
 // retired, so the UI must never guess the identities of generated pictures.

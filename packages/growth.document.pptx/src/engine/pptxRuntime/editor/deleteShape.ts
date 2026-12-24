@@ -85,7 +85,7 @@ export function deletePptxAstShape(ast: PresentationSnapshot, command: Presentat
           {alternate:located.shape.zoom.kind==='slide'?'sldZm':located.shape.zoom.kind+'Zm'} : {}),
         ...(located.shape.officeAddIn ? { alternate:'webextensionref' } : {}),
         ...(located.shape.drawingExtensions?.some((item)=>item.summary.host==='inkAlternative') ? {alternate:'contentPart'} : {}),
-        ...(models.some((model: Record<string, unknown>) => model.drawingId === located.shape.id) ? { pairedModel: true } : {}),
+        ...(models.some((model) => model.drawingId === located.shape.id) ? { pairedModel: true } : {}),
         removedShapeIds:Object.freeze([...removed]), ...(transientMedia ? { transientMedia } : {}),
       })]),
     }),

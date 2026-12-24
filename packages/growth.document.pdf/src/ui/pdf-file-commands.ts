@@ -1,3 +1,4 @@
+import { projectedPdfEdit } from './pdf-edit.js';
 import { readProtection, readComparison } from './pdf-responses.js';
 import { readDocumentAsset } from '@mokrew/document/ui/document-results';
 import { reader, shape, text as isText } from '@mokrew/contracts/response-checks';
@@ -66,7 +67,7 @@ export function createPdfFileCommands(session: PdfSession, services:FileServices
         assertCurrent(found.document.revision);
         const planned=await session.read({view:'contents-plan',action,...params,language:local(['zh','en'])},signal);
         assertCurrent(planned.document.revision);
-        await session.apply(obj(planned.content.edit),number(planned.content.page));
+        await session.apply(projectedPdfEdit(obj(planned.content.edit)),number(planned.content.page));
       };
       const form=()=>app.form(at,[
         {id:'title',label:local(['目录标题','Contents title']),value:text(current.title)||local(['目录','Contents'])},

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { textReplacement } from '../dist/tree/node_modules/@mokrew/document/dist/ui/document-inline.js';
+import { replaceRunText, textReplacement } from '../dist/tree/node_modules/@mokrew/document/dist/ui/document-inline.js';
 
 test('native edit targets distinguish equal characters with independent run styles', () => {
   for (const glyph of ['甲', '𝄞', '👩‍💻']) {
@@ -21,3 +21,14 @@ test('invalid and stale targets cannot overwrite a different portion of the para
     assert.deepEqual(textReplacement('甲💎乙', '甲💚乙', target), { start: 1, end: 3, text: '💚' });
   }
 });
+
+test('inline text keeps run metadata and Unicode boundaries when inserting and clearing text', () => {
+  const runs = [{ text: '甲𝄞', bold: true }, { text: '乙', color: '#012345' }]
+  assert.equal(replaceRunText(runs, '甲𝄞乙'), runs)
+  assert.deepEqual(replaceRunText(runs, '甲😀乙'), [
+    { text: '甲', bold: true }, { text: '😀', bold: true }, { text: '乙', color: '#012345' },
+  ])
+  assert.deepEqual(replaceRunText([], '起'), [{ text: '起' }])
+  assert.deepEqual(replaceRunText(runs, ''), [{ text: '', bold: true }])
+  assert.deepEqual(replaceRunText([{ bold: true }], ''), [{ bold: true, text: '' }])
+})

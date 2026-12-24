@@ -1,3 +1,4 @@
+import type { WordRibbonCommand } from './word-tools.js';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import type { OfficeTypography } from '@mokrew/document/ui/office-typography';
@@ -8,7 +9,7 @@ import type { WordColorSampler } from './word-color-sample.js';
 import type { bindWordPen } from './word-draw-tools.js';
 import type { wordStylePane } from './word-style-pane.js';
 
-export type WordWorkbench = OfficeView & {
+export type WordWorkbench = OfficeView<WordRibbonCommand> & {
   selectFieldSource: OfficeView['file'];
   readWordVector?: (drawingId:string,resource:string)=>Promise<{base64:string;valid:()=>boolean}>;
   wordObjects?: {

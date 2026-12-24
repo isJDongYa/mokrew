@@ -6,8 +6,8 @@ import type { Caption } from '@mokrew/workbench/ui/values';
 
 export type OfficeDisplay = 'navigation' | 'properties' | 'ruler' | 'guides' | 'grid' | 'marks' | 'fieldShading' | 'layers' | 'notes';
 export type OfficeFile = { sourceSha256?: string; sourceAddress?: string; confirmSource?: () => Promise<void>; path: string; name: string; mime: string; base64: string };
-export type OfficeView = {
-  tools: OfficeTools;
+export type OfficeView<Command extends object = Fields> = {
+  tools: OfficeTools<Command>;
   pageTools: HTMLElement;
   show: (area: OfficeDisplay) => boolean;
   toggle: (area: OfficeDisplay) => void;
@@ -36,7 +36,7 @@ export const alignments = [
   ['right', ['右对齐', 'Align right'], 'align-right'], ['justify', ['两端对齐', 'Justify'], 'align-justify'],
 ] as const;
 
-export function officeViewTools(view: OfficeView, areas: readonly OfficeDisplay[]): HTMLElement[] {
+export function officeViewTools<Command extends object>(view: OfficeView<Command>, areas: readonly OfficeDisplay[]): HTMLElement[] {
   const labels = {
     navigation: [['导航窗格', 'Navigation pane'], 'panel-left'],
     properties: [['属性窗格', 'Properties pane'], 'panel-right'],

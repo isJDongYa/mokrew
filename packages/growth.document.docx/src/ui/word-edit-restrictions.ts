@@ -1,4 +1,4 @@
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { WordTools } from './word-tools.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import {isWordFillControl} from './word-control-design.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
@@ -14,7 +14,7 @@ const modes:Record<string,Caption> = {
   trackedChanges:['正文修改必须保留修订','Text changes must be tracked'],
 };
 
-export function stopWordProtection(tools:OfficeTools, protection:Fields, markup:boolean) {
+export function stopWordProtection(tools:WordTools, protection:Fields, markup:boolean) {
   const enabled = protection.enforcement === true && markup;
   const caption = ['停止保护','Stop protection'] as const;
   if (!['hashValue','hash','saltValue','salt','algorithmName','cryptAlgorithmSid','spinCount','cryptSpinCount']
@@ -58,7 +58,7 @@ export function stopWordProtection(tools:OfficeTools, protection:Fields, markup:
   });
 }
 
-export function wordRestrictionInfo(tools:OfficeTools, word:Fields, protection:Fields) {
+export function wordRestrictionInfo(tools:WordTools, word:Fields, protection:Fields) {
   const label = (text:Caption)=>tools.label(text);
   return tools.action(['查看编辑限制','View editing restrictions'],'info',anchor=>{
     tools.app.form(anchor,[],()=>{},label(['关闭','Close']),form=>{

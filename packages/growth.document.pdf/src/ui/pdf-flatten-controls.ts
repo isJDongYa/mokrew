@@ -1,9 +1,10 @@
+import type { PdfEdit } from './pdf-edit.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 
-export function pdfFlattenControl(view: OfficeView, targets: Fields[], kind: 'fields' | 'annotations', pageNumber: number,
+export function pdfFlattenControl(view: OfficeView<PdfEdit>, targets: Fields[], kind: 'fields' | 'annotations', pageNumber: number,
   copyFields?: (fieldIds:string[],includeLinkBorder?:boolean)=>Promise<void>) {
   const { tools } = view;
   const fields = kind === 'fields';

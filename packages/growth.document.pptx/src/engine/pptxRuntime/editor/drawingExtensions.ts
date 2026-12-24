@@ -52,13 +52,15 @@ export function extensionChange(shape: PresentationDrawing, command: Presentatio
     patch.drawingExtensions=Object.freeze(before.map(entry=>entry!==item ? entry :
       Object.freeze({...item,summary:Object.freeze({...summary,visible})})));
     if (field==='scene' || field==='format') {
-      const rewrite=<T>(current: {scene?:T;format?:T} | undefined, value:T)=>{
-        const next={...current};
-        if (visible) next[field]=value; else delete next[field];
-        return Object.keys(next).length ? Object.freeze(next) : undefined;
-      };
-      patch.appearance3d=rewrite(shape.appearance3d,item.value);
-      patch.drawing3dMarkup=rewrite(shape.drawing3dMarkup,item.exposed);
+      const appearance = { ...shape.appearance3d };
+      const markup = { ...shape.drawing3dMarkup };
+      if (item.field === 'scene' && visible && item.value) appearance.scene = item.value;
+      else if (item.field === 'format' && visible && item.value) appearance.format = item.value;
+      else delete appearance[field];
+      if (visible) markup[field] = item.exposed;
+      else delete markup[field];
+      patch.appearance3d = Object.keys(appearance).length ? Object.freeze(appearance) : undefined;
+      patch.drawing3dMarkup = Object.keys(markup).length ? Object.freeze(markup) : undefined;
     } else {
       if (item.field === 'effects') patch.effects = visible ? item.value : Object.freeze([]);
       else if (item.field === 'line') patch.line = visible ? item.value : Object.freeze({kind:'none',alignment:'ctr',width:0});

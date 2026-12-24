@@ -1,3 +1,6 @@
+import type { WordTools, WordRibbonCommand } from './word-tools.js';
+import { type WordFieldRequest } from './word-field-controller.js';
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import { wordReading } from './word-reading.js';
 import { wordContextMenu, type WordQuickSelection } from './word-context-menu.js';
 import { wordPasteFormats, createWordCopySelection } from './word-clipboard.js';
@@ -40,7 +43,7 @@ export type WordInteractionHost = {
   closeStory(): void;
   openProperties(): void;
   reference(target: Element, separated?: boolean): MenuAction | undefined;
-  settleFields(command: Fields): Promise<Fields>;
+  settleFields(command: WordFieldRequest): Promise<WordDocumentEditCommand>;
   resource(id: string): Promise<{ mime: string; base64: string }>;
 };
 
@@ -170,15 +173,15 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     const first=itemAt(parts, 0);
     const id=text(first.paragraph?.id);
     const replacement=action==='replace'?value??'':'';
-    const command: Fields | undefined = action==='font' ? wordRunFormatting(parts).patch({fontFamily:value})
+    const command = action==='font' ? wordRunFormatting(parts).patch(optionalField('fontFamily',value))
       : action !== 'delete' && action!=='replace' ? wordRunFormatting(parts).toggle(action)
-      : guarded ? { kind:'document.batch',commands:[...parts].reverse().map(({paragraph,start,end})=>({
-        kind:'word.editTextSelection',paragraphId:paragraph?.id,startOffset:start,endOffset:end,text:replacement,
+      : guarded ? { kind:'document.batch' as const,commands:[...parts].reverse().map<WordDocumentEditCommand>(({paragraph,start,end})=>({
+        kind:'word.editTextSelection',paragraphId:text(paragraph?.id),startOffset:start,endOffset:end,text:replacement,
       })) }
-      : { kind: 'word.replaceFoundRanges', replacement, ranges: parts.map(({ paragraph, start, end }) => ({
+      : { kind: 'word.replaceFoundRanges' as const, replacement, ranges: parts.map(({ paragraph, start, end }) => ({
         paragraphId: text(paragraph?.id), startOffset: start, endOffset: end, expected: text(paragraph?.text).slice(start, end),
       })) };
-    if (!command) return;
+    if (!command || command.kind==='word.setTypingFormat') return;
     return async () => {
       if (!wordEditable() || context.lifetime.aborted || context.document?.revision !== revision) return;
       const at=first.start+replacement.length;
@@ -195,13 +198,14 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
       wordNodes.get(text(paragraph?.id))?.text === paragraph?.text);
   }
 
-  function wordQuickTools(selection: WordQuickSelection, reopen = false): OfficeTools {
-    return new OfficeTools(app, async native => {
+  function wordQuickTools(selection: WordQuickSelection, reopen = false): WordTools {
+    return new OfficeTools<WordRibbonCommand>(app, async native => {
       if (!await prepareWordQuickAction(selection)) return;
       const range = selection.range;
       wordEditing.edits.selection = range;
       try {
-        await context.write({ command: native }, { before: range, after: range });
+        if (native.kind === 'word.setTypingFormat' || native.kind === 'word.insertLineBreak') await tools.dispatch(native);
+        else await context.write({ command: native }, { before: range, after: range });
         if (reopen) showWordFormatBar();
       } finally {
         if (wordEditing.edits.selection === range) wordEditing.edits.selection = undefined;
@@ -382,7 +386,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
     const fieldId = source?.dataset.wordAutoTextField;
     const field = wordEditable() && context.model.trackChanges !== true && fieldId
       ? list(context.model.fields).find(item => item.id === fieldId) : undefined;
-    const choices = list(obj(field?.interactive).options);
+    const choices = fieldId ? list(obj(field?.interactive).options) : [];
     const names = new Map<string,number>();
     for (const item of choices) names.set(text(item.name), (names.get(text(item.name)) ?? 0) + 1);
     if (!actions.length && !reference && !choices.length) return;
@@ -392,7 +396,7 @@ export function createWordSelectionCommands(context: WordEditingContext, wordEdi
       ...(reference ? [reference] : []),
       ...choices.map(choice => ({ label: names.get(text(choice.name)) === 1 ? text(choice.name)
         : text(choice.name) + ' · ' + (text(choice.category) || text(choice.id)),
-        run: () => app.act(() => tools.dispatch({ kind: 'word.selectAutoTextFieldEntry', fieldId, entryId: choice.id })), })),
+        run: () => app.act(() => tools.dispatch({ kind: 'word.selectAutoTextFieldEntry', fieldId:text(fieldId), entryId: text(choice.id) })), })),
     ], { word: true, ...optionalField('toolbar', wordTableMenuToolbar(target)) });
   }
 

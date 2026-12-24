@@ -1,8 +1,8 @@
+import type { WordTools } from './word-tools.js';
 import { resolveWordThemeColor, type WordThemeColors } from '@mokrew/docx-shared/theme-tone';
 import { tableStylePresets, standardTablePresets, otherTablePresets } from './word-table-presets.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { itemAt, isList, type Fields, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Paint = { fill?: string; edge?: string };
 const child = (node:unknown, name:string) => records(object(node).children).find(n=>n.name===name);
@@ -49,7 +49,7 @@ function tablePaint(style:Fields, look:Fields, colors:WordThemeColors) {
   };
 }
 
-export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fields, readOnly:boolean) {
+export function wordTableStyleGallery(tools:WordTools, word:Fields, table:Fields, readOnly:boolean) {
   const styles = records(object(word.styleSheet).styles).filter(s=>s.type==='table' && s.id);
   const quick = element('div','word-quick-styles word-table-gallery');
   const look = object(table.look);
@@ -59,7 +59,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     const token=index?'accent'+index:'dk1';
     return solidColor(resolveWordThemeColor(colors,token) ?? colors.palette[token]);
   };
-  const set = (styleId:unknown) => ({kind:'word.setTableProperties',tableId:table.id,properties:{styleId}});
+  const set = (styleId:string|null) => ({kind:'word.setTableProperties' as const,tableId:stringValue(table.id),properties:{styleId}});
   const restores:(()=>void)[] = [];
   let owner:HTMLElement|undefined;
   let origin:Element|null=null;
@@ -113,7 +113,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     const control=button(name,()=>{
       reset();
       if (popup) tools.app.popups.close();
-      if (item.id!==table.styleId) tools.app.act(()=>tools.dispatch(set(item.id)));
+      if (item.id!==table.styleId) tools.app.act(()=>tools.dispatch(set(stringValue(item.id))));
     });
     control.disabled=readOnly;
     control.dataset.wordTableStyle=stringValue(item.id);
@@ -228,7 +228,8 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
       ['horizontalBanding',['隔行','Banded rows']],['verticalBanding',['隔列','Banded columns']],
       ['lastRow',['末行','Last row']],['lastColumn',['末列','Last column']],
     ] as const;
-    const draft=Object.fromEntries(choices.map(([key])=>[key,!!look[key]]));
+    const draft={firstRow:!!look.firstRow,firstColumn:!!look.firstColumn,lastRow:!!look.lastRow,
+      lastColumn:!!look.lastColumn,horizontalBanding:!!look.horizontalBanding,verticalBanding:!!look.verticalBanding};
     const accentNodes:HTMLButtonElement[]=[];
     for(let i=0;i<=6;i++){
       const name=tools.label(i?['强调色 '+i,'Accent '+i]:['黑色','Black']);
@@ -247,11 +248,11 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     }
     const apply=(item:Fields,diagonal=false)=>{
       reset();tools.app.popups.close();
-      const change={kind:'word.setTableProperties',tableId:table.id,properties:{styleId:item.id,look:{...draft}}};
+      const change={kind:'word.setTableProperties' as const,tableId:stringValue(table.id),properties:{styleId:stringValue(item.id),look:{...draft}}};
       const cell=records(records(table.rows)[0]?.cells)[0];
       if(diagonal&&cell){
         const edge={style:'single',size:.5,color:accentInk(accent)||'#000000'};
-        tools.app.act(()=>tools.dispatch({kind:'document.batch',commands:[change,{kind:'word.setTableCellProperties',tableId:table.id,cellId:cell.id,
+        tools.app.act(()=>tools.dispatch({kind:'document.batch',commands:[change,{kind:'word.setTableCellProperties',tableId:stringValue(table.id),cellId:stringValue(cell.id),
           properties:{borders:{...object(object(cell.directCellProperties).borders),diagonalDown:edge}}}]}));
       }else tools.app.act(()=>tools.dispatch(change));
     };

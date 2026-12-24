@@ -1,7 +1,7 @@
+import type { WordTools } from './word-tools.js';
 import { lineMarker, svg as svgNode } from '@mokrew/document/ui/office-svg';
 import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Shape = readonly [preset: string, chinese: string, english: string];
 
@@ -263,11 +263,11 @@ function preview(preset: string, label: string, gallery: boolean, tail=false) {
   return host;
 }
 
-export const wordCanvasDrawing=(tools:OfficeTools)=>({
-  kind:'word.insertCanvas',name:tools.label(['绘图画布','Drawing canvas']),width:300,height:180,
+export const wordCanvasDrawing=(tools:WordTools)=>({
+  kind:'word.insertCanvas' as const,name:tools.label(['绘图画布','Drawing canvas']),width:300,height:180,
 });
 
-export function wordShapeMenu(tools: OfficeTools, place: (geometry: string, name: string, tailEnd?: string) => void): MenuAction[] {
+export function wordShapeMenu(tools: WordTools, place: (geometry: string, name: string, tailEnd?: string) => void): MenuAction[] {
   const item = ([geometry, zh, en]: Shape, gallery: boolean): MenuAction => {
     const label = tools.label([zh, en]);
     return { label, run: () => place(geometry, label), sample: () => preview(geometry, label, gallery) };

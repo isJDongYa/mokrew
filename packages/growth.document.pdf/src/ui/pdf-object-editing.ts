@@ -1,3 +1,4 @@
+import { pdfOperation, projectedPdfEdit, pdfId, readPdfTarget, type PdfEdit, type PdfOperationInput } from './pdf-edit.js';
 import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { captureDocumentRevision } from '@mokrew/document/ui/document-output';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
@@ -19,7 +20,7 @@ type ObjectHost = PdfOutputHost & MenuHost & {
   runCommand(tab:string, command:string): void;
   choose: OfficeView['file'];
   select(pick: PdfSelection): void;
-  apply(edit: Fields): Promise<void>;
+  apply(edit: PdfEdit): Promise<void>;
   reveal(): void;
   refresh(): void;
 };
@@ -88,7 +89,7 @@ export function createPdfObjectEditing(host: ObjectHost, mode: { readonly fillin
     }
     const pending = active && label ? { owner: source.id, revision: source.revision, field: active, label } : undefined;
     focus = pending;
-    try { await host.apply(edit) }
+    try { await host.apply(projectedPdfEdit(edit)) }
     catch (error) { if (focus === pending) focus = undefined; throw error }
     if (pending && focus === pending) {
       if (host.document?.revision === pending.revision || host.document?.id !== pending.owner) focus = undefined;
@@ -156,7 +157,7 @@ export function createPdfObjectEditing(host: ObjectHost, mode: { readonly fillin
         return stringValue(response.content.image);
       }, async fit => {
         check();
-        await host.apply(edit(fit));
+        await host.apply(pdfOperation(edit(fit)));
       });
     });
   }
@@ -164,12 +165,12 @@ export function createPdfObjectEditing(host: ObjectHost, mode: { readonly fillin
   function cropImage(page: number, image: Fields) {
     app.popups.closeAll();
     if (!canModify()) return;
-    const selected = { pageNumber: page, imageName: image.name, target: image.editTarget };
+    const selected = { pageNumber: page, imageName: pdfId(image.name), target: readPdfTarget(image.editTarget) };
     const version = captureDocumentRevision(host, changed().message);
     const opened = host.reader?.beginImageCrop(page, image, async (crop, move) => {
       version.check();
       if (!canModify()) throw changed();
-      const clip = { operation: 'setImageCrop', ...selected, ...crop };
+      const clip: PdfOperationInput = { operation: 'setImageCrop', ...selected, ...crop };
       await host.apply(move ? { operation: 'batch', edits: [{ operation: 'setImagePlacement', ...selected, ...move }, clip] } : clip);
     });
     if (!opened) app.alert(local(['当前图片尚未完成渲染或无法在页上裁剪。','This image is still rendering or does not support cropping on the page.']));

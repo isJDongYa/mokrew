@@ -1,7 +1,8 @@
+import type { WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordRibbonCommand, WordTools } from './word-tools.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
-import { omitUndefined, optionalField, itemAt, type Fields, stringValue } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, stringValue } from '@mokrew/contracts/field-values';
 
 export type Values = Record<string,string>;
 export type WordSettingsDraft = { page:number; values:Values };
@@ -36,7 +37,7 @@ export type Page = {
 };
 export const pts = (cm:number) => Math.round(cm*72/2.54*20)/20;
 export const cm = (pt:number) => Number((pt*2.54/72).toFixed(2));
-export const changes = (commands:Fields[]):Fields => commands.length === 1 ? itemAt(commands, 0) : {kind:'document.batch',commands};
+export const changes = (commands:WordDocumentEditCommand[]):WordDocumentEditCommand => commands.length === 1 ? itemAt(commands, 0) : {kind:'document.batch',commands};
 export const opt = (...items: [string,string,string][]) => items.map(([value,zh,en]) => [value,[zh,en]] as const);
 export const unit = (key:string, title:Caption, value:unknown, min = 0, max = 1584):Field =>
   ({key,title,value,type:'number',min,max});
@@ -60,10 +61,10 @@ export function preserveWordSettings(host:HTMLElement) {
 }
 
 // Only changed, enabled fields are written. Blank mixed selections and inherited values are not defaults.
-export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Caption, pages:Page[],
-  submit:(values:Values, dirty:Set<string>) => Fields | Promise<Fields> | undefined,
+export function openWordSettings(tools:WordTools, owner:HTMLElement, title:Caption, pages:Page[],
+  submit:(values:Values, dirty:Set<string>) => WordRibbonCommand | Promise<WordRibbonCommand> | undefined,
   preview?:(node:HTMLElement, values:Values, dirty:ReadonlySet<string>) => void, restore?:()=>void, committed?: (values:Values)=>void,
-  insert?:(values:Values,dirty:Set<string>,index:number)=>Fields|undefined, windows?:WordSettingsSwitch) {
+  insert?:(values:Values,dirty:Set<string>,index:number)=>WordRibbonCommand|undefined, windows?:WordSettingsSwitch) {
   const text = (name:Caption) => tools.label(name);
   const dialog = element('dialog','word-settings');
   const form = element('form');
@@ -372,14 +373,14 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
   return dialog;
 }
 
-export function wordLauncher(tools:OfficeTools, caption:Caption, open:(anchor:HTMLElement)=>void, enabled:boolean) {
+export function wordLauncher(tools:WordTools, caption:Caption, open:(anchor:HTMLElement)=>void, enabled:boolean) {
   const trigger = tools.action(caption,'square-arrow-out-down-right',open,{compact:true,disabled:!enabled});
   trigger.classList.add('word-settings-launcher');
   trigger.setAttribute('aria-haspopup','dialog');
   return trigger;
 }
 
-export function wordCentimeters(tools:OfficeTools, items:readonly { name:Caption; value?:number; disabled?:boolean; wheel?:boolean; update:(pt:number)=>Fields }[],
+export function wordCentimeters(tools:WordTools, items:readonly { name:Caption; value?:number; disabled?:boolean; wheel?:boolean; update:(pt:number)=>WordDocumentEditCommand }[],
   enabled:boolean, increment=.01) {
   const rows = element('div','word-centimeters');
   for (const item of items) {

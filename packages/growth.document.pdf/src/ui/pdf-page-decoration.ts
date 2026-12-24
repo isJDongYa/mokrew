@@ -1,3 +1,4 @@
+import { projectedPdfEdit, type PdfEdit } from './pdf-edit.js';
 import {watermarkStyleControls,type WatermarkImage} from './pdf-watermark-styles.js';
 import { element, field, input } from '@mokrew/workbench/ui/elements';
 import { itemAt, isList, numeric, records, stringValue } from '@mokrew/contracts/field-values';
@@ -85,7 +86,7 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
   return commands.length === 1 ? itemAt(commands, 0) : { operation:'batch',edits:commands };
 }
 
-export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DOMRect,
+export function showPdfDecorationForm(tools:OfficeTools<PdfEdit>, anchor:HTMLElement | DOMRect,
   fields:OfficeField[], prepare:(values:Record<string,string>)=>Fields, inspect:PdfDecorationPreview,
   options:{page:number;total:number;signal:AbortSignal;automatic?:boolean;note?:string;watermarkImage?:WatermarkImage;commit?:(edit:Fields)=>Promise<void>}): void {
   if (options.signal.aborted) return;
@@ -211,7 +212,7 @@ export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DO
       try {
         const edit=prepare(values());
         if(options.commit)await options.commit(edit);
-        else await tools.dispatch(edit);
+        else await tools.dispatch(projectedPdfEdit(edit));
         if (panel.isConnected) tools.app.popups.close();
       } catch(error) {
         status.textContent=error instanceof Error ? error.message : String(error);

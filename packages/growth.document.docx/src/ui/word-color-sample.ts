@@ -1,7 +1,7 @@
+import type { WordTools } from './word-tools.js';
 import { wordCanvasContext } from './word-dom.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export type WordColorSampler = (apply:(hex:string)=>void,release?:()=>void)=>void;
 
@@ -24,7 +24,7 @@ function sampledRgb(canvas:HTMLCanvasElement,x:number,y:number,hit:Element,page:
 
 // Only sample the visible paper. The desktop's existing page clip verifies
 // the renderer, the owner and the intersection before returning any pixels.
-export function sampleWordColor(root:HTMLElement,life:AbortSignal,tools:OfficeTools,valid:()=>boolean,
+export function sampleWordColor(root:HTMLElement,life:AbortSignal,tools:WordTools,valid:()=>boolean,
   apply:(hex:string)=>void,release?:()=>void) {
   const capture=window.mokrew?.wordClip?.bind(window.mokrew);
   if(life.aborted||!valid()||root.hasAttribute('data-word-clipping')||!capture){

@@ -25,10 +25,9 @@ const cameras = new Set([
   'orthographicFront',
 ]);
 
-type Fields = Record<string, unknown>;
-type Edit = { shapeId: string; aspect: 'format' | 'rotation' | 'lighting'; settings: Fields | null };
-type Markup = Readonly<{ scene?: OoxmlElement; format?: OoxmlElement; styleIndex?: number }>;
-type Shape = Readonly<{ type: string; pictureSources?: unknown; locks?: { noSelect?: boolean; noRot?: boolean }; drawing3dMarkup?: Markup }>;
+type Edit = ReturnType<typeof import('./commandInputs.js').readDrawing3d>;
+type Shape = Pick<import('../presentationTypes.js').PresentationDrawing, 'type' | 'pictureSources' | 'locks' | 'drawing3dMarkup'>;
+type Rotation = Pick<NonNullable<Extract<Edit, { aspect: 'rotation' }>['settings']>, 'latitude' | 'longitude' | 'revolution'>;
 type Profile = Readonly<{ drawingml: string; presentationml: string }>;
 const formatOrder = ['bevelT','bevelB','extrusionClr','contourClr','extLst'];
 
@@ -88,11 +87,11 @@ function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edi
   function namespace(node: OoxmlElement) {
     setOoxmlAttribute(node,ooxmlName('xmlns','a',OOXML_NAMESPACE.xmlns),profile.drawingml);
   }
-  function setNumber(target: OoxmlElement, values: Fields, field: string, key: string, factor: number, min: number, max: number) {
-    if (values[field] !== undefined) attr(target,key,Math.round(range(values[field],field,min,max)*factor));
+  function setNumber(target: OoxmlElement, value: number | undefined, field: string, key: string, factor: number, min: number, max: number) {
+    if (value !== undefined) attr(target,key,Math.round(range(value,field,min,max)*factor));
   }
-  function setRotation(parent: OoxmlElement, values: Fields) {
-    if (!['latitude','longitude','revolution'].some(field => values[field] !== undefined)) return;
+  function setRotation(parent: OoxmlElement, values: Rotation) {
+    if (values.latitude === undefined && values.longitude === undefined && values.revolution === undefined) return;
     const existing = child(parent,'rot');
     const rotation = existing ?? ensure(parent,'rot',['extLst']);
     for (const [field,key] of [['latitude','lat'],['longitude','lon'],['revolution','rev']] as const) {
@@ -101,7 +100,7 @@ function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edi
       attr(rotation,key,((Math.round(degrees*60000)%21600000)+21600000)%21600000);
     }
   }
-  function replaceColor(parent: OoxmlElement, local: string, value: unknown) {
+  function replaceColor(parent: OoxmlElement, local: string, value: string | null | undefined) {
     if (value === undefined) return;
     const old = child(parent,local);
     if (old) removeNode(parent,old);
@@ -121,9 +120,9 @@ function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edi
     } else {
       const format = old ?? ensure(properties,'sp3d',['extLst']);
       namespace(format);
-      setNumber(format,settings,'depth','z',12700,-1000,1000);
-      setNumber(format,settings,'extrusion','extrusionH',12700,0,1000);
-      setNumber(format,settings,'contourWidth','contourW',12700,0,1000);
+      setNumber(format,settings.depth,'depth','z',12700,-1000,1000);
+      setNumber(format,settings.extrusion,'extrusion','extrusionH',12700,0,1000);
+      setNumber(format,settings.contourWidth,'contourWidth','contourW',12700,0,1000);
       if (settings.material !== undefined) attr(format,'prstMaterial',choice(settings.material,materials,'3D material'));
       for (const [field, local] of [['bevelTop','bevelT'],['bevelBottom','bevelB']] as const) {
         const value = settings[field];
@@ -133,8 +132,8 @@ function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edi
           const bevel = before ?? ensure(format,local,formatOrder.slice(formatOrder.indexOf(local)+1));
           const options = value;
           if (options.preset !== undefined) attr(bevel,'prst',choice(options.preset,bevels,'bevel'));
-          setNumber(bevel,options,'width','w',12700,0,500);
-          setNumber(bevel,options,'height','h',12700,0,500);
+          setNumber(bevel,options.width,'width','w',12700,0,500);
+          setNumber(bevel,options.height,'height','h',12700,0,500);
         } else if (value !== undefined && value !== null) throw new TypeError('Invalid PPTX bevel');
       }
       replaceColor(format,'extrusionClr',settings.extrusionColor);
@@ -163,8 +162,8 @@ function patchDrawing3d(properties: OoxmlElement, profile: Profile, command: Edi
         if (rotation) removeNode(camera,rotation);
       } else {
         if (settings.preset !== undefined) attr(camera,'prst',choice(settings.preset,cameras,'camera'));
-        setNumber(camera,settings,'fieldOfView','fov',60000,1,179);
-        setNumber(camera,settings,'zoom','zoom',1000,1,400);
+        setNumber(camera,settings.fieldOfView,'fieldOfView','fov',60000,1,179);
+        setNumber(camera,settings.zoom,'zoom','zoom',1000,1,400);
         setRotation(camera,settings);
       }
     } else if (settings === null) {

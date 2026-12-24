@@ -1,6 +1,6 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
 
 type Insertion = {
   table: HTMLTableElement;
@@ -8,12 +8,12 @@ type Insertion = {
   axis: 'row' | 'column';
   rtl: boolean;
   append?: boolean;
-  command: Fields;
+  command: WordCommand<'word.insertTableRow' | 'word.insertTableColumn'>;
 };
 
 export function wordTableInsertTargets(root: HTMLElement, overlay: HTMLElement, signal: AbortSignal, options: {
   label: (caption: Caption) => string;
-  commit: (command: Fields) => void;
+  commit: (command: WordCommand<'word.insertTableRow' | 'word.insertTableColumn'>) => void;
   fragments: (table: HTMLTableElement) => HTMLTableElement[];
 }) {
   const line = element('div', 'word-table-insert-guide');

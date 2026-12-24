@@ -1,3 +1,4 @@
+import type { WordRibbonCommand } from './word-tools.js';
 import { optionalField, itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { chapterMoves } from '@mokrew/docx-shared/chapter-move';
 import { bookmarkActions } from './word-bookmark-controls.js';
@@ -242,7 +243,7 @@ export function createWordNavigation(options: WordNavigationHost) {
         sectionRows.push(row);
         sectionPane.append(row);
       }
-      const bookmarkTools = canEditNavigation ? new OfficeTools(app, commit) : undefined;
+      const bookmarkTools = canEditNavigation ? new OfficeTools<WordRibbonCommand>(app, commit) : undefined;
       const bookmarkPane = element('div','word-navigation-bookmarks');
       if (!namedBookmarks.length) bookmarkPane.append(element('p','',local(['没有书签','No bookmarks'])));
       for (const bookmark of namedBookmarks) {

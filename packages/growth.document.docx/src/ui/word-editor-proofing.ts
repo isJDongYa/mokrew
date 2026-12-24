@@ -1,4 +1,4 @@
-import { itemAt, object as obj, stringValue as text } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as obj, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WordCheck } from './word-proofing-rules.js';
 import { button, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -159,7 +159,7 @@ export function createWordProofing(context: WordEditingContext, selection: Retur
         throw new Error(local(['文稿已更改，请重新选择文字。','Document changed. Select the text again.']));
       return context.write({command:{
         kind:'word.setRunFormat',paragraphId:id,startOffset:start===end?0:start,
-        endOffset:start===end?length:end, format:{language:locale?.trim()},
+        endOffset:start===end?length:end, format:optionalField("language",locale?.trim()),
       }},before?{before,after:before}:undefined);
     });
   }

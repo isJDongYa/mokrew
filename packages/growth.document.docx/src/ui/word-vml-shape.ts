@@ -1,6 +1,7 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { flag, openWordSettings, unit } from './word-settings.js';
 
 const editableShapes = new WeakMap<Element, Fields>();
@@ -68,7 +69,7 @@ export function renderWordVmlShape(drawing: Fields, label: string, editable=fals
   return frame;
 }
 
-export function wordVmlResize(target:Element, tools:OfficeTools, owner:HTMLElement, valid:()=>boolean) {
+export function wordVmlResize(target:Element, tools:WordTools, owner:HTMLElement, valid:()=>boolean) {
   const shape = editableShapes.get(target);
   if (!shape) return;
   const width=numeric(shape.width), height=numeric(shape.height);
@@ -87,7 +88,8 @@ export function wordVmlResize(target:Element, tools:OfficeTools, owner:HTMLEleme
   }], (values,dirty) => {
     if (!valid()) throw new Error(tools.label(['文档已更改，请重新选择图形','The document changed. Select the shape again.']));
     const resize = center && values.center==='true';
-    const command:Fields = {kind:'word.updateDrawing',drawingId:shape.drawingId};
+    type DrawingEdit = WordCommand<'word.updateDrawing'>;
+    const command:{-readonly [K in keyof DrawingEdit]:DrawingEdit[K]} = {kind:'word.updateDrawing',drawingId:stringValue(shape.drawingId)};
     if (dirty.has('width')) {
       command.width=Number(values.width);
       if (resize) command.horizontalOffset=numeric(shape.horizontalOffset)+(width-Number(values.width))/2;

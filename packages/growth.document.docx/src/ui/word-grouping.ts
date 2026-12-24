@@ -1,3 +1,4 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
 import { optionalField, itemAt, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTab } from '@mokrew/document/ui/office-ribbon';
@@ -96,7 +97,7 @@ export function wordCanGroup(drawing: Fields): boolean {
 }
 
 export function wordGroupSelection(root: HTMLElement, change: (active: boolean) => void, editable: () => boolean,
-  label: (caption: Caption) => string, commit: (command: Fields) => void, pick: {
+  label: (caption: Caption) => string, commit: (command: WordCommand<'word.setImageProperties' | 'word.transformGroupMembers' | 'document.batch'>) => void, pick: {
     picture: (node:HTMLElement)=>void;
     cells: (first:HTMLTableCellElement,last:HTMLTableCellElement)=>void;
   }) {
@@ -196,16 +197,19 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     if (outer && path?.length) chooseChild(outer,path.join('/'),false);
     else { resetChildren(); showOutline(); change(true); outer?.focus({preventScroll:true}) }
   }
-  function memberOperation(operation:string,minimum=1) {
+  function memberTarget(minimum=1) {
     const [outer]=selected;
     if (!editable() || !outer || !root.contains(outer) || selected.size!==1 || children.size<minimum) return;
+    const drawingId=outer.dataset.wordGroupMember;
+    if (!drawingId) return;
     const paths=[...children].map(n=>(n.dataset.wordGroupChild ?? '').split('/'));
-    return {kind:'word.transformGroupMembers',drawingId:outer.dataset.wordGroupMember,parentIds:itemAt(paths, 0).slice(0,-1),
-      drawingIds:paths.map(path=>path.at(-1)),operation};
+    const drawingIds=paths.map(path=>itemAt(path,path.length-1));
+    if (drawingIds.some(id=>!id)) return;
+    return {kind:'word.transformGroupMembers' as const,drawingId,parentIds:itemAt(paths, 0).slice(0,-1),drawingIds};
   }
   function moveMembers(delta:{deltaX:number;deltaY:number}) {
-    const command=memberOperation('move');
-    if (command && (delta.deltaX || delta.deltaY)) commit({...command,...delta});
+    const command=memberTarget();
+    if (command && (delta.deltaX || delta.deltaY)) commit({...command,operation:'move',...delta});
   }
   root.addEventListener('pointerdown',event=>{
     if (boxActive() || !editable() || event.button!==0 || event.altKey || event.shiftKey || event.ctrlKey || event.metaKey
@@ -372,7 +376,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
       const { factor, x, y } = geometry(next);
       finish(true);
       if (!moved || Math.abs(factor - 1) < .001 && Math.hypot(x, y) < .1) return;
-      const commands = items.map(item => ({
+      const commands = items.map<WordCommand<'word.setImageProperties'>>(item => ({
         kind: 'word.setImageProperties', drawingId: item.id,
         horizontalOffset: wordFloatingOffset(item, 'x', pivot.x + (item.x - pivot.x) * factor + x / scale),
         verticalOffset: wordFloatingOffset(item, 'y', pivot.y + (item.y - pivot.y) * factor + y / scale),
@@ -488,7 +492,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     const positioned=active.map(wordFloatingPlacement).filter(item=>item!==undefined);
     const reference=active.length>1?preferredReference:'page';
     const ready=positioned.length===active.length && positioned.length>0;
-    const batch=(commands:Fields[])=>commands.length>1?{kind:'document.batch',commands}:commands[0];
+    const batch=(commands:WordCommand<'word.setImageProperties'>[])=>commands.length>1?{kind:'document.batch' as const,commands}:commands[0];
     const aligned = (axis:'x'|'y',edge:0|.5|1|'distribute')=>{
       if (!ready || edge==='distribute' && positioned.length<3) return;
       const size=axis==='x'?'width':'height';
@@ -525,8 +529,8 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
         return [{kind:'word.setImageProperties',drawingId:item.id,width:width*.75,height:height*.75}];
       }));
     };
-    const turn=(by:number)=>positioned.length && positioned.length===active.length && !active.some(node=>node.hasAttribute('data-word-canvas')) ? {kind:'document.batch',commands:positioned.map(item=>({
-      kind:'word.setImageProperties',drawingId:item.id,rotation:((item.rotation*180/Math.PI+by)%360+360)%360,
+    const turn=(by:number)=>positioned.length && positioned.length===active.length && !active.some(node=>node.hasAttribute('data-word-canvas')) ? {kind:'document.batch' as const,commands:positioned.map(item=>({
+      kind:'word.setImageProperties' as const,drawingId:item.id,rotation:((item.rotation*180/Math.PI+by)%360+360)%360,
     }))}:undefined;
     return {aligned,turn,matchSize,reference,setReference(value:AlignmentReference) {
       if (ready && active.every(node=>selected.has(node) && root.contains(node))) {
@@ -537,11 +541,11 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
   }
   function homeArrangement() {
     const active = editable() && !children.size ? [...selected].filter(node=>root.contains(node) && !node.hasAttribute('data-word-group-inline')) : [];
-    const ids = active.map(node=>node.dataset.wordGroupMember);
+    const ids = active.flatMap(node=>node.dataset.wordGroupMember ? [node.dataset.wordGroupMember] : []);
     return { ...arrangement(active), count:ids.length,
-      group:ids.length>1&&!active.some(node=>node.hasAttribute('data-word-canvas'))?{kind:'word.groupShapes',drawingIds:ids}:undefined,
+      group:ids.length>1&&!active.some(node=>node.hasAttribute('data-word-canvas'))?{kind:'word.groupShapes' as const,drawingIds:ids}:undefined,
       ungroup:ids.length===1 && active[0]?.dataset.wordGroupKind==='shape-group'
-        ? {kind:'word.ungroupShapes',drawingId:ids[0]} : undefined };
+        ? {kind:'word.ungroupShapes' as const,drawingId:itemAt(ids,0)} : undefined };
   }
 
   function ribbon(view: WordWorkbench): OfficeTab | undefined {
@@ -550,7 +554,10 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     const tools = view.tools;
     const nested=[...children].filter(n=>root.contains(n));
     if (nested.length && active.length===1) {
-      const op=(operation:string,minimum=2)=>memberOperation(operation,minimum);
+      const op=(operation:Exclude<WordCommand<'word.transformGroupMembers'>['operation'],'move'>,minimum=2) => {
+        const target = memberTarget(minimum);
+        return target && {...target,operation};
+      };
       const names=nested.map(node=>node.dataset.wordGroupLabel).join('、');
       return {...tools.tab('word-shapes',['图形格式','Shape format'],
         tools.group(['组内选择','Group selection'],

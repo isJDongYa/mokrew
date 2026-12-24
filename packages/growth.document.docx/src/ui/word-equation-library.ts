@@ -1,26 +1,28 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import type { WordCommand, WordMathExpressionEdit } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { readWordPreference, wordValues } from './word-values.js';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-type Term=string|Fields;
+type Term=string|WordMathExpressionEdit;
+type NaryOperator=Extract<WordMathExpressionEdit,{kind:'nary'}>['operator'];
+type Accent=Extract<WordMathExpressionEdit,{kind:'accent'}>['accent'];
 type Tile={name:string;view:string;value:Term};
 type Group=[string,Tile[]];
 const tile=(name:string,view:string,value:Term):Tile=>({name,view,value});
-const seq=(...items:Term[])=>({kind:'sequence',items});
-const frac=(numerator:Term='',denominator:Term='',style='bar')=>({kind:'fraction',numerator,denominator,style});
-const root=(radicand:Term='',degree?:string)=>({kind:'radical',radicand,degree});
-const pow=(base:Term='',superscript:Term='')=>({kind:'superscript',base,superscript});
-const sub=(base:Term='',subscript:Term='')=>({kind:'subscript',base,subscript});
-const limits=(expression:Term,limit:Term,position='lower')=>({kind:'limit',expression,limit,position});
-const func=(name:Term,argument:Term='')=>({kind:'function',name,argument});
-const fence=(open:string,close:string,...items:Term[])=>({kind:'fence',open,close,items:items.length?items:['']});
-const matrix=(rows:string[][])=>({kind:'matrix',rows});
-const nary=(operator:string,i:number)=>({kind:'nary',operator,placement:i===2||i===4?'stack':'side',
+const seq=(...items:Term[]):WordMathExpressionEdit=>({kind:'sequence',items});
+const frac=(numerator:Term='',denominator:Term='',style:NonNullable<Extract<WordMathExpressionEdit,{kind:'fraction'}>['style']>='bar'):WordMathExpressionEdit=>({kind:'fraction',numerator,denominator,style});
+const root=(radicand:Term='',degree?:string):WordMathExpressionEdit=>({kind:'radical',radicand,...optionalField('degree',degree)});
+const pow=(base:Term='',superscript:Term=''):WordMathExpressionEdit=>({kind:'superscript',base,superscript});
+const sub=(base:Term='',subscript:Term=''):WordMathExpressionEdit=>({kind:'subscript',base,subscript});
+const limits=(expression:Term,limit:Term,position:'lower'|'upper'='lower'):WordMathExpressionEdit=>({kind:'limit',expression,limit,position});
+const func=(name:Term,argument:Term=''):WordMathExpressionEdit=>({kind:'function',name,argument});
+const fence=(open:string,close:string,...items:Term[]):WordMathExpressionEdit=>({kind:'fence',open,close,items:items.length?items:['']});
+const matrix=(rows:string[][]):WordMathExpressionEdit=>({kind:'matrix',rows});
+const nary=(operator:NaryOperator,i:number):WordMathExpressionEdit=>({kind:'nary',operator,placement:i===2||i===4?'stack':'side',
   ...(i?{lower:''}:{}),...(i===1||i===2?{upper:''}:{}),operand:''});
-const opTiles=(ops:string,n=5)=>[...ops].flatMap(op=>['无界','侧限','上下限','右下限','下限'].slice(0,n)
+const opTiles=(ops:NaryOperator[],n=5)=>ops.flatMap(op=>['无界','侧限','上下限','右下限','下限'].slice(0,n)
   .map((name,i)=>tile(op+name,itemAt([op+' □',op+'ₐᵇ □','ᵇ'+op+'ₐ □',op+'ᵢ □',op+'₍ᵢ₎ □'], i),nary(op,i))));
 const sine=['sin','cos','tan','csc','sec','cot'];
 const trigs=(mode:'direct'|'inverse'|'hyperbolic')=>sine.map(s=>{
@@ -28,7 +30,7 @@ const trigs=(mode:'direct'|'inverse'|'hyperbolic')=>sine.map(s=>{
   const v=mode==='inverse'?name+'⁻¹':name;
   return tile(v,v+' □',func(mode==='inverse'?pow(name,'−1'):name));
 });
-const marks=(base:Term,accent='bar',position='top')=>({kind:'accent',base,accent,position});
+const marks=(base:Term,accent:Accent='bar',position:'top'|'bottom'='top'):WordMathExpressionEdit=>({kind:'accent',base,accent,position});
 const blankMatrix=(m:number,n:number,ones?:string)=>matrix(Array.from({length:m},(_,i)=>
   Array.from({length:n},(_,j)=>ones===undefined?'':i===j?'1':ones)));
 const pair=(chars:string)=>tile(chars,chars[0]+'□'+chars[1],fence(chars.charAt(0),chars.charAt(1)));
@@ -63,8 +65,8 @@ const formulas:Record<string,Group[]>={
     ['常用根式',[tile('求根公式','−b±√Δ / 2a',frac(seq('−b±',root(seq(pow('b','2'),'−4ac'))),'2a')),
       tile('平方和根式','√a²+b²',root(seq(pow('a','2'),'+',pow('b','2'))))]],
   ],
-  积分:[['积分',opTiles('∫∬∭',3)],['围道积分',opTiles('∮∯∰',3)]],
-  大型运算符:[['求和',opTiles('∑')],['乘积和副积',opTiles('∏∐')],['并集和交集',opTiles('⋃⋂')],['其他大型运算符',opTiles('⋁⋀⨁⨂')]],
+  积分:[['积分',opTiles(['∫', '∬', '∭'],3)],['围道积分',opTiles(['∮', '∯', '∰'],3)]],
+  大型运算符:[['求和',opTiles(['∑'])],['乘积和副积',opTiles(['∏', '∐'])],['并集和交集',opTiles(['⋃', '⋂'])],['其他大型运算符',opTiles(['⋁', '⋀', '⨁', '⨂'])]],
   括号:[
     ['方括号',['()','[]','{}','⟨⟩','⌊⌋','⌈⌉','||','‖‖','[)','(]','⟦⟧'].map(pair)],
     ['带分隔符的方括号',['()','[]','{}','⟨⟩'].flatMap(pair=>[2,3].map(n=>{
@@ -74,9 +76,9 @@ const formulas:Record<string,Group[]>={
   ],
   函数:[['三角函数',trigs('direct')],['反函数',trigs('inverse')],['双曲函数',trigs('hyperbolic')]],
   导数符号:[
-    ['导数符号',[...['dot','doubleDot','tripleDot','hat','check','acute','grave','breve','tilde','arrow','left','both']
+    ['导数符号',[...(['dot','doubleDot','tripleDot','hat','check','acute','grave','breve','tilde','arrow','left','both'] as const)
       .map((name,i)=>tile('重音 '+name,itemAt(['ẋ','ẍ','x⃛','x̂','x̌','x́','x̀','x̆','x̃','x⃗','x⃖','x⃡'], i),marks('',name))),
-      ...['top','bottom'].map(position=>tile(position==='top'?'上括弧':'下括弧',position==='top'?'⏞':'⏟',{kind:'group',character:'brace',position,expression:''}))]],
+      ...(['top','bottom'] as const).map(position=>tile(position==='top'?'上括弧':'下括弧',position==='top'?'⏞':'⏟',{kind:'group',character:'brace',position,expression:''}))]],
     ['带框公式',[tile('空框','▢',{kind:'box',style:'bordered',expression:''}),
       tile('带框等式','a²=b²+c²',{kind:'box',style:'bordered',expression:seq(pow('a','2'),'=',pow('b','2'),'+',pow('c','2'))})]],
     ['顶线和底线',[tile('顶线','x̄',marks('')),tile('底线','x̲',marks('','bar','bottom'))]],
@@ -90,7 +92,7 @@ const formulas:Record<string,Group[]>={
   ],
   运算符结构:[
     ['基本运算符',[':=','==','+=','−=','≡','≈','≜'].map(name=>tile(name,name,name==='≜'?limits('=','Δ','upper'):name))],
-    ['运算符结构',[...'←→↔⇐⇒⇔'].flatMap(s=>['upper','lower'].map(pos=>tile((pos==='upper'?'上':'下')+s,pos==='upper'?'ᵃ'+s:s+'ₐ',limits(s,'',pos))))],
+    ['运算符结构',[...'←→↔⇐⇒⇔'].flatMap(s=>(['upper','lower'] as const).map(pos=>tile((pos==='upper'?'上':'下')+s,pos==='upper'?'ᵃ'+s:s+'ₐ',limits(s,'',pos))))],
     ['常用运算符结构',['yields','Δ'].map(name=>tile(name,name+' →',limits('→',name,'upper')))],
   ],
   矩阵:[
@@ -112,7 +114,20 @@ const symbols:Record<string,string>={
   手写体:'𝒜ℬ𝒞𝒟ℰℱ𝒢ℋℐ𝒥𝒦ℒℳ𝒩𝒪𝒫𝒬ℛ𝒮𝒯𝒰𝒱𝒲𝒳𝒴𝒵𝒶𝒷𝒸𝒹ℯ𝒻𝓰𝒽𝒾𝒿𝓀𝓁𝓂𝓃ℴ𝓅𝓆𝓇𝓈𝓉𝓊𝓋𝓌𝓍𝓎𝓏',
   几何学:'∠∡∢⊾∟∥⊥△▽□◇○⌒≅∼∝',
 };
-export function wordEquationRecipes(tools:OfficeTools,at:Fields,slot?:Fields):MenuAction[] {
+function expressionFor(value: Term, selected?:string):WordMathExpressionEdit {
+  if (typeof value==='string') return {kind:'text',text:value};
+  if (selected) {
+    if ('radicand' in value && value.radicand==='') return {...value,radicand:selected};
+    if ('base' in value && value.base==='') return {...value,base:selected};
+    if ('numerator' in value && value.numerator==='') return {...value,numerator:selected};
+    if ('argument' in value && value.argument==='') return {...value,argument:selected};
+    if ('operand' in value && value.operand==='') return {...value,operand:selected};
+    if ('expression' in value && value.expression==='') return {...value,expression:selected};
+  }
+  return value;
+}
+
+export function wordEquationRecipes(tools:WordTools,at:{paragraphId:string;offset:number},slot?:WordCommand<'word.editMathSlot'>):MenuAction[] {
   const items=formulas.常用公式 ?? [];
   const templates=items.flatMap(([,tiles])=>tiles);
   const storage='mokrew.docx.math.favorites.v1';
@@ -121,7 +136,7 @@ export function wordEquationRecipes(tools:OfficeTools,at:Fields,slot?:Fields):Me
   const favorites=new Set(templates.filter(t=>wordValues(saved).includes(t.name)).map(t=>t.name));
   const option=(t:Tile)=>({
     label:t.name,shortcut:t.view,run:()=>tools.app.act(()=>tools.dispatch(slot?
-      {...slot,expression:t.value}:{kind:'word.insertMath',...at,expression:t.value})),
+      {...slot,expression:expressionFor(t.value)}:{kind:'word.insertMath',...at,expression:expressionFor(t.value)})),
   });
   return [
     ...items.map(([label,tiles])=>({label,run:()=>{},children:tiles.map(option)})),
@@ -138,8 +153,8 @@ export function wordEquationRecipes(tools:OfficeTools,at:Fields,slot?:Fields):Me
   ];
 }
 
-type Target=()=>Fields|undefined;
-export function equationLibrary(tools:OfficeTools,at:Fields,enabled:boolean,target:Target) {
+type Target=()=>WordCommand<'word.editMathSlot'>|undefined;
+export function equationLibrary(tools:WordTools,at:{paragraphId:string;offset:number},enabled:boolean,target:Target) {
   const panel=(name:string,items:Group[],glyphs=false)=>{
     const caption:Caption=[name,name];
     const control=tools.action(caption,'chevron-down',anchor=>{
@@ -158,13 +173,7 @@ export function equationLibrary(tools:OfficeTools,at:Fields,enabled:boolean,targ
         for(const {value,view,name:label} of tiles) {
           const card=button(label,()=>{
             tools.app.popups.close();
-            const expression:Fields=typeof value==='string'?{kind:'text',text:value}:{...value};
-            // Wrap selected content instead of discarding it when nesting.
-            if(slot?.expected && !glyphs){
-              for(const field of ['radicand','base','numerator','argument','operand','expression']){
-                if(expression[field]===''){expression[field]=slot.expected;break}
-              }
-            }
+            const expression=expressionFor(value,glyphs?undefined:slot?.expected);
             tools.app.act(()=>tools.dispatch(slot?
               glyphs?{...slot,text:String(slot.expected)+view}:{...slot,expression}
               :{kind:'word.insertMath',...at,expression}));

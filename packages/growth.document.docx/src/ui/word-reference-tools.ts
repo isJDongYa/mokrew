@@ -1,3 +1,6 @@
+import type { WordTools } from './word-tools.js';
+import { type WordFieldRequest } from './word-field-controller.js';
+import type { WordCommand, WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import { readWordPreference, wordValues } from './word-values.js';
 import { wordFieldTarget } from '@mokrew/docx-shared/bookmark-fields';
 import { captionReferenceParts, referenceNumber } from '@mokrew/docx-shared/reference-number';
@@ -5,7 +8,7 @@ import { button, element } from '@mokrew/workbench/ui/elements';
 import { wordMissingReferences } from './word-formatting-marks.js';
 import { optionalField, itemAt, isList, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import type { OfficeOption } from '@mokrew/document/ui/office-ribbon';
 import { changes, flag, openWordSettings, opt, type Values } from './word-settings.js';
 
 const levels:OfficeOption[] = Array.from({length:9},(_,i)=>[String(i+1),[String(i+1),String(i+1)]]);
@@ -24,7 +27,7 @@ function sequenceLabel(value:number,style:string) {
 // The parser exposes inline drawings separately from the paragraph that owns them.
 // Only offer to move a single, immediately adjacent figure caption. An ambiguous
 // match must leave the existing paragraphs alone.
-export function wordPictureCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,drawingId:string) {
+export function wordPictureCaptionDialog(tools:WordTools,anchor:HTMLElement,word:Fields,paragraphId:string,drawingId:string) {
   const insert=()=>wordCaptionDialog(tools,anchor,word,paragraphId,{objectKind:'picture',objectId:drawingId});
   const body=records(word.blocks).filter(b=>b.type==='paragraph'||b.type==='table');
   const index=body.findIndex(b=>b.id===paragraphId);
@@ -48,7 +51,7 @@ export function wordPictureCaptionDialog(tools:OfficeTools,anchor:HTMLElement,wo
     {key:'placement',title:['位置','Placement'],value:existing.placement,
       options:opt(['before','在所选对象上方','Above selection'],['after','在所选对象下方','Below selection'])},
   ]}],d=>d.placement===existing.placement?undefined:
-    {kind:'word.moveParagraphs',paragraphIds:[existing.id],targetParagraphId:paragraphId,position:d.placement},
+    {kind:'word.moveParagraphs',paragraphIds:[stringValue(existing.id)],targetParagraphId:paragraphId,position:d.placement==='before'?'before':'after'},
   node=>{node.textContent=existing.value});
   dialog.querySelector('.word-settings-footer')?.prepend(button(tools.label(['另插题注…','Insert another…']),()=>{
     dialog.close();
@@ -56,7 +59,7 @@ export function wordPictureCaptionDialog(tools:OfficeTools,anchor:HTMLElement,wo
   }));
 }
 
-export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,
+export function wordCaptionDialog(tools:WordTools,anchor:HTMLElement,word:Fields,paragraphId:string,
   target:{objectKind:string;objectId:string}) {
   const table=target.objectKind==='table';
   const categories=[tools.label(['图','Figure']),tools.label(['表','Table']),tools.label(['公式','Equation'])];
@@ -91,7 +94,7 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
     {key:'text',title:['题注文字','Caption text']},
   ]}],d=>{
     if (!valid(actual(d))) throw invalid();
-    return {kind:'word.insertCaption',paragraphId,...target,label:actual(d),placement:d.placement,format:d.format,text:d.text,
+    return {kind:'word.insertCaption',paragraphId,...target,label:actual(d),placement:d.placement??'after',...optionalField('format',d.format),text:d.text??'',
       ...(d.restartLevel ? {restartLevel:Number(d.restartLevel)} : {}),
       omitLabel:d.omitLabel==='true',omitSpace:d.omitSpace==='true'};
   },(node,d)=>{
@@ -167,8 +170,8 @@ function pageLabel(pane:Element|null,id:string) {
   return owner?.dataset.pageLabel ?? owner?.dataset.wordPageLabel ?? owner?.dataset.documentPage;
 }
 
-export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,table:Fields|undefined,
-  settle:(command:Fields)=>Promise<Fields>,figures=false,insertion?:Fields) {
+export function wordContentsDialog(tools:WordTools,anchor:HTMLElement,word:Fields,paragraphId:string,table:Fields|undefined,
+  settle:(command:WordFieldRequest)=>Promise<WordDocumentEditCommand>,figures=false,insertion?:Fields) {
   const pane=anchor.closest('.document-pane');
   const options = object(table?.headingOptions);
   const ignored = new Set([...records(word.contentsTables),...records(word.manualContents)].flatMap(tab=>
@@ -182,12 +185,12 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
   const useFigureOptions=figures||!!options.entryId||!!options.styleOnly;
   const figureLabels=[...new Set([...captions,...['表','图','图表','公式']])];
   const settings = (values:Values)=>({
-    pages:values.pages==='true',alignRight:values.right==='true',leader:values.leader,hyperlinks:values.links==='true',
-    entryId:values.fromEntry==='true'?values.entryId:undefined,
+    pages:values.pages==='true',alignRight:values.right==='true',...optionalField('leader',values.leader),hyperlinks:values.links==='true',
+    ...optionalField('entryId',values.fromEntry==='true'?values.entryId:undefined),
     styleOnly:values.fromStyle==='true',
-    caption:values.fromEntry==='true'||values.fromStyle==='true'?'':values.caption,
-    styles:values.fromStyle==='true'?[{styleId:values.figureStyle,level:1}]:
-      styles.flatMap(style=>values['style-'+style.id] ? [{styleId:style.id,level:Number(values['style-'+style.id])}]:[]),
+    ...optionalField('caption', values.fromEntry==='true'||values.fromStyle==='true'?'':values.caption),
+    styles:values.fromStyle==='true'?(values.figureStyle ? [{styleId:values.figureStyle,level:1}] : []):
+      styles.flatMap(style=>values['style-'+style.id] ? [{styleId:stringValue(style.id),level:Number(values['style-'+style.id])}]:[]),
   });
   openWordSettings(tools,anchor,figures?['图表目录','Table of figures']:['目录设置','Table of contents settings'],[
     {name:figures?['图表目录','Table of figures']:['目录','Contents'],fields:[
@@ -210,7 +213,7 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
     ]}} : {})},
     ...useFigureOptions?[]:[{name:['样式映射','Style mapping'] as const,fields:styles.map(style=>({key:'style-'+style.id,title:labelOf(stringValue(style.name??style.id)),
       value:mappings.find(item=>item.name===(style.name??style.id))?.level??'',options:styleLevels,disabled:(v:Values)=>!!v.caption}))}],
-  ],values=>settle({...(table?{kind:'word.updateHeadingContents',tableId:table.id,scope:'all'}:
+  ],values=>settle({...(table?{kind:'word.updateHeadingContents',tableId:stringValue(table.id),scope:'all'}:
     {kind:'word.insertHeadingContents',afterParagraphId:paragraphId,...insertion}),depth:Number(values.depth),contentsOptions:settings(values)}),(preview,values)=>{
     const draft=settings(values);
     preview.classList.add('word-contents-preview');
@@ -252,7 +255,7 @@ function referenceTarget(instruction: unknown) {
   return undefined;
 }
 
-export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,locate?: (id:string)=>void) {
+export function sourceTools(tools:WordTools,word:Fields,paragraphId:string,locate?: (id:string)=>void) {
   const blocks=records(word.blocks);
   const bookmarks=records(word.bookmarks);
   const fields=records(word.fields).filter(f=>f.sourcePartPath===word.documentPart);
@@ -293,7 +296,7 @@ export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,loc
       ['after','移到段落之后','Move after paragraph']),...(allowDelete?opt(['delete','删除题注','Delete caption']):[])]},
     {key:'destination',title:['目标段落','Destination'],options:destinations,visible:v=>v.operation!=='delete'},
   ]}],v=>v.operation==='delete' && allowDelete ? {kind:'word.deleteParagraph',paragraphId} :
-    {kind:'word.moveParagraphs',paragraphIds:[paragraphId],targetParagraphId:v.destination,position:v.operation},
+    {kind:'word.moveParagraphs',paragraphIds:[paragraphId],targetParagraphId:v.destination??'',position:v.operation==='after'?'after':'before'},
     (preview,v)=>{
       const removing=v.operation==='delete';
       preview.textContent=stringValue(source.text)+'\n'+tools.label(['交叉引用','Cross-references'])+' × '+references.length
@@ -304,7 +307,7 @@ export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,loc
 }
 
 type Candidate = { key:string; id:string; title:string; text:string; kind:string; number?:string; captionFieldId?:string; sequence?:string; labelNumber?:string; description?:string; bookmark?:string; bookmarkText?:()=>string; note?:string; from?:number; to?:number };
-export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,offset:number) {
+export function wordCrossReference(tools:WordTools,anchor:HTMLElement,word:Fields,paragraphId:string,offset:number) {
   const blocks = records(word.blocks);
   const pane=anchor.closest('.document-pane');
   const entries:Candidate[]=[];
@@ -428,13 +431,13 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
   ]}],v=>{
     const entry=selected(v);
     if (!entry) return;
-    if (entry.captionFieldId && ['captionNumber','text','labelNumber','description'].includes(v.mode ?? '')) {
+    if (entry.captionFieldId && (v.mode==='captionNumber'||v.mode==='text'||v.mode==='labelNumber'||v.mode==='description')) {
       return {kind:'word.insertCaptionReference',paragraphId,offset,captionFieldId:entry.captionFieldId,
         referencePart:v.mode==='captionNumber'?'number':v.mode==='text'?'full':v.mode,hyperlink:v.link==='true'};
     }
     const name=entry.bookmark??'_Ref'+crypto.randomUUID().replaceAll('-','');
     const source=sources.get(entry.id);
-    const command:Fields = {kind:'word.insertField',paragraphId,offset,representation:'simple',
+    const command:WordCommand<'word.insertField'> = {kind:'word.insertField',paragraphId,offset,representation:'simple',
       instruction:(v.mode==='page'?'PAGEREF ':v.mode==='note'?'NOTEREF ':'REF ')+name+
         (v.mode==='relative'?' \\p':numberSwitch(v.mode)?' \\'+numberSwitch(v.mode):'')+(v.link==='true'?' \\h':''),
       result:result(entry,v.mode)??''};

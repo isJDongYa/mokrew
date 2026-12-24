@@ -1,5 +1,5 @@
 import { isObject } from '@mokrew/contracts/field-values';
-type FieldProfile = { name?: string; initials?: string; address?: string };
+import type { WordFieldProfile as FieldProfile } from '../engine/docxRuntime/wordCommandInputs.js';
 
 const valueLimits = [['name', 256], ['initials', 32], ['address', 4096]] as const;
 

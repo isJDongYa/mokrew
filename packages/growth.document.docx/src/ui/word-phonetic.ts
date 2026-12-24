@@ -1,7 +1,8 @@
+import type { WordTools } from './word-tools.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { changes } from './word-settings.js';
-import { numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeField, OfficeTools } from '@mokrew/document/ui/office-ribbon';
+import { optionalField, numeric, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import type { OfficeField } from '@mokrew/document/ui/office-ribbon';
 import { isWordTextEditable } from './word-format-controls.js';
 
 export function alignRuby(node:HTMLElement,alignment:string){
@@ -14,7 +15,7 @@ export function alignRuby(node:HTMLElement,alignment:string){
   else node.removeAttribute('dir');
 }
 
-export function phoneticGuideTool(tools:OfficeTools,paragraphId:string,runs:Fields[],text:string,
+export function phoneticGuideTool(tools:WordTools,paragraphId:string,runs:Fields[],text:string,
   start:number,end:number,baseSize:number,enabled:boolean){
   let offset=0,existing:Fields|undefined;
   for(const run of runs){
@@ -46,7 +47,7 @@ export function phoneticGuideTool(tools:OfficeTools,paragraphId:string,runs:Fiel
     ]});
   if(existing)fields.push({id:'action',label:['操作','Action'],value:'edit',
     options:[['edit',['编辑注音','Edit reading']],['remove',['删除注音','Remove reading']]]});
-  const command={kind:'word.setPhoneticGuide',paragraphId,startOffset:start,endOffset:end};
+  const command={kind:'word.setPhoneticGuide' as const,paragraphId,startOffset:start,endOffset:end};
   const readings=(units:string|undefined,guide:string)=>{
     if(units!=='characters')return [{text:base,guide,startOffset:start,endOffset:end}];
     const values=guide.split(/\s+/u);
@@ -61,7 +62,7 @@ export function phoneticGuideTool(tools:OfficeTools,paragraphId:string,runs:Fiel
     if(values.action==='remove')return {...command,remove:true};
     const rows=readings(values.units,values.guide?.trim()||'');
     return changes(rows.map(({guide,startOffset,endOffset})=>({...command,startOffset,endOffset,guide,
-      language:values.language,alignment:values.alignment,fontSize:Number(values.fontSize),
+      ...optionalField('language',values.language),...optionalField('alignment',values.alignment),fontSize:Number(values.fontSize),
       ...(!existing?{baseFontSize:baseSize}:{})})));
   }:undefined,'position',(form,read)=>{
     const preview=element('div','word-phonetic-preview');

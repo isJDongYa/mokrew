@@ -1,10 +1,10 @@
+import type { WordTools } from './word-tools.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { readWordPreference, wordValues } from './word-values.js';
 import { svgNamespace } from '@mokrew/docx-shared/static-svg';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { galleryTabs, insertGallery } from './word-insert-gallery.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 type Graphic=[name:string,label:Caption,path:string,angle?:number];
 type Category=[Caption,Graphic[]];
@@ -77,7 +77,7 @@ function vector([,,path,angle]:Graphic) {
   return svg;
 }
 
-export function wordIconGallery(tools:OfficeTools,anchor:HTMLElement,quick:Category[],
+export function wordIconGallery(tools:WordTools,anchor:HTMLElement,quick:Category[],
     insert:(name:string,label:string,svg:string)=>Promise<void>,fromFile:()=>void){
   const gallery=insertGallery(tools,anchor,'icons',['本机图库','Local icons'],['搜索图标','Search icons']);
   const {panel,header,search,grid,footer}=gallery;

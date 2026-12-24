@@ -60,7 +60,11 @@ test('PDF catalog reads respect access, both abort signals and the returned AST 
 test('PDF table adjustments use the reviewed AST edit and reject stale status or a switch to read mode', async () => {
   const { output, document, result, calls, edits } = fixture();
   assert.equal(output.tableReview().exportTable, undefined);
-  const edit = { operation: 'resizeTable', tableId: 'grid' };
+  // planPdfTableColumns returns one vector transform per adjusted cell frame.
+  const edit = { operation: 'batch', edits: [{
+    operation: 'transformVectorShape', pageNumber: 1, pageTransform: [1.2, 0, 0, 1, -2, 0],
+    target: { streamObjectNumber: 3, streamGenerationNumber: 0, startOperatorIndex: 0, operatorIndex: 1, start: 0, end: 8 },
+  }] };
   const resize = output.tableReview().resize(1, 'grid', [12, 48], 3, new AbortController().signal);
   assert.deepEqual(calls[0].fields, { view: 'table-boundary-review', page: 1, tableId: 'grid', columnEdges: [12, 48] });
   result.resolve({ document, content: { edit } });

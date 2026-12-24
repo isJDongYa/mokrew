@@ -1,3 +1,4 @@
+import type { WordCommand, WordDocumentEditCommand } from '../engine/docxRuntime/wordTypes.js';
 import { readOpened, readPreview } from './word-action-results.js';
 import { optionalField, isList, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { indexRefreshNotice } from '@mokrew/docx-shared/reference-entries';
@@ -17,6 +18,8 @@ type FieldLayout = {
   syncRibbon(): void;
   focusMissingReference(field: HTMLElement): void;
 };
+
+export type WordFieldRequest = WordCommand<'word.refreshFields' | 'word.insertHeadingContents' | 'word.updateHeadingContents' | 'word.refreshReferencedContents'> & { paperOffset?: number };
 
 export function createWordFieldController(context: WordEditingContext, layout: FieldLayout) {
   const { app, tab, host, scope, pagination, documentRoot, wordEditable } = context;
@@ -47,21 +50,22 @@ export function createWordFieldController(context: WordEditingContext, layout: F
     } finally { surface.remove() }
   }
 
-  async function settle(command: Fields): Promise<Fields> {
+  async function settle(command: WordFieldRequest): Promise<WordDocumentEditCommand> {
     await context.commitInline();
     const document = context.document;
     if (!document || !wordEditable()) throw new Error(local(['请在编辑模式更新 Word 域', 'Update Word fields in editing mode']));
     const word = context.model;
-    const fieldIds = isList(command.fieldIds) ? new Set(command.fieldIds) : undefined;
+    const fieldIds = command.kind === 'word.refreshFields' && command.fieldIds ? new Set(command.fieldIds) : undefined;
     const indexes=new Set(list(word.fields).filter(field=>command.kind==='word.refreshFields' && field.endParagraphId
-      && /^INDEX(?:\s|$)/iu.test(text(field.instruction)) && !field.locked && (!fieldIds || fieldIds.has(field.id))).map(field=>field.id));
-    const affectedFields = list(word.fields).filter(field => (isWordPageField(field) || indexes.has(field.id)) && (!fieldIds || fieldIds.has(field.id)));
-    if (indexes.size) command={...command,report:true};
+      && /^INDEX(?:\s|$)/iu.test(text(field.instruction)) && !field.locked && (!fieldIds || fieldIds.has(text(field.id)))).map(field=>field.id));
+    const affectedFields = list(word.fields).filter(field => (isWordPageField(field) || indexes.has(field.id)) && (!fieldIds || fieldIds.has(text(field.id))));
+    if (indexes.size && command.kind === 'word.refreshFields') command={...command,report:true};
     let warning:string|undefined;
     if (command.kind === 'word.refreshFields' && !affectedFields.length) return command;
     const rebuild = command.kind === 'word.insertHeadingContents' || command.kind === 'word.refreshReferencedContents'
       || command.kind === 'word.updateHeadingContents' && command.scope === 'all';
-    const contentsRows = new Set(list(word.contentsTables).filter(table => table.id === command.tableId)
+    const tableId = 'tableId' in command ? command.tableId : undefined;
+    const contentsRows = new Set(list(word.contentsTables).filter(table => table.id === tableId)
       .flatMap(table => isList(table.paragraphIds) ? table.paragraphIds.map(text) : []));
     const revision = document.revision;
     const markup = context.review.mode === 'markup';
@@ -69,11 +73,11 @@ export function createWordFieldController(context: WordEditingContext, layout: F
     let failure: WordPaginationReport | undefined;
     // Keep a single tail paragraph ID across all trial layouts and the commit.
     const { paperOffset, ...request } = command;
-    const split = request.kind === 'word.insertHeadingContents' && typeof paperOffset === 'number' && paperOffset > 0
+    const split: WordCommand<'word.splitAtSelection'> | undefined = request.kind === 'word.insertHeadingContents' && request.afterParagraphId && typeof paperOffset === 'number' && paperOffset > 0
       ? { kind: 'word.splitAtSelection', paragraphId: request.afterParagraphId, startOffset: paperOffset, endOffset: paperOffset,
           newParagraphId: newWordParagraphId(), followNextStyle: true }
       : undefined;
-    const place = (contents: Fields) => split ? { kind: 'document.batch', commands: [split, contents] } : contents;
+    const place = (contents: WordDocumentEditCommand): WordDocumentEditCommand => split ? { kind: 'document.batch', commands: [split, contents] } : contents;
     const result = await settleWordPagination(request, initial, rebuild ? contentsRows : new Set<string>(),
       rebuild ? [] : affectedFields.map(field => text(field.id)), async candidate => {
         const reply = await context.read({ view: 'word-field-layout', viewId:pagination.reports.viewId,command: place(candidate) });
@@ -91,7 +95,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
       const sourceIds = rebuild ? list(word.fields)
         .filter(field => contentsRows.has(text(field.paragraphId)) && /^TOC(?:\s|$)/iu.test(text(field.instruction)))
         .map(field => text(field.id)) : [];
-      const ids = [...new Set([...sourceIds, text(command.tableId), ...(pass?.fields ?? []),
+      const ids = [...new Set([...sourceIds, text(tableId), ...(pass?.fields ?? []),
         ...(pass?.paragraphs ?? [])].filter(Boolean))].slice(0,3).join(', ');
       const cause = failure?.status === 'cycle'
         ? local(['分页出现周期为 ' + failure.cycleLength + ' 的循环', 'Page layout repeated every ' + failure.cycleLength + ' passes'])
@@ -164,7 +168,7 @@ export function createWordFieldController(context: WordEditingContext, layout: F
       const response = await context.read({ view: 'word-referenced-document', ...source });
       return measure(obj(response.content.word), false);
     },
-    refresh(ids?: string[]) {
+    refresh(ids?: string[]): WordCommand<'word.refreshFields'> {
       return {
         kind: 'word.refreshFields',
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,

@@ -1,8 +1,9 @@
+import type { WordCommand, WordTableBorderEdit } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { wordSplitButton } from './word-split-button.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { itemAt, numeric, object, records, solidColor, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const edges = [
   ['top', ['上边框', 'Top border']], ['right', ['右边框', 'Right border']],
@@ -24,15 +25,16 @@ type Border = { style: string; size: number; color: string };
 export type WordPreviewTableBorder = (tableId: string, edge?: Edge, border?: Border) => void;
 
 // A shared edge has two owners in OOXML. Write both in one edit, skipping lines inside a merged cell.
-export function wordTableBorderCommands(table: Fields, cells: Fields[], preset: Preset, ink: Border): Fields[] {
+export function wordTableBorderCommands(table: Fields, cells: Fields[], preset: Preset, ink: Border): WordCommand<'word.patchTableCellBorders'>[] {
   const selected = new Set(cells.map(cell=>cell.id));
   if (!selected.size) return [];
   const border = preset==='none' ? {style:'nil'} : ink;
-  const patches = new Map<unknown,Fields>();
-  const patch = (cell:Fields, edge:string) => {
-    const properties = patches.get(cell.id) ?? {};
+  type Sides = Partial<Record<'left'|'right'|'top'|'bottom', WordTableBorderEdit>>;
+  const patches = new Map<string,Sides>();
+  const patch = (cell:Fields, edge:keyof Sides) => {
+    const properties = patches.get(stringValue(cell.id)) ?? {};
     properties[edge] = border;
-    patches.set(cell.id,properties);
+    patches.set(stringValue(cell.id),properties);
   };
   const rows = records(table.rows);
   const starts = (cell:Fields) => numeric(cell.gridColumnIndex);
@@ -66,10 +68,10 @@ export function wordTableBorderCommands(table: Fields, cells: Fields[], preset: 
       if (next) patch(next,opposite);
     }
   }));
-  return [...patches].map(([cellId,borders])=>({kind:'word.patchTableCellBorders',tableId:table.id,cellId,borders}));
+  return [...patches].map(([cellId,borders])=>({kind:'word.patchTableCellBorders' as const,tableId:stringValue(table.id),cellId,borders}));
 }
 
-export function wordTableBorderSplit(tools: OfficeTools, table: Fields, cells: Fields[], pen?: WordTablePen) {
+export function wordTableBorderSplit(tools: WordTools, table: Fields, cells: Fields[], pen?: WordTablePen) {
   const current = pen?.preset ?? 'outside';
   const enabled = (id:Preset) => !!pen && cells.length>0 && (!id.startsWith('inside') ||
     (id==='insideVertical' ? new Set(cells.map(c=>c.gridColumnIndex)).size>1 :
@@ -93,7 +95,7 @@ export function wordTableBorderSplit(tools: OfficeTools, table: Fields, cells: F
   return wordSplitButton(main, menu);
 }
 
-export function openWordTableBorderPanel(tools: OfficeTools, anchor: HTMLElement, table: Fields, preview: WordPreviewTableBorder, pen:WordTablePen): void {
+export function openWordTableBorderPanel(tools: WordTools, anchor: HTMLElement, table: Fields, preview: WordPreviewTableBorder, pen:WordTablePen): void {
   const id = stringValue(table.id);
   const borders = object(table.borders);
   const sample = pen.border ?? edges.map(([edge]) => object(borders[edge])).find(border => border.style && border.style !== 'nil') ?? {};

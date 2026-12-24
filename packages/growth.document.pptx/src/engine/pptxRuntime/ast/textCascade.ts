@@ -1,8 +1,8 @@
 import { PPTX_DESIGN_FONT_TOKENS } from './masterDesign.js';
 import type { PresentationCharacterStyle as CharacterStyle } from '../presentationTypes.js';
 
-type Fields = Readonly<Record<string, unknown>>;
-type Layer = { style: CharacterStyle; source: string | Fields };
+type StringMap = Readonly<Record<string, string | undefined>>;
+type Layer = { style: CharacterStyle; source: string | StringMap };
 
 export const pptxThemeFontKeys: Readonly<Record<string, string>> = PPTX_DESIGN_FONT_TOKENS;
 
@@ -11,7 +11,7 @@ const runMetadata = new Set(['id', 'text', 'math', 'fieldType', 'fieldId', 'brea
 
 // Only combine projected style values. Native syntax, especially omitted, false
 // and empty attributes, stays on its owner and is never written from this view.
-export function pptxTextCascade(layers: readonly Layer[], fonts: Fields = {}) {
+export function pptxTextCascade(layers: readonly Layer[], fonts: StringMap = {}) {
   const values: { -readonly [K in keyof CharacterStyle]?: CharacterStyle[K] } = {};
   const sources: Record<string, string> = {};
   const roles: Partial<Record<(typeof roleNames)[number],string>> = {};
@@ -63,7 +63,7 @@ function hasStyleProperty<T extends object>(style:T, key:string):key is keyof T 
   return Object.hasOwn(style,key);
 }
 
-export function effectivePptxRun(paragraph: {defaultRunProperties?:CharacterStyle; defaultRunSources?:Fields | string}, run: CharacterStyle, fonts?: Fields) {
+export function effectivePptxRun(paragraph: {defaultRunProperties?:CharacterStyle; defaultRunSources?:StringMap | string}, run: CharacterStyle, fonts?: StringMap) {
   return pptxTextCascade([
     proofDefault,
     { style: paragraph.defaultRunProperties ?? {}, source: paragraph.defaultRunSources ?? 'paragraph' },

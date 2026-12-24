@@ -1000,7 +1000,7 @@ function createWordMathExpression(context: WordAstContext, expression: WordMathE
             || !isList(items)||!items.length||items.length>16) throw new TypeError('Invalid formula fence');
         root.children.push(mathElement(context,'d',[],[
           mathElement(context,'dPr',[],[val('begChr',open),...(items.length>1?[val('sepChr','|')]:[]),val('endChr',close),val('grow','1')]),
-          ...items.map((item: WordMathExpressionEdit)=>mathElement(context,'e',[],argument(item,'fenced expression'))),
+          ...items.map(item=>mathElement(context,'e',[],argument(item,'fenced expression'))),
         ]));
     }
     else if (expression.kind === 'delimiter') {

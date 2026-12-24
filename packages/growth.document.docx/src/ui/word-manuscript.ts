@@ -1,7 +1,8 @@
+import type { WordCommand } from '../engine/docxRuntime/wordTypes.js';
+import type { WordTools } from './word-tools.js';
 import { numeric, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
-import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
-export function wordManuscript(tools: OfficeTools, layout: Fields, editable: boolean, section: (props: Fields) => Fields,
+export function wordManuscript(tools: WordTools, layout: Fields, editable: boolean, section: (props: Fields) => WordCommand<'word.setSectionLayout'>,
   baseFontSize: number) {
   const grid = object(layout.grid), original = object(grid.manuscript);
   let editedSpace = false;
