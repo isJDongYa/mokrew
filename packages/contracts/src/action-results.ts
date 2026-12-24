@@ -176,13 +176,14 @@ export const isModelSelection = shape<ModelSelection>({
   thinking: optional(shape({ level: stringField, mode: optional(choice('on', 'off', 'auto')), budget: numberField })),
 });
 const isEntry = choice(...entryNames);
-export const isInput = shape<Input>({
+export const inputFields = {
   pendingId: stringField, pendingVersion: numberField, recoveredAs: stringField, questionId: stringField,
   requestId: text, text, references: isConversationReferences, prompt: text,
   referenceText: optional(list(shape({ resourceId: text, text }))), model: optional(isModelSelection),
   source: shape({ kind: choice('user', 'session', 'goal', 'goal-check'), sessionId: stringField, turnId: stringField }),
   entry: optional(isEntry), directive: optional(choice('goal')), at: text,
-});
+};
+export const isInput = shape<Input>(inputFields);
 export const isApprovalTarget = shape<ApprovalTarget>({
   kind: choice('file', 'directory', 'operation'), value: text, label: stringField,
   diagnostic: optional(shape({ kind: choice('syntax', 'unsupported', 'dynamic', 'write', 'risk'), message: text, line: numberField })),
@@ -192,7 +193,7 @@ export const isApprovalRule = shape<ApprovalRule>({
   id: text, tool: text, scope: choice('session', 'workspace'), workspaceId: stringField, sessionId: stringField,
   target: isApprovalTarget, createdAt: text,
 });
-export const isToolCall = shape<ToolCall>({
+export const toolCallFields = {
   id: text, name: text, input: isObject, binding: stringField,
   state: choice('pending', 'permission', 'running', 'uncertain', 'done'), readOnly: flagField,
   mediaJob: optional(shape({ target: text, path: text })),
@@ -210,17 +211,19 @@ export const isToolCall = shape<ToolCall>({
     targetKind: optional(choice('file', 'directory', 'operation')), decidedAt: stringField,
   })),
   result: optional(isToolResult), completion: optional(isToolResult),
-});
+};
+export const isToolCall = shape<ToolCall>(toolCallFields);
 export const isMediaBlock = shape<MediaBlock>({
   type: choice('image', 'audio'), resource: text, name: text, mime: text, transcript: stringField,
   duration: numberField, width: numberField, height: numberField,
 });
 const textBlock = shape({ type: choice('text'), text });
-const assistant = shape<AssistantStep>({
+export const assistantFields = {
   kind: choice('assistant'), text, reasoning: stringField, reasoningDurationMs: numberField,
   content: optional(list(value => textBlock(value) || isMediaBlock(value))),
   tools: list(isToolCall), continuation: optional(isObject), continuationModel: optional(isModelSelection),
-});
+};
+const assistant = shape<AssistantStep>(assistantFields);
 const supplement = shape<SupplementStep>({ kind: choice('supplement'), input: isInput });
 const steps = list((value): value is Step => assistant(value) || supplement(value));
 const usage = optional(shape({ input: numberField, output: numberField, total: numberField }));
@@ -231,7 +234,7 @@ export const isSessionGoal = shape<SessionGoal>({
   status: choice('active', 'paused', 'blocked', 'complete', 'partial'), skipped,
   checkSessionId: stringField, checkingTurnId: stringField, blockedTurnId: stringField, reason: stringField,
 });
-export const isTurn = shape<Turn>({
+export const turnFields = {
   id: text, input: isInput, interruptedText: stringField, pendingMedia: optional(choice('image', 'audio')),
   failureCode: optional(choice('model-configuration', 'model-network', 'model-timeout', 'model-rate-limit', 'model-http', 'system-prompt')),
   receivedMedia: optional(list(shape({ offset: finite, block: isMediaBlock }))),
@@ -248,7 +251,8 @@ export const isTurn = shape<Turn>({
     steps: optional(steps), usage, usageAttempts,
   })),
   executionEntry: optional(isEntry), startedAt: text, endedAt: stringField,
-});
+};
+export const isTurn = shape<Turn>(turnFields);
 export const readTurn = reader(isTurn, '对话轮次');
 
 export const sessionFields = {

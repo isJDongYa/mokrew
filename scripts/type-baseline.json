@@ -15,9 +15,5 @@
   "packages/growth.document.pptx/src/engine/pptxRuntime/session.ts": {"explicit-any":64,"unsafe-value":513,"assert-undefined":1},
   "packages/growth.document.pptx/src/format.ts": {"double-assertion":2},
   "packages/growth.web/src/ui/terminal-window.ts": {"unsafe-value":1},
-  "packages/growth.web/src/ui/web.ts": {"unsafe-value":9},
-  "packages/storage/src/conversation-content.ts": {"unsafe-value":2},
-  "packages/storage/src/index.ts": {"unsafe-value":2},
-  "packages/storage/src/persistence.ts": {"unsafe-value":11},
-  "packages/storage/src/profile-upgrade.ts": {"unsafe-value":1}
+  "packages/growth.web/src/ui/web.ts": {"unsafe-value":9}
 }

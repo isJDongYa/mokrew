@@ -1,3 +1,5 @@
+import { isToolResult } from '@mokrew/contracts/json-values';
+import { isObject } from '@mokrew/contracts/field-values';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -75,7 +77,9 @@ function acquire(directory: string): () => void {
         linkSync(claim, path);
         return;
       }
-      const { pid, id } = JSON.parse(previous) as typeof owner;
+      const claimData: unknown = JSON.parse(previous);
+      if (!isObject(claimData) || typeof claimData.pid !== 'number' || typeof claimData.id !== 'string') throw new Error('运行端锁无效');
+      const { pid, id } = claimData;
       if (!Number.isSafeInteger(pid) || pid < 1 || !/^[0-9a-f-]{36}$/.test(id)) {
         throw new Error('运行端锁无效');
       }
@@ -160,9 +164,14 @@ export class Store {
           if (!detailResource) { call.result = removeCopiedDiagnostics(call.result); continue }
           const asset = next.resources.find(item => item.id === detailResource && item.mime === toolResultMime);
           let original: ToolResult | undefined;
-          try { if (asset) original = JSON.parse(readFileSync(this.resourceFile(asset.file), 'utf8')) as ToolResult }
+          try {
+            if (asset) {
+              const value: unknown = JSON.parse(readFileSync(this.resourceFile(asset.file), 'utf8'));
+              if (isToolResult(value)) original = value;
+            }
+          }
           catch (error) {
-            if (!(error instanceof SyntaxError) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+            if (!(error instanceof SyntaxError) && !systemError(error, 'ENOENT')) throw error;
           }
           if (!asset || !original || typeof original.text !== 'string') {
             const { detailResource: _unavailable, resources, ...result } = call.result;

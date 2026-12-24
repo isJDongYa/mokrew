@@ -1,7 +1,9 @@
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { userPrompt } from '@mokrew/contracts/references';
 import type { AssistantStep, Input, Session, ToolCall, ToolResult, Turn, UncertainEffect } from '@mokrew/contracts/schema';
-import { obj } from '@mokrew/contracts/json-values';
+import { obj, parseJson, isToolResult } from '@mokrew/contracts/json-values';
+import { assistantFields, inputFields, isConversationReference, sessionFields, toolCallFields, turnFields } from '@mokrew/contracts/action-results';
+import { choice, either, isObject, list, optional, shape, text } from '@mokrew/contracts/response-checks';
 import { conversationEvidenceVersion } from '@mokrew/contracts/diagnostics';
 
 type ContentRef = { contentId: string };
@@ -23,7 +25,7 @@ type StoredCall = Omit<ToolCall, 'input' | 'result'> & StoredPayload;
 type StoredEffect = Omit<UncertainEffect, 'input' | 'result'> & StoredPayload;
 type StoredStep = Omit<AssistantStep, 'tools'> & { tools: StoredCall[] } | { kind: 'supplement'; input: StoredInput };
 type StoredTurn = Omit<Turn, 'input' | 'steps' | 'supplements' | 'cancelledSupplements'> & {
-  input: StoredInput; steps: StoredStep[]; supplements: StoredInput[]; cancelledSupplements: StoredInput[];
+  input: StoredInput; steps: StoredStep[]; supplements?: StoredInput[]; cancelledSupplements?: StoredInput[];
   error?: string;
 };
 type SessionRecord = Omit<Session, 'turns'>;
@@ -31,6 +33,38 @@ type StoredSession = Omit<SessionRecord, 'queue' | 'replacement' | 'queueHistory
   queueHistory?: (Omit<NonNullable<Session['queueHistory']>[number], 'input'> & { input: StoredInput })[];
   queue: StoredInput[]; replacement?: { targetTurnId: string; input: StoredInput };
 };
+
+const contentRef = shape<ContentRef>({ contentId: text });
+const storedText = either(text, contentRef);
+function isStoredReference(value: unknown): value is StoredReference {
+  if (!isObject(value)) return false;
+  if (value.kind === 'skill') return optional(storedText)(value.content) && isConversationReference({ ...value, content: undefined });
+  if (value.kind === 'text' || value.kind === 'document') {
+    return (value.kind === 'text' ? storedText(value.excerpt) : optional(storedText)(value.excerpt))
+      && isConversationReference({ ...value, excerpt: undefined });
+  }
+  return isConversationReference(value);
+}
+function storedResult(value: unknown): value is StoredResult {
+  return isObject(value) && storedText(value.text) && (value.jsonValue === undefined || value.jsonValue === true)
+    && isToolResult({ ...value, text: '' });
+}
+const storedInput = shape<StoredInput>({
+  ...inputFields, prompt: optional(text), references: list(isStoredReference),
+  referenceText: optional(list(shape({ resourceId: text, text: storedText }))),
+});
+const payload = { input: isObject, result: optional(storedResult), writtenContent: optional(contentRef) };
+const storedCall = shape<StoredCall>({ ...toolCallFields, ...payload });
+export const isStoredEffect = shape<StoredEffect>({ sessionId: text, turnId: text, callId: text, tool: text, ...payload });
+export const isStoredTurn = shape<StoredTurn>({
+  ...turnFields, input: storedInput, error: optional(text),
+  supplements: optional(list(storedInput)), cancelledSupplements: optional(list(storedInput)),
+  steps: list(either(shape({ ...assistantFields, tools: list(storedCall) }), shape({ kind: choice('supplement'), input: storedInput }))),
+});
+export const isStoredSession = shape<StoredSession>({
+  ...sessionFields, queue: list(storedInput), replacement: optional(shape({ targetTurnId: text, input: storedInput })),
+  queueHistory: optional(list(shape({ action: choice('edit', 'remove', 'withdraw', 'clear'), at: text, input: storedInput }))),
+});
 
 function packInput(input: Input, store: StoreText): StoredInput {
   const { prompt, referenceText, references, ...attributes } = input;
@@ -87,7 +121,7 @@ function unpackPayload({ writtenContent, input, result }: StoredPayload, load: L
   if (result) {
     const { jsonValue, text: storedText, ...output } = result;
     const text = load(storedText);
-    restored = { ...output, text, value: jsonValue ? JSON.parse(text) : output.value };
+    restored = { ...output, text, value: jsonValue ? parseJson(text) : output.value };
   }
   return { input: writtenContent ? { ...input, content: load(writtenContent) } : input, result: restored };
 }
@@ -140,7 +174,7 @@ export function removeCopiedDiagnostics(result: ToolResult): ToolResult {
   if (!result.ok) return result;
   let body = obj(result.value);
   if (result.value === undefined) {
-    try { body = obj(JSON.parse(result.text)) } catch { return result }
+    try { body = obj(parseJson(result.text)) } catch { return result }
   }
   let changed = Object.hasOwn(body, 'error');
   const { error: _notice, ...value } = body;

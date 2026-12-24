@@ -1,3 +1,5 @@
+import { parseJson } from '@mokrew/contracts/json-values';
+import { finite, shape, text } from '@mokrew/contracts/response-checks';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync, constants, copyFileSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync,
@@ -22,10 +24,10 @@ function syncDirectory(path: string) {
   const fd = openSync(path, 'r');
   try { fsyncSync(fd) } finally { closeSync(fd) }
 }
-function json(path: string): unknown {
+function json(path: string) {
   const file = lstatSync(path);
   if (!file.isFile() || file.size > 4096) throw new Error('无效的迁移记录 ' + path);
-  return JSON.parse(readFileSync(path, 'utf8'));
+  return parseJson(readFileSync(path, 'utf8'));
 }
 
 // Copy closed databases, WAL files, document bases, attachments and the matching vault together.
@@ -105,7 +107,10 @@ export interface ProfileUpgrade { commit(): void; abort(): void }
 export function prepareProfile(paths: Paths, runtime: boolean, publish: Publish): ProfileUpgrade | undefined {
   const journal = join(paths.recovery, 'pending.json');
   if (identity(paths.recovery) && lstatSync(journal, { throwIfNoEntry: false })) {
-    rollback(paths, journal, json(journal) as Pending);
+    const pending = json(journal);
+    const isPending = shape<Pending>({ id: text, original: text, backup: text, digest: text, target: finite });
+    if (!isPending(pending)) throw new Error('无法识别未完成的升级，请保留原数据和恢复目录');
+    rollback(paths, journal, pending);
   }
   const original = identity(paths.data);
   const version = join(paths.data, 'profile-format.json');

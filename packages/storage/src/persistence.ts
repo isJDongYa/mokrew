@@ -2,16 +2,37 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { obj } from '@mokrew/contracts/json-values';
+import { decodeJson, obj, parseJson } from '@mokrew/contracts/json-values';
+import { isApprovalRule, isDraft, isReceipt, isWorkbenchRecord } from '@mokrew/contracts/action-results';
+import { type Check, finite, isObject, list, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
+import { isAppRecord, isDocumentEntry, isResource } from './record-checks.js';
 import type { State, WorkbenchRecord } from '@mokrew/contracts/schema';
 import { conversationEvidenceVersion } from '@mokrew/contracts/diagnostics';
-import { packEffect, packSession, packTurn, unpackEffect, unpackSession, unpackTurn } from './conversation-content.js';
+import { isStoredEffect, isStoredSession, isStoredTurn, packEffect, packSession, packTurn, unpackEffect, unpackSession, unpackTurn } from './conversation-content.js';
 import type { storagePaths } from './paths.js';
 
 type Row = { collection: string; id: string; position: number; owner: string; value: string };
 type Change = { put: Row[]; remove: [string, string][] };
 type Rows = Map<string, Row>;
 type Databases = Map<string, Rows>;
+
+const rowData = shape<Row>({ collection: text, id: text, position: finite, owner: text, value: text });
+const readRow = reader(rowData, 'database row');
+const pair = (value: unknown): value is [string, string] => strings(value) && value.length === 2;
+const readChange = reader(shape<Change>({ put: list(rowData), remove: list(pair) }), 'pending change');
+const readCommit = reader(shape({ id: text, workspaces: strings }), 'pending commit');
+const readContent = reader(text, 'file content');
+const readReference = reader(shape({ contentId: text }), 'file reference');
+const readTurn = reader(isStoredTurn, 'stored turn');
+const readDraft = reader(isDraft, 'stored draft');
+function storedDraft(value: unknown) {
+  // Early profiles predate draft revisions and attachment lists.
+  return readDraft(isObject(value) ? { version: 0, references: [], ...value } : value);
+}
+function storedDocument(value: unknown) {
+  if (isObject(value) && value.schema !== undefined && value.schema !== 1) throw new Error('文档状态版本无效');
+  return reader(isDocumentEntry, 'stored document')(value);
+}
 
 const global = '';
 const workspaceIdPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
@@ -37,10 +58,10 @@ function unpackWorkbench(row: WorkbenchRecord, load: (content: ContentRef) => st
   const { storedEdit, storedOriginal, storedText, ...view } = obj(row.value);
   if (storedEdit) {
     const edit = obj(storedEdit);
-    return { ...row, value: { ...view, draft: { ...edit, base: load(edit.base as ContentRef), replacement: load(edit.replacement as ContentRef) } } };
+    return { ...row, value: { ...view, draft: { ...edit, base: load(readReference(edit.base)), replacement: load(readReference(edit.replacement)) } } };
   }
   if (storedOriginal && storedText) {
-    return { ...row, value: { ...view, original: load(storedOriginal as ContentRef), text: load(storedText as ContentRef) } };
+    return { ...row, value: { ...view, original: load(readReference(storedOriginal)), text: load(readReference(storedText)) } };
   }
   return row;
 }
@@ -180,33 +201,35 @@ function project(state: State): Databases {
 function reconstruct(rows: Row[]): State {
   const metadata = rows.find(row => row.collection === 'state' && row.id === 'app');
   if (!metadata) return initialState();
-  const { optional, ...app } = JSON.parse(metadata.value);
-  if (app.version !== 1) throw new Error('数据版本不受支持');
-  const list = <T>(collection: string): T[] => rows.filter(row => row.collection === collection)
-    .sort((first, second) => first.position - second.position)
-    .map(row => JSON.parse(row.value) as T);
+  const data: unknown = JSON.parse(metadata.value);
+  if (!isAppRecord(data)) throw new Error('数据版本不受支持');
+  const { optional, ...app } = data;
+  const decodedRows = <T>(collection: string, decode: (value: unknown) => T): T[] =>
+    rows.filter(row => row.collection === collection).sort((first, second) => first.position - second.position)
+      .map(row => decodeJson(row.value, decode));
+  const collectionRows = <T>(collection: string, check: Check<T>) => decodedRows(collection, reader(check, 'stored ' + collection));
   const turns = Map.groupBy(rows.filter(row => row.collection === 'turns'), row => row.owner);
-  const content = new Map(rows.filter(row => row.collection === 'file-content').map(row => [row.id, JSON.parse(row.value) as string]));
+  const content = new Map(rows.filter(row => row.collection === 'file-content').map(row => [row.id, decodeJson(row.value, readContent)]));
   const loadContent = (value: string | { contentId: string }) => {
     if (typeof value === 'string') return value;
     const stored = content.get(value.contentId);
     if (stored === undefined) throw new Error('缺少会话文件内容 ' + value.contentId);
     return stored;
   };
-  const sessions = list<Parameters<typeof unpackSession>[0]>('sessions').map(session => ({
+  const sessions = collectionRows('sessions', isStoredSession).map(session => ({
     ...unpackSession(session, loadContent),
     turns: (turns.get(session.id) ?? []).sort((first, second) => first.position - second.position)
-      .map(row => unpackTurn(JSON.parse(row.value), loadContent)),
+      .map(row => unpackTurn(decodeJson(row.value, readTurn), loadContent)),
   }));
-  const state: State = { ...app, sessions, resources: list('resources'), receipts: list('receipts'),
-    effects: list<Parameters<typeof unpackEffect>[0]>('effects').map(effect => unpackEffect(effect, loadContent)),
-    drafts: list('drafts'), settings: Object.fromEntries(rows.filter(row => row.collection === 'settings')
-      .map(row => [row.id, JSON.parse(row.value)])),
+  const state: State = { ...app, sessions, resources: collectionRows('resources', isResource), receipts: collectionRows('receipts', isReceipt),
+    effects: collectionRows('effects', isStoredEffect).map(effect => unpackEffect(effect, loadContent)),
+    drafts: decodedRows('drafts', storedDraft), settings: Object.fromEntries(rows.filter(row => row.collection === 'settings')
+      .map(row => [row.id, parseJson(row.value)])),
   };
   for (const key of localFields) {
-    if (key === 'approvals' && optional.approvals) state.approvals = list(key);
-    if (key === 'documents' && optional.documents) state.documents = list(key);
-    if (key === 'workbench' && optional.workbench) state.workbench = list<WorkbenchRecord>(key).map(row => unpackWorkbench(row, loadContent));
+    if (key === 'approvals' && optional.approvals) state.approvals = collectionRows(key, isApprovalRule);
+    if (key === 'documents' && optional.documents) state.documents = decodedRows(key, storedDocument);
+    if (key === 'workbench' && optional.workbench) state.workbench = collectionRows(key, isWorkbenchRecord).map(row => unpackWorkbench(row, loadContent));
   }
   return state;
 }
@@ -242,12 +265,12 @@ export class Persistence {
   private finishCommit(): void {
     const row = this.app.prepare('SELECT command FROM pending_commit WHERE id = 1').get();
     if (!row) return;
-    const { id, workspaces } = JSON.parse(String(row.command)) as { id: string; workspaces: string[] };
+    const { id, workspaces } = decodeJson(String(row.command), readCommit);
     for (const workspace of workspaces) {
       const database = this.database(workspace);
       const pending = database.prepare('SELECT changes FROM pending_stage WHERE id = ?').get(id);
       if (!pending) continue;
-      const change = JSON.parse(String(pending.changes)) as Change;
+      const change = decodeJson(String(pending.changes), readChange);
       transaction(database, () => {
         apply(database, change);
         database.prepare('DELETE FROM pending_stage WHERE id = ?').run(id);
@@ -257,7 +280,7 @@ export class Persistence {
   }
 
   load(): State {
-    const rows = this.app.prepare('SELECT collection, id, position, owner, value FROM records').all() as Row[];
+    const rows = this.app.prepare('SELECT collection, id, position, owner, value FROM records').all().map(readRow);
     if (rows.length) this.rows.set(global, new Map(rows.map(row => [rowKey(row), row])));
     const directory = this.paths.workspaces;
     if (existsSync(directory)) {
@@ -265,7 +288,7 @@ export class Persistence {
         if (!entry.isDirectory() || !workspaceIdPattern.test(entry.name) || !existsSync(join(directory, entry.name, 'sessions.sqlite3'))) continue;
         const database = this.database(entry.name);
         database.exec('DELETE FROM pending_stage');
-        const local = database.prepare('SELECT collection, id, position, owner, value FROM records').all() as Row[];
+        const local = database.prepare('SELECT collection, id, position, owner, value FROM records').all().map(readRow);
         this.rows.set(entry.name, new Map(local.map(row => [rowKey(row), row])));
         rows.push(...local);
       }
