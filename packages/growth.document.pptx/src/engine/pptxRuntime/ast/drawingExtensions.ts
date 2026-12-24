@@ -3,10 +3,6 @@ import { childOoxmlElements, getOoxmlAttribute, ooxmlName } from '@mokrew/docume
 import { freezePptxTextMarkup } from './textBody.js';
 
 export type DrawingNode = import('@mokrew/document/opc/ooxml/index').OoxmlXmlElement;
-type Appearance = {
-  fill?: unknown; line?: unknown; effects?: unknown;
-  appearance3d?: unknown;
-};
 type Field = 'fill' | 'line' | 'effects' | 'scene' | 'format';
 type Host = 'gvml' | 'chartDrawing' | 'traceGroup' | 'inkAlternative' | 'cNvCxnSpPr' | 'spPr' | 'cNvPr' | 'cNvPicPr' | 'cNvGrpSpPr' | 'hlinkClick' | 'hlinkHover' | 'blip';
 type Rule = { hosts: Host[]; ns: string; uri?: string; attrs: string[]; removable?: boolean; active?: string[]; field?: Field };
@@ -88,7 +84,11 @@ function visible(source: DrawingNode | undefined, ns: string) {
   return true;
 }
 
-export function readDrawingExtensions(shape: DrawingNode, source: typeof plain, project: (syntax: DrawingNode) => Appearance): readonly DrawingExtension[] | undefined {
+export function readDrawingExtensions<Fill, Line, Effects, Scene, Format>(
+  shape: DrawingNode, source: typeof plain, project: (syntax: DrawingNode) => {
+    fill: Fill; line: Line; effects: Effects; appearance3d?: {scene?: Scene; format?: Format};
+  },
+): readonly ProjectedExtension<Fill, Line, Effects, Scene, Format>[] | undefined {
   const result = extensionSites(shape,source).map(({ node,host,a,uri,marker,kind,rule }) => {
     const attrs = Object.fromEntries(rule.attrs.flatMap(key => {
       const value=attr(marker,key);
@@ -113,13 +113,14 @@ export function readDrawingExtensions(shape: DrawingNode, source: typeof plain, 
     if (!recovered || !visible(recovered,a)) return Object.freeze({summary:Object.freeze({...summary,visible:shown})});
     const exposed=freezePptxTextMarkup(recovered);
     const projection=project({ ...node,children:[recovered] });
-    const field=rule.field!;
-    const depth = projection.appearance3d;
-    const value = field === 'scene' ? depth && typeof depth === 'object' && 'scene' in depth ? depth.scene : undefined
-      : field === 'format' ? depth && typeof depth === 'object' && 'format' in depth ? depth.format : undefined
-      : projection[field];
-    return Object.freeze({ summary:Object.freeze({ ...summary, visible:shown, canToggle:true }), exposed, field,
-      names:Object.freeze([...names]), value, authoredVisible:shown });
+    const overlay = { summary: Object.freeze({ ...summary, visible:shown, canToggle:true }), exposed,
+      names:Object.freeze([...names]), authoredVisible:shown };
+    const field = rule.field;
+    if (field === 'fill') return Object.freeze({ ...overlay, field, value: projection.fill });
+    if (field === 'line') return Object.freeze({ ...overlay, field, value: projection.line });
+    if (field === 'effects') return Object.freeze({ ...overlay, field, value: projection.effects });
+    if (field === 'format' || field === 'scene') return Object.freeze({ ...overlay, field, value: projection.appearance3d?.[field] });
+    throw new Error('Missing PPTX drawing extension rule');
   });
   return result.length ? Object.freeze(result) : undefined;
 }
@@ -132,7 +133,13 @@ export type DrawingExtension = Readonly<{
     children: readonly string[]; deprecatedId?: boolean; removable?: boolean; visible?: boolean; canToggle?: boolean}>;
   partPath?: string;
   exposed?: DrawingNode;
-  field?: string;
-  value?: unknown;
   authoredVisible?: boolean;
+  field?: Field;
 }>;
+type ProjectedExtension<Fill, Line, Effects, Scene, Format> = DrawingExtension & (
+  | {field?:undefined; value?:undefined}
+  | {field:'fill'; value:Fill}
+  | {field:'line'; value:Line}
+  | {field:'effects'; value:Effects}
+  | {field:'scene' | 'format'; value:Scene | Format | undefined}
+);

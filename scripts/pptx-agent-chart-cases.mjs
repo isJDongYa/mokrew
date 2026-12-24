@@ -224,7 +224,9 @@ export function registerPptxAgentChartCases({scenario,cmd,batch,prepare,fromOrig
       assert.equal(selected.series.selectedPoint.value,value);
       assert.equal(selected.series.selectedPoint.category,names[pointIndex]);
       assert.equal(selected.pointSource.reference,'B' + (pointIndex+2));
-      assert.equal(selected.pointSource.value,value);
+      // The chart pads a gap with an empty label, while the worksheet
+      // clears the numeric cell and keeps no string value in its place.
+      assert.equal(selected.pointSource.value,value === '' ? undefined : value);
       assert.equal(selected.pointSource.matchesCache,true);
     }
     await assert.rejects(() => read(ctx,{pointIndex:3}));
@@ -241,7 +243,7 @@ export function registerPptxAgentChartCases({scenario,cmd,batch,prepare,fromOrig
         assert.ok(sheet.includes('<c r="A' + (index + 2) + '" t="inlineStr"><is><t>' + name + '</t>'));
       }
       assert.match(sheet,/<c r="B2" t="n"><v>50<\/v>/u);
-      assert.match(sheet,/<c r="B3" t="inlineStr"><is><t><\/t><\/is><\/c>/u);
+      assert.match(sheet,/<c r="B3"\s*(?:\/>|><\/c>)/u);
       assert.match(sheet,/<c r="B4" t="n"><v>52<\/v>/u);
       assert.match(sheet,/<c r="C3" t="n"><v>35<\/v>/u);
     }

@@ -5,6 +5,7 @@ import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/docume
 import { childOoxmlElements, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxOfficeMathRoot } from './mathMarkup.js';
 import type { PptxMarkupSite } from '../ast/opaqueMarkup.js';
+import { isGeneratedTimingCarrier } from '../ast/timingCarrier.js';
 import { drawingPartSites } from '../ast/drawingContent.js';
 import { directShapeIdentity, shapeIdentity } from '../presentation/editorXmlSupport.js';
 import { pairedModelBranch, matchedAlternative, parsePptxZoom, type ChoiceInfo } from '../ast/slideAlternatives.js';
@@ -106,6 +107,8 @@ export function nativeMarkupSites(document: { children: Node[] }, choices: WeakM
       if (!choice || !fallback || choice.name.localName !== 'Choice' || fallback.name.localName !== 'Fallback') return;
       const [selected] = elements(choice), [preview] = elements(fallback);
       if (!selected || !preview || elements(choice).length !== 1 || elements(fallback).length !== 1) return;
+      if (selected.name.namespaceUri === p && selected.name.localName === 'timing'
+        && isGeneratedTimingCarrier(node,choice,selected)) own(fallback);
       if (info.selected === 'fallback') {
         const pair = pairedModelBranch(node);
         const previewShapeId = preview.name.namespaceUri === p && shapeIdentity(preview as OoxmlXmlElement);

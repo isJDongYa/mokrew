@@ -33,7 +33,7 @@ const nodes = (node: XmlElement | undefined, localName?: string): XmlElement[] =
 const child = (node: XmlElement | undefined, localName: string) => nodes(node, localName)[0];
 const attribute = (node: XmlElement | undefined, key: string): string | undefined => getOoxmlAttribute(node, '', key);
 const valueOf = (node: XmlElement | undefined, key: string) => attribute(child(node, key), 'val');
-const compact = (data: Record<string, unknown>) => Object.fromEntries(Object.entries(data).filter(([,value]) => value !== undefined));
+import { compactPptxFields as compact } from '../ast/dictionary.js';
 const finite = (value: string | undefined) => value !== undefined && value.trim() && Number.isFinite(Number(value)) ? Number(value) : undefined;
 const truth = (value: string | undefined) => value === '1' || value === 'true';
 

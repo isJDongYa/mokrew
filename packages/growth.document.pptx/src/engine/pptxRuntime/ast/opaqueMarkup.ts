@@ -1,8 +1,8 @@
 import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { modelPerspectiveLens, pairedModelBranch } from './slideAlternatives.js';
-import type { DrawingNode } from './drawingExtensions.js';
 import { unregisteredDrawingPayloads } from './drawingExtensionPayload.js';
 import { PPTX_HANDOUT_EXTENSION } from './printProperties.js';
+import { ownedDesignMetadata } from './designMetadata.js';
 import { ownedPptxCustomValue } from './customPropertyValue.js';
 import { guideSettingsExtension, guideSettingsNamespace } from './guideMetadata.js';
 import { pptxIdentityExtension, pptxIdentityNamespace } from './nodeIdentity.js';
@@ -24,7 +24,7 @@ export type PptxOpaqueMarkup = PptxMarkupSite & Readonly<{
   parent: string; position: number; scope: Readonly<Record<string, string>>;
   shapeIds: readonly string[]; relationshipIds: readonly string[];
   drawingCreationId?: string;
-  modelFrameId?: string;
+  modelFrameId?: string; modelSourceIds?: readonly string[];
   camera?: Readonly<{ start: number; end: number; fov: string; remainder: string }>;
   lexical: string; fingerprint: string; boundary: 'preserve' | 'identity' | 'alternate' | 'wrapper';
 }>;
@@ -58,6 +58,7 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
   const root = document.children.find(node => node.kind === 'element');
   const transitionPath = root && wrappedPptxTransition(root)?.ancestors;
   const unregistered = new WeakSet<object>();
+  const design = new WeakSet<object>();
   let total = 0;
   function walk(nodes: import('@mokrew/document/opc/ooxml/index').OoxmlXmlNode[], parent: string, inherited: Readonly<Record<string, string>>, owners: string[], owner?: Node, drawing?: Node) {
     const ordinals = new Map<string, number>();
@@ -69,6 +70,10 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
       const name = node.name.qualifiedName;
       const drawingId = nativeId(node);
       const shape = drawingId ? node : drawing;
+      const declaration = node.name.localName === 'sldId' && presentation.has(node.name.namespaceUri);
+      if (declaration || drawingId) {
+        for (const item of ownedDesignMetadata(node,declaration)) if (item) design.add(item);
+      }
       if (shape && owner && node.name.localName === 'extLst')
         for (const payload of unregisteredDrawingPayloads(shape, owner, node)) unregistered.add(payload);
       const shapes = drawingId ? [...owners, drawingId] : owners;
@@ -118,22 +123,25 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
         const binding = site?.(attribute ?? node);
         let modelOwner: { modelFrameId: string; previewShapeId: string } | undefined;
         let camera: PptxOpaqueMarkup['camera'];
-        if (alternate && owner && (!site || binding?.previewShapeId)) {
-          const pair = pairedModelBranch(owner as DrawingNode);
-          if (pair?.choice === node) {
-            const modelFrameId = nativeId(pair.frame), previewShapeId = nativeId(pair.picture);
-            if (modelFrameId && previewShapeId) modelOwner = { modelFrameId, previewShapeId };
-            const lens = modelPerspectiveLens(pair.model);
-            const field = lens?.attributes.find(item => item.name.qualifiedName === 'fov');
-            const span = field && attributes.get(field);
-            if (field && span && /^\d+$/u.test(field.value)) {
-              const remainder = digest(JSON.stringify(node, (_, item) => item === field ? null : item));
-              camera = Object.freeze({ start: span.valueStart - range.start, end: span.valueEnd - range.start,
-                fov: field.value, remainder });
-            }
+        const pair = alternate && owner ? pairedModelBranch(owner) : undefined;
+        const modelSourceIds = pair?.choice === node && nativeId(pair.frame) && nativeId(pair.picture)
+          ? pair.model.attributes.filter(({name}) => relationships.has(name.namespaceUri) &&
+            (name.localName === 'embed' || name.localName === 'link')).map(attribute => attribute.value)
+          : undefined;
+        if (pair?.choice === node && (!site || binding?.previewShapeId)) {
+          const modelFrameId = nativeId(pair.frame), previewShapeId = nativeId(pair.picture);
+          if (modelFrameId && previewShapeId) modelOwner = { modelFrameId, previewShapeId };
+          const lens = modelPerspectiveLens(pair.model);
+          const field = lens?.attributes.find(item => item.name.qualifiedName === 'fov');
+          const span = field && attributes.get(field);
+          if (field && span && /^\d+$/u.test(field.value)) {
+            const remainder = digest(JSON.stringify(node, (_, item) => item === field ? null : item));
+            camera = Object.freeze({ start: span.valueStart - range.start, end: span.valueEnd - range.start,
+              fov: field.value, remainder });
           }
         }
         emit(Object.freeze({
+          ...(modelSourceIds?.length ? {modelSourceIds: Object.freeze(modelSourceIds)} : {}),
           kind: attribute ? 'unsupported-attribute' : alternate ? 'inactive-compatibility-branch' : 'unsupported-element',
           partPath, name: key.qualifiedName, namespaceUri: key.namespaceUri, characterStart: range.start,
           characterEnd: range.end, parent: attribute ? path : parent, position, scope,
@@ -154,7 +162,7 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
       const ownedHandoutOrder = node.name.namespaceUri === PPTX_HANDOUT_EXTENSION && node.name.localName === 'order'
         && owner?.name.localName === 'ext' && presentation.has(owner.name.namespaceUri)
         && owner.attributes.some(a => a.name.qualifiedName === 'uri' && a.value === PPTX_HANDOUT_EXTENSION);
-      if (alternate || unregistered.has(node) || unknown(node.name) && !ownedGuideSettings && !ownedIdentity && !ownedProperty && !ownedHandoutOrder) preserve();
+      if (alternate || !design.has(node) && (unregistered.has(node) || unknown(node.name) && !ownedGuideSettings && !ownedIdentity && !ownedProperty && !ownedHandoutOrder)) preserve();
       if (alternate) continue;
       node.attributes.forEach((attribute, i) => { if (unknown(attribute.name)) preserve(attribute, i); });
       walk(node.children, path, scope, shapes, node, shape);

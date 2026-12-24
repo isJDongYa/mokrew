@@ -534,11 +534,13 @@ type ProjectionValue<T, Key extends PropertyKey> = T extends object ? Key extend
 type NativeDrawingKey = Exclude<ProjectionKeys<DrawingProjection>, 'id' | 'type' | 'children' | 'placeholder' | 'bounds' |
   'textBody' | 'transformExplicit' | 'rotation' | 'flipHorizontal' | 'flipVertical'>;
 export type NativeDrawingProperties = {
+  readonly axes?: readonly (import('../ast/chartAppearance.js').PptxChartValueAxis &
+    Partial<ReturnType<typeof readPptxChartAxes>[number]>)[];
   readonly plots?: readonly Readonly<{type:string; axisIds: readonly string[]; series: readonly import('../editor/chartSeries.js').Series[];
     editableValues?: boolean; direction?: string}>[];
   readonly series?: readonly (import('../editor/chartSeries.js').Series | NonNullable<DrawingParts['series']>[number])[];
 } & {
-  readonly [K in Exclude<NativeDrawingKey, 'drawing3dMarkup' | 'line' | 'series' | 'plots' | 'rows' | 'chartAppearance' | 'diagram' | 'diagramMarkup' | 'embeddedObject' | 'effects' | 'pictureSources' | 'mediaCaptions'>]?: ProjectionValue<DrawingProjection, K>;
+  readonly [K in Exclude<NativeDrawingKey, 'axes' | 'drawing3dMarkup' | 'line' | 'series' | 'plots' | 'rows' | 'chartAppearance' | 'diagram' | 'diagramMarkup' | 'embeddedObject' | 'effects' | 'pictureSources' | 'mediaCaptions'>]?: ProjectionValue<DrawingProjection, K>;
 };
 export type DrawingParts = {
   readonly [K in NativeDrawingKey]?: ProjectionValue<DrawingProjection, K>;
@@ -1902,7 +1904,7 @@ function parseChart(entries: OoxmlArchiveEntries, partPath: string, packageModel
   const chartAppearance = readPptxChartAppearance(root,plotArea,(node: OoxmlXmlElement) => parseColorNode(node,theme));
   const filterIssue = plotsSource.length === 1 ? chartAppearance?.filterIssue ?? pptxChartFilterIssue(chartNode) : undefined;
   const filterable = !chartAppearance && plotsSource.length === 1 && canFilterPptxChartSeries(chartNode);
-  const hiddenSeries = !chartAppearance && plotsSource.length === 1 && pptxFilteredSeriesIndices(chartNode);
+  const hiddenSeries = !chartAppearance && plotsSource.length === 1 ? pptxFilteredSeriesIndices(chartNode) : undefined;
   // Combined plots and the other chart families have no column/line editor.
   // Capture their native series colors separately, keyed by the stable c:idx.
   const paints: Record<string, ReturnType<typeof parseColorNode>> = {};
@@ -1923,9 +1925,9 @@ function parseChart(entries: OoxmlArchiveEntries, partPath: string, packageModel
     ...(plots[0]?.direction === 'bar' ? { direction:'bar' } : {}),
     ...(workbookAst ? { workbookAst } : {}),
     chartAppearance,
-    ...(!chartAppearance && (filterable || (hiddenSeries as typeof hiddenSeries & { length: number })?.length || filterIssue) ? { seriesFilter:Object.freeze({
+    ...(!chartAppearance && (filterable || hiddenSeries?.length || filterIssue) ? { seriesFilter:Object.freeze({
       ...(filterIssue ? {filterIssue} : {}),
-      canFilterSeries:filterable, ...((hiddenSeries as typeof hiddenSeries & { length: number })?.length ? { hiddenSeries:Object.freeze(hiddenSeries) } : {}),
+      canFilterSeries:filterable, ...(hiddenSeries?.length ? { hiddenSeries:Object.freeze(hiddenSeries) } : {}),
     }) } : {}),
     ...(Object.keys(paints).length ? { seriesPaints:Object.freeze(paints) } : {}),
     ...styles,

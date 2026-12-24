@@ -51,7 +51,7 @@ export function validatePptxPackageForOpen(entries: OoxmlArchiveEntries, inspect
   };
 }
 
-export function validatePptxPackageForSave(entries: OoxmlArchiveEntries, slideBindings?: ReadonlyMap<string, { partPath: string; relationshipId: string }>, source?: Source, rewritten?: ReadonlySet<unknown>) {
+export function validatePptxPackageForSave(entries: OoxmlArchiveEntries, slideBindings?: ReadonlyMap<string, { partPath: string; relationshipId: string }>, source?: Source, rewritten?: ReadonlySet<PptxOpaqueMarkup>) {
   // Check the newly materialized bytes, including unchanged slides. Reuse each
   // page's syntax only for the duration of its own root and reference checks.
   // Preserve the precedence of package and declaration errors over local errors.
@@ -72,6 +72,11 @@ export function validatePptxPackageForSave(entries: OoxmlArchiveEntries, slideBi
     for (const id of record.relationshipIds) {
       const original = pptxOwnerRelationships(source, record.partPath).find(link => link.id === id);
       const saved = pptxRelationshipsFor(inspection.packageModel, record.partPath).find(link => link.id === id);
+      // A paired 3D model can already have a missing relationship, leaving
+      // its fallback picture as the only active drawing. Editing that picture
+      // must preserve the unresolved reference, never add or retarget it.
+      if (!original && !saved && record.kind === 'inactive-compatibility-branch' &&
+          record.modelSourceIds?.includes(id)) continue;
       if (!original || !saved || original.type !== saved.type || original.targetMode !== saved.targetMode ||
           original.target !== saved.target || original.resolvedTarget !== saved.resolvedTarget) {
         throw new Error('PPTX 编译会改变保留扩展的关系。' + record.partPath + ' ' + id);

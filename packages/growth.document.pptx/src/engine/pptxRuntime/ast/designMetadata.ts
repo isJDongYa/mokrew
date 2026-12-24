@@ -31,6 +31,16 @@ export function designSlideTags(declaration:Node|undefined) {
   const [list,extra]=sites(declaration,'designTagLst');
   return extra?undefined:tags(list);
 }
+// These are the exact nodes handled by the design metadata reader and
+// writer. Nested vendor payloads still need independent preservation.
+export function ownedDesignMetadata(owner:Node, slide:boolean) {
+  if (slide) {
+    const [list,extra]=sites(owner,'designTagLst');
+    return !list || extra ? [] : [list,...nodes(list,'designTag',designer)];
+  }
+  const {element,classification,properties,list,items,ambiguous}=drawingDesignSites(owner);
+  return ambiguous ? [] : [element,classification,properties,list,...items,...nodes(properties,'extLst',designer)];
+}
 export const slideDesignTagUri=specs.designTagLst[0];
 export function drawingDesignSites(shape:Node) {
   const nv=nodes(shape).find(n=>/^nv(?:Sp|GrpSp|GraphicFrame|Pic|CxnSp)Pr$/u.test(n.name.localName));

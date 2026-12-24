@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 
 const fixtures=resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
 const output=resolve(process.argv[3] ?? 'dist/test-results/pptx-native-model3d');
@@ -14,6 +14,8 @@ const { compilePptxArchive }=await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/compiler/package.js')));
 const { readOoxmlArchive }=await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/document/dist/opc/opc/package.js')));
+const { validatePptxPackageForSave }=await import(pathToFileURL(join(tree,
+  'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/presentation/validation.js')));
 const file='pptx-81-reusable-survey-prism-model.pptx';
 const dualFile='regressions/pptx-107-native-model-sources.pptx';
 const payload='ppt/media/survey-prism.glb';
@@ -86,5 +88,30 @@ for (const sample of [file,dualFile]) test('PPTX-P198 preserves reusable model a
     mkdirSync(output,{recursive:true});
     writeFileSync(join(output,dual ? 'comparison-107-dual-model-sources.pptx' : 'comparison-81-reusable-survey-prism-duplicated.pptx'),saved);
     writeFileSync(join(output,'survey-prism.glb'),bytes);
+  } finally { session.close() }
+});
+
+test('A missing 3D model link stays unresolved when the fallback picture is cropped',()=>{
+  const parts=unzipSync(readFileSync(join(fixtures,file)));
+  const slide='ppt/slides/slide1.xml', links='ppt/slides/_rels/slide1.xml.rels';
+  const missing='rIdMissingPrism';
+  parts[slide]=Buffer.from(Buffer.from(parts[slide]).toString().replace('rIdEmbeddedPrism',missing));
+  const session=createPptxDocumentSession(file,Buffer.from(zipSync(parts)));
+  try {
+    const crop={left:6,right:5,top:2,bottom:1};
+    assert.equal(session.apply({kind:'presentation.setImageCrop',slideId:'256',shapeId:'87',crop}).changed,true);
+    const saved=session.save(), output=unzipSync(saved);
+    assert.equal(Buffer.from(output[slide]).toString().includes(missing),true);
+    assert.deepEqual(output[links],parts[links]);
+    const reopened=createPptxDocumentSession(file,saved);
+    try {
+      const view=reopened.preview({view:'pptx-agent-ast',selector:{scope:'model3d',page:1,shapeId:'87'}});
+      const model=view.pptx.models.items[0];
+      assert.equal(model.sources.embedded.validRelationship,false);
+      assert.deepEqual(model.fallback.crop,crop);
+    } finally { reopened.close() }
+    const rebound=readOoxmlArchive(saved);
+    rebound.set(links,Buffer.from(Buffer.from(output[links]).toString().replace('rIdEmbeddedPrism',missing)));
+    assert.throws(()=>validatePptxPackageForSave(rebound,undefined,session.ast().source),/保留扩展的关系/u);
   } finally { session.close() }
 });

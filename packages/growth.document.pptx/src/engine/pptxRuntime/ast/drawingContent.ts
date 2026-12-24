@@ -130,8 +130,8 @@ export function actionSummary(site:Site,root:Node) {
     ...(direct.length===1?attrs(direct[0]!,['type','startTime']):{})})});
 }
 
-export function drawingParts(sites:Site[],prior:readonly DrawingExtension[]|undefined,partPath?:string,syntax?:Node) {
+export function drawingParts<T extends DrawingExtension>(sites:Site[],prior:readonly T[]|undefined,partPath?:string,syntax?:Node) {
   if(!sites.length)return prior;
   const exposed=syntax && freezePptxTextMarkup(syntax);
-  return Object.freeze([...(prior??[]),...sites.map(({summary})=>Object.freeze({summary,partPath,exposed}))]);
+  return Object.freeze([...(prior??[]),...sites.map(({summary}):DrawingExtension & {field?:never; value?:never}=>Object.freeze({summary,partPath,exposed}))]);
 }

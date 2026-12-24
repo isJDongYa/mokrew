@@ -1,4 +1,6 @@
-type Fields = Readonly<Record<string,any>>;
+import type { PresentationDrawing, PresentationSnapshot } from '../presentationTypes.js';
+import type { PlanConstraints } from './pageContinuation.js';
+import type { PlanTarget } from './editPlan.js';
 type Rect = { x: number; y: number; width: number; height: number };
 
 function rectangle(value: Rect) {
@@ -8,7 +10,7 @@ function rectangle(value: Rect) {
   return value;
 }
 
-function extent(shape: Fields): Rect {
+function extent(shape: PresentationDrawing): Rect {
   const { x,y,width,height } = rectangle(shape.bounds);
   const a = (shape.rotation ?? 0) * Math.PI / 180;
   const w = width*Math.abs(Math.cos(a)) + height*Math.abs(Math.sin(a));
@@ -18,10 +20,11 @@ function extent(shape: Fields): Rect {
 
 // The same slot geometry is used on every generated page. Check the original
 // outer frame before changes. Fit and fill both retain its coordinates.
-export function checkTemplateBounds(presentation: Fields, options: Fields, plan: Fields) {
-  const { margins, safeArea, protectedAreas = [], fixedShapeIds = [] } = options.constraints;
+export function checkTemplateBounds(presentation: PresentationSnapshot['presentation'], constraints: PlanConstraints, plan: {sourceSlideId:string;targets:readonly PlanTarget[]}) {
+  const { margins, safeArea, protectedAreas = [], fixedShapeIds = [] } = constraints;
   if (!margins && !safeArea && !protectedAreas.length && !fixedShapeIds.length) return [];
-  const slide = presentation.slides.find((s: Fields)=>s.id === plan.sourceSlideId);
+  const slide = presentation.slides.find(s=>s.id === plan.sourceSlideId);
+  if (!slide) throw new Error('找不到模板页');
   const { width,height } = presentation.slideSize;
   const frame = rectangle(safeArea ?? { x:0, y:0, width,height });
   if (frame.x < 0 || frame.y < 0 || frame.x + frame.width > width || frame.y + frame.height > height ||
@@ -30,16 +33,18 @@ export function checkTemplateBounds(presentation: Fields, options: Fields, plan:
   const { left=0, right=0, top=0, bottom=0 } = margins ?? {};
   if (![left,right,top,bottom].every(v=>Number.isSafeInteger(v) && v>=0)) throw new RangeError('页边距应为非负 EMU 整数。');
   const box = rectangle({ x:frame.x+left,y:frame.y+top,width:frame.width-left-right,height:frame.height-top-bottom });
-  const nodes = new Map<string,Fields>(slide.elements.map((s:Fields)=>[s.id,s]));
+  const nodes = new Map(slide.elements.map(s=>[s.id,s]));
   const obstacles: Rect[] = protectedAreas.map(rectangle);
   for (const id of fixedShapeIds) {
     const fixed = nodes.get(id);
     if (!fixed) throw new Error('找不到固定对象 ' + id);
     obstacles.push(extent(fixed));
   }
-  const conflicts: Fields[] = [];
+  const conflicts = [];
   for (const target of plan.targets) {
-    const bounds = extent(nodes.get(target.shapeId)!);
+    const shape = nodes.get(target.shapeId);
+    if (!shape) throw new Error('找不到模板对象 ' + target.shapeId);
+    const bounds = extent(shape);
     const reason = fixedShapeIds.includes(target.shapeId) ? 'fixed-object'
       : bounds.x < box.x-.01 || bounds.y < box.y-.01 || bounds.x+bounds.width > box.x+box.width+.01 ||
         bounds.y+bounds.height > box.y+box.height+.01 ? 'outside-safe-area'

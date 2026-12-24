@@ -4,7 +4,7 @@ import { types } from 'node:util';
 // enumerable data properties, never getters or a caller's JSON conversion.
 function data(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || types.isProxy(value) ||
-      Object.getPrototypeOf(value) !== Object.prototype || Reflect.ownKeys(value).length !== keys.length) return false;
+      Reflect.getPrototypeOf(value) !== Object.prototype || Reflect.ownKeys(value).length !== keys.length) return false;
   for (const key of keys) {
     const property = Object.getOwnPropertyDescriptor(value, key);
     if (!property?.enumerable || !('value' in property)) return false;
@@ -19,12 +19,11 @@ const nativeId = (id: unknown): id is string => typeof id === 'string' && /^[1-9
 
 export function pptxPreflightKey(command: unknown): string | undefined {
   if (!command || typeof command !== 'object' || types.isProxy(command)) return;
-  const kind = Object.getOwnPropertyDescriptor(command, 'kind')?.value;
-  if (kind === 'presentation.setSlideHidden' && data(command, visibility) &&
+  if (data(command, visibility) && command.kind === 'presentation.setSlideHidden' &&
       nativeId(command.slideId) && typeof command.hidden === 'boolean') {
     return 'hidden/' + command.slideId + '/' + command.hidden;
   }
-  if (kind !== 'presentation.setShapeTransform' || !data(command, transform) ||
+  if (!data(command, transform) || command.kind !== 'presentation.setShapeTransform' ||
       !nativeId(command.slideId) || !nativeId(command.shapeId) || !data(command.bounds, rectangle)) return;
   const parts = [command.slideId, command.shapeId];
   for (const key of rectangle) {

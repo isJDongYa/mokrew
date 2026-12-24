@@ -89,10 +89,11 @@ export function editPptxTransitionSound(ast: PresentationSnapshot, command: Pres
   });
 }
 
-function startSound(ast: PresentationSnapshot, slide: PresentationSlide, markup: import('../ast/transitionMarkup.js').TransitionMarkup, action: Record<string, any>) {
+function startSound(ast: PresentationSnapshot, slide: PresentationSlide, markup: import('../ast/transitionMarkup.js').TransitionMarkup, action: NonNullable<PresentationEdit['action']>) {
   if (action.mimeType !== 'audio/wav') throw new TypeError('PPTX transition sounds must be WAV files');
   const name = nonemptyString(action.name, 'transition sound name');
   audioBytes(action);
+  if (!action.dataBase64) throw new TypeError("PPTX transition sound payload is missing");
   const loop = action.loop === undefined ? false : requiredBoolean(action.loop, 'transition sound loop');
   const directory = posix.join(posix.dirname(ast.presentation.partPath), 'media');
   const usedParts = new Set<string>([...ast.source.parts.map((part) => part.partPath), ...ast.resourcePaths]);

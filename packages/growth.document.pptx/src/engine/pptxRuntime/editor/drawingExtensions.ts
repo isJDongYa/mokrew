@@ -1,14 +1,14 @@
 import { cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
 import { projectInkMl } from '@mokrew/document/opc/ooxml/ink-ml';
 import { inkContextSites } from '../ast/drawingContent.js';
-import type { DrawingExtension } from '../ast/drawingExtensions.js';
-type Fields = Readonly<Record<string, any>>;
+import type { PresentationDrawing, PresentationEdit } from '../presentationTypes.js';
+type DrawingPatch = { -readonly [K in keyof PresentationDrawing]?: PresentationDrawing[K] };
 
-export function extensionChange(shape: Fields, command: Fields, dirty: readonly string[]) {
+export function extensionChange(shape: PresentationDrawing, command: PresentationEdit, dirty: readonly string[]) {
   const { extension, operation, host } = command;
-  if (typeof extension !== 'string' || !['show','hide','remove'].includes(operation)
+  if (typeof extension !== 'string' || (operation !== 'show' && operation !== 'hide' && operation !== 'remove')
     || host !== undefined && typeof host !== 'string') throw new TypeError('Invalid drawing extension operation');
-  const before: readonly DrawingExtension[] = shape.drawingExtensions ?? [];
+  const before = shape.drawingExtensions ?? [];
   const legacy = extension==='legacySignatureId';
   const matches = before.filter(({summary})=>(legacy ? summary.kind==='signatureLine' && summary.deprecatedId : summary.kind===extension)
     && (!host || host===summary.host));
@@ -17,7 +17,7 @@ export function extensionChange(shape: Fields, command: Fields, dirty: readonly 
   if (shape.locks?.noSelect || shape.locks?.noChangeShapeType) throw new Error('PPTX drawing extension is locked');
   const { summary }=item;
   const visible=operation==='show';
-  let patch:Record<string,unknown>={};
+  const patch:DrawingPatch={};
   if (legacy && operation==='remove') {
     const { deprecatedId:_deprecated, ...kept }=summary;
     patch.drawingExtensions=Object.freeze(before.map(entry=>entry===item ?
@@ -31,15 +31,16 @@ export function extensionChange(shape: Fields, command: Fields, dirty: readonly 
       const [site]=inkContextSites(syntax);
       if (!site) throw new Error('PPTX ink recognition context is missing');
       site.owner.children.splice(site.owner.children.indexOf(site.remove),1);
-      patch.ink=Object.freeze(projectInkMl(syntax as Parameters<typeof projectInkMl>[0],item.partPath));
+      patch.ink=Object.freeze(projectInkMl(syntax,item.partPath));
     }
     if(summary.host==='gvml'&&summary.kind==='contentPart'){
       const rid=summary.attributes.relationshipId;
-      patch.relationshipIds=Object.freeze(shape.relationshipIds.filter((id:string)=>id!==rid));
+      patch.relationshipIds=Object.freeze((shape.relationshipIds ?? []).filter(id=>id!==rid));
     }
   } else {
     if (!('exposed' in item) || !item.exposed || !('visible' in summary)) throw new Error('PPTX extension has no restorable property');
-    const field=item.field!;
+    const field = item.field;
+    if (!field) throw new Error('Missing PPTX drawing extension property');
     if (dirty.some(value=>value===field || field==='effects' && value==='drawingEffect'
       || ['scene','format'].includes(field) && value==='drawing3dMarkup' || field==='fill' && value==='pictureFill')) {
       throw new Error('Reload the changed PPTX property before toggling its dormant value');
@@ -48,7 +49,7 @@ export function extensionChange(shape: Fields, command: Fields, dirty: readonly 
     patch.drawingExtensions=Object.freeze(before.map(entry=>entry!==item ? entry :
       Object.freeze({...item,summary:Object.freeze({...summary,visible})})));
     if (field==='scene' || field==='format') {
-      const rewrite=(current: Fields | undefined, value: unknown)=>{
+      const rewrite=<T>(current: {scene?:T;format?:T} | undefined, value:T)=>{
         const next={...current};
         if (visible) next[field]=value; else delete next[field];
         return Object.keys(next).length ? Object.freeze(next) : undefined;
@@ -56,16 +57,17 @@ export function extensionChange(shape: Fields, command: Fields, dirty: readonly 
       patch.appearance3d=rewrite(shape.appearance3d,item.value);
       patch.drawing3dMarkup=rewrite(shape.drawing3dMarkup,item.exposed);
     } else {
-      patch[field]=visible ? item.value : field==='effects' ? Object.freeze([]) : field==='line' ?
-        Object.freeze({kind:'none',alignment:'ctr',width:0}) : Object.freeze({kind:'none'});
+      if (item.field === 'effects') patch.effects = visible ? item.value : Object.freeze([]);
+      else if (item.field === 'line') patch.line = visible ? item.value : Object.freeze({kind:'none',alignment:'ctr',width:0});
+      else if (item.field === 'fill') patch.fill = visible ? item.value : Object.freeze({kind:'none'});
       if (shape.styleInheritance) {
         const own=field==='fill'?'localFill':field==='line'?'localLine':'localEffects';
         patch.styleInheritance=Object.freeze({...shape.styleInheritance,[own]:true});
       }
     }
   }
-  const changes=(shape.drawingExtensionChanges ?? []).filter((entry: DrawingExtension)=>
+  const changes=(shape.drawingExtensionChanges ?? []).filter(entry=>
     entry.summary.host!==summary.host || entry.summary.kind!==summary.kind);
-  patch.drawingExtensionChanges=Object.freeze([...changes,Object.freeze({...item,operation,legacySignatureId:legacy})]);
+  patch.drawingExtensionChanges=Object.freeze([...changes,Object.freeze({...item,operation,legacySignatureId:legacy} as const)]);
   return { patch, summary,partPath:item.partPath };
 }

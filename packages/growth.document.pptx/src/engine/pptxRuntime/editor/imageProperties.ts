@@ -6,12 +6,13 @@ import { projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 import { editPptxPictureEffectMarkup, pptxPictureEffectCommands } from './pictureEffects.js';
 
 export function editPptxAstImageProperties(ast: PresentationSnapshot, command: PresentationEdit) {
-  const effectEdit = pptxPictureEffectCommands.has(command.kind!);
-  if (!effectEdit && !['presentation.setImageCrop', 'presentation.setImageFillMode'].includes(command.kind!)) return undefined;
+  if (!command.kind) return;
+  const effectEdit = pptxPictureEffectCommands.has(command.kind);
+  if (!effectEdit && !['presentation.setImageCrop', 'presentation.setImageFillMode'].includes(command.kind)) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }: { id: string }) => id === command.slideId);
-  if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
-  const image = findElement(slide!.elements, command.shapeId);
+  if (!slide) throw new Error(`PPTX slide was not found: ${command.slideId}`);
+  const image = findElement(slide.elements, command.shapeId);
   if (!image) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (effectEdit) {
     if (image.type !== 'image' || !image.pictureEffectMarkup) {
@@ -20,7 +21,7 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
     const markup = editPptxPictureEffectMarkup(image.pictureEffectMarkup, command as Parameters<typeof editPptxPictureEffectMarkup>[1]);
     if (markup === image.pictureEffectMarkup) return noChange(ast);
     const projection = projectPptxPictureEffectMarkup(markup.effects.map(({ value }) => value));
-    return updateImage(ast, slide!, slideIndex, image, 'pictureEffectMarkup', { pictureEffectMarkup: markup, ...projection },
+    return updateImage(ast, slide, slideIndex, image, 'pictureEffectMarkup', { pictureEffectMarkup: markup, ...projection },
       { property: 'pictureEffects', before: image.pictureEffects, after: projection.pictureEffects },
       { kind: 'pptx.internal.restore', commandKind: command.kind });
   }
@@ -40,9 +41,9 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
     const placement=normalizePictureFillPlacement({mode:command.fillMode,tile:{...image.tile,...command.tile}});
     const after={fillMode:placement.mode,tile:placement.mode === 'tile' ? placement.tile : undefined};
     if (JSON.stringify(before)===JSON.stringify(after)) return noChange(ast);
-    return updateImage(ast,slide!,slideIndex,image,'fillMode',after,
+    return updateImage(ast,slide,slideIndex,image,'fillMode',after,
       {property:'fillMode',before,after},
-      {kind:command.kind,slideId:slide!.id,shapeId:image.id,...before});
+      {kind:command.kind,slideId:slide.id,shapeId:image.id,...before});
   }
   const property='crop';
   const value=validatedDrawingCrop(command.crop);
@@ -58,14 +59,19 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
   }
   if (frame && Object.entries(frame).every(([key, value]) => image.bounds[key as keyof typeof image.bounds] === value)) frame = undefined;
   if (!changedValue && !frame) return noChange(ast);
-  return updateImage(ast, slide!, slideIndex, image, changedValue ? property : 'transform',
+  return updateImage(ast, slide, slideIndex, image, changedValue ? property : 'transform',
     { ...(changedValue ? { [property]: value } : {}), ...(frame ? { bounds: frame, transformExplicit: true } : {}) },
     changedValue ? { property, before: previous, after: value } : undefined, frame
       ? { kind: 'pptx.internal.restore', commandKind: command.kind }
-      : { kind: command.kind, slideId: slide!.id, shapeId: image.id, [property]: previous }, frame);
+      : { kind: command.kind, slideId: slide.id, shapeId: image.id, [property]: previous }, frame);
 }
 
-function updateImage(ast: PresentationSnapshot, slide: PresentationSlide, slideIndex: number, image: Record<string, any>, dirtyField: string, values: Record<string, any>, change: Record<string, any> | undefined, inverse: any, frame?: Record<string, any>) {
+type PictureValue = PresentationDrawing['pictureEffects' | 'crop'] |
+  Pick<PresentationDrawing, 'fillMode'|'tile'>;
+
+function updateImage(ast: PresentationSnapshot, slide: PresentationSlide, slideIndex: number, image: PresentationDrawing, dirtyField: string,
+  values: Partial<PresentationDrawing>, change: {property:string; before:PictureValue; after:PictureValue} | undefined,
+  inverse: PresentationEdit, frame?: PresentationDrawing['bounds']) {
   const nodeId = `pptx:shape:${slide.id}:${image.id}`;
   const apply = (element: PresentationDrawing) => Object.freeze({ ...element, ...values, ...(element.meta ? { meta: dirtyNodeMeta(element.meta) } : {}) });
   const elements = updateElement(slide.elements, image.id, apply);
@@ -93,7 +99,7 @@ function updateImage(ast: PresentationSnapshot, slide: PresentationSlide, slideI
 
 function findElement(elements: readonly PresentationDrawing[], shapeId: string | undefined): PresentationDrawing | undefined {
   for (const element of elements) {
-    if ((element as typeof element & { id: string }).id === shapeId) return element;
+    if (element.id === shapeId) return element;
     const nested = findElement(element.children ?? [], shapeId);
     if (nested) return nested;
   }
@@ -110,7 +116,7 @@ function updateElement(elements: readonly PresentationDrawing[], shapeId: string
   return next.every((element, index) => element === elements[index]) ? elements : Object.freeze(next);
 }
 
-function addDirtyFields(current: any, nodeId: string, fields: any[]) {
+function addDirtyFields(current: PresentationSnapshot['dirtyFields'], nodeId: string, fields: readonly string[]) {
   return Object.freeze({
     ...current,
     [nodeId]: Object.freeze([...new Set([...(current[nodeId] ?? []), ...fields])]),

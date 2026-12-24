@@ -158,13 +158,21 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
 }
 
 
-function slot(shape: Shape): PptxPlaceholder | undefined {
+type TemplateShape = Pick<Shape, 'type' | 'id' | 'bounds' | 'text'> & Partial<Pick<Shape, 'placeholder' | 'placeholderSources' | 'locks'>>;
+type TemplateSlide = {id:string; elements: readonly TemplateShape[]; layout?: {partPath?: string}};
+type TemplatePresentation = {
+  slides: readonly {id:string}[];
+  sections?: readonly {id:string; slideIds: readonly string[]}[];
+  layouts: readonly {partPath:string; type?:string; name?:string; master?:{partPath?:string};
+    effectiveElements?: readonly TemplateShape[]; elements: readonly TemplateShape[]}[];
+};
+function slot(shape: TemplateShape): PptxPlaceholder | undefined {
   if (!shape.placeholder) return;
   const { type, index } = fields(shape.placeholder);
   return { type: strings(type) ?? 'obj', index: Number.isSafeInteger(index) ? Number(index) : undefined };
 }
 
-export function slideTemplate(presentation: Presentation, slide: Slide, layoutPath: string | undefined, masterPath: string | undefined) {
+export function slideTemplate(presentation: TemplatePresentation, slide: TemplateSlide, layoutPath: string | undefined, masterPath: string | undefined) {
   const path = layoutPath ?? slide.layout?.partPath;
   const layouts = presentation.layouts.filter(item => item.partPath === path);
   const layout = layouts[0];
