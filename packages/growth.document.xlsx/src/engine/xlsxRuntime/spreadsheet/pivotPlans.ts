@@ -63,6 +63,7 @@ export type PivotWorkbook = {
   sheets:readonly {id:string;name:string;partPath:string;sheetId:number}[];
   advancedData?:PivotCatalog;
   pivotCaches?:readonly XlsxPivotCacheModel[];
+  definedNames?:readonly {name:string}[];
   connections?:readonly (XlsxConnectionModel & {localSpec?:string})[];
   extensions?:XlsxExtensionCatalogModel & {pivotRich?:import('./pivotRichInfo.js').PivotRichInfo};
 };
