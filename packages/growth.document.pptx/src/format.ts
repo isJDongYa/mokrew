@@ -2,33 +2,39 @@ import { PptxDrawingClipboard } from './engine/pptxRuntime/drawingClipboard.js';
 import { PptxSlideClipboard } from './engine/pptxRuntime/slideClipboard.js';
 import { localSlideRules, slidePolicy, slideTargets, type SlideRules } from './engine/pptxRuntime/compatibility/profiles.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
-import type { DocumentDevice, NativeSession, ReviewContext, ReviewResult } from '@mokrew/document/native';
+import type { DocumentDevice, NativeSession } from '@mokrew/document/native';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import { pptxDirectoryErrorCode, officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
 import { hasOoxmlZipSignature } from '@mokrew/document/opc/opc/package';
 
-type PresentationSession = NativeSession & {
-  compatibility(request:ReviewContext,canvas:boolean):ReviewResult;
-  checkSave(operation: 'save' | 'original-copy'): void;
-  inspectPackage(request: Record<string, unknown>, signal?: AbortSignal): unknown;
-  validateSchema(request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
-};
+type PresentationSession = ReturnType<typeof import('./engine/pptxRuntime/session.js').createPptxDocumentSession>;
+type PresentationReview = NativeSession & Pick<PresentationSession, 'compatibility' | 'checkSave'>;
+
+function hasPresentationReview(native: NativeSession): native is PresentationReview {
+  return 'checkSave' in native && typeof native.checkSave === 'function'
+    && 'compatibility' in native && typeof native.compatibility === 'function';
+}
+
+function presentationReview(native: NativeSession) {
+  if (!hasPresentationReview(native)) throw new Error('PPTX compatibility review is unavailable');
+  return native;
+}
 
 export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: Pick<ProcessEnvironment, 'spawn'>, device?: DocumentDevice, local?: SlideRules) {
   const rules = localSlideRules(local);
   const slideClipboard = new PptxSlideClipboard();
   const drawingClipboard = new PptxDrawingClipboard();
   const ocr = files && processes ? imageRecognition(processes.spawn, files.existsSync) : undefined;
-  return new NativeFormat('pptx', {
+  return new NativeFormat<PresentationSession>('pptx', {
     device,
     compatibility:{
       version:'pptx-compatibility/1',
       targets:slideTargets,
-      checkSave:(native,operation)=>(native as PresentationSession).checkSave(operation),
+      checkSave:(native,operation)=>presentationReview(native).checkSave(operation),
       async review(native,request) {
-        const session=native as PresentationSession;
+        const session=presentationReview(native);
         if (!device) return session.compatibility(request,true);
         if (!await device.available()) return session.compatibility(request,false);
         return device.run(async()=>session.compatibility(request,true),request.signal);
@@ -47,7 +53,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
       signal?.throwIfAborted();
       if (compound?.kind !== 'encrypted') {
         try {
-          return await engine.openPptxDocumentSession(name, bytes, { signal, slideClipboard, drawingClipboard, rules, archiveMode: 'incremental' }) as unknown as NativeSession;
+          return await engine.openPptxDocumentSession(name, bytes, { signal, slideClipboard, drawingClipboard, rules, archiveMode: 'incremental' });
         } catch (error) {
           const cause = error instanceof Error ? error.cause : undefined;
           if (error instanceof Error && /\.pptx$/iu.test(name) && cause instanceof Error && 'code' in cause && cause.code === 'ooxml-zip-central-directory'
@@ -58,14 +64,13 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
       if (compound.method === 'unknown') throw new Error('不支持此 Office 加密版本 ' + compound.version);
       const prompt = () => Object.assign(new Error('此演示文稿需要打开密码。'), { code: officePasswordRequiredCode });
       if (!password) throw prompt();
-      try { return await engine.createPptxDocumentSessionWithPassword(name, bytes, { signal, password, slideClipboard, drawingClipboard, rules, archiveMode: 'incremental' }) as unknown as NativeSession }
+      try { return await engine.createPptxDocumentSessionWithPassword(name, bytes, { signal, password, slideClipboard, drawingClipboard, rules, archiveMode: 'incremental' }) }
       catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'INVALID_OFFICE_PASSWORD') throw prompt();
         throw error;
       }
     },
     projection({ native }, request, signal) {
-      const presentation = native as PresentationSession | undefined;
       if (request.view === 'pptx-agent-ast' || request.view === 'pptx-agent-resource' || request.view === 'selection-reference') return native?.preview?.({ ...request, signal });
       if (request.view === 'presentation-print-page' || request.view === 'pptx-agent-page') return native?.preview?.({ ...request, signal, deferred: true });
       if (request.view === 'presentation-delivery-plan' || request.view === 'presentation-export-copy') return native?.preview?.({ ...request, signal });
@@ -77,8 +82,8 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
       if (request.view === 'presentation-export-pictures') return native?.preview?.(request);
       if (request.view === 'presentation-attachment') return native?.preview?.(request);
       if (request.view === 'presentation-shape-merge') return native?.preview?.(request);
-      if (request.view === 'presentation-package') return presentation?.inspectPackage(request, signal);
-      if (request.view === 'presentation-schema-validation') return presentation?.validateSchema(request, signal);
+      if (request.view === 'presentation-package') return native?.inspectPackage(request, signal);
+      if (request.view === 'presentation-schema-validation') return native?.validateSchema(request, signal);
       if (request.view === 'presentation-timing-structure') return native?.preview?.(request);
       if (request.view === 'presentation-import-source' || request.view === 'presentation-theme-preview') return native?.preview?.(request);
       if (request.view === 'presentation-playback' || request.view === 'presentation-text-fit' || request.view === 'presentation-frame-resize' || request.view === 'presentation-frame-text') return native?.preview?.({ ...request, signal });

@@ -1,4 +1,3 @@
 {
-  "packages/growth.document.pptx/src/engine/pptxRuntime/session.ts": {"explicit-any":64,"unsafe-value":506,"assert-undefined":1},
-  "packages/growth.document.pptx/src/format.ts": {"double-assertion":2}
+
 }
