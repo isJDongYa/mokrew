@@ -217,7 +217,7 @@ function pageArray<T, U>(items: readonly T[], offset: number, limit: number, pro
     items: items.slice(offset, end).map(project) };
 }
 
-function scanPage<T, U>(source: Iterable<T>, offset: number, limit: number, project: (item: T) => U) {
+function scanPage<T, U>(source: Iterable<T, void, void>, offset: number, limit: number, project: (item: T) => U) {
   let index = 0;
   const items: U[] = [];
   for (const item of source) {
@@ -633,7 +633,7 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
   }
 }
 
-function *workbookExtensions(workbook: Workbook, styles:Parameters<typeof controlStyleRows>[0],sheets:Iterable<Worksheet>) {
+function *workbookExtensions(workbook: Workbook, styles:Parameters<typeof controlStyleRows>[0],sheets:Iterable<Worksheet, void, void>) {
   yield* controlStyleRows(styles);
   yield* pivotFieldRows(workbook.advancedData);
   yield* pivotCalculationRows(workbook.advancedData);

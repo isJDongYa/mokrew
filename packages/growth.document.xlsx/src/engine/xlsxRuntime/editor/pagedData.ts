@@ -46,7 +46,7 @@ export function filterPagedRecords(pages:XlsxRowPages,edit:Filter,signal?:AbortS
   const {criteria,columnId,reference}=edit;
   if(pages.filter && (pages.filter.reference!==reference || pages.filter.columnId!==columnId))
     throw new Error('Clear the existing paged filter first');
-  if(!criteria) return pages.filter?pages.withFilter(undefined,new Set()):pages;
+  if(!criteria) return pages.filter?pages.withFilter(undefined,new Set<number>()):pages;
   if(criteria.kind!=='values' || criteria.blank || criteria.dateGroups?.length || !criteria.values.length ||
      criteria.values.length>10000 || criteria.values.some(x=>typeof x!=='string'||!/^[-]?\d+(?:\.\d+)?$/u.test(x)||String(Number(x))!==x))
     throw new Error('Paged filters require plain numeric values');

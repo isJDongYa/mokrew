@@ -117,7 +117,7 @@ export function currentValidationVerdicts(ast:Reader,sheetId: string,cell: strin
   });
 }
 
-export function inspectXlsxDataValidationInputs(ast:Reader, mutations:Iterable<Target>, options: CalculationOptions) {
+export function inspectXlsxDataValidationInputs(ast:Reader, mutations:Iterable<Target, void, void>, options: CalculationOptions) {
   let values: Calculation | undefined;
   const issues: Array<{cell:string;sheetId:string;ruleId:string;severity:Rule['errorStyle'];title?:string;message?:string;reason:string}> = [];
   for (const { sheet: identifier, cell, originalRules } of mutations) {

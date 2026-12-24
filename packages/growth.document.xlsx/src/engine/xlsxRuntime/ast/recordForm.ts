@@ -1,3 +1,4 @@
+import type { StructuralChange } from './structuralChange.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 type PreviewRow = {index:number;cells:import('../spreadsheet/spreadsheetTypes.js').PreviewCell[]};
 import type { RecordAppendEdit } from '../spreadsheet/gridEdits.js';
@@ -133,7 +134,7 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: Form) {
   const presentations = new Map(sheet.cellPresentations);
   const cells = sheet.cells.filter((cell) => !selected(cell));
   const moved = sheet.cells.filter(moving);
-  const changes: import('../editor/transaction.js').StructuralChange[] = [];
+  const changes: StructuralChange[] = [];
   const references = new Set<string>();
   for (const cell of sheet.cells.filter(selected)) {
     presentations.delete(cell.reference);

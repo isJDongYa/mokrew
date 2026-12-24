@@ -29,7 +29,7 @@ export function parseXlsxWorksheetExtensions(worksheetRoot: OoxmlXmlElement, spr
         throw new Error('XLSX worksheet extLst contains an unsupported child');
     }
     const knownUris = new Set<string>();
-    const identities = new Set();
+    const identities = new Set<string>();
     return Object.freeze(extensionElements.map((element, index) => {
         // CT_Extension.uri is an optional xsd:token. Different unknown
         // records may share a token and the token itself can be numeric.

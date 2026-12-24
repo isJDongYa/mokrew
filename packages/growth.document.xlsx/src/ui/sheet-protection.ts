@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button, element, field } from '@mokrew/workbench/ui/elements';
@@ -46,15 +47,16 @@ export function protectionAction(view:SheetWorkbench,sheetId:string|undefined,pr
   const {tools}=view;
   const caption:Caption=book ? unlock?['取消工作簿结构保护','Unprotect workbook structure']:['保护工作簿结构','Protect workbook structure']
     : unlock?['取消工作表保护','Unprotect sheet']:['保护工作表','Protect sheet'];
-  const prior=(book ? protection.workbookVerifier : protection.verifier) as Fields|undefined;
+  const verifier=book ? protection.workbookVerifier : protection.verifier;
+  const prior=isObject(verifier) ? verifier : undefined;
   const protectedNow=book ? protection.lockStructure===true : protection.sheet===true;
-  const supported=!prior || prior.kind==='modern' && prior.algorithm==='SHA-512' && typeof prior.salt==='string'
+  const supported=verifier==null || prior?.kind==='modern' && prior.algorithm==='SHA-512' && typeof prior.salt==='string'
     && prior.salt.length===24 && Number(prior.spinCount)<=1000000;
   const remove:Fields=book ? {kind:'workbook.setSecurity',lockStructure:false,
     ...(prior && !protection.lockWindows ? {workbookVerifier:null}:{})}
     : {kind:'sheet.setProtection',sheetId,protection:null};
   const glyph=book ? unlock?'shield-off':'shield' : unlock?'lock-open':'lock';
-  if(unlock && !prior) return tools.command(caption,glyph,protectedNow ? remove : undefined);
+  if(unlock && verifier==null) return tools.command(caption,glyph,protectedNow ? remove : undefined);
   return tools.action(caption,glyph,anchor=>openProtectionDialog(view,sheetId,(owner??anchor).getBoundingClientRect(),
     {book,unlock,prior,remove,caption}),{disabled:(!book && !sheetId) || unlock!==protectedNow || !supported || Boolean(!unlock && prior)});
 }

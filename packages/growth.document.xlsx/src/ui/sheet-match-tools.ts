@@ -15,7 +15,7 @@ const normalize=(v:Value)=>stringValue(v).trim().toLowerCase();
 const asValue=(cell:Fields):Value=>{
   const c=object(cell.content);
   if(c.kind==='blank')return null;
-  if(c.kind==='boolean'||c.kind==='number')return c.value as Value;
+  if(c.kind==='number' && typeof c.value==='number' || c.kind==='boolean' && typeof c.value==='boolean')return c.value;
   return stringValue(object(c.value).text??c.value??c.code??cell.display);
 };
 

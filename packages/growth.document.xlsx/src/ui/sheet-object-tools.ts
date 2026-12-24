@@ -1,8 +1,9 @@
+import { readSheetLayout } from './sheet-grid-results.js';
 import { isList } from '@mokrew/contracts/field-values';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { arrangementActions, arrangeDrawings, minimumObjects, canGroup, anchorCommand } from './sheet-drawing-arrange.js';
 import {objectFonts,effectMenu,objectPaint} from './sheet-object-format.js';
-import { sheetAxes, sheetDrawingBox, type SheetLayout } from '@mokrew/document/sheet-layout';
+import { sheetAxes, sheetDrawingBox } from '@mokrew/document/sheet-layout';
 import { worksheetWordArt } from '@mokrew/xlsx-shared/worksheet-shapes';
 import { button, element, field, input, updateIconButton } from '@mokrew/workbench/ui/elements';
 import { sheetNoteObjects } from './sheet-note-bubble.js';
@@ -26,7 +27,7 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
   const apply=(appearance:Fields,drawingId=id)=>tools.dispatch(cmd(appearance,drawingId));
   const edit=(appearance:Fields)=>tools.app.act(()=>apply(appearance));
   const disabled=locked||!id;
-  const axes=sheetAxes(object(sheet.layout) as SheetLayout);
+  const axes=sheetAxes(readSheetLayout(sheet.layout) ?? {});
   const box=(d:Fields)=>sheetDrawingBox(axes,object(d.anchor));
   const frame=box(drawing);
   const move=anchorCommand(axes,sheetId);
@@ -188,7 +189,7 @@ function selectedDrawings(sheet:Fields,drawing:Fields) {
 function openAlignment(tools:OfficeTools,sheet:Fields,grid:()=>HTMLElement|undefined,locked:boolean,anchor:HTMLElement,drawing:Fields) {
     const sheetId=stringValue(sheet.id);
     const objects=records(sheet.drawings),hidden=records(sheet.hiddenDrawings);
-    const axes=sheetAxes(object(sheet.layout) as SheetLayout);
+    const axes=sheetAxes(readSheetLayout(sheet.layout) ?? {});
     const panel=element('div','menu form-popover sheet-selection-pane');
     const heading=tools.label(['对齐','Align']);
     panel.setAttribute('role','dialog');panel.setAttribute('aria-label',heading);

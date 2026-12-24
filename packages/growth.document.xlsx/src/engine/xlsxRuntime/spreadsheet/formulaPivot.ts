@@ -12,7 +12,7 @@ function matches(left: PivotValue, right: PivotValue): boolean {
   return typeof left === 'string' && typeof right === 'string' ? term(left) === term(right) : left === right;
 }
 
-function findTable(catalog: Catalog, sheets: Iterable<Sheet>, areas: readonly Area[]): BoundTable | undefined {
+function findTable(catalog: Catalog, sheets: Iterable<Sheet, void, void>, areas: readonly Area[]): BoundTable | undefined {
   const references = new Map([...sheets].map(sheet => [sheet.model.partPath, sheet.sheet.id]));
   for (const table of (catalog.pivotTables ?? []).slice().reverse()) {
     if (!table.location) continue;
@@ -35,7 +35,7 @@ function findTable(catalog: Catalog, sheets: Iterable<Sheet>, areas: readonly Ar
 function decodeAxis(axis: Axis | undefined, fields: readonly TableField[], cache: readonly CacheField[], dateSystem: DataSystem): Coordinate[] | undefined {
   if (!axis) return;
   const dimensions = axis.fields;
-  if (!axis.items.length) return dimensions.length ? undefined : [{ position: 0, values: new Map() }];
+  if (!axis.items.length) return dimensions.length ? undefined : [{ position: 0, values: new Map<number, PivotValue[]>() }];
   const decoded: Coordinate[] = [];
   const measureSlot = dimensions.indexOf(-2);
   let previous: number[] = [];
@@ -84,7 +84,7 @@ export function hasLocalPivotSnapshots(catalog: Catalog | undefined): boolean {
     (!table.cachePartPath || table.cachePartPath === local.get(table.cacheId)));
 }
 
-export function resolveXlsxPivotResult(catalog: Catalog | undefined, sheets: Iterable<Sheet>, areas: Area[], dataName: string,
+export function resolveXlsxPivotResult(catalog: Catalog | undefined, sheets: Iterable<Sheet, void, void>, areas: Area[], dataName: string,
   fieldFilters: Criteria[], dateSystem: DataSystem, readLiteral?:Literal): { sheetId: string; row: number; column: number } | undefined {
   if (!catalog) return;
   const bound = findTable(catalog, sheets, areas);

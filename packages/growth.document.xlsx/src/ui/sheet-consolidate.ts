@@ -1,3 +1,4 @@
+import { errorText } from '@mokrew/contracts/schema';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { readOpened, readRevision, readPreview } from './sheet-action-results.js';
 import { finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
@@ -187,7 +188,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
       showSource(item);
       reference.focus();reference.select();
       void refresh();
-    }catch(error){status.textContent=String((error as Error).message)}
+    }catch(error){status.textContent=errorText(error)}
   }
   function deleteReference(){
     const index=list.selectedIndex;
@@ -296,7 +297,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
       }
       submit.disabled=Boolean(report.blockers.length||report.collisionCount);
     }catch(error){
-      if(!request.signal.aborted)status.textContent=(error as Error).message;
+      if(!request.signal.aborted)status.textContent=errorText(error);
     }
   }
   async function commit(){
@@ -340,7 +341,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
       applying=false;form.inert=false;
       if(!panel.isConnected)return;
       invalidate();
-      status.textContent=(error as Error).message;
+      status.textContent=errorText(error);
       details.open=true;
       startDirect();
     }

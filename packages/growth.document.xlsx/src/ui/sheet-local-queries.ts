@@ -1,3 +1,4 @@
+import { errorText } from '@mokrew/contracts/schema';
 import { readPathListing } from '@mokrew/contracts/action-results';
 import { finite, flag, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { SheetSelection } from './sheet-workbench.js';
@@ -365,7 +366,7 @@ export function localQueries(host:Host){
     p.body.append(element('strong','',title(sheet)),field(area.placeholder,area));
     p.actions.append(button(app.tr('cancel'),()=>p.panel.close()),button(app.tr('confirm'),async()=>{
       try{await start(area.value.trim().replaceAll('$','').toUpperCase());p.panel.close()}
-      catch(e){p.status.textContent=(e as Error).message}
+      catch(e){p.status.textContent=errorText(e)}
     },undefined,'primary-button'));
     p.show();area.select();
   }
@@ -454,7 +455,7 @@ export function localQueries(host:Host){
             await update(row,version);successes++;version=current();
             p.body.append(element('div','',line(row)+' · '+t('已刷新','Refreshed')));
           }catch(e){
-            p.body.append(element('div','',line(row)+' · '+String((e as Error).message)+' · '+t('保留原数据','Original retained')));
+            p.body.append(element('div','',line(row)+' · '+errorText(e)+' · '+t('保留原数据','Original retained')));
           }
         }
         p.status.textContent=t('刷新完成','Refresh complete')+' '+successes+' / '+list.length;
@@ -533,7 +534,7 @@ export function localQueries(host:Host){
         if(!selected)return;
         guard(state);
         spec=selected;path=next;preview();
-      }catch(error){form.status.textContent=(error as Error).message}
+      }catch(error){form.status.textContent=errorText(error)}
       finally{browse.disabled=save.disabled=false}
     });
     browse.disabled=!editable;
@@ -556,7 +557,7 @@ export function localQueries(host:Host){
         if(path)context.authorized.set(key({...row,localSpec:changes.localSpec??row.localSpec}),path);
         form.panel.close();
         await done();
-      }catch(error){form.status.textContent=(error as Error).message}
+      }catch(error){form.status.textContent=errorText(error)}
       finally{save.disabled=browse.disabled=false}
     },undefined,'primary-button');
     form.actions.append(button(editable?app.tr('cancel'):t('关闭','Close'),()=>form.panel.close()));
@@ -585,7 +586,7 @@ export function localQueries(host:Host){
       const b=button(name,async()=>{
         if(b.disabled)return;
         b.disabled=true;p.status.textContent='';
-        try{guard(state);await fn()}catch(error){p.status.textContent=(error as Error).message}
+        try{guard(state);await fn()}catch(error){p.status.textContent=errorText(error)}
         finally{b.disabled=disabled}
       });
       b.disabled=disabled;actions.append(b);

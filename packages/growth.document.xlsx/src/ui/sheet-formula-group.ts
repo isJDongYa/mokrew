@@ -1,9 +1,13 @@
+import { choice, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 type GroupInfo={kind:'shared'|'array';master:string;expression:string;range:string};
+const readFormulaGroup=reader(shape<GroupInfo>({
+  kind:choice('shared','array'),master:text,expression:text,range:text,
+}), 'formula group');
 
 export function openSheetFormulaGroup(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
   read:(request:Fields,signal:AbortSignal)=>Promise<unknown>,apply:(command:Fields)=>Promise<void>):void {
@@ -37,7 +41,7 @@ export function openSheetFormulaGroup(app:Workbench,anchor:HTMLElement,selection
   app.popups.open(anchor.getBoundingClientRect(),panel,true,false,'bottom',()=>controller.abort());
   const show=()=>app.act(async()=>{
     try {
-      const response=await read({view:'formula-group',sheet:selection.sheet,cell:selection.cell},controller.signal) as GroupInfo;
+      const response=readFormulaGroup(await read({view:'formula-group',sheet:selection.sheet,cell:selection.cell},controller.signal));
       if(controller.signal.aborted)return;
       group=response;
       panel.dataset.formulaGroup=response.kind;

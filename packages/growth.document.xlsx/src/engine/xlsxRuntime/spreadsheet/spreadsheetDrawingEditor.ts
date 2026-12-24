@@ -603,7 +603,7 @@ function chartEditingContext(entries: OoxmlArchiveEntries, edit: DrawingKey, con
         let hiddenCategories=excluded;
         const flag=firstOoxmlElement(requiredDrawingChild(root,ns,'chart'),ns,'plotVisOnly');
         if(unionHint&&!['0','false'].includes(getOoxmlAttribute(flag,'','val')??'')){
-            const {visible}=chartSourcePositions(entries,context,itemAt(unionHint, 0).full,true,new Map())??{};
+            const {visible}=chartSourcePositions(entries,context,itemAt(unionHint, 0).full,true,new Map<string, ReturnType<typeof sheetAxes>>())??{};
             hiddenCategories=resolveChartExclusions(excluded,unionHint,chartReferenceReader(entries,context),visible);
         }
         if(hiddenSeries.length||hiddenCategories.length){
@@ -1636,7 +1636,7 @@ export function applyXlsxMoveChartToSheetEdit(entries: Map<string, Uint8Array>,e
     if (originalClient) anchor.children[anchor.children.length-1]=cloneOoxmlNode(originalClient);
     destinationRoot.children=[anchor];
     const relationIds=(root: OoxmlXmlElement)=>{
-        const result=new Set();
+        const result=new Set<string>();
         visitOoxmlElements({children:[root]},element=>{
             for (const attribute of element.attributes) if (attribute.name.namespaceUri===profile.relationshipAttributes) result.add(attribute.value);
         });

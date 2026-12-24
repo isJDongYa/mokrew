@@ -314,7 +314,7 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
   const totals=new WeakMap<number[],Map<number,Matrix>>();
   const base=(members:number[],column:number)=>{
     let columns=totals.get(members);
-    if (!columns) totals.set(members,columns=new Map());
+    if (!columns) totals.set(members,columns=new Map<number, Matrix>());
     let result=columns.get(column);
     if (!result) columns.set(column,result=pick(members,column));
     return result;

@@ -16,7 +16,7 @@ export function mountSheetTouch(grid:HTMLElement,start:(event:PointerEvent)=>Tou
   let timer:number|undefined;
   let frame=0;
   const coordinates=(event:PointerEvent)=>({x:event.clientX,y:event.clientY});
-  const distance=(points:Iterable<Point>)=>{
+  const distance=(points:Iterable<Point, void, void>)=>{
     const [a,b]=points;
     return a&&b ? Math.hypot(b.x-a.x,b.y-a.y) : 0;
   };

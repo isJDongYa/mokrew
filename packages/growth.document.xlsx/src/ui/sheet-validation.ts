@@ -1,4 +1,4 @@
-import { itemAt, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isObject, itemAt, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { formatXlsxQuotedItems, xlsxQuotedItems } from '@mokrew/xlsx-shared/validation-list';
 import { parseSheetDateEntry } from './sheet-date-entry.js';
 import type { RangePicker } from './sheet-page-setup.js';
@@ -402,9 +402,11 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
         if(ranges.length!==1)return fail(t('请先选择一个连续区域。','Select a single continuous range.'));
         const plan=await inspect({splitValidationId:rule.id,splitRange:ranges[0]});
         if(plan.remaining){
-          pending.length=0;pending.push(plan.remaining as Fields);
+          if (!isObject(plan.remaining)) throw new Error('Invalid remaining validation command');
+          pending.length=0;pending.push(plan.remaining);
           if(!removing){
-            const anchor=plan.anchor as Fields;
+            const anchor=plan.anchor;
+            if (!isObject(anchor)) throw new Error('Invalid split validation anchor');
             for(const key of ['formula1','formula2'] as const)if(rule[key]!==undefined && command[key]===rule[key])command[key]=anchor[key];
             delete command.validationId;
             pending.push(command);

@@ -1,3 +1,4 @@
+import { finite, flag, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
@@ -12,6 +13,18 @@ type History = {
   total: number; items: RevisionRow[]; users: { id: number; guid: string; name: string; dateTime: string }[];
   issueCount?: number; sheetFilter?: string; cellFilter?: string;
 };
+
+const readHistory = reader(shape<History>({
+  total: finite, issueCount: optional(finite), sheetFilter: optional(text), cellFilter: optional(text),
+  users: list(shape({ id: finite, guid: text, name: text, dateTime: text })),
+  items: list(shape<RevisionRow>({
+    id: text, batch: text, kind: text, author: text, dateTime: text, sheet: optional(text),
+    sourceSheet: optional(text), historicalSheetId: optional(finite), reference: optional(text),
+    before: optional(text), after: optional(text), action: optional(text), depth: finite,
+    reviewed: flag, rejected: flag, restored: flag,
+    navigate: optional(shape({ sheet: text, start: text, end: text })),
+  })),
+}), 'workbook revision history');
 
 export function openSheetRevisionHistory(app: Workbench, anchor: Anchor, selection: SheetSelection | undefined,
   read: (fields: Fields, signal: AbortSignal) => Promise<unknown>, locate: (sheet: string, start: string, end: string) => void): void {
@@ -105,7 +118,7 @@ export function openSheetRevisionHistory(app: Workbench, anchor: Anchor, selecti
     void read({ view: 'revisionHistory', offset: start, size,
       ...(scoped && selection ? { sheet: selection.sheet, cell: selection.cell } : {}) }, signal).then(payload => {
       if (signal.aborted) return;
-      const result = payload as History;
+      const result = readHistory(payload);
       offset = start;
       rows.replaceChildren(...result.items.map(paint));
       rows.style.blockSize = Math.max(78, Math.min(360, result.items.length * 68)) + 'px';

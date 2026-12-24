@@ -1,3 +1,4 @@
+import { readNumberPreview } from './sheet-action-results.js';
 import { object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import type { WorkbookContext } from './sheet-workbench.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -17,9 +18,7 @@ export function createCellFormatting(shared: WorkbookContext) {
   }
 
   const cellFormatPreview = (selection: SheetSelection) => async (code: string, signal: AbortSignal) =>
-    (await shared.read({ view: 'number-format', sheet: selection.sheet, cell: selection.cell, code }, signal)).content as {
-      text: string; color?: string; sample?: boolean;
-    };
+    readNumberPreview((await shared.read({ view: 'number-format', sheet: selection.sheet, cell: selection.cell, code }, signal)).content);
   function editSheetNumberFormat(anchor: HTMLElement, selection: SheetSelection): void {
     openSheetNumberFormat(app, anchor, text(selection.style?.numberFormat) || 'General', cellFormatPreview(selection),
       code => shared.dispatch({ kind: 'sheet.setRangeStyle', sheetId: selection.sheet, range: selection.range, style: { numberFormat: code } }));

@@ -1,9 +1,9 @@
-import { xlsxDateTimeToSerial } from '@mokrew/xlsx-shared/date-serial';
+import { xlsxDateTimeToSerial, type XlsxDateSystem } from '@mokrew/xlsx-shared/date-serial';
 
 export type SheetDateOrder = 'year-month-day' | 'month-day-year' | 'day-month-year';
 export const sheetDateOrders = ['year-month-day','month-day-year','day-month-year'] as const;
 
-export function parseSheetDateEntry(source: string, order: SheetDateOrder, dateSystem: '1900' | '1904') {
+export function parseSheetDateEntry(source: string, order: SheetDateOrder, dateSystem: XlsxDateSystem) {
   const match = /^(\d{1,4})([./-])(\d{1,2})\2(\d{1,4})(?: (\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?)?$/u.exec(source.trim());
   if (!match?.[1] || !match[3] || !match[4]) return;
   const [first, second, last] = [match[1],match[3],match[4]];

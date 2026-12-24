@@ -36,7 +36,7 @@ type ParseOptions = {
 };
 type ParsedWorkbook = ReturnType<typeof parseXlsxWorkbookModel>;
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
-export function parseXlsxWorkbookAst(resources: ReadonlyMap<string, Uint8Array>, filePath: string, options: ParseOptions = {}, authoredParts: Draft['xmlParts'] = new Map()) {
+export function parseXlsxWorkbookAst(resources: ReadonlyMap<string, Uint8Array>, filePath: string, options: ParseOptions = {}, authoredParts: Draft['xmlParts'] = new Map<string, import('../ast/xmlPart.js').XlsxXmlPart>()) {
   return bindWorkbook(resources, filePath, options, authoredParts);
 }
 
@@ -61,7 +61,7 @@ function affectedParts(previous: PackageSource, next: PackageSource, changedPart
       for (const part of [target, link.part]) {
         if (!part) continue;
         let dependents = owners.get(part);
-        if (!dependents) owners.set(part, dependents = new Set());
+        if (!dependents) owners.set(part, dependents = new Set<string>());
         dependents.add(link.source);
       }
     }

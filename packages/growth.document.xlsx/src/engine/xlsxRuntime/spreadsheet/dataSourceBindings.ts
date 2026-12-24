@@ -110,7 +110,7 @@ function connectionUses(parts: Binding[]) {
       const id = Number(raw);
       // Zero denotes no connection for detached tables and worksheet-based caches.
       if (!required && id===0) return;
-      if (!users.has(id)) users.set(id,new Set());
+      if (!users.has(id)) users.set(id,new Set<string>());
       users.get(id)?.add(path);
     };
     if (role==='queryTable') register(element,'connectionId',true);

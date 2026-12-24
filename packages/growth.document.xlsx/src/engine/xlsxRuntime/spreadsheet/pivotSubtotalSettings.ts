@@ -126,7 +126,7 @@ function *rows(source:Source,location:object={}) {
   }
 }
 export function *pivotSubtotalRows(data:{pivotTables?:readonly Source[];pivotCacheDefinitions?:readonly Source[]}|undefined,
-  sheets:Iterable<{id:string;views?:readonly Source[]}>) {
+  sheets:Iterable<{id:string;views?:readonly Source[]}, void, void>) {
 
   for(const part of [...data?.pivotCacheDefinitions??[],...data?.pivotTables??[]])
     yield* rows(part,{partPath:part.partPath,cacheId:part.cacheId});

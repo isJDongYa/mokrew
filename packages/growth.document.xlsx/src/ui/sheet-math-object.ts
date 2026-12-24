@@ -1,3 +1,4 @@
+import { errorText } from '@mokrew/contracts/schema';
 import {splitTool} from './sheet-style-actions.js';
 import {sheetAddress,sheetColumn} from '@mokrew/document/sheet-layout';
 import { element, input, field, button } from '@mokrew/workbench/ui/elements';
@@ -87,7 +88,7 @@ export function mathTool(tools:OfficeTools,sheetId:string|undefined,initial:stri
     });
     const render=()=>{
       try{typeset(canvas,expression.value);canvas.hidden=false;p.status.textContent='';p.action.disabled=false}
-      catch(e){canvas.hidden=true;p.status.textContent=(e as Error).message;p.action.disabled=true}
+      catch(e){canvas.hidden=true;p.status.textContent=errorText(e);p.action.disabled=true}
     };
     expression.oninput=render;
     const shortcuts=element('div','sheet-settings-actions');

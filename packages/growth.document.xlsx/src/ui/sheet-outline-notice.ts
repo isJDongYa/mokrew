@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList, isObject } from '@mokrew/contracts/field-values';
 import {sheetColumn, type SheetLayout} from '@mokrew/document/sheet-layout';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type {SheetOutlineGroup} from './sheet-outline.js';
@@ -31,8 +31,8 @@ function merge(parts:Span[]) {
 // this feedback. A subtotal or another editor transaction owns its own result.
 export function outlineChange(sheet:Sheet|undefined,command:Command):OutlineChange|undefined {
   if(!sheet)return;
-  const changes=(command.kind==='document.batch'?command.commands:[command]) as Command[];
-  if(!isList(changes)||!changes.length||changes.length>2||
+  const changes=command.kind==='document.batch'?command.commands:[command];
+  if(!isList(changes)||!changes.length||changes.length>2||!changes.every(isObject)||
     !changes.every(c=>c.kind==='sheet.setOutline' && c.sheetId===sheet.id && c.action===itemAt(changes, 0).action))return;
   const hiding:Record<Axis,Span[]>={row:[],column:[]};
   const areas:Record<Axis,Span[]>={row:[],column:[]};

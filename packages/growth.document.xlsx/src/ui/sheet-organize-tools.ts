@@ -1,4 +1,5 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { isOrganization } from './sheet-action-results.js';
+import { itemAt } from '@mokrew/contracts/field-values';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { SheetSelection } from './sheet-workbench.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -113,8 +114,8 @@ export function sheetOrganizeTools(tools:OfficeTools,active:()=>SheetSelection|u
   const t:Label=(zh,en)=>tools.label([zh,en]);
   const load=async(fields:Fields={})=>{
     const result=await read({view:'sheet-organization',...fields});
-    const book=(result.content??result) as Book;
-    if(!isList(book.sheets)||!book.expected)throw new Error(t('工作表列表不可用','Worksheet list unavailable'));
+    const book=result.content??result;
+    if(!isOrganization(book))throw new Error(t('工作表列表不可用','Worksheet list unavailable'));
     return book;
   };
   async function open(page:Page,title:string){

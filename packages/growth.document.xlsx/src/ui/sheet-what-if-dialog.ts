@@ -1,3 +1,4 @@
+import { readGoalPreview } from './sheet-action-results.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -143,7 +144,7 @@ export function openWhatIfDialog(app:Workbench,selection:SheetSelection,seek:boo
         element('p','',t('当前值：','Current value: ')+numeric(result.result)),
         element('p','muted',inputCell+'　'+numeric(result.current)+' → '+numeric(result.proposed)));
       project(inputCell,result.proposed);
-      for(const item of (result.preview??[]) as {ref:string;value:number}[])project(item.ref,item.value);
+      for(const item of readGoalPreview(result.preview??[]))project(item.ref,item.value);
       return;
     }
     options.open=true;

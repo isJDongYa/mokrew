@@ -160,7 +160,7 @@ function normalizeCellTags(cells: readonly XlsxCellSmartTagsEdit[] | null, typeC
             if (tag.xmlBased !== undefined && typeof tag.xmlBased !== 'boolean') {
                 throw new TypeError('XLSX smart tag xmlBased must be a boolean');
             }
-            const keys = new Set();
+            const keys = new Set<string>();
             const properties = (tag.properties ?? []).map((property, propertyIndex: number) => {
                 if (!property || typeof property !== 'object') {
                     throw new TypeError(`XLSX smart tag property ${propertyIndex} must be an object`);

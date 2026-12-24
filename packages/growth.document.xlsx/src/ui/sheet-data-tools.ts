@@ -1,3 +1,4 @@
+import { readDuplicates } from './sheet-action-results.js';
 import { openSplitWizard } from './sheet-split-wizard.js';
 import type { RangePicker } from './sheet-page-setup.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -8,10 +9,7 @@ import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 
 type Fields = Record<string, unknown>;
 export type SheetDataTool = 'split' | 'smartSplit' | 'remove' | 'inspect' | 'records' | 'pivot' | 'tablePivot' | 'pivotChart' | 'pivotDetails' | 'pivotFields' | 'compareRanges' | 'appendSheets' | 'pivotDock' | 'pivotDesign' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool;
-type ToolOutput = {
-  columns?: number[]; headers?: unknown[]; retained?: number; removed?: number; total?: number;
-  groups?: {value?:unknown;values?:unknown[];cells?:string[];rows?:number[];count?:number;kind?:string}[];
-};
+type ToolOutput = ReturnType<typeof readDuplicates>;
 
 export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exclude<SheetDataTool,'records' | 'pivot' | 'tablePivot' | 'pivotChart' | 'pivotDetails' | 'pivotFields' | 'compareRanges' | 'appendSheets' | 'pivotDock' | 'pivotDesign' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool>, sheetId: string, range: string,
   read: (query: Fields, signal: AbortSignal) => Promise<Fields>, apply: (command: Fields) => Promise<void>,
@@ -114,7 +112,7 @@ export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exc
     submit.disabled=true;
     const fields=query();
     try {
-      const result=await read(fields,controller.signal) as ToolOutput;
+      const result=readDuplicates(await read(fields,controller.signal));
       if (controller.signal.aborted) return;
       if(inferHeader){
         inferHeader=false;

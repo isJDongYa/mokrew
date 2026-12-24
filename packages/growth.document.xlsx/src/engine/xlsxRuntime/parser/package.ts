@@ -22,7 +22,7 @@ export function openXlsxPackage(input: Uint8Array, limits = {}, signal?:AbortSig
 }
 
 export function readXlsxPackageSource(entries: ReadonlyMap<string, Uint8Array>, workbook: XlsxWorkbookSourceRoot,
-  parsedParts: ReadonlyMap<string, XlsxXmlPart> = new Map(), prior?:XlsxPackageSource): XlsxPackageSource {
+  parsedParts: ReadonlyMap<string, XlsxXmlPart> = new Map<string, XlsxXmlPart>(), prior?:XlsxPackageSource): XlsxPackageSource {
   const baseline = new Map(prior?.parts.map(part=>[part.path,part]));
   const xmlParts = new Map(parsedParts);
   const read = (path: string) => {

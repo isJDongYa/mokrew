@@ -8,7 +8,7 @@ export function isPivotAggregation(name: string): name is Aggregation {
   return names.some(value=>value===name);
 }
 // §2.7.39. Values are already grouped and typed by the caller.
-export function pivotDuplicateCount(operation:string,keys:Iterable<string>){
+export function pivotDuplicateCount(operation:string,keys:Iterable<string, void, void>){
   const counts=new Map<string,number>();
   for(const id of keys)counts.set(id,(counts.get(id)??0)+1);
   if(operation==='distinctCount')return counts.size;

@@ -1,3 +1,4 @@
+import { readSpellingPage } from './sheet-action-results.js';
 import { itemAt, object as obj, records as list } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type { WorkbookContext } from './sheet-workbench.js';
@@ -5,7 +6,7 @@ import type { Anchor } from '@mokrew/workbench/ui/elements';
 import type { SheetSelection } from './sheet-workbench.js';
 import { openSheetReview, type SheetReviewRequest } from './sheet-review.js';
 import { openSheetRevisionHistory } from './sheet-revision-history.js';
-import { openSheetSpelling, type SpellingPage } from './sheet-spelling.js';
+import { openSheetSpelling } from './sheet-spelling.js';
 
 export function createWorkbookReview(shared: WorkbookContext) {
   const { app, documentRoot, sheets } = shared;
@@ -25,7 +26,7 @@ export function createWorkbookReview(shared: WorkbookContext) {
       const projection=await shared.read({view:'selection-spelling',sheet:selection.sheet,ranges:all?['A1:XFD1048576']:ranges,
         after,annotations:true,richText:true},signal);
       if (shared.document?.id!==current.id || shared.document.revision!==current.revision || projection.document.revision!==current.revision) throw stale();
-      return {...projection.content,id:current.id,revision:current.revision} as SpellingPage;
+      return readSpellingPage({...projection.content,id:current.id,revision:current.revision});
     },async (version,corrections)=>{
       shared.commitInput();
       await shared.pending;

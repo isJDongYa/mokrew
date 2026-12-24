@@ -234,7 +234,7 @@ function ensureThreadedCommentsPart(entries: Map<string, Uint8Array>, context: R
 function compactPersons(entries: Map<string, Uint8Array>, context: ReturnType<typeof reviewContext>) {
     const relationship = relationshipsFor(entries, context.inspection.parts.workbook).find(({ type }) => type === XLSX_PERSON_RELATIONSHIP);
     if (!relationship) return;
-    const used = new Set();
+    const used = new Set<string>();
     for (const set of readXlsxPackageGraph(entries).relationshipSets) {
         for (const link of set.relationships.filter(({ type }) => type === XLSX_THREADED_COMMENT_RELATIONSHIP)) {
             const document = readXlsxPartTree(entries, link.resolvedTarget);

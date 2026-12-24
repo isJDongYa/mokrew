@@ -10,7 +10,7 @@ type Point = { row: number; column: number };
 type Pane = { element: HTMLElement; top: number; left: number; bottom: number; right: number; fixedRows: boolean; fixedColumns: boolean;
   pieces:{element:HTMLElement;left:number;top:number}[] };
 
-export function createSheetOverflow(document: Document, cells: Iterable<Cell>, merges: readonly SheetMerge[],
+export function createSheetOverflow(document: Document, cells: Iterable<Cell, void, void>, merges: readonly SheetMerge[],
   axes: Axes, freeze: Point, rtl: boolean) {
   const splitX = axes.columns.offset(freeze.column + 1);
   const splitY = axes.rows.offset(freeze.row + 1);

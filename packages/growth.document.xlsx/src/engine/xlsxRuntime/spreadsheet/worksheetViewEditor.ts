@@ -179,7 +179,7 @@ export function validateXlsxWorksheetViewEdit(edit: XlsxWorksheetViewStateEdit) 
     if (edit.selections !== undefined) {
         if (!isList(edit.selections))
             throw new TypeError('XLSX sheet selections must be an array');
-        const panes = new Set();
+        const panes = new Set<string>();
         for (const selection of edit.selections) {
             worksheetSelection(selection);
             const pane = selection.pane ?? 'topLeft';

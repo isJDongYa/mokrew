@@ -65,7 +65,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
   const cellAddress = (node: Element) => (node.name.namespaceUri === OOXML_NAMESPACE.spreadsheetml || node.name.namespaceUri === OOXML_NAMESPACE.strictSpreadsheetml)
     && node.name.localName === 'c' ? node.attributes.find(({ name }) => !name.namespaceUri && name.localName === 'r')?.value : undefined;
   type ElementEntry = { node: Element; parentName?: string; path: string; occurrence: number };
-  function* elements(children: Node[], path = '', parentName?: string): Generator<ElementEntry> {
+  function* elements(children: Node[], path = '', parentName?: string): Generator<ElementEntry, void, void> {
     const occurrences = new Map<string, number>();
     for (const node of children) {
       if (!isElement(node)) continue;
@@ -77,7 +77,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
       yield* elements(node.children, ownerPath, name);
     }
   }
-  function* nodes(): Generator<RecordRow> {
+  function* nodes(): Generator<RecordRow, void, void> {
     for (const { node, parentName, path, occurrence } of elements(ast.children)) {
       const entry = row('node',node);
       const { start, end } = entry.anchor.range;
@@ -86,7 +86,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
         element: { parent: parentName, path, occurrence, length: end - start } };
     }
   }
-  function* attributes(): Generator<AttributeEntry> {
+  function* attributes(): Generator<AttributeEntry, void, void> {
     for (const { node, path, occurrence } of elements(ast.children)) {
       for (const attribute of node.attributes) {
         const location = attributeLocations.get(attribute);

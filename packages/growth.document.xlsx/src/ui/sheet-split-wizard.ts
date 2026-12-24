@@ -1,3 +1,4 @@
+import { readSplitPlan, readSplitSource } from './sheet-action-results.js';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import {gridPickButton} from './sheet-tool-controls.js';
@@ -11,7 +12,7 @@ type Fields=Record<string,unknown>;
 const previousSeparators=new WeakMap<Workbench,string[]>();
 type Source={rows:SplitSourceRow[];rowCount:number};
 type Plan={
-  rows:{ref:string;fields:{cell:string;token:string;value:unknown;type:string}[]}[];
+  rows:{ref:string;fields:{cell:string;token:string;value:string|number|boolean|null;type:string}[]}[];
   rowCount:number;types:string[];outputIndexes:number[];targetDigest:string;
   collisions:string[];collisionCount:number;destination:string;hasFormattedTarget:boolean;
 };
@@ -274,7 +275,7 @@ export function openSplitWizard(app:Workbench,sheetId:string,range:string,smart:
         throw new Error(t('只能选择单列，请重新选择。','Select a single column.'));
       const base={sheetId,range:area};
       if(original!==area||!raw){
-        const data=await read({view:'textToColumns',previewSource:true,...base},signal) as Source;
+        const data=readSplitSource(await read({view:'textToColumns',previewSource:true,...base},signal));
         if(signal.aborted)return;
         if(original!==area){
           resetTypes();
@@ -301,11 +302,11 @@ export function openSplitWizard(app:Workbench,sheetId:string,range:string,smart:
       }:{breaks:[]});
       const query={...base,destination:target,columns,dateOrders,defaultType:'auto',
         trailingMinus:trailing.control.checked,detectDates:true,reviewFormatted:true,...options};
-      const plan=await read({view:'textToColumns',...query},signal) as Plan;
+      const plan=readSplitPlan(await read({view:'textToColumns',...query},signal));
       if(signal.aborted)return;
       let visible=plan;
       if(step===2&&smartControls?.automatic()&&smartControls.joined.size){
-        visible=await read({view:'textToColumns',...query,...smartControls.query(raw.rows,breaks,true)},signal) as Plan;
+        visible=readSplitPlan(await read({view:'textToColumns',...query,...smartControls.query(raw.rows,breaks,true)},signal));
         if(signal.aborted)return;
       }
       if(step===3||step===2&&!fixedMode)render(visible);

@@ -154,7 +154,7 @@ function reportRows(table: PivotTable,cache: PivotCache,selected: Map<number, Se
         const member=table.fields[field]?.items[page.selected]?.cacheIndex ?? page.selected;
         return [{source:required(cache.fields[field]),member}];
     });
-    const root: RowNode={rows:[],children:new Map()};
+    const root: RowNode={rows:[],children:new Map<number, RowNode>()};
     for (const row of required(cache.records).rows) {
         if (pages.some(({source,member})=>cacheMember(cache,source,row)!==member)) continue;
         const members=axes.map(({source,members})=>{
@@ -174,7 +174,7 @@ function reportRows(table: PivotTable,cache: PivotCache,selected: Map<number, Se
         for (const index of members) {
             let child=branch.children.get(index);
             if (!child) {
-                child={rows:[],children:new Map()};
+                child={rows:[],children:new Map<number, RowNode>()};
                 branch.children.set(index,child);
             }
             branch=child;

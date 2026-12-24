@@ -1,3 +1,4 @@
+import { readBlankRows } from './sheet-action-results.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -12,7 +13,7 @@ export function sheetBlankRows(tools:OfficeTools,selected:()=>SheetSelection|und
     if(!selection||(selection.ranges?.length??1)>1)throw new Error(t('请选择一个连续区域','Select one contiguous range'));
     const {range,sheet}=selection;
     const request={view:'blank-rows',sheet,range};
-    const {spans,expected}=await read(request) as {spans:{startRow:number;count:number}[];expected:Fields};
+    const {spans,expected}=readBlankRows(await read(request));
     const dialog=element('dialog','sheet-settings'),body=element('div','sheet-local-body'),
       status=element('div','muted'),footer=element('div','sheet-settings-actions');
     const close=()=>dialog.close();

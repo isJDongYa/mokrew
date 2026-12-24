@@ -1,8 +1,14 @@
+import { finite, flag, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { Fields } from '@mokrew/contracts/field-values';
+
+const readEvaluation=reader(shape({
+  expression:text,limited:flag,
+  steps:list(shape({depth:finite,expression:text,result:text,kind:text})),
+}), 'formula evaluation');
 
 export function openSheetFormulaSteps(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
   read:(request:Fields,signal:AbortSignal)=>Promise<unknown>):void {
@@ -55,9 +61,9 @@ export function openSheetFormulaSteps(app:Workbench,anchor:HTMLElement,selection
   async function load(){
     progress.textContent=local('正在求值','Evaluating');
     try {
-      const response=await read({view:'formula-steps',sheet:selection.sheet,cell:selection.cell},controller.signal) as {
-        expression:string;steps:typeof steps;limited:boolean;
-      };
+      const response=readEvaluation(await read({view:'formula-steps',sheet:selection.sheet,cell:selection.cell},controller.signal));
+
+
       if (controller.signal.aborted) return;
       steps.push(...response.steps);
       limited=response.limited;

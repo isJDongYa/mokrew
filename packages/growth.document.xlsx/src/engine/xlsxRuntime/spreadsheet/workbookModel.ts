@@ -528,7 +528,7 @@ function parseWorkbookDefinedNames(root: OoxmlXmlElement, namespaceUri: string, 
     const container = firstOoxmlElement(root, namespaceUri, 'definedNames');
     if (!container)
         return Object.freeze([]);
-    const identities = new Set();
+    const identities = new Set<string>();
     const definitions = childOoxmlElements(container, namespaceUri);
     if (definitions.some(node => node.name.localName !== 'definedName'))
         throw new Error('Invalid XLSX definedNames child');
@@ -599,10 +599,10 @@ export function validateXlsxDefinedName(name: string) {
 function parseWorkbookSheets(elements: OoxmlXmlElement[], inspection: XlsxPackageInspection) {
     if (elements.length === 0)
         throw new Error(`XLSX workbook contains no sheets: ${inspection.parts.workbook}`);
-    const ids = new Set();
-    const names = new Set();
-    const relationships = new Set();
-    const targets = new Set();
+    const ids = new Set<number>();
+    const names = new Set<string>();
+    const relationships = new Set<string>();
+    const targets = new Set<string>();
     return elements.map((element, position) => {
         const name = getOoxmlAttribute(element, undefined, 'name') ?? '';
         validateXlsxSheetName(name);
@@ -858,7 +858,7 @@ function applyRecoveryChanges(root: OoxmlXmlElement, namespace: string, changes:
         return;
     }
     if (!isList(changes) || !changes.length) throw new TypeError('Expected XLSX file recovery changes');
-    const indexes = new Set();
+    const indexes = new Set<number>();
     for (const change of changes) {
         const index = change?.index;
         if (!Number.isSafeInteger(index) || index < 0 || index > records.length || indexes.has(index))

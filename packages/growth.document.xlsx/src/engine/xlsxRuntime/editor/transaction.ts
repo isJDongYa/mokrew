@@ -1,3 +1,4 @@
+import type { StructuralChange } from '../ast/structuralChange.js';
 import { isList } from '../spreadsheet/array.js';
 import type { ControlCell } from '../spreadsheet/commandProtocol.js';
 import type { SingleEdit, BatchEdit, SpreadsheetEdit } from './commands.js';
@@ -52,8 +53,7 @@ import { applyCalculationMutation, applyXlsxWorkbookAstCommand, assertCellDestin
 import { synchronizeSharedStringCounts } from '../spreadsheet/sharedStrings.js';
 
 type ValidationTarget = {sheet:string;cell:string;clear?:boolean;originalRules?:readonly import('../spreadsheet/spreadsheetTypes.js').XlsxDataValidationModel[]};
-type StructuralValue = object | string | number | boolean | null;
-export type StructuralChange = {kind:string; nodeId:string;property?:string;before?:StructuralValue;after?:StructuralValue};
+export type { StructuralChange } from '../ast/structuralChange.js';
 export type TransactionOptions = import('./workbook.js').EditOptions & import('../ast/pagedWorkbook.js').RecalculationOptions &
     NonNullable<Parameters<typeof bindXlsxSourceChanges>[3]> & {
   maxPromotionCells?: number;
@@ -527,7 +527,7 @@ function runTransaction(initial: EditState, command: SpreadsheetEdit, { filePath
   let handleStep:SingleEdit|undefined, handleSteps = 0;
   options={...options,replaying,mergeReview:planValidation ? mergeReview : undefined};
   options.signal?.throwIfAborted();
-  if (!replaying && command.kind === 'document.batch') checkCellConditions(initial.ast,command,initial.handles ?? new Map(),options.cellLocator);
+  if (!replaying && command.kind === 'document.batch') checkCellConditions(initial.ast,command,initial.handles ?? new Map<string, { sheetId: string; cell: string; }>(),options.cellLocator);
   const commands = command.kind === 'document.batch' ? [...validateDocumentBatch(command)] : [command];
   const approval = command.validationApproval;
   if (approval !== undefined && (!approval || approval.generation !== validationGeneration
@@ -623,7 +623,7 @@ function runTransaction(initial: EditState, command: SpreadsheetEdit, { filePath
         flushCalculations(true);
         precedingReferences = 0;
       }
-      if (!replaying) checkCellConditions(working.ast,nested,working.handles ?? new Map(),commandIndex===0?options.cellLocator:undefined);
+      if (!replaying) checkCellConditions(working.ast,nested,working.handles ?? new Map<string, { sheetId: string; cell: string; }>(),commandIndex===0?options.cellLocator:undefined);
       if (readPolicy==='current') {
         // A filter can inherit a range from an earlier command. Pivot and
         // consolidation sources can belong to sheets other than the target.

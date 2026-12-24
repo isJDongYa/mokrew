@@ -56,7 +56,7 @@ export function parseXlsxWorksheetDataValidations(root: OoxmlXmlElement, stableS
         collections.x14 = parseCollection(x14Containers[0], 'x14');
         validations.push(...parseValidationChildren(x14Containers[0], 'x14', stableSheetId, spreadsheetNamespace));
     }
-    const uids = new Set();
+    const uids = new Set<string>();
     for (const rule of validations) {
         // Base and extension rules have separate lookup tables. Never
         // alias two records addressed by the same source and identifier.

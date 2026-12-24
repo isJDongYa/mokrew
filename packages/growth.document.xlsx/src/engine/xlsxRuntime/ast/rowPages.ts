@@ -88,7 +88,7 @@ export class XlsxRowPages {
   readonly terminal?:Cell;
   readonly first:number;
   readonly last:number;
-  constructor(readonly source:PlainGridSource, readonly id:string, edits:ReadonlyMap<number,Row>=new Map(),
+  constructor(readonly source:PlainGridSource, readonly id:string, edits:ReadonlyMap<number,Row>=new Map<number, Row>(),
     shifts:readonly {before:number;count:number}[]=[], order?:Uint32Array,
     visibility?:{hidden:ReadonlySet<number>;filter?:PlainGridSource['filter']}) {
     this.#order=order;

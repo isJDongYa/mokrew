@@ -140,15 +140,16 @@ export function workbookReportValues(root:Element,path?:string) {
   return {serverFormats,pivotData:{cacheId,rowCount,columnCount,rows}};
 }
 
+type PivotReportExtension={connection:number;showCalcMbrs:boolean;calculatedMembersInFilters:boolean;createdVersion:number};
 export type PivotExtensions={
   olapCaches:Map<number,number>;
-  reports:Map<string,{connection:number;showCalcMbrs:boolean;calculatedMembersInFilters:boolean;createdVersion:number}>;
+  reports:Map<string,PivotReportExtension>;
 };
 
 export function validateWorkbookPivotGroups(entries:Entries,profile:Profile,workbook:string,links:readonly Link[],
     groups:ReturnType<typeof workbookPivotGroups>,caches:readonly Cache[],tables:readonly Table[],timelineOnly:ReadonlySet<string>):PivotExtensions & { olapConnections:ReadonlySet<number> } {
   const declarations=new Set<string>(),external=new Set<number>(),slicers=new Set<number>();
-  const olapCaches:PivotExtensions['olapCaches']=new Map(),reports:PivotExtensions['reports']=new Map();
+  const olapCaches:PivotExtensions['olapCaches']=new Map<number, number>(),reports:PivotExtensions['reports']=new Map<string,PivotReportExtension>();
   for(const ref of groups.reports) {
     const id=attr(ref,'id',profile.relationshipAttributes);
     if(!id)fail(workbook,'missing pivot table relationship');

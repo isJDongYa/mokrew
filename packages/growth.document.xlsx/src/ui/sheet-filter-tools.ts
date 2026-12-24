@@ -7,7 +7,7 @@ import type { Fields } from '@mokrew/contracts/field-values';
 
 export type WorksheetFilterValue = { date?:{year:number;month:number;day:number}; key: string; label: string; count: number; selected: boolean };
 type WorksheetFilterMonth = { key:string; year:number; month:number; count:number; selected:boolean };
-export type WorksheetFilterChoices = { header?:string; dateSystem?:'1900'|'1904'; colors?:{fill:string[];font:string[]};columnType?:'text'|'number'|'date'; choices:readonly WorksheetFilterValue[]; months?: readonly WorksheetFilterMonth[] };
+export type WorksheetFilterChoices = { header?:string; dateSystem?:'1900'|'1904'|'strict1900'; colors?:{fill:string[];font:string[]};columnType?:'text'|'number'|'date'; choices:readonly WorksheetFilterValue[]; months?: readonly WorksheetFilterMonth[] };
 type FilterEditing = {
   values(signal: AbortSignal): Promise<WorksheetFilterChoices>;
   dispatch(command: Fields): Promise<void>;

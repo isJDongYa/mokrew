@@ -145,7 +145,7 @@ export interface CalculationContext extends CalculationOptions {
     namesInProgress:Set<string>;
     entityResults:Map<string,FormulaValue>;
     hyperlinkTargets:Map<string,string>;
-    unavailableCubeInputs?:WeakSet<object>;
+    unavailableCubeInputs?:WeakSet<FormulaValue>;
     localCube?:ReturnType<typeof createXlsxLocalCubeEvaluator>;
     callDepth?:number;
     draining?:boolean;

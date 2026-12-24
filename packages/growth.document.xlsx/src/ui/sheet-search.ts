@@ -1,7 +1,8 @@
+import { readSheetMatches } from './sheet-action-results.js';
 import { itemAt, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { locateDocumentMatch, selectMatch } from '@mokrew/document/ui/document-search';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { openSheetFindReplace, type SheetFindSnapshot, type SheetFindHit } from './sheet-find-replace.js';
+import { openSheetFindReplace, type SheetFindSnapshot } from './sheet-find-replace.js';
 import { requiresDataValidation } from './sheet-validation.js';
 import type { WorkbookContext } from './sheet-workbench.js';
 
@@ -47,7 +48,7 @@ export function createSheetSearch(context:SearchHost, navigation:Navigation) {
         };
         const { content, document } = await get({view:'search',...criteria},signal);
         check(document.revision);
-        const matches = list(content.matches) as SheetFindHit[];
+        const matches = readSheetMatches(content.matches ?? []);
         const commands = matches.flatMap(hit=>hit.command?.kind==='document.batch'?list(hit.command.commands):hit.command?[hit.command]:[]);
         if (replace && requiresDataValidation({kind: 'document.batch', commands}, sheets())) {
           const { content:result, document:validation } = await get({view:'validateInput',command:{kind:'document.batch',commands}},signal);

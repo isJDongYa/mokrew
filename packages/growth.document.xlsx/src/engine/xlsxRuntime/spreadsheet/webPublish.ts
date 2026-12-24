@@ -124,7 +124,7 @@ export function patchWebPublishRecords(container: OoxmlXmlElement | undefined, p
         throw new TypeError('XLSX publishing changes require existing records');
     const records = new Map(childOoxmlElements(container, namespace, sheetId ? 'webPublishItem' : 'webPublishObject')
         .map(element => [requiredUnsignedAttribute(element, 'id'), element]));
-    const seen = new Set();
+    const seen = new Set<number>();
     for (const patch of patches) {
         const element = records.get(patch?.id);
         if (!element || seen.has(patch.id))

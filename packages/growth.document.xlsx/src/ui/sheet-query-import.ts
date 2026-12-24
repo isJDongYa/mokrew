@@ -22,7 +22,7 @@ type Filter={field:string;operator:string;value:string};
 type Book={file:string;indexes:number[];name:string;extension:string;size?:number;modified?:number};
 type Translate=(zh:string,en:string)=>string;
 type Pair=[value:string,label:string];
-const defaults=():Choice=>({header:1,omitted:new Set(),encoding:'auto',delimiter:'auto'});
+const defaults=():Choice=>({header:1,omitted:new Set<number>(),encoding:'auto',delimiter:'auto'});
 const width=(rows:Rows)=>rows.reduce((n,row)=>Math.max(n,row.length),0);
 const group=(items:ImportItem[])=>{
   const found=new Map<string,Book>();

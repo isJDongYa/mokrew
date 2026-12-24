@@ -1,3 +1,4 @@
+import { list, reader, shape, text as checkedText } from '@mokrew/contracts/response-checks';
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
@@ -136,7 +137,8 @@ export async function printWorkbook(session: WorkbookOutput, action: SheetPrintA
     await exportSheetSelectionImage(itemName, selection, { node, width: page.width, height: page.height }, output.signal,
       async (base64, plan, signal) => {
         const result = await read({ view: 'sheet-print-images', revision, base64, plan }, signal);
-        return result.images as PrintedImage[];
+        const readImages = reader(list(shape<PrintedImage>({ base64: checkedText, label: checkedText })), 'worksheet images');
+        return readImages(result.images);
       });
   }), 'image');
   const widthFit = button(local(['适合宽度', 'Fit width']), () => fit('width'), 'move-horizontal');

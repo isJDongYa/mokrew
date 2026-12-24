@@ -1,3 +1,4 @@
+import { strings } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import type { RangePicker } from './sheet-page-setup.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
@@ -63,7 +64,8 @@ export function openRecordTools(app:Workbench, compare:boolean, sheets:Fields[],
   function show(data:Fields){
     if(!compare){
       status.textContent=String(data.rows)+t(' 行记录，保留一份标题。',' records with a single header.');
-      result.textContent=(data.headers as string[]).join('  |  ');
+      if (!strings(data.headers)) throw new Error('Invalid record headers');
+      result.textContent=data.headers.join('  |  ');
       submit.disabled=false;
       return;
     }

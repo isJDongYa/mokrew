@@ -81,7 +81,7 @@ function packageFitPlan(entries: OoxmlArchiveEntries, edit: AutoFitEdit, axis: '
     return planXlsxAutoFit(worksheet, rows, edit, axis, digitWidth, options);
 }
 
-export function planXlsxAutoFit(worksheet: XlsxWorksheetModel, rows: Iterable<LayoutRow>, edit: AutoFitEdit, axis: 'column'|'row', digitWidth: number, options: AutoFitOptions) {
+export function planXlsxAutoFit(worksheet: XlsxWorksheetModel, rows: Iterable<LayoutRow, void, void>, edit: AutoFitEdit, axis: 'column'|'row', digitWidth: number, options: AutoFitOptions) {
     const range = validateAutoFitRange(edit, axis, axis === 'column' ? DEFAULT_MAX_AUTOFIT_COLUMNS : DEFAULT_MAX_AUTOFIT_ROWS);
     const metrics = requiredLayoutMetrics(options.layoutMetrics);
     assertMeasuredCellBudget(worksheet, range, axis, options.maxMeasuredCells);

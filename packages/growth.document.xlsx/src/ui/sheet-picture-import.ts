@@ -1,6 +1,7 @@
+import { readSheetLayout } from './sheet-grid-results.js';
 import { sheetRevision } from './sheet-inputs.js';
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
-import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis, type SheetLayout } from '@mokrew/document/sheet-layout';
+import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
@@ -76,7 +77,7 @@ export async function planPictureImport(read:Read,sheet:string,files:OfficeFile[
   if(!Number.isSafeInteger(count)||count<1||count>sheetLimits.columns)throw new Error(t('排列数量无效','Invalid arrangement count'));
   if(rowHeight!==undefined&&(!Number.isFinite(rowHeight)||rowHeight<20||rowHeight>400))
     throw new Error(t('自定义行高应在 20 到 400 磅之间','Use a row height between 20 and 400 points'));
-  const {model,verify,expected}=await pin(read,sheet,t),axes=sheetAxes(object(model.layout) as SheetLayout);
+  const {model,verify,expected}=await pin(read,sheet,t),axes=sheetAxes(readSheetLayout(model.layout) ?? {});
   if(object(model.protection).sheet)throw new Error(t('请先取消工作表保护','Unprotect the sheet before inserting pictures'));
   const {warnings,indices}=await matchedFiles(read,sheet,files,options,t);
   const commands:Fields[]=[],occupied:string[]=[],heights=new Set<number>();

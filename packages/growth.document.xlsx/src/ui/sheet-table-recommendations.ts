@@ -1,11 +1,20 @@
+import { either, finite, flag, list, nullable, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-type Card={rowField:number;columnField:number|null;valueField:number;subtotal:string;values:unknown[][];
+type Card={rowField:number;columnField:number|null;valueField:number;subtotal:string;values:(string|number|boolean|null)[][];
   destination:string;columns:number;rowCount:number};
 type Source={range:string;sourceSheetId:string;sourceTableId:string};
+
+const readRecommendations=reader(shape({
+  headers:strings,
+  cards:list(shape<Card>({
+    rowField:finite,columnField:nullable(finite),valueField:finite,subtotal:text,
+    values:list(list(nullable(either(text,finite,flag)))),destination:text,columns:finite,rowCount:finite,
+  })),
+}), 'pivot recommendations');
 
 export function openTableRecommendations(app:Workbench,host:HTMLElement,source:Source,names:string[],
   read:(request:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields,name:string)=>Promise<void>,
@@ -137,8 +146,8 @@ export function openTableRecommendations(app:Workbench,host:HTMLElement,source:S
   dialog.showModal();
   void read({view:'pivotSource',...source},controller.signal).then(data=>{
     if(!dialog.isConnected)return;
-    headers=data.headers as string[];
-    cards=data.cards as Card[];
+    ({headers,cards}=readRecommendations(data));
+
     status.textContent=String(data.table)+' · '+source.range+' → '+target+'!A3';
     next.hidden=cards.length<=4;
     render();

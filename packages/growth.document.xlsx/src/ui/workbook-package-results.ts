@@ -1,9 +1,9 @@
 import {
-  choice, either, finite, flag, isObject, list, optional, reader, shape, strings, text, type Check,
+  choice, either, finite, flag, isObject, list, nullable, optional, reader, shape, strings, text, type Check,
 } from '@mokrew/contracts/response-checks';
 import type {
   WorkbookAuthoredExtension, WorkbookCompatibilityLexical, WorkbookCompatibilityResource, WorkbookDataSourceRecord,
-  WorkbookEmbeddedImage, WorkbookEmbeddedObject, WorkbookPackageOverview, WorkbookPackagePart, WorkbookPackageRelationship,
+  WorkbookXmlValueCommand, WorkbookXmlMap, WorkbookEmbeddedImage, WorkbookEmbeddedObject, WorkbookPackageOverview, WorkbookPackagePart, WorkbookPackageRelationship,
   WorkbookPackageView, WorkbookSignature, WorkbookSourceRow, WorkbookSourceView, WorkbookZipEntry,
 } from '@mokrew/contracts/spreadsheet-package';
 
@@ -107,3 +107,18 @@ export const readPackage = reader(shape({ content: packageView }), 'workbook pac
 export const readEmbeddedImage = reader(shape({ content: embeddedImage }), 'workbook image response');
 export const readSource = reader(shape({ content: sourceView }), 'workbook source response');
 export const readDataSources = reader(shape({ rows: list(dataSource), total: count }), 'workbook data sources');
+
+export const readXmlMaps = reader(list(shape<WorkbookXmlMap>({
+  id: text, name: text, part: text, schemaId: text, rootName: text, namespace: text,
+  available: flag, error: label, bindings: list(shape({
+    name: text, part: text, sheet: text, sheetId: text, type: text, xpath: text, first: text, last: text, error: label,
+  })),
+})), 'workbook XML maps');
+
+export const readXmlImport = reader(shape({
+  matched: finite,
+  commands: list(shape<WorkbookXmlValueCommand>({
+    kind: choice('sheet.setCell'), sheet: text, cell: text, value: nullable(either(text, finite, flag)),
+  })),
+}), 'workbook XML import');
+export const readXmlExport = reader(shape({ name: text, xml: text }), 'workbook XML export');

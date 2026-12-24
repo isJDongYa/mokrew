@@ -33,7 +33,7 @@ const prefixedFunction = /^_(?:xlfn\.(?:_xlws\.)?|wpsfn\.)[\p{L}_][\p{L}\p{N}_.]
 const isElement = (node: XmlNode): node is XmlElement => node.kind === 'element';
 const attr = (node: XmlElement, local: string, namespace = ''): string | undefined => getOoxmlAttribute(node, namespace, local);
 const children = (node: XmlElement, namespace: string, local: string): XmlElement[] => childOoxmlElements(node, namespace, local);
-function* elements(node: XmlElement): Generator<XmlElement> {
+function* elements(node: XmlElement): Generator<XmlElement, void, void> {
   yield node;
   for (const child of node.children) if (isElement(child)) yield* elements(child);
 }
