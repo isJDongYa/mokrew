@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfValue, PdfRawXrefEntry, PdfXrefSectionSource } from '../../syntax/valueTypes.js';
 import { PdfObjectParser } from '../../syntax/objectParser/pdfObjectParser.js';
 import { pdfNumericValue as numericValue } from '../../syntax/pdfValueAccessors.js';
@@ -22,7 +23,7 @@ export function readToken(text: string, index: number) {
     const start = index;
     // "trailer<<" is legal. PDF delimiters terminate a keyword without
     // whitespace. Leave the dictionary delimiter to the object parser.
-    while (index < text.length && !isPdfDelimiter(text[index]!)) {
+    while (index < text.length && !isPdfDelimiter(itemAt(text, index))) {
         index += 1;
     }
     return { token: text.slice(start, index), next: index };
@@ -36,9 +37,9 @@ export function findLatestXrefMarker(buffer: Buffer, text = buffer.toString('lat
     let match: RegExpExecArray | null;
     while ((match = pattern.exec(text)) !== null) {
         const keywordOffset = match.index + match[0].indexOf('startxref');
-        const offsetStart = match.index + match[0].indexOf(match[1]!, match[0].indexOf('startxref') + 9);
+        const offsetStart = match.index + match[0].indexOf(itemAt(match, 1), match[0].indexOf('startxref') + 9);
         latest = { offset: Number(match[1]), keywordOffset, endOffset: pattern.lastIndex,
-            offsetSpan: { startOffset: offsetStart, endOffset: offsetStart + match[1]!.length } };
+            offsetSpan: { startOffset: offsetStart, endOffset: offsetStart + itemAt(match, 1).length } };
     }
     return latest;
 }

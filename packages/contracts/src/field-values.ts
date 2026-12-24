@@ -17,6 +17,20 @@ export function isList(value: unknown): value is unknown[] {
   return Array.isArray(value);
 }
 
+// Use only for required elements of dense sequences. Optional lookups stay indexed.
+export function itemAt<T>(items: ArrayLike<T>, index: number) {
+  const value = items[index];
+  if (value === undefined || index < 0 || index >= items.length || !Number.isInteger(index)) {
+    throw new RangeError(`Missing element at index ${index} of ${items.length}`);
+  }
+  return value;
+}
+
+export function evictOldest<K, V>(cache: Map<K, V>) {
+  const first = cache.keys().next();
+  if (!first.done) cache.delete(first.value);
+}
+
 export function isObject(value: unknown): value is Fields {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }

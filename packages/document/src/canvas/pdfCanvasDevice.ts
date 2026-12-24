@@ -1,5 +1,6 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfCanvasImage, PdfPaintContext } from './canvasSurface.js';
-import type { PdfCanvasCommandEnvironment, PdfCanvasGraphicsStackEntry, PdfTransparencyGroupSurface, PdfCanvasGraphicsSnapshot, PdfCanvasMatrix, PdfCanvasRenderRequest, PdfSoftMaskSurface } from './canvasTypes.js';
+import type { PdfCanvasCommandEnvironment, PdfCanvasGraphicsStackEntry, PdfTransparencyGroupEntry, PdfCanvasGraphicsSnapshot, PdfCanvasMatrix, PdfCanvasRenderRequest, PdfSoftMaskSurface } from './canvasTypes.js';
 import type { PdfRenderOp, PdfShading, PdfSoftMask } from './renderTypes.js';
 import { composePdfSoftMaskSurface, copyPdfCanvasState, createPdfSoftMaskSurface, initialPdfCanvasMatrix, normalizeSoftMaskAlpha, paintPdfKnockoutObject, } from './pdfCanvasTransparencyGroups.js';
 import { clampPdfAlpha, PdfCanvasRenderError, resolvePdfCanvasBitmapSize } from './canvasBasics.js';
@@ -78,8 +79,8 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
         // to the mathematical page edge, including when rendering a tile.
         const initialMatrix = initialPdfCanvasMatrix(page.height * scale * devicePixelRatio, scale, devicePixelRatio);
         if (rasterTile) {
-            initialMatrix[4]! -= rasterTile.x;
-            initialMatrix[5]! -= rasterTile.y;
+            initialMatrix[4] -= rasterTile.x;
+            initialMatrix[5] -= rasterTile.y;
         }
         let activeMatrix = initialMatrix;
         context.setTransform(...initialMatrix);
@@ -89,7 +90,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
         let flatnessTolerance=0;
         let fillMeshShading: PdfShading | null = null;
         let strokeMeshShading: PdfShading | null = null;
-        let transparencyGroups: PdfTransparencyGroupSurface[] = [];
+        let transparencyGroups: PdfTransparencyGroupEntry[] = [];
         let graphicsStateStack: PdfCanvasGraphicsStackEntry[] = [];
         let activeSoftMask: PdfSoftMask | null = null;
         let activeSoftMaskSurface: PdfSoftMaskSurface | null = null;
@@ -198,7 +199,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
             }
             const textSpace = matrixSnapshot();
             for (let cursor = 0; cursor + 6 < command.glyphs.length; cursor += 7) {
-                const glyphIndex = command.glyphs[cursor]!;
+                const glyphIndex = itemAt(command.glyphs, cursor);
                 const path = glyphPaths[glyphIndex];
                 if (!path) {
                     throw missingGlyphResourceError(glyphIndex);
@@ -230,8 +231,8 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
         const restoreGraphicsSnapshot = (snapshot: PdfCanvasGraphicsSnapshot) => {
             fillAlpha = snapshot.fillAlpha;
             strokeAlpha = snapshot.strokeAlpha;
-            alphaIsShape = snapshot.alphaIsShape!;
-            flatnessTolerance = snapshot.flatnessTolerance!;
+            alphaIsShape = snapshot.alphaIsShape;
+            flatnessTolerance = snapshot.flatnessTolerance;
             fillMeshShading = snapshot.fillMeshShading;
             strokeMeshShading = snapshot.strokeMeshShading;
             activeMatrix = [...snapshot.activeMatrix];
@@ -273,7 +274,7 @@ async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRati
                 activeSoftMaskSurface = previousSoftMaskSurface;
                 activeSoftMaskGraphics = previousSoftMaskGraphics;
                 textClipStack = previousTextClipStack;
-                restoreGraphicsSnapshot(previousGraphics as PdfCanvasGraphicsSnapshot);
+                restoreGraphicsSnapshot(previousGraphics);
             }
         };
         const commitMaskedPaint = async (applySoftMask: boolean) => {

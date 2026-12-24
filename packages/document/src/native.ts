@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { hasOoxmlZipSignature } from './opc/opc/package.js';
 import { verifyOfficeCompilation } from './opc/ooxml/publication.js';
 import { documentTarget } from '@mokrew/contracts/document-review';
@@ -92,7 +92,7 @@ export class NativeFormat<Session extends NativeSession = NativeSession> impleme
         for (let i = 0; i < source.history.length; i++) {
           signal?.throwIfAborted();
           if (i === source.cleanCursor) native.restoreCleanCursor();
-          const command = source.history[i]!;
+          const command = itemAt(source.history, i);
           if (native.replay) native.replay(command);
           else native.apply(command);
         }
@@ -180,7 +180,7 @@ export class NativeFormat<Session extends NativeSession = NativeSession> impleme
     const current=this.get(id);
     const index=current.deferredRedo;
     if(index===undefined || !native.replay || index>=current.source.history.length)return false;
-    native.replay(current.source.history[index]!);
+    native.replay(itemAt(current.source.history, index));
     current.deferredRedo=index+1;
     return true;
   }
@@ -275,7 +275,7 @@ export class NativeFormat<Session extends NativeSession = NativeSession> impleme
       const serialized = !native || useOriginal
         ? source.bytes
         : attempt && native.serializeForSave ? native.serializeForSave(password, signal)
-        : password !== undefined ? native.serializeEncrypted!({ password }) : native.serialize();
+        : password !== undefined && native.serializeEncrypted ? native.serializeEncrypted({ password }) : native.serialize();
       const output = serialized instanceof Uint8Array ? serialized : await serialized;
       signal?.throwIfAborted();
       if (this.live.get(id) !== live) throw new Error('文档会话已关闭或已重新打开，请重新编译');

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import iconv from 'iconv-lite';
 import { appearancePatch, defaultAppearance, readAppearance } from '../dist/tree/node_modules/@mokrew/contracts/dist/appearance.js';
 import { fileKind } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-format.js';
+import { itemAt, evictOldest } from '../dist/tree/node_modules/@mokrew/contracts/dist/field-values.js';
 import { byteChunks } from '../dist/tree/node_modules/@mokrew/contracts/dist/streams.js';
 import { decoded, encoded } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
 import { complete, requestBudget, requestFor } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/model-wire.js';
@@ -1319,4 +1320,17 @@ test('file and transport streams accept only bytes and encoded strings, and prop
   const fault = new Error('connection closed');
   const failed = async function* () { yield 'header'; throw fault };
   await assert.rejects(Array.fromAsync(byteChunks(failed())), fault);
+});
+
+test('required sequence access checks bounds and holes without rejecting falsy values', () => {
+  assert.equal(itemAt(['', null], 1), null);
+  assert.equal(itemAt(new Uint8Array(1), 0), 0);
+  assert.equal(itemAt('a', 0), 'a');
+  for (const index of [-1, 0.5, 1, 3, NaN]) assert.throws(() => itemAt([false, , 0], index), RangeError);
+  const keys = new Map([[undefined, 1], ['next', 2]]);
+  evictOldest(keys);
+  assert.deepEqual([...keys.keys()], ['next']);
+  evictOldest(keys);
+  evictOldest(keys);
+  assert.equal(keys.size, 0);
 });

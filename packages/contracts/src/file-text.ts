@@ -1,4 +1,4 @@
-import { isList } from './field-values.js';
+import { evictOldest, itemAt, isList } from './field-values.js';
 import { decodeJson } from './json-values.js';
 import { createHash } from 'node:crypto';
 import { analyse } from 'chardet';
@@ -163,11 +163,12 @@ function decodeCursor(value: unknown, version: string, size: number): PageCursor
 }
 
 function textUnit(buffer: Buffer, index: number): number {
-  const byte = buffer[index]!;
+  const byte = itemAt(buffer, index);
   if (byte === 13) return buffer[index + 1] === 10 ? 2 : 1;
   const width = byte >= 0xc2 && byte <= 0xdf ? 2 : byte >= 0xe0 && byte <= 0xef ? 3 : byte >= 0xf0 && byte <= 0xf4 ? 4 : 1;
   for (let i = index + 1; i < index + width; i++) {
-    if ((buffer[i]! & 0xc0) !== 0x80) return 1;
+    const continuation = buffer[i];
+    if (continuation === undefined || (continuation & 0xc0) !== 0x80) return 1;
   }
   return width;
 }
@@ -190,7 +191,7 @@ export async function readTextPage(source: TextSource, size: number, version: st
     let first = -1;
     for (; index < end;) {
       const width = textUnit(buffer, index);
-      const byte = buffer[index]!;
+      const byte = itemAt(buffer, index);
       if (line >= fromLine) {
         const encoded = byte < 32 ? width * 6 : byte === 34 || byte === 92 ? 2 : Math.max(width, byte >= 128 ? 3 : 1);
         if (line > lastLine || bytes + width > maxBytes || jsonBytes + encoded > 16_384) break;
@@ -245,7 +246,7 @@ export class TextFileReader {
       if (info) {
         this.utf8Files.delete(path);
         this.utf8Files.set(path, { revision, info });
-        if (this.utf8Files.size > 64) this.utf8Files.delete(this.utf8Files.keys().next().value!);
+        if (this.utf8Files.size > 64) evictOldest(this.utf8Files);
       }
     }
     if (info) {

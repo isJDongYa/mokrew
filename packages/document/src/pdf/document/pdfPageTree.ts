@@ -98,9 +98,12 @@ export function recoverPdfPageTree(objects: Map<string, PdfIndirectObject>, cata
     if (repairs.length && !pages.length) {
         const repair = repairs.find(item=>item.diagnostic.omitted.length);
         if (!repair || !repair.diagnostic.omitted[0]) throw pageTreeFieldError(null,'Pages','No readable PDF pages');
-        const kids = referencedDict(objects,repair.ref)!.entries.Kids;
+        const kids = referencedDict(objects,repair.ref)?.entries.Kids;
         const index = repair.diagnostic.omitted[0].index;
-        throw backEdge(repair.ref,kids!,index,(resolvePdfValue(objects,kids) as PdfRefValue[])[index]!,true);
+        const children = resolvePdfValue(objects,kids);
+        const target = Array.isArray(children) ? children[index] : undefined;
+        if (!kids || !isPdfRef(target)) throw pageTreeFieldError(repair.ref,'Kids','Invalid PDF page reference');
+        throw backEdge(repair.ref,kids,index,target,true);
     }
     return { pages, repairs };
 }
@@ -206,7 +209,7 @@ export function collectPdfPages(objects: Map<string, PdfIndirectObject>, catalog
             return 1;
         }
         const kids = pdfDictValue(objects, node, 'Kids');
-        if (!Array.isArray(kids)) throw pageTreeFieldError(nodeRef,'Kids','PDF Pages node requires a Kids array');
+        if (node.entries.Kids === undefined || !Array.isArray(kids)) throw pageTreeFieldError(nodeRef,'Kids','PDF Pages node requires a Kids array');
         if (parentRef && !kids.length) throw pageTreeFieldError(nodeRef,'Kids','PDF non-root Pages node has no children');
         const ancestors = nodeRef ? [...inherited.ancestors, nodeRef] : inherited.ancestors;
         const includedKids: PdfRefValue[] = [];
@@ -216,7 +219,7 @@ export function collectPdfPages(objects: Map<string, PdfIndirectObject>, catalog
         for (const [index, kidRef] of kids.entries()) {
             if (!isPdfRef(kidRef)) throw new Error('PDF Page Tree Kids must contain indirect references');
             if (visiting.has(refKey(kidRef))) {
-                if (!repairs) throw backEdge(nodeRef,node.entries.Kids!,index,kidRef);
+                if (!repairs) throw backEdge(nodeRef,node.entries.Kids,index,kidRef);
                 omitted.push({ index, targetRef: refKey(kidRef).replace(' ', ':') });
                 continue;
             }
@@ -227,7 +230,7 @@ export function collectPdfPages(objects: Map<string, PdfIndirectObject>, catalog
         }
         const declaredCount = pdfNumericValue(pdfDictValue(objects, node, 'Count'));
         const affected = omitted.length > 0 || (repairs?.length ?? 0) > (repairStart ?? 0);
-        if (!Number.isSafeInteger(declaredCount) || declaredCount! < 0 || (declaredCount !== count && !affected)) {
+        if (declaredCount === null || !Number.isSafeInteger(declaredCount) || declaredCount < 0 || (declaredCount !== count && !affected)) {
             throw pageTreeFieldError(nodeRef,'Count','PDF Pages Count at object ' + key + ' does not match descendant pages'
                 + ' (' + (declaredCount ?? 'missing') + ' declared, ' + count + ' found)');
         }

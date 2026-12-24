@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   PdfCrossReference, PdfDictValue, PdfDocumentMutation, PdfIndirectObject, PdfKeywordValue, PdfNameValue, PdfRefValue,
   PdfValue,
@@ -225,9 +226,10 @@ export function createPdfIncrementalUpdate(document: IncrementalDocument, mutati
             ids = fileIdentifiers(chunks,permanent);
         }
     }
+    if (document.trailer.entries.Root === undefined) throw new Error('Missing PDF trailer Root');
     const trailerEntries = {
         Size: maxObjectNumber(document, mutation) + 1,
-        Root: document.trailer.entries.Root!,
+        Root: document.trailer.entries.Root,
         Prev: currentRevision.startOffset,
         ...(document.trailer.entries.Info ? { Info: document.trailer.entries.Info } : {}),
         ...(ids ? { ID: ids } : {}),
@@ -256,7 +258,7 @@ export function writePdfWithFullCrossReference(objects: readonly {ref: PdfRefVal
         if (!Number.isSafeInteger(objectNumber) || objectNumber <= previous || !Number.isInteger(generationNumber)
             || generationNumber < 0 || generationNumber >= 65535 || offset > 9_999_999_999) throw new Error('Invalid PDF object reference');
         if (objectNumber !== previous + 1) sections.push({first:objectNumber,entries:[]});
-        sections.at(-1)!.entries.push(String(offset).padStart(10,'0') + ' ' + String(generationNumber).padStart(5,'0') + ' n \n');
+        itemAt(sections, sections.length - 1).entries.push(String(offset).padStart(10,'0') + ' ' + String(generationNumber).padStart(5,'0') + ' n \n');
         const bytes = writeObject(ref,value);
         chunks.push(bytes);
         offset += bytes.length;

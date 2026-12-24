@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { documentTarget, failReview as fail, reviewField as field, reviewObject as fields, reviewRequest } from '@mokrew/contracts/document-review';
 import { createHash } from 'node:crypto';
 import { compatibilityProtocol } from '@mokrew/contracts/document-engine';
@@ -47,15 +47,15 @@ export function resolveDecisions(source: readonly TargetDecision[]) {
     const base=group.filter(row=>row.basis==='standard');
     const variants=group.filter(row=>row.basis==='observed' || row.basis==='local');
     const applicable=explicit.length ? explicit : variants.length ? variants : base;
-    const agree=(list: TargetDecision[])=>list.every(row=>row.behavior===list[0]!.behavior);
+    const agree=(list: TargetDecision[])=>list.every(row=>row.behavior===itemAt(list, 0).behavior);
     if (!agree(applicable)) {
       conflicts.push(rule);
       // Conflicting observations can only fall back to an unambiguous
       // standard. Never discard conflicting explicit document settings.
-      if (!explicit.length && base.length && agree(base)) choices.push(base[0]!);
+      if (!explicit.length && base.length && agree(base)) choices.push(itemAt(base, 0));
       continue;
     }
-    choices.push(applicable.find(row=>row.basis==='observed') ?? applicable[0]!);
+    choices.push(applicable.find(row=>row.basis==='observed') ?? itemAt(applicable, 0));
   }
   return {decisions:Object.freeze(choices), conflicts:conflicts.sort()};
 }

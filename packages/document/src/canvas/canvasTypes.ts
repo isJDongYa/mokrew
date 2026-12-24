@@ -15,7 +15,7 @@ export interface PdfCanvasCommandEnvironment {
   activeSoftMask: PdfSoftMask | null;
   activeSoftMaskSurface: PdfSoftMaskSurface | null;
   readonly graphicsStateStack: PdfCanvasGraphicsStackEntry[];
-  readonly transparencyGroups: PdfTransparencyGroupSurface[];
+  readonly transparencyGroups: PdfTransparencyGroupEntry[];
   readonly restoreGraphicsSnapshot: (
     snapshot: PdfCanvasGraphicsSnapshot,
   ) => void;
@@ -66,7 +66,6 @@ export interface PdfSoftMaskSurface {
 export interface PdfCanvasGraphicsStackEntry
   extends PdfCanvasGraphicsSnapshot {
   softMask: PdfSoftMask | null;
-  alphaIsShape?: boolean;
 }
 
 export interface PdfCanvasGraphicsSnapshot {
@@ -75,8 +74,8 @@ export interface PdfCanvasGraphicsSnapshot {
   fillMeshShading: PdfShading | null;
   strokeMeshShading: PdfShading | null;
   activeMatrix: PdfCanvasMatrix;
-  alphaIsShape?: boolean;
-  flatnessTolerance?: number;
+  alphaIsShape: boolean;
+  flatnessTolerance: number;
 }
 
 export interface PdfTransparencyGroupSurface {
@@ -84,13 +83,16 @@ export interface PdfTransparencyGroupSurface {
   context: PdfPaintContext;
   parentContext: PdfPaintContext;
   group: PdfTransparencyGroup;
-  outerAlpha?: number;
-  outerStrokeAlpha?: number;
-  outerAlphaIsShape?: boolean;
-  outerSoftMask?: SoftMaskSnapshot;
   rasterBounds?: [number, number, number, number] | null;
   backdrop?: PdfPixelBuffer | null;
   empty?: PdfPixelBuffer | null;
+}
+
+export interface PdfTransparencyGroupEntry extends PdfTransparencyGroupSurface {
+  outerAlpha: number;
+  outerStrokeAlpha: number;
+  outerAlphaIsShape: boolean;
+  outerSoftMask?: SoftMaskSnapshot;
 }
 
 export interface PdfCanvasRenderRequest {

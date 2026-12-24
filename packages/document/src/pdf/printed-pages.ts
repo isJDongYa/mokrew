@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { pdfBoxCoordinates, pdfPageAt } from './document/pdfPageTree.js';
 import { parsePrintedPages, compilePrintedPages } from './document/printLayout.js';
 import { pdfPageLabelNumberTree } from './document/pdfPageLabelNumberTree.js';
@@ -53,8 +54,8 @@ export function labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[])
       const [,bottom,,top]=pdfBoxCoordinates(target.mediaBox);
       for(const {title,level,top:offset} of page.wordOutline??[]){
         // A skipped heading level attaches to its nearest preceding ancestor.
-        while(stack.length>1&&stack.at(-1)!.level>=level)stack.pop();
-        const parent=stack.at(-1)!;
+        while(stack.length>1&&itemAt(stack, stack.length - 1).level>=level)stack.pop();
+        const parent=itemAt(stack, stack.length - 1);
         const node:Node={ref:pdfRef(next++),level,children:[],entries:{
           Title:title,Parent:parent.ref,Dest:[target.pageRef,pdfName('XYZ'),null,top-offset*(top-bottom),null],
         }};
@@ -66,13 +67,13 @@ export function labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[])
       const {ref,entries,children}=node;
       let count=0;
       for(const [i,child] of children.entries()){
-        if(i>0)child.entries.Prev=children[i-1]!.ref;
-        if(i+1<children.length)child.entries.Next=children[i+1]!.ref;
+        if(i>0)child.entries.Prev=itemAt(children, i-1).ref;
+        if(i+1<children.length)child.entries.Next=itemAt(children, i+1).ref;
         count+=write(child)+1;
       }
       if(count){
-        entries.First=children[0]!.ref;
-        entries.Last=children.at(-1)!.ref;
+        entries.First=itemAt(children, 0).ref;
+        entries.Last=itemAt(children, children.length - 1).ref;
         entries.Count=count;
       }
       objects.push({ref,value:pdfDict(entries)});

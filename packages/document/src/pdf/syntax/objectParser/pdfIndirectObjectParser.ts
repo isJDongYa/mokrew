@@ -14,8 +14,10 @@ function endobjOffset(buffer: Buffer, offset: number) {
 function readUnsignedInteger(buffer: Buffer, offset: number) {
     let end = offset;
     let value = 0;
-    while (buffer[end]! >= 0x30 && buffer[end]! <= 0x39) {
-        value = value * 10 + buffer[end]! - 0x30;
+    while (end < buffer.length) {
+        const digit = buffer[end];
+        if (digit === undefined || digit < 0x30 || digit > 0x39) break;
+        value = value * 10 + digit - 0x30;
         if (!Number.isSafeInteger(value)) throw new PdfSyntaxError('PDF indirect-object identity is out of range', offset);
         end += 1;
     }

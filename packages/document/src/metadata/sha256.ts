@@ -1,4 +1,6 @@
-const INITIAL = Object.freeze([
+import { itemAt } from '@mokrew/contracts/field-values';
+type State = [number, number, number, number, number, number, number, number];
+const INITIAL = Object.freeze<State>([
   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ]);
@@ -28,44 +30,44 @@ export function sha256Hex(value: string | ArrayBuffer | ArrayBufferView) {
   view.setUint32(paddedLength - 8, Number((bitLength >> 32n) & 0xffffffffn));
   view.setUint32(paddedLength - 4, Number(bitLength & 0xffffffffn));
 
-  const hash = Uint32Array.from(INITIAL);
+  const hash: State = [...INITIAL];
   const words = new Uint32Array(64);
   for (let offset = 0; offset < paddedLength; offset += 64) {
     for (let index = 0; index < 16; index += 1) {
       words[index] = view.getUint32(offset + index * 4);
     }
     for (let index = 16; index < 64; index += 1) {
-      const left = words[index - 15]!;
-      const right = words[index - 2]!;
+      const left = itemAt(words, index - 15);
+      const right = itemAt(words, index - 2);
       const sigma0 = rotateRight(left, 7) ^ rotateRight(left, 18) ^ (left >>> 3);
       const sigma1 = rotateRight(right, 17) ^ rotateRight(right, 19) ^ (right >>> 10);
-      words[index] = (words[index - 16]! + sigma0 + words[index - 7]! + sigma1) >>> 0;
+      words[index] = (itemAt(words, index - 16) + sigma0 + itemAt(words, index - 7) + sigma1) >>> 0;
     }
     let [a, b, c, d, e, f, g, h] = hash;
     for (let index = 0; index < 64; index += 1) {
       const sum1 = rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25);
-      const choose = (e! & f!) ^ (~e! & g!);
-      const temporary1 = (h! + sum1 + choose + ROUND[index]! + words[index]!) >>> 0;
+      const choose = (e & f) ^ (~e & g);
+      const temporary1 = (h + sum1 + choose + itemAt(ROUND, index) + itemAt(words, index)) >>> 0;
       const sum0 = rotateRight(a, 2) ^ rotateRight(a, 13) ^ rotateRight(a, 22);
-      const majority = (a! & b!) ^ (a! & c!) ^ (b! & c!);
+      const majority = (a & b) ^ (a & c) ^ (b & c);
       const temporary2 = (sum0 + majority) >>> 0;
       h = g;
       g = f;
       f = e;
-      e = (d! + temporary1) >>> 0;
+      e = (d + temporary1) >>> 0;
       d = c;
       c = b;
       b = a;
       a = (temporary1 + temporary2) >>> 0;
     }
-    hash[0] = (hash[0]! + a!) >>> 0;
-    hash[1] = (hash[1]! + b!) >>> 0;
-    hash[2] = (hash[2]! + c!) >>> 0;
-    hash[3] = (hash[3]! + d!) >>> 0;
-    hash[4] = (hash[4]! + e!) >>> 0;
-    hash[5] = (hash[5]! + f!) >>> 0;
-    hash[6] = (hash[6]! + g!) >>> 0;
-    hash[7] = (hash[7]! + h!) >>> 0;
+    hash[0] = (hash[0] + a) >>> 0;
+    hash[1] = (hash[1] + b) >>> 0;
+    hash[2] = (hash[2] + c) >>> 0;
+    hash[3] = (hash[3] + d) >>> 0;
+    hash[4] = (hash[4] + e) >>> 0;
+    hash[5] = (hash[5] + f) >>> 0;
+    hash[6] = (hash[6] + g) >>> 0;
+    hash[7] = (hash[7] + h) >>> 0;
   }
   return [...hash].map((word) => word.toString(16).padStart(8, '0')).join('');
 }
@@ -79,6 +81,6 @@ function inputBytes(value: string | ArrayBuffer | ArrayBufferView) {
   throw new TypeError('SHA-256 input must be text or bytes');
 }
 
-function rotateRight(value: number | undefined, bits: number) {
-  return (value! >>> bits) | (value! << (32 - bits));
+function rotateRight(value: number, bits: number) {
+  return (value >>> bits) | (value << (32 - bits));
 }

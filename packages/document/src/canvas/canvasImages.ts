@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfCanvasImage, PdfPaintContext, PdfImage, PdfCanvasRuntime } from './canvasSurface.js';
 import type { PdfRenderOp } from './renderTypes.js';
 import { clampPdfAlpha, PdfCanvasRenderError } from './canvasBasics.js';
@@ -104,7 +105,8 @@ export const drawImageMaskData = (context: PdfPaintContext, command: Extract<Pdf
         return;
     }
     const bytes = decodeBase64Bytes(command.data);
-    const [red, green, blue] = command.color.map((channel) => Math.max(0, Math.min(255, Math.round(channel * 255))));
+    const byteValue = (channel: number) => Math.max(0, Math.min(255, Math.round(channel * 255)));
+    const red = byteValue(command.color[0]), green = byteValue(command.color[1]), blue = byteValue(command.color[2]);
     const rgba = new Uint8ClampedArray(command.width * command.height * 4);
     const rowBytes = Math.ceil(command.width / 8);
     for (let pixelIndex = 0; pixelIndex < command.width * command.height; pixelIndex += 1) {
@@ -113,9 +115,9 @@ export const drawImageMaskData = (context: PdfPaintContext, command: Extract<Pdf
         const byte = bytes[row * rowBytes + Math.floor(column / 8)] ?? 0;
         const bit = (byte >> (7 - (column % 8))) & 1;
         const outputOffset = pixelIndex * 4;
-        rgba[outputOffset] = red!;
-        rgba[outputOffset + 1] = green!;
-        rgba[outputOffset + 2] = blue!;
+        rgba[outputOffset] = red;
+        rgba[outputOffset + 1] = green;
+        rgba[outputOffset + 2] = blue;
         rgba[outputOffset + 3] = bit === command.opaqueBit ? 255 : 0;
     }
     const stencil=createPdfImageDataCanvas(command.width,command.height,rgba,browserRuntime);
@@ -126,7 +128,7 @@ export const drawImageMaskData = (context: PdfPaintContext, command: Extract<Pdf
     }
     const source=decodeBase64Bytes(mask.alpha);
     const grayRgba=new Uint8ClampedArray(mask.width*mask.height*4);
-    for (let pixel=0;pixel<source.length;pixel++) grayRgba[pixel*4+3]=source[pixel]!;
+    for (let pixel=0;pixel<source.length;pixel++) grayRgba[pixel*4+3]=itemAt(source, pixel);
     const softMask=createPdfImageDataCanvas(mask.width,mask.height,grayRgba,browserRuntime);
     const matrix=context.getTransform();
     const width=Math.min(16_384,Math.max(command.width,mask.width,Math.ceil(Math.hypot(matrix.a,matrix.b))));

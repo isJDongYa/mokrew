@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isPdfDelimiter, isPdfWhitespace } from './pdfObjectParserChars.js';
 import { PdfSyntaxError } from '../pdfSyntaxError.js';
 export function readPdfLiteralString(text: string, index: number, baseOffset = 0) {
@@ -61,7 +62,7 @@ export function readPdfHexString(text: string, index: number, baseOffset = 0) {
     let cursor = index + 1;
     let hex = '';
     while (cursor < text.length && text[cursor] !== '>') {
-        const char = text[cursor++]!;
+        const char = itemAt(text, cursor++);
         if (!isPdfWhitespace(char)) {
             if (!/[0-9a-fA-F]/.test(char)) {
                 throw new PdfSyntaxError('PDF hex string contains non-hexadecimal data', baseOffset + cursor - 1);

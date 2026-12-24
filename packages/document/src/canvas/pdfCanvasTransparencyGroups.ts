@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfCanvas, PdfPaintContext, PdfCanvasRuntime } from './canvasSurface.js';
 import type { PdfCanvasMatrix, PdfSoftMaskSurface, PdfTransparencyGroupSurface } from './canvasTypes.js';
 import type { PdfPreviewPage, PdfSoftMask, PdfTransparencyGroup } from './renderTypes.js';
@@ -79,14 +80,14 @@ export function createPdfTransparencyGroupSurface(parentContext: PdfPaintContext
     context.rect(x, y, width, height);
     context.clip('nonzero');
     context.beginPath();
-    const devicePoints = [[x,y],[x+width,y],[x,y+height],[x+width,y+height]].map(([px,py]) => [
-        activeMatrix[0]*px!+activeMatrix[2]*py!+activeMatrix[4],
-        activeMatrix[1]*px!+activeMatrix[3]*py!+activeMatrix[5],
+    const devicePoints = ([[x,y],[x+width,y],[x,y+height],[x+width,y+height]] as const).map(([px,py]): [number, number] => [
+        activeMatrix[0]*px+activeMatrix[2]*py+activeMatrix[4],
+        activeMatrix[1]*px+activeMatrix[3]*py+activeMatrix[5],
     ]);
-    const left=Math.max(0,Math.floor(Math.min(...devicePoints.map(point=>point[0]!))));
-    const top=Math.max(0,Math.floor(Math.min(...devicePoints.map(point=>point[1]!))));
-    const right=Math.min(canvas.width,Math.ceil(Math.max(...devicePoints.map(point=>point[0]!))));
-    const bottom=Math.min(canvas.height,Math.ceil(Math.max(...devicePoints.map(point=>point[1]!))));
+    const left=Math.max(0,Math.floor(Math.min(...devicePoints.map(point=>point[0]))));
+    const top=Math.max(0,Math.floor(Math.min(...devicePoints.map(point=>point[1]))));
+    const right=Math.min(canvas.width,Math.ceil(Math.max(...devicePoints.map(point=>point[0]))));
+    const bottom=Math.min(canvas.height,Math.ceil(Math.max(...devicePoints.map(point=>point[1]))));
     const rasterBounds: [number, number, number, number] | null=right>left && bottom>top ? [left,top,right-left,bottom-top] : null;
     const backdrop=group.knockout && rasterBounds ? context.getImageData(...rasterBounds) : null;
     const empty=backdrop ? context.createImageData(backdrop.width,backdrop.height) : null;
@@ -187,7 +188,7 @@ export function normalizeSoftMaskAlpha(surface: PdfSoftMaskSurface): void {
     for (let index = 0; index < data.length; index += 4) {
         let alpha = data[index + 3] ?? 0;
         if (applyLuminosity) {
-            const luminosity=data[index]!*.3 + data[index+1]!*.59 + data[index+2]!*.11;
+            const luminosity=itemAt(data, index)*.3 + itemAt(data, index+1)*.59 + itemAt(data, index+2)*.11;
             alpha = Math.round(luminosity*(alpha/255)+backdropLuma*(255-alpha));
             data[index] = 255;
             data[index + 1] = 255;

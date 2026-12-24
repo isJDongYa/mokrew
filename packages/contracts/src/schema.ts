@@ -1,4 +1,4 @@
-import { isList } from './field-values.js';
+import { itemAt, isList } from './field-values.js';
 import type { DocumentEntry } from '@mokrew/growth.documents/documents';
 import type { ConversationReference } from './references.js';
 
@@ -7,7 +7,7 @@ export function named<T extends { id: string; name: string }>(items: readonly T[
   const direct = items.find(item => item.id === target);
   if (direct) return direct;
   const matches = items.filter(matchesName);
-  if (matches.length === 1) return matches[0]!;
+  if (matches.length === 1) return itemAt(matches, 0);
   if (matches.length > 1) throw new Error(label + '名称重复，请使用 ID');
   throw new Error('未找到' + label + ' ' + target);
 }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfCanvas, PdfPaintContext } from './canvasSurface.js';
 // Rasterize small, axis-aligned Standard 14 substitute outlines. The PDF
 // text matrix stays at full precision for selection, editing and writing.
@@ -29,14 +30,14 @@ function glyphCoverage(path:ArrayLike<number>,a:number,b:number,c:number,d:numbe
         const count=op===2?6:2;
         if(cursor+count>path.length || edges.length>32768)return;
         for(let i=0;i<count;i+=2){
-            const u=path[cursor++]!,v=path[cursor++]!;
+            const u=itemAt(path, cursor++),v=itemAt(path, cursor++);
             if(!Number.isFinite(u)||!Number.isFinite(v))return;
             coords[i]=Math.round((a*u+c*v+x)*64)/64;
             coords[i+1]=Math.round((b*u+d*v+y)*64)/64;
         }
-        if(op===0){x0=startX=coords[0]!;y0=startY=coords[1]!}
-        else if(op===1)line(coords[0]!,coords[1]!);
-        else cubic(coords[0]!,coords[1]!,coords[2]!,coords[3]!,coords[4]!,coords[5]!,0);
+        if(op===0){x0=startX=itemAt(coords, 0);y0=startY=itemAt(coords, 1)}
+        else if(op===1)line(itemAt(coords, 0),itemAt(coords, 1));
+        else cubic(itemAt(coords, 0),itemAt(coords, 1),itemAt(coords, 2),itemAt(coords, 3),itemAt(coords, 4),itemAt(coords, 5),0);
     }
     left=Math.floor(left);top=Math.floor(top);
     const width=Math.ceil(right)-left,height=Math.ceil(bottom)-top;
@@ -46,7 +47,7 @@ function glyphCoverage(path:ArrayLike<number>,a:number,b:number,c:number,d:numbe
     const stride=width+1;
     const coverage=new Float64Array(stride*height);
     for(let i=0;i<edges.length;i+=4){
-        let x1=edges[i]!-left,y1=edges[i+1]!-top,x2=edges[i+2]!-left,y2=edges[i+3]!-top;
+        let x1=itemAt(edges, i)-left,y1=itemAt(edges, i+1)-top,x2=itemAt(edges, i+2)-left,y2=itemAt(edges, i+3)-top;
         const winding=y1<y2?1:-1;
         if(winding<0){[x1,x2]=[x2,x1];[y1,y2]=[y2,y1]}
         const slope=(x2-x1)/(y2-y1);
@@ -59,17 +60,17 @@ function glyphCoverage(path:ArrayLike<number>,a:number,b:number,c:number,d:numbe
             for(;col<=Math.floor(hi)&&col<width;col++){
                 const boundary=col+1;
                 const area=hi<=boundary?h*(boundary-(lo+hi)/2):h*(boundary-lo)**2/(2*span);
-                coverage[offset+col]!+=area-prev;
+                coverage[offset+col] = itemAt(coverage, offset+col) + (area-prev);
                 prev=area;
             }
-            coverage[offset+col]!+=h-prev;
+            coverage[offset+col] = itemAt(coverage, offset+col) + (h-prev);
         }
     }
     const data=new Uint8ClampedArray(width*height);
     for(let row=0;row<height;row++){
         let sum=0;
         for(let col=0;col<width;col++){
-            sum+=coverage[row*stride+col]!;
+            sum+=itemAt(coverage, row*stride+col);
             data[row*width+col]=Math.min(1,Math.abs(sum))*255;
         }
     }
@@ -102,7 +103,7 @@ export function standardGlyphPainter(createCanvas:()=>PdfCanvas) {
             const ctx=canvas.getContext('2d');
             if(!ctx)return false;
             const image=ctx.createImageData(mask.width,mask.height);
-            for(let i=0;i<mask.data.length;i++)image.data[i*4+3]=mask.data[i]!;
+            for(let i=0;i<mask.data.length;i++)image.data[i*4+3]=itemAt(mask.data, i);
             ctx.putImageData(image,0,0);
             ctx.globalCompositeOperation='source-in';
             ctx.fillStyle=context.fillStyle;

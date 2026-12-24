@@ -91,7 +91,7 @@ export async function paintPdfCanvasCommands(commands: PdfRenderOp[], environmen
                 }
                 break;
             case 'paintShading': {
-                const paint = () => paintPdfCanvasShading(context, command.shading, environment.browserRuntime!);
+                const paint = () => paintPdfCanvasShading(context, command.shading, environment.browserRuntime);
                 environment.paintElement(environment.fillAlpha, paint);
                 break;
             }
@@ -143,14 +143,16 @@ export async function paintPdfCanvasCommands(commands: PdfRenderOp[], environmen
                 await environment.setActiveSoftMask(command.softMask);
                 break;
             case 'beginTransparencyGroup': {
-                const surface = createPdfTransparencyGroupSurface(context, environment.page, environment.bitmapSize, environment.activeMatrix, command.group, environment.browserRuntime!);
-                surface.outerAlpha=environment.fillAlpha;
-                surface.outerStrokeAlpha=environment.strokeAlpha;
-                surface.outerAlphaIsShape=environment.alphaIsShape;
+                const surface = createPdfTransparencyGroupSurface(context, environment.page, environment.bitmapSize, environment.activeMatrix, command.group, environment.browserRuntime);
+                const outerAlpha = environment.fillAlpha;
+                const outerStrokeAlpha = environment.strokeAlpha;
+                const outerAlphaIsShape = environment.alphaIsShape;
                 environment.fillAlpha=1;
                 environment.strokeAlpha=1;
-                surface.outerSoftMask=environment.suspendSoftMask();
-                environment.transparencyGroups.push(surface);
+                environment.transparencyGroups.push({
+                    ...surface, outerAlpha, outerStrokeAlpha, outerAlphaIsShape,
+                    outerSoftMask: environment.suspendSoftMask(),
+                });
                 environment.context = surface.context;
                 break;
             }
@@ -160,10 +162,10 @@ export async function paintPdfCanvasCommands(commands: PdfRenderOp[], environmen
                     await environment.setActiveSoftMask(null);
                     environment.context = surface.parentContext;
                     if (surface.outerSoftMask) environment.resumeSoftMask(surface.outerSoftMask);
-                    environment.fillAlpha=surface.outerAlpha!;
-                    environment.strokeAlpha=surface.outerStrokeAlpha!;
-                    environment.alphaIsShape=surface.outerAlphaIsShape ?? false;
-                    composePdfTransparencyGroupSurfaceWithAlpha(surface, surface.outerAlpha!);
+                    environment.fillAlpha=surface.outerAlpha;
+                    environment.strokeAlpha=surface.outerStrokeAlpha;
+                    environment.alphaIsShape=surface.outerAlphaIsShape;
+                    composePdfTransparencyGroupSurfaceWithAlpha(surface, surface.outerAlpha);
                 }
                 break;
             }
@@ -218,10 +220,10 @@ export async function paintPdfCanvasCommands(commands: PdfRenderOp[], environmen
                 break;
             }
             case 'drawInlineImage':
-                environment.paintElement(environment.fillAlpha, () => drawRgbaImageData(context,command,undefined,environment.browserRuntime!));
+                environment.paintElement(environment.fillAlpha, () => drawRgbaImageData(context,command,undefined,environment.browserRuntime));
                 break;
             case 'drawImageMask':
-                environment.paintElement(environment.fillAlpha, () => drawImageMaskData(context,command,undefined,environment.browserRuntime!));
+                environment.paintElement(environment.fillAlpha, () => drawImageMaskData(context,command,undefined,environment.browserRuntime));
                 break;
             default:
                 throw unsupportedRenderOpError(command);

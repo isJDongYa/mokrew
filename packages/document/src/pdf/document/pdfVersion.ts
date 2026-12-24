@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfDictValue, PdfValue } from '../syntax/valueTypes.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 export function parsePdfDocumentHeader(buffer: Buffer) {
@@ -5,17 +6,17 @@ export function parsePdfDocumentHeader(buffer: Buffer) {
     const marker = /(?:^|[\r\n])(%PDF-(\d+\.\d+))(?=[\x00\t\n\f\r ]|$)/u.exec(source);
     if (!marker) return { version: 'unknown' };
     const endOffset = marker.index + marker[0].length;
-    return { version: marker[2]!, span: { startOffset: endOffset - marker[1]!.length, endOffset } };
+    return { version: itemAt(marker, 2), span: { startOffset: endOffset - itemAt(marker, 1).length, endOffset } };
 }
 
 export function versionParts(value: string | null | undefined) {
     const parts = /^(\d+)\.(\d+)$/u.exec(value ?? '');
-    return parts ? parts.slice(1).map(Number) : null;
+    return parts ? [Number(parts[1]), Number(parts[2])] as const : null;
 }
 export function versionIsHigher(candidate: string | null, current: string) {
     const next = versionParts(candidate);
     const prior = versionParts(current);
-    return next && (!prior || next[0]! > prior[0]! || next[0] === prior[0] && next[1]! > prior[1]!);
+    return next && (!prior || next[0] > prior[0] || next[0] === prior[0] && next[1] > prior[1]);
 }
 type VersionSource = {
     header: { version: string };

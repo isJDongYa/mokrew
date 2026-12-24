@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 const PDF_DOC_ENCODING = new Map([
     [0x18, 0x02d8], [0x19, 0x02c7], [0x1a, 0x02c6], [0x1b, 0x02d9],
     [0x1c, 0x02dd], [0x1d, 0x02db], [0x1e, 0x02da], [0x1f, 0x02dc],
@@ -16,8 +17,8 @@ function decodeUtf16(bytes: Buffer<ArrayBuffer>, littleEndian: boolean) {
     let output = '';
     for (let index = 2; index < bytes.length; index += 2) {
         const code = littleEndian
-            ? bytes[index]! | (bytes[index + 1]! << 8)
-            : (bytes[index]! << 8) | bytes[index + 1]!;
+            ? itemAt(bytes, index) | (itemAt(bytes, index + 1) << 8)
+            : (itemAt(bytes, index) << 8) | itemAt(bytes, index + 1);
         output += String.fromCharCode(code);
     }
     return output;

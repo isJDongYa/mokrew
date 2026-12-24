@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfRawXrefEntry, PdfValue, PdfXrefRevision, PdfXrefSection } from '../../syntax/valueTypes.js';
 import { parsePdfIndirectObjectAt } from '../../syntax/objectParser/pdfIndirectObjectParser.js';
 import { isPdfDict } from '../../syntax/pdfValues.js';
@@ -18,7 +19,7 @@ function entryKeysForRevision(sections: PdfXrefSection[]) {
 // later updated incrementally. A forward /Prev alone is not evidence.
 function linearizedBase(buffer: Buffer | undefined,sections: readonly PdfXrefSection[]) {
     if (!buffer || sections.length<2) return;
-    const front=sections.at(-2)!, main=sections.at(-1)!;
+    const front=itemAt(sections, sections.length - 2), main=itemAt(sections, sections.length - 1);
     if (main.source.kind!=='previous' || main.source.fromOffset!==front.startOffset ||
         front.startOffset>=main.startOffset || front.startOffset>1024 ||
         main.trailer.entries.Prev!==undefined || front.trailer.entries.Prev!==main.startOffset)return;
@@ -58,7 +59,7 @@ export function buildPdfXrefRevisions(sections: PdfXrefSection[],buffer: Buffer 
             nextSectionIndex += 1;
         }
         if (section===linearized) {
-            revisionSections.push(sections[nextSectionIndex++]!);
+            revisionSections.push(itemAt(sections, nextSectionIndex++));
         }
         revisions.push({
             index: revisions.length,

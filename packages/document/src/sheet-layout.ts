@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export { isSheetPaperSize, sheetPaperDimensions, sheetPaperSizes } from './xlsx/paper.js';
 
 export const sheetLimits = { rows: 1_048_576, columns: 16_384 };
@@ -59,10 +60,10 @@ function dimension(count: number, normal: number, custom: Interval[]) {
     let right = blocks.length - 1;
     while (left < right) {
       const middle = (left + right) >>> 1;
-      if (blocks[middle]!.last < index) left = middle + 1;
+      if (itemAt(blocks, middle).last < index) left = middle + 1;
       else right = middle;
     }
-    const block = blocks[left]!;
+    const block = itemAt(blocks, left);
     return block.offset + (index - block.first) * block.size;
   }
   function at(position: number): number {
@@ -72,11 +73,11 @@ function dimension(count: number, normal: number, custom: Interval[]) {
     let right = blocks.length - 1;
     while (left < right) {
       const middle = (left + right) >>> 1;
-      const block = blocks[middle]!;
+      const block = itemAt(blocks, middle);
       if (block.offset + (block.last - block.first + 1) * block.size <= target) left = middle + 1;
       else right = middle;
     }
-    const block = blocks[left]!;
+    const block = itemAt(blocks, left);
     let first = block.first;
     let last = block.last;
     // Use the same coordinates as offset(), including fractional row boundaries.
@@ -143,7 +144,7 @@ export function sheetAddress(address: string): { row: number; column: number } |
   const match = /^\$?([a-z]{1,3})\$?([1-9]\d*)$/i.exec(address.trim());
   if (!match) return undefined;
   const row = Number(match[2]);
-  const column = [...match[1]!.toUpperCase()].reduce((value, character) => value * 26 + character.charCodeAt(0) - 64, 0);
+  const column = [...itemAt(match, 1).toUpperCase()].reduce((value, character) => value * 26 + character.charCodeAt(0) - 64, 0);
   if (row <= sheetLimits.rows && column <= sheetLimits.columns) return { row, column };
 }
 
@@ -159,12 +160,13 @@ export function sheetSplitPanes(view: SheetView | undefined, axes: ReturnType<ty
     column: axes.columns.at(axes.columns.offset(first.column) + x),
   };
   const names = [['topLeft', 'topRight'], ['bottomLeft', 'bottomRight']] as const;
-  const panes = (y > 0 ? [0, 1] : [0]).flatMap(rowBand => (x > 0 ? [0, 1] : [0]).map(columnBand => ({
-    name: names[rowBand]![columnBand]!, rowBand, columnBand,
+  const bands = (size: number): (0 | 1)[] => size > 0 ? [0, 1] : [0];
+  const panes = bands(y).flatMap(rowBand => bands(x).map(columnBand => ({
+    name: names[rowBand][columnBand], rowBand, columnBand,
     row: rowBand ? second.row : first.row,
     column: columnBand ? second.column : first.column,
   })));
-  return { x, y, panes, activePane: panes.find(item => item.name === pane?.activePane) ?? panes[0]! };
+  return { x, y, panes, activePane: panes.find(item => item.name === pane?.activePane) ?? itemAt(panes, 0) };
 }
 
 export function sheetRange(reference: string) {
@@ -175,8 +177,8 @@ export function sheetRange(reference: string) {
   if (sheet !== undefined && (!sheet || /[:\[\]]/u.test(sheet))) return;
   const addresses = value.slice(split + 1).split(':');
   if (addresses.length > 2) return;
-  const start = sheetAddress(addresses[0]!);
-  const end = addresses.length === 1 ? start : sheetAddress(addresses[1]!);
+  const start = sheetAddress(itemAt(addresses, 0));
+  const end = addresses.length === 1 ? start : sheetAddress(itemAt(addresses, 1));
   if (start && end && end.column >= start.column && end.row >= start.row) return { sheet, start, end };
 }
 

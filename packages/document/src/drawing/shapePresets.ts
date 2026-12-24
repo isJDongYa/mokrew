@@ -12082,11 +12082,14 @@ function upwardArrow(down: GeometryDefinition): GeometryDefinition {
     return {...guide};
   });
   result.textRectangle = { l:'x1', t:'y1', r:'x2', b:'b' };
-  const commands = result.paths[0]!.commands;
+  const commands = result.paths[0]?.commands;
+  if (!commands) throw new Error('Missing arrow outline');
   const vertices = commands.flatMap(command=>command.points);
-  const reflected = [vertices[0]!, ...vertices.slice(1).reverse()];
+  const reflected = vertices.slice(0, 1).concat(vertices.slice(1).reverse());
   for (const [i,point] of reflected.entries()) {
-    commands[i]!.points = [{x:point.x,y:mirror(point.y)}];
+    const command = commands[i];
+    if (!command) throw new Error('Missing arrow segment');
+    command.points = [{x:point.x,y:mirror(point.y)}];
   }
   return result;
 }
@@ -12115,7 +12118,9 @@ function clipEllipticalTip(shape: GeometryDefinition) {
     ['xTip','?: inside rimX xPos'],['yTip','?: inside rimY yPos'],
   ] as const) guides.push({name,formula});
   const tip={x:'xTip',y:'yTip'};
-  shape.paths[0]!.commands[0]!.points=[tip];
+  const first = shape.paths[0]?.commands[0];
+  if (!first) throw new Error('Missing ellipse callout path');
+  first.points=[tip];
   shape.connections = [
     {angle:'0',position:{x:'r',y:'vc'}}, {angle:'cd4',position:{x:'hc',y:'b'}},
     {angle:'pang',position:{...tip}}, {angle:'cd2',position:{x:'l',y:'vc'}},
@@ -12124,14 +12129,22 @@ function clipEllipticalTip(shape: GeometryDefinition) {
 }
 
 
-clipRectangularTip(presets.wedgeRectCallout!);
-clipRectangularTip(presets.wedgeRoundRectCallout!);
-clipEllipticalTip(presets.wedgeEllipseCallout!);
+function requiredPreset(name: string): GeometryDefinition {
+  const preset = presets[name];
+  if (!preset) throw new Error('Missing DrawingML geometry ' + name);
+  return preset;
+}
+
+clipRectangularTip(requiredPreset('wedgeRectCallout'));
+clipRectangularTip(requiredPreset('wedgeRoundRectCallout'));
+clipEllipticalTip(requiredPreset('wedgeEllipseCallout'));
 // Avoid a degenerate radius when the fifth adjustment reaches zero.
-presets.circularArrow!.guides.find(guide=>guide.name==='a5')!.formula='pin 2 adj5 25000';
+const adjustment = requiredPreset('circularArrow').guides.find(guide=>guide.name==='a5');
+if (!adjustment) throw new Error('Missing circular arrow adjustment');
+adjustment.formula='pin 2 adj5 25000';
 // Preserve the gallery order used by the document editors.
 export const drawingShapePresets: Record<string,GeometryDefinition> = {};
 for (const [name,shape] of Object.entries(presets)) {
-  if (name === 'upArrowCallout') drawingShapePresets.upArrow = upwardArrow(presets.downArrow!);
+  if (name === 'upArrowCallout') drawingShapePresets.upArrow = upwardArrow(requiredPreset('downArrow'));
   drawingShapePresets[name] = shape;
 }

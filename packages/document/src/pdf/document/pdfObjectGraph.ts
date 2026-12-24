@@ -142,7 +142,7 @@ export function visitSupersededPdfObjects(buffer: Buffer, xref: PdfCrossReferenc
         const resolveStreamLength = createPdfStreamLengthResolver(readObject,{entries:live});
         for (const entry of changes.values()) {
             if (entry.kind !== 'in-use' || seen.has(entry.offset)) continue;
-            const parsed = readObject(entry.offset,{resolveStreamLength})!;
+            const parsed = readObject(entry.offset,{resolveStreamLength});
             if (parsed?.objectNumber !== entry.objectNumber || parsed.generationNumber !== entry.generationNumber) {
                 throw new Error('The PDF contains an invalid historical cross-reference entry');
             }

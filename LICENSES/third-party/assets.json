@@ -3,7 +3,7 @@
   "packages/document/assets/ooxml-schemas/OfficeOpenXML-XMLSchema-Transitional.zip": "d34187520749998af306faf1b730e568b0ca6d88ad24638a407c0a9bb4ca04fc",
   "packages/document/assets/ooxml-schemas/SOURCES.md": "e7b5d7d3f4f8ba3b54993b412ef13479aa3a20b5b733134fa5f71fa3e84150c2",
   "packages/document/assets/ooxml-schemas/W3C-XMLSchema.zip": "8e80ab8d6fa0a1ef07d20d1b7356add120d0dfec31a4a1b916baf4aae3be2b06",
-  "packages/document/src/drawing/shapePresets.ts": "83283975a1047587bae2e108c912ece1524c6f6ebcdfd81a0e094e2a667ece97",
+  "packages/document/src/drawing/shapePresets.ts": "54c34e040865c031670fac96eee7a01ff9d4983eda48df40b5cb5f744730a888",
   "packages/document/src/drawing/textWarpPresets.ts": "168143b45868b1a83854f8c56f94f7de27ed84d2cbae3d882a30adde0f88599a",
   "packages/growth.document.docx/assets/ooxml-art-borders/OfficeOpenXML-WordprocessingMLArtBorders.zip": "f9894d9a26f7b59ba2b233fe87930c9f0a1ec17967fe66f3d2ddf83b79c631ff",
   "packages/growth.document.docx/assets/ooxml-art-borders/SOURCES.md": "ddba0bb879a27b600a6390554f8953558ea5fa6c12f227b83b3c55d33a0267ee",

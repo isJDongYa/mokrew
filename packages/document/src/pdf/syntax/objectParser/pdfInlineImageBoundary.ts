@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { inflateSync } from 'node:zlib';
 import { pdfStreamOutputLimit } from '../../filters/pdfStreamLimits.js';
 import { isPdfName } from '../pdfValues.js';
@@ -71,7 +72,7 @@ export function findPdfInlineImageBoundary(text: string, start: number, entries:
     const checkDataEnd = (dataEnd: number) => {
         if (dataEnd > text.length) return undefined;
         let endOperator = dataEnd;
-        while (endOperator < text.length && isPdfWhitespace(text[endOperator]!)) endOperator++;
+        while (endOperator < text.length && isPdfWhitespace(itemAt(text, endOperator))) endOperator++;
         return hasEndOperatorAt(endOperator) ? { dataEnd, endOperator } : undefined;
     };
     const filters = entries.Filter ?? entries.F;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { PdfDictValue, PdfKeywordValue, PdfNameValue, PdfSourceSpan, PdfValue } from '../valueTypes.js';
 import { isPdfDelimiter, isPdfWhitespace } from './pdfObjectParserChars.js';
 import { readPdfHexString, readPdfKeyword, readPdfLiteralString, readPdfName, readPdfNumber, } from './pdfObjectParserStrings.js';
@@ -97,7 +98,7 @@ export class PdfObjectParser {
                     : typeof value === 'boolean' ? 'boolean'
                         : typeof value === 'string' ? (first === '(' ? 'literal-string' : 'hex-string')
                             : (value as PdfNameValue).kind;
-        this.locations!.push({ kind, span: this.sourceSpan(start, this.index), ...(raw !== undefined ? { raw } : {}) });
+        this.locations?.push({ kind, span: this.sourceSpan(start, this.index), ...(raw !== undefined ? { raw } : {}) });
     }
     sourceLocations() {
         return this.locations?.sort((a, b) => a.span.startOffset - b.span.startOffset
@@ -145,7 +146,7 @@ export class PdfObjectParser {
     }
     skipTrivia() {
         while (this.index < this.text.length) {
-            const char = this.text[this.index]!;
+            const char = itemAt(this.text, this.index);
             if (isPdfWhitespace(char)) {
                 this.index += 1;
                 continue;
@@ -155,8 +156,8 @@ export class PdfObjectParser {
                 while (this.index < this.text.length && this.text[this.index] !== '\n' && this.text[this.index] !== '\r') {
                     this.index += 1;
                 }
-                if (this.locations && !this.commentStarts!.has(start)) {
-                    this.commentStarts!.add(start);
+                if (this.locations && this.commentStarts && !this.commentStarts.has(start)) {
+                    this.commentStarts.add(start);
                     this.locations.push({ kind: 'comment', span: this.sourceSpan(start, this.index) });
                 }
                 continue;
