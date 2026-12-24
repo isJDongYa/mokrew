@@ -144,10 +144,10 @@ test('XLSX Agent reads a targeted native AST selection and observes live edits a
     assert.deepEqual([inserted.formula.text, inserted.value, inserted.resultSource], [insertedFormula.text, 98, 'calculated']);
     assert.deepEqual(readFileSync(path), original);
 
-    const manualView = await invoke('document_read', { sheet: second });
-    assert.equal(manualView.content.sheet.id, second);
-    assert.equal(manualView.content.kind,'xlsx.ast-selection');
-    assert.equal(manualView.content.xlsx.scope,'sheet');
+    await assert.rejects(invoke('document_read', { sheet: second }));
+    const {view: manualView} = await read({scope:'sheet', sheetId:second});
+    assert.equal(manualView.sheet.id, second);
+    assert.equal(manualView.scope,'sheet');
     await reopen('xlsx-05-agent-live-ast-reopened.xlsx');
     const reopenedZero = (await cell(second, 'B4')).view.cell;
     const reopenedEmpty = (await cell(first, 'Z1')).view.cell;

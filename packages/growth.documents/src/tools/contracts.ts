@@ -137,7 +137,7 @@ const xlsxAgentSelectorSchema = {
     locator: {type:'boolean',description:'活动文档单格查询可返回当前代次的 precondition。将它放入下一条命令的 preconditions 数组，变更后重新读取。'},
     parameters: {type:'object',description:'availability 的单格或区域参数，用于估计本次命令需要展开多少单元格。'},
     includeCost: {type:'boolean',description:'返回本页负载字节数、可测的扫描量和截断信息。'},
-    selectorVersion: {type:'integer',enum:[0,1]},
+    selectorVersion: {type:'integer',enum:[1]},
     commandKind: { type: 'string', maxLength: 128, description: 'availability 查询指定命令在当前工作簿的执行条件。' },
     sheetId: { type: 'string', maxLength: 128, description: '工作表节点 ID，例如 workbook:sheet:1。' },
     range: { type: 'string', maxLength: 48, description: 'range 范围支持 A1、A1:B6、B:B 或 3:5，只返回已有节点。' },

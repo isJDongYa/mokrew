@@ -209,7 +209,7 @@ async function main(args: string[]): Promise<number> {
       return emit({ data: { state: 'stopped', stopped }, text: stopped ? '运行端已停止' : '本机运行端未启动' }, input.json);
     }
     const scope = createHash('sha256').update(terminalContext()).digest('hex');
-    const legacyUrl = process.env.MOKREW_RUNTIME_URL;
+    const runtimeUrl = process.env.MOKREW_RUNTIME_URL;
     const directory = dataDirectory();
     if (group === 'login' || group === 'logout') {
       const local = await connectLocal(directory);
@@ -232,7 +232,7 @@ async function main(args: string[]): Promise<number> {
     }
     const base = await connect(directory, 'cli', { scope });
     if (!base) throw unavailable();
-    const target = legacyUrl ? undefined : (await base.call('runtime.ssh.status', {}, controller.signal).then(readRuntimeConnection)
+    const target = runtimeUrl ? undefined : (await base.call('runtime.ssh.status', {}, controller.signal).then(readRuntimeConnection)
       .catch(error => {
         if (errorText(error) === '运行端不支持 SSH 连接管理') return undefined;
         throw error;
@@ -246,7 +246,7 @@ async function main(args: string[]): Promise<number> {
         text: '运行端  远程 · ' + target.host + ' · 已断线' + (target.error ? '\n' + target.error : '') +
           '\n墨伴账号  ' + accountLabel(account) }, input.json);
     }
-    const profile = new Profile(target ? 'ssh:' + target.host : legacyUrl ? new URL(legacyUrl).origin : undefined);
+    const profile = new Profile(target ? 'ssh:' + target.host : runtimeUrl ? new URL(runtimeUrl).origin : undefined);
     const client = target ? await connectLocal(directory, 'cli', { scope, route: target.route }) : base;
     if (!client) throw unavailable();
     if (group === 'status') {
@@ -255,7 +255,7 @@ async function main(args: string[]): Promise<number> {
       return emit(await status(client, profile, controller.signal, target, local, account), input.json);
     }
     try {
-      const context = await Context.open(client, profile, controller.signal, Boolean(target || legacyUrl));
+      const context = await Context.open(client, profile, controller.signal, Boolean(target || runtimeUrl));
       return emit(await selected.run!(context, input), input.json);
     } finally { await client.close() }
   } finally {

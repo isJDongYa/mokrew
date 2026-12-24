@@ -122,7 +122,10 @@ test('C-008/009/018 selectors, sort, branches, replacement, RTD and provider rev
   const cursor=async()=>({...selector,cursor:(await page(book,selector)).nextCursor});
   const stale=(request,session=book)=>assert.rejects(page(session,request),{code:'XLSX_STALE_READ'});
   assert.deepEqual((await collect(book,selector)).map(c=>c.value),[2,3,1]);
-  for(const patch of [{range:'A1:A2'},{limit:2},{selectorVersion:0}])await stale({...await cursor(),...patch});
+  for(const patch of [{range:'A1:A2'},{limit:2}])await stale({...await cursor(),...patch});
+  await assert.rejects(page(book,{...await cursor(),selectorVersion:0}),{code:'XLSX_UNSUPPORTED_PROTOCOL'});
+  const explicit=await cursor();
+  assert.deepEqual(await page(book,{...explicit,selectorVersion:undefined}),await page(book,explicit));
   const before=await cursor();
   book.apply({kind:'sheet.sortRange',sheetId,range:'A1:A3',keys:[{column:1,order:'ascending'}]});
   await stale(before);

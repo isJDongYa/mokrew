@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
+import { isObject, type Fields } from '@mokrew/contracts/field-values';
 
-type Fields = Record<string, unknown>;
 type Workbook = { id: string; path?: string; version: string; revision?: number; cursor?: number; cleanCursor?: number };
 
 function digest(identity: unknown) {
@@ -10,17 +10,13 @@ function digest(identity: unknown) {
 // The storage owner knows which revision or saved bytes the format engine was given.
 // Never turn a saved path read into an editable document handle.
 export async function readWorkbookAst(args: Fields, source: Workbook, project: (request: Fields) => Promise<unknown>) {
-  if (args.view !== undefined || args.page !== undefined ||
-      ['word','pdf','pptx'].some(key => args[key] !== undefined) ||
-      args.xlsx !== undefined && args.sheet !== undefined) {
+  if (['view', 'page', 'word', 'pdf', 'pptx', 'sheet'].some(key => args[key] !== undefined)) {
     throw new Error('XLSX 只支持工作簿 AST 查询，请通过 xlsx 指定读取范围');
   }
-  const legacySheet = args.sheet !== undefined;
-  const input = legacySheet ? { scope: 'sheet', sheetId: args.sheet } :
-    args.xlsx === undefined ? { scope: 'overview' } : args.xlsx;
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('XLSX 读取范围必须是对象');
-  const { cursor, offset, snapshot, includeCost, selectorVersion, ...selector } = input as Fields;
-  if(selectorVersion!==undefined && selectorVersion!==0 && selectorVersion!==1)
+  const input = args.xlsx === undefined ? { scope: 'overview' } : args.xlsx;
+  if (!isObject(input)) throw new TypeError('XLSX 读取范围必须是对象');
+  const { cursor, offset, snapshot, includeCost, selectorVersion = 1, ...selector } = input;
+  if (selectorVersion !== 1)
     throw Object.assign(new Error('无法识别 XLSX 查询版本'),{code:'XLSX_UNSUPPORTED_PROTOCOL'});
   if(includeCost!==undefined && typeof includeCost!=='boolean')throw new TypeError('includeCost 必须是布尔值');
   const saved = source.revision === undefined;
@@ -29,7 +25,7 @@ export async function readWorkbookAst(args: Fields, source: Workbook, project: (
     { kind: 'session', documentId: source.id, revision: source.revision, dirty: source.cursor !== source.cleanCursor };
   const owner = saved ? ['saved',source.path,source.version] : ['session',source.id,source.revision];
   const stale = () => Object.assign(new Error('工作簿版本或查询条件已更改，请重新读取第一页'), { code: 'XLSX_STALE_READ' });
-  const query = [selectorVersion ?? 0,...Object.keys(selector).sort().map(key => [key,selector[key]])];
+  const query = [selectorVersion,...Object.keys(selector).sort().map(key => [key,selector[key]])];
   // Validate the owner and selector before doing work. The second digest pins
   // the native session across same-revision undo/replace and session reopen.
   const prefix = (index:number) => index + '.' + digest([owner,query,index]).slice(0,22) + '.';
@@ -44,8 +40,8 @@ export async function readWorkbookAst(args: Fields, source: Workbook, project: (
   }
   const result = await project({ view: 'xlsx-agent-ast', pinAst:!saved, savedRead:saved, selector: {
     ...selector, ...(index !== undefined ? { offset: index } : {}),
-  } }) as { kind?: string; xlsx?: Fields; astStamp?: unknown };
-  if (result?.kind !== 'xlsx.ast-selection' || !result.xlsx) throw new Error('当前工作簿 AST 不可用');
+  } });
+  if (!isObject(result) || result.kind !== 'xlsx.ast-selection' || !isObject(result.xlsx)) throw new Error('当前工作簿 AST 不可用');
   const identity=digest([owner,result.astStamp]);
   const token=(index:number)=>prefix(index)+digest([identity,query,index]).slice(0,32);
   if(snapshot!==undefined && snapshot!==identity || cursor!==undefined && cursor!==token(Number(index)))throw stale();
@@ -62,6 +58,5 @@ export async function readWorkbookAst(args: Fields, source: Workbook, project: (
   return {
     kind: result.kind, xlsx: { ...page, origin, snapshot: identity,...(cost&&{cost}),
       ...(typeof page.nextOffset === 'number' ? { nextCursor: token(page.nextOffset) } : {}) },
-    ...(legacySheet ? { sheet: page.sheet } : {}),
   };
 }

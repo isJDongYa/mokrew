@@ -1901,7 +1901,7 @@ export class Documents {
     return this.changeDocument(id, args, fromAgent, true);
   }
 
-  private async legacyEdit(entry: DocumentEntry, input: unknown, fromAgent: boolean): Promise<Fields> {
+  private async prepareCommand(entry: DocumentEntry, input: unknown, fromAgent: boolean): Promise<Fields> {
     const supplied = nativeDocumentCommand(input);
     const nested = batchedCommands(supplied);
     if (nested.some(item => item && typeof item === 'object' && item.kind === 'word.applyComparisonEdits')) {
@@ -2011,7 +2011,7 @@ export class Documents {
       if (selections) receipt={selection:selections[cursor]?.after};
       cursor += 1;
     } else {
-      let change = pdfEditor ? record(args.edit, 'PDF 编辑操作') : await this.legacyEdit(entry, args.command,fromAgent);
+      let change = pdfEditor ? record(args.edit, 'PDF 编辑操作') : await this.prepareCommand(entry, args.command,fromAgent);
       if (pdfEditor && (typeof change.operation !== 'string' || Object.hasOwn(change, 'kind'))) {
         throw new Error('请选择 PDF Editor 操作');
       }

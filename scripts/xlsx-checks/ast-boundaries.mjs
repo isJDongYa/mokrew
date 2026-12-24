@@ -57,7 +57,7 @@ test('XLSX-K-006/007/009/151 reads and domain edits cannot reparse, render or em
   await format.open(source);
   assert.deepEqual([...instrumented].sort(),[...guarded].sort());
   const read=async args=>{
-    action=args.xlsx?.scope ?? (args.sheet ? 'legacy sheet' : 'default');
+    action=args.xlsx?.scope ?? 'default';
     const at=trace.length;
     const result=await readWorkbookAst(args,source,request=>format.project(source.id,request));
     // The change journal lives inside the active session and reads no document contents.
@@ -74,7 +74,8 @@ test('XLSX-K-006/007/009/151 reads and domain edits cannot reparse, render or em
   };
   phase='read';
   assert.equal((await read({})).items[1].id,second);
-  assert.equal((await read({sheet:second})).sheet.id,second);
+  await assert.rejects(read({sheet:second}), /xlsx/u);
+  assert.equal((await read({xlsx:{scope:'sheet',sheetId:second}})).sheet.id,second);
   for (const xlsx of [
     {scope:'overview'},{scope:'sheet',sheetId:first},{scope:'range',sheetId:first,range:'B:C'},
     {scope:'cell',sheetId:first,cell:'C4'},{scope:'search',query:'SUM',target:'formula'},
