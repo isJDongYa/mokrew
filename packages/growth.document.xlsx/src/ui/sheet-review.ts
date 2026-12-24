@@ -3,7 +3,7 @@ import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Anchor } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import type { Fields } from '@mokrew/contracts/field-values';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, object, records, stringValue } from '@mokrew/contracts/field-values';
 
 export type SheetReviewRequest = 'view' | 'editThread' | 'newThread' | 'newNote' | 'previous' | 'next';
 type Target = { sheet: string; cell: string };
@@ -39,11 +39,11 @@ function annotations(sheets: Fields[]): Entry[] {
     }
     for (const note of records(review.classicComments)) {
       const current = entry(stringValue(note.ref));
-      if (current) current.note = { threadFallback:note.threadFallback===true, id: stringValue(note.id) || undefined, text: stringValue(note.text), author: stringValue(note.author) };
+      if (current) current.note = { threadFallback:note.threadFallback===true, ...optionalField('id', stringValue(note.id) || undefined), text: stringValue(note.text), author: stringValue(note.author) };
     }
     for (const thread of records(review.conversations)) {
       const current = entry(stringValue(thread.reference));
-      const messages = records(thread.messages).map(message => ({
+      const messages = records(thread.messages).map(message => omitUndefined({
         id: stringValue(message.id), text: stringValue(message.text), author: stringValue(object(message.author).displayName),
         parent: stringValue(message.parentId) || undefined, time: stringValue(message.createdAt) || undefined,
       }));

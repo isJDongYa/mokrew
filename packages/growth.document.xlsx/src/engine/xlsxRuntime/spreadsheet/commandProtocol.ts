@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { XlsxWorkbookResourceEdit, XlsxWorkbookStructureEdit, XlsxDefinedNameEdit, XlsxCellValue, XlsxMoveCellEdit, XlsxCellPasteKind, XlsxWorksheetEdit } from './spreadsheetTypes.js';
 import { applyXlsxWorksheetEdit } from './editor.js';
 import { applyXlsxWorkbookPropertiesEdit, applyXlsxWorkbookViewEdit, applyXlsxCalculationPropertiesEdit, applyXlsxWorkbookSecurityEdit, parseXlsxWorkbookModel } from './workbookModel.js';
@@ -246,7 +247,7 @@ const handlers:Handlers = {
     'workbook.removeConnection': (entries, command) => applyXlsxWorkbookResourceEdit(entries, { kind: 'removeConnection', connectionId: command.connectionId }),
     'workbook.setPivotCache': (entries, { kind: _kind, ...edit }) => applyXlsxWorkbookResourceEdit(entries, { ...edit, kind: 'setPivotCache' }),
     'workbook.removePivotCache': (entries, command) => applyXlsxWorkbookResourceEdit(entries, { kind: 'removePivotCache', cacheId: command.cacheId }),
-    'workbook.removeExternalReference': (entries, command) => applyXlsxWorkbookResourceEdit(entries, { kind: 'removeExternalReference', externalReferenceId: command.externalReferenceId, keepValues: command.keepValues, part: command.part }),
+    'workbook.removeExternalReference': (entries, command) => applyXlsxWorkbookResourceEdit(entries, { kind: 'removeExternalReference', externalReferenceId: command.externalReferenceId, ...optionalField('keepValues', command.keepValues), ...optionalField('part', command.part) }),
     'workbook.setWebPublishing': (entries, { kind: _kind, ...edit }) => applyXlsxWorkbookResourceEdit(entries, { ...edit, kind: 'setWebPublishing' }),
     'workbook.upsertCustomView': (entries, { kind: _kind, ...edit }) => applyXlsxWorkbookResourceEdit(entries, { ...edit, kind: 'upsertCustomView' }),
     'workbook.deleteCustomView': (entries, command) => applyXlsxWorkbookResourceEdit(entries, { kind: 'deleteCustomView', guid: command.guid }),
@@ -260,7 +261,7 @@ const handlers:Handlers = {
     'sheet.autoFitRows': (entries, command, options) => applyXlsxAutoFitRowsEdit(entries, command, options),
     'workbook.setCalculation': direct(applyXlsxCalculationPropertiesEdit),
     'workbook.upsertDefinedName': (entries, command) => applyXlsxDefinedNameEdit(entries, {
-        kind: 'upsertDefinedName', name: command.name, formula: command.formula, comment: command.comment,
+        kind: 'upsertDefinedName', name: command.name, formula: command.formula, ...optionalField('comment', command.comment),
         ...(command.scopeSheetId !== undefined ? { scopeSheetId: command.scopeSheetId } : {}),
         ...(command.hidden !== undefined ? { hidden: command.hidden } : {}),
     }),
@@ -318,7 +319,7 @@ const handlers:Handlers = {
         return [...new Set(changed)];
     },
     'workbook.renameSheet': (entries, command, options) => applyXlsxWorkbookStructureEdit(entries, {
-        kind: 'renameSheet', sheetId: command.sheetId, name: command.name, workbookName: options.workbookName,
+        kind: 'renameSheet', sheetId: command.sheetId, name: command.name, ...optionalField('workbookName', options.workbookName),
     }),
     'workbook.copySheet': (entries, command) => applyXlsxWorkbookStructureEdit(entries, {
         kind: 'copySheet', sheetId: command.sheetId, name: command.name,
@@ -394,10 +395,10 @@ const handlers:Handlers = {
             sheetId:command.sheetId, axis:'column', mutation:'delete', start:command.startColumn, count:command.count,
         }),
     'sheet.moveRows': (entries, command) => applyXlsxGridAxisMutationEdit(entries, {
-            sheetId:command.sheetId, axis:'row', mutation:'move', start:command.startRow, count:command.count, before:command.before, overwrite:command.overwrite,
+            sheetId:command.sheetId, axis:'row', mutation:'move', start:command.startRow, count:command.count, before:command.before, ...optionalField('overwrite', command.overwrite),
         }),
     'sheet.moveColumns': (entries, command) => applyXlsxGridAxisMutationEdit(entries, {
-            sheetId:command.sheetId, axis:'column', mutation:'move', start:command.startColumn, count:command.count, before:command.before, overwrite:command.overwrite,
+            sheetId:command.sheetId, axis:'column', mutation:'move', start:command.startColumn, count:command.count, before:command.before, ...optionalField('overwrite', command.overwrite),
         }),
     'workbook.compactSharedStrings': (entries) => compactXlsxSharedStrings(entries, { createMissing:true }),
     'sheet.setCell': (entries, command) => applyXlsxWorksheetEdit(entries, {

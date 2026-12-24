@@ -7,7 +7,7 @@ export const categories:Record<string,string>={
 };
 
 type Support = 'recalculate' | 'conditional' | 'preserve-only';
-type Spec = [name:string, minimum:number, maximum:number, parameters:string, purpose?:string, support?:Support];
+type Spec = [name:string, minimum:number, maximum:number, parameters:string, ...details: [purpose?:string] | [purpose:string | undefined, support:Support]];
 // A row describes the initial argument page. Repeated parameters are generated on demand.
 const groups: Record<string, Spec[]> = {
   financial: [

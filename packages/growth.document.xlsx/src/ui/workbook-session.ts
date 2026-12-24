@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { readPresence } from './sheet-action-results.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -47,8 +48,8 @@ export function connectWorkbookSession(shared: WorkbookContext & { remoteRevisio
     signal: lifetime,
     request: (fields, leave) => app.api('document.sheetPresence', { ...scope, ...fields, windowGroup: nativeSheetGroup() }, undefined, leave).then(readPresence),
     view: () => shared.document && shared.grid && !lifetime.aborted ? {
-      revision: shared.document.revision, selection: shared.grid.selectionAnchor(),
-      name: app.state?.account?.profile?.name,
+      revision: shared.document.revision, ...optionalField('selection', shared.grid.selectionAnchor()),
+      ...optionalField('name', app.state?.account?.profile?.name),
     } : undefined,
     paint: peers => shared.grid?.setParticipants(peers),
     changed,

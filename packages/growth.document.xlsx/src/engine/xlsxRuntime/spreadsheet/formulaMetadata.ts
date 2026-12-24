@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxDynamicArrayMetadataModel, XlsxPackageInspection } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
@@ -68,7 +68,7 @@ export function parseXlsxDynamicArrayMetadata(entries: OoxmlArchiveEntries, part
                 cellMetadataIndex,
                 metadataTypeIndex: typeIndex,
                 futureMetadataIndex,
-                sourceUri: dynamic.sourceUri,
+                ...optionalField('sourceUri', dynamic.sourceUri),
                 collapsed: dynamic.collapsed,
             }));
         }

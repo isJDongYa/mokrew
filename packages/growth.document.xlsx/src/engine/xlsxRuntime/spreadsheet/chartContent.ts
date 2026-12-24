@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type {
   ChartExData, ChartExDimensionData, OfficePackage, OfficeWordChartAxis, OfficeWordChartContent,
   OfficeWordChartPlot, OfficeWordChartPlotType, OfficeWordChartSeries,
@@ -20,7 +21,7 @@ type XlsxChartPlot = Omit<OfficeWordChartPlot, 'series'> & { series: XlsxChartSe
 type XlsxChart = Omit<OfficeWordChartContent, 'plots'> & {
     plots: XlsxChartPlot[]; pivotSource?: string;
     titleSource?: {formula?:string;value?:string};
-    unionHint?: ReturnType<typeof importNativeChartFilter>['unionHint'];
+    unionHint?: NonNullable<ReturnType<typeof importNativeChartFilter>['unionHint']>;
 };
 
 const CHART_PLOTS = new Map<string, OfficeWordChartPlotType>([
@@ -316,9 +317,8 @@ function parseChartExAxis(element: OoxmlXmlElement): OfficeWordChartAxis {
         ...numberProperty('majorUnit', finiteNumber(valueOf(valueScaling, 'majorUnit'))),
         ...numberProperty('minorUnit', finiteNumber(valueOf(valueScaling, 'minorUnit'))),
         ...stringProperty('numberFormat', valueOf(numberFormat, 'formatCode')),
-        ...(booleanAttribute(numberFormat, 'sourceLinked') === undefined
-            ? {}
-            : { sourceLinked: booleanAttribute(numberFormat, 'sourceLinked') }),
+        ...optionalField('sourceLinked', booleanAttribute(numberFormat, 'sourceLinked')),
+
         ...(hidden === undefined ? {} : { hidden }),
         ...(gapWidth === undefined ? {} : { gapWidth }),
     };
@@ -474,7 +474,7 @@ function chartTextSource(element: OoxmlXmlElement | undefined) {
     if (!text) return undefined;
     const reference = referenceData(text, 'string');
     const value = reference.values[0] ?? drawingText(text);
-    if (reference.formula) return { type: 'reference', formula: reference.formula, value };
+    if (reference.formula) return { type: 'reference', formula: reference.formula, ...optionalField('value', value) };
     if (value) return { type: 'literal', value };
     return undefined;
 }
@@ -525,9 +525,8 @@ function parseDiagramNode(element: OoxmlXmlElement): OfficeWordDiagramNode {
         text: descendants(firstChild(element, 't'), 't').map(textValue).join(''),
         ...stringProperty('presentationAssociationId', valueOf(properties, 'presAssocID')),
         ...stringProperty('styleLabel', valueOf(properties, 'styleLbl')),
-        ...(booleanAttribute(properties, 'phldr') === undefined
-            ? {}
-            : { placeholder: booleanAttribute(properties, 'phldr') }),
+        ...optionalField('placeholder', booleanAttribute(properties, 'phldr')),
+
     };
 }
 function parseDiagramConnection(element: OoxmlXmlElement): OfficeWordDiagramConnection {
@@ -773,6 +772,6 @@ function chartColors(element: OoxmlXmlElement | undefined){
         const value=valueOf(firstChild(firstChild(node,'solidFill'),'srgbClr'));
         return /^[a-f0-9]{6}$/iu.test(value??'')?'#'+value:undefined;
     };
-    return {fillColor:color(shape),lineColor:color(firstChild(shape,'ln')),
+    return {...optionalField('fillColor', color(shape)),...optionalField('lineColor', color(firstChild(shape,'ln'))),
       ...(firstChild(firstChild(shape,'effectLst'),'outerShdw')?{shadow:true}:{})};
 }

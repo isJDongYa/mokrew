@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { cloneOoxmlResources } from '@mokrew/document/opc/opc/package';
 import { isDeepStrictEqual } from 'node:util';
 import { createXlsxXmlPartDraft, type XlsxXmlPart } from '../ast/xmlPart.js';
@@ -36,7 +37,7 @@ class XlsxMutableArchive extends Map<string, Uint8Array> {
     this.parts = new Map(parts);
     this.resources = cloneOoxmlResources(entries);
     this[xlsxXmlPartDrafts] = {
-      allocateObjectIdentity,
+      ...optionalField('allocateObjectIdentity', allocateObjectIdentity),
       has: path => this.has(path),
       keys: () => this.keys(),
       delete: path => this.delete(path),

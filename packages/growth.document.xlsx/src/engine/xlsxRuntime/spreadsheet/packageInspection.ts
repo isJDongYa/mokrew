@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxMedia } from './mediaResources.js';
 import type { VolatileDependencies } from './volatileDependencies.js';
 import type { LocalCubeDefinition } from './localCubeModel.js';
@@ -31,11 +31,11 @@ type Report = { overview: WorkbookPackageOverview; parts: WorkbookPackagePart[];
 function protectionOf(ast: ProtectionAst): WorkbookProtection {
   const active = ast.workbook.security.protection;
   const sheets = [...ast.worksheets.values()].filter(item => item.protection || item.protectedRanges?.length).map(item => ({
-    name: item.name, sheet: Boolean(item.protection?.sheet), objects: Boolean(item.protection?.objects), scenarios: Boolean(item.protection?.scenarios), password: item.protection?.verifier?.kind,
+    name: item.name, sheet: Boolean(item.protection?.sheet), objects: Boolean(item.protection?.objects), scenarios: Boolean(item.protection?.scenarios), ...optionalField('password', item.protection?.verifier?.kind),
     ranges: (item.protectedRanges ?? []).map(range => ({ name: range.name, ranges: [...range.ranges],
-      password: range.verifier?.kind, descriptors: range.securityDescriptors.length })),
+      ...optionalField('password', range.verifier?.kind), descriptors: range.securityDescriptors.length })),
   }));
-  return { structure: !!active.lockStructure, windows: !!active.lockWindows, revisions: !!active.lockRevision, workbookPassword: active.workbookVerifier?.kind, sheets };
+  return { structure: !!active.lockStructure, windows: !!active.lockWindows, revisions: !!active.lockRevision, ...optionalField('workbookPassword', active.workbookVerifier?.kind), sheets };
 }
 
 function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], ast: ProtectionAst): Report {

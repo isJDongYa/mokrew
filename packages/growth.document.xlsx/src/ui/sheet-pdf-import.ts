@@ -3,7 +3,7 @@ import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 
@@ -121,7 +121,7 @@ export function sheetPdfImport(view:SheetWorkbench):MenuAction {
     const choose=button(t('选择本地 PDF','Choose local PDF'),()=>tools.app.act(async()=>{
       ensureLocal();
       let chosen='';
-      openPathPicker(app,{kind:'file',workspace,extensions:['pdf'],title:t('选择本地 PDF','Choose local PDF'),accept:app.tr('confirm'),
+      openPathPicker(app,{kind:'file',...optionalField('workspace', workspace),extensions:['pdf'],title:t('选择本地 PDF','Choose local PDF'),accept:app.tr('confirm'),
         confirm:async([path])=>{chosen=path},accepted:()=>load(chosen)});
     }));
     function enable(){

@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import { attr,children,flag,structure,text,type Element } from './linkedExtension.js';
 import { child,string,uint,x14,x15 } from './sourceExtensionHost.js';
@@ -290,7 +290,7 @@ function checkConditional(sheet:Element,rules:readonly {id:string;priority?:numb
     for(const groups of children(ext,x14,'conditionalFormattings'))for(const group of nsChildren(groups,'conditionalFormatting')){
       for(const rule of nsChildren(group,'cfRule')){
         const id=attr(rule,'id');
-        if(id)formats.set(id.toUpperCase(),{pivot:flag(group,'pivot'),priority:attr(rule,'priority')===undefined?undefined:uint(rule,'priority')});
+        if(id)formats.set(id.toUpperCase(),{pivot:flag(group,'pivot'),...optionalField('priority', attr(rule,'priority')===undefined?undefined:uint(rule,'priority'))});
       }
     }
   }

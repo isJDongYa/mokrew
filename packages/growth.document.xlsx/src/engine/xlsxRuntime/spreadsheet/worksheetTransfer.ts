@@ -1,6 +1,6 @@
 import type { XlsxLocalDateTime } from '@mokrew/xlsx-shared/date-serial';
 import { finite, shape, text as stringField, list, choice, valuesOf, isObject, optional, flag } from '@mokrew/contracts/response-checks';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {isList} from './array.js';
 import type { OoxmlXmlElement as Tree } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -229,7 +229,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   visit(sheet.partPath);
   for (const item of localNames.values()) inspectFormula(item.formula);
   return {name:sheet.name,namespace:ns,root:sheet.partPath,parts:[...parts.values()],styles,differentials,calendar,sourceDateSystem,
-    localNames:[...localNames.values()].map(({name,formula,hidden})=>({name,formula:remap(formula),hidden}))};
+    localNames:[...localNames.values()].map(({name,formula,hidden})=>({name,formula:remap(formula),...optionalField('hidden', hidden)}))};
 }
 
 const relationship=shape<Relationship>({id:stringField,type:stringField,target:stringField,targetMode:choice('Internal','External')});

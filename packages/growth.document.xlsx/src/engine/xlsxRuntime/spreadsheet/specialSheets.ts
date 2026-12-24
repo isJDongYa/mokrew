@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 // ECMA-376-1 §§12.3.2, 12.3.7. Both sheet kinds live outside the worksheet grid.
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -101,7 +102,7 @@ export function bindSpecialSheets(entries: ReadonlyMap<string, Uint8Array>, book
     function bind(node: Element, role: string, expected: string, shape?: { shapeId: number; name?: string }) {
       const id = getOoxmlAttribute(node, rel, 'id');
       if (!id && role === 'oleObject' && attr(node, 'link')) {
-        bindings.push({ role, ...shape, mode: 'External', target: attr(node, 'link') });
+        bindings.push({ role, ...shape, mode: 'External', ...optionalField('target', attr(node, 'link')) });
         return;
       }
       const link = id && registry.get(id);
@@ -128,7 +129,7 @@ export function bindSpecialSheets(entries: ReadonlyMap<string, Uint8Array>, book
       const nodes = children(container, ns, role);
       if (chart || !nodes.length) throw new Error('Unexpected ' + role + ' collection in ' + path);
       for (const node of nodes) bind(node, role, role, { shapeId: integer(node, 'shapeId'),
-        name: attr(node, role === 'control' ? 'name' : 'progId') });
+        ...optionalField('name', attr(node, role === 'control' ? 'name' : 'progId')) });
     }
     // Only enforce the applicable OOXML family. Unrecognized private extensions stay opaque.
     const allowed = new Set(['printerSettings', 'drawing']);

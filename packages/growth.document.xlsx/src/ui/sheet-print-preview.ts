@@ -1,5 +1,5 @@
 import { list, reader, shape, text as checkedText } from '@mokrew/contracts/response-checks';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 import type { PrintedPage } from '@mokrew/contracts/document-engine';
@@ -91,7 +91,7 @@ export async function printWorkbook(session: WorkbookOutput, action: SheetPrintA
   }
 
   const exportOptions = (signal: AbortSignal, scope: string) => openSheetPrintOutput({
-    name: itemName, pages, scope, selection, current, visible, resource: pictureUrl, signal,
+    name: itemName, pages, scope, ...optionalField('selection', selection), current, visible, resource: pictureUrl, signal,
     t: (zh, en) => local([zh, en]), read,
   }, action.kind === 'export' ? action.format : undefined);
   if (action.kind === 'export') { exportOptions(signal, 'sheet'); return }

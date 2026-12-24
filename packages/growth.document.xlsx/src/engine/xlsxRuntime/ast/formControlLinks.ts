@@ -106,7 +106,7 @@ export function changedXlsxFormControls(before:XlsxReadAst,after:XlsxReadAst) {
       const control:Control|undefined=drawing.control;
       if (!control || control.readOnly) continue;
       const {linkedCell,inputRange}=control;
-      let next: { checked: boolean; value?: undefined; } | { value: number; checked?: undefined; } | undefined,items: string[] | undefined;
+      let next: { checked: boolean } | { value: number } | undefined,items: string[] | undefined;
       if (linkedCell) {
         const value=linkedValue(after,owner.id,linkedCell);
         if (value!==undefined && value!==linkedValue(before,owner.id,linkedCell)) {

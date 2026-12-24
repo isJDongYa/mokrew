@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -28,7 +28,7 @@ const group=(items:ImportItem[])=>{
   const found=new Map<string,Book>();
   items.forEach(({file,modified,size},index)=>{
     const name=file.split(/[/\\]/u).at(-1)??file;
-    if(!found.has(file))found.set(file,{file,name,indexes:[],extension:name.match(/\.[^.]+$/u)?.[0]??'',modified,size});
+    if(!found.has(file))found.set(file,{file,name,indexes:[],extension:name.match(/\.[^.]+$/u)?.[0]??'',...optionalField('modified', modified),...optionalField('size', size)});
     found.get(file)?.indexes.push(index);
   });
   return [...found.values()];

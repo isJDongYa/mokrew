@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { xlsxFormulaReferences } from '@mokrew/xlsx-shared/formula-entry';
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
@@ -140,7 +141,7 @@ export function sheetFormulaAssist(formula: HTMLElement, grid: HTMLElement, inpu
     let offset = 0;
     const result: Node[] = [];
     for (const token of tokens) {
-      const identity = referenceKey(token,sourceSheet);
+      const identity = referenceKey({reference:token.reference,...optionalField('scope', token.scope)},sourceSheet);
       const index = ids.get(identity) ?? ids.size;
       ids.set(identity,index);
       if (token.start > offset) result.push(document.createTextNode(value.slice(offset,token.start)));

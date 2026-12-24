@@ -155,20 +155,30 @@ export function headerSections(header: Header | undefined, page: number, count: 
     const style: HeaderAppearance = {};
     for (const token of tokens) {
       if (token.kind === 'font') {
-        style.name = token.name;
+        if (token.name === undefined) delete style.name; else style.name = token.name;
         style.bold = /bold/iu.test(token.style ?? '');
         style.italic = /italic/iu.test(token.style ?? '');
-      } else if (token.kind === 'fontSize') style.points = token.points;
+      } else if (token.kind === 'fontSize') {
+        if (token.points === undefined) delete style.points; else style.points = token.points;
+      }
       else if (token.kind === 'color' && token.color?.kind === 'rgb') style.color = '#' + token.color.rgb;
       else if (token.kind === 'toggle') {
         switch (token.formatting) {
           case 'bold': style.bold = !style.bold; break;
           case 'italic': style.italic = !style.italic; break;
           case 'strikethrough': style.strikethrough = !style.strikethrough; break;
-          case 'singleUnderline': style.underline = style.underline === 'single' ? undefined : 'single'; break;
-          case 'doubleUnderline': style.underline = style.underline === 'double' ? undefined : 'double'; break;
-          case 'superscript': style.script = style.script === 'superscript' ? undefined : 'superscript'; break;
-          case 'subscript': style.script = style.script === 'subscript' ? undefined : 'subscript'; break;
+          case 'singleUnderline':
+            if (style.underline === 'single') delete style.underline; else style.underline = 'single';
+            break;
+          case 'doubleUnderline':
+            if (style.underline === 'double') delete style.underline; else style.underline = 'double';
+            break;
+          case 'superscript':
+            if (style.script === 'superscript') delete style.script; else style.script = 'superscript';
+            break;
+          case 'subscript':
+            if (style.script === 'subscript') delete style.script; else style.script = 'subscript';
+            break;
         }
       } else if (token.kind === 'field' && token.field === 'picture') {
         const image = current.find(item => item.position === position && item.consumesPictureToken)

@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { ooxmlContentTypeForPart,type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { parseOoxmlXml,decodeOoxmlXmlSource } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { XmlElement } from './xmlMappedFields.js';
@@ -168,7 +168,7 @@ function read(data:Buffer):ModelMetadata {
           issues.push('invalid-Aggregation');
         // Some producers use FullName and a short function token. Report
         // those literally without substituting them for the required values.
-        commands.push({script,ordinal,type,name,fullName:ann.get('FullName'),table,column,aggregation,application,issues});
+        commands.push(omitUndefined({script,ordinal,type,name,fullName:ann.get('FullName'),table,column,aggregation,application,issues}));
       }
     }
   }

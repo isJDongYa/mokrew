@@ -115,8 +115,9 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
   });
   const swatches=[palette,...Array.from({length:5},(_,i)=>palette.map(item=>records(item.variants)[i]))]
     .flatMap(row=>row.map(item=>item&&solidColor(item.color)).filter((c):c is string=>!!c));
+  const {swatch: _swatch, ...automatic} = choose('#000000');
   const colors:MenuAction[]=[
-    {...choose('#000000'),label:tools.label(['自动','Automatic']),swatch:undefined},
+    {...automatic,label:tools.label(['自动','Automatic'])},
     ...(swatches.length?[{label:tools.label(['主题颜色','Theme colors']),disabled:true,run:()=>{}},...swatches.map(choose)]:[]),
     {label:tools.label(['标准色','Standard colors']),disabled:true,run:()=>{}},
     ...standardColors.map(color=>choose('#'+color)),

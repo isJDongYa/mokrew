@@ -1,4 +1,4 @@
-import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { SheetTabAction } from '@mokrew/contracts/workbook-window';
 import { button, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -45,7 +45,7 @@ export function createWorkbookFiles(shared: WorkbookContext & { current: number 
     const grid = shared.grid;
     await printWorkbook({
       app, previews: printPreviews, signal: lifetime, name, revision, sheets: sheets(),
-      index: shared.current, target: shared.selection, resource: pictureUrl, read: shared.read,
+      index: shared.current, ...optionalField('target', shared.selection), resource: pictureUrl, read: shared.read,
       valid: () => !lifetime.aborted && shared.document?.id === id && shared.document.revision === revision,
       focus() { if (!lifetime.aborted && shared.grid === grid) grid?.focus() },
       locate(sheetId, cell) { if (!lifetime.aborted && shared.grid === grid) grid?.locate(sheetId, cell) },
@@ -66,7 +66,7 @@ export function createWorkbookFiles(shared: WorkbookContext & { current: number 
         ...(shared.selection?[{value:'selection',label:local(['所选区域','Selection'])}]:[]),
       ]},
       {id:'pages',label:local(['页码（留空导出全部，例 1,3-5）','Pages (blank for all, e.g. 1,3-5)'])},
-    ],v=>print({ kind: 'pdf', scope: v.scope ?? 'sheet', range: v.pages }),local(['导出','Export']));
+    ],v=>print({ kind: 'pdf', scope: v.scope ?? 'sheet', ...optionalField('range', v.pages) }),local(['导出','Export']));
   },'file-down');
   const previewSheet = button(app.tr('printPreview'), preview, 'file-search');
   const newSheetFile = button(local(['新建', 'New']), () => newWorkbook(app, tab), 'file-plus');
@@ -118,7 +118,7 @@ export function createWorkbookFiles(shared: WorkbookContext & { current: number 
     showSheetFiles(app, tab, anchor, [...actions, {
       label: local(['表格偏好设置', 'Spreadsheet preferences']), icon: 'settings', run: afterInput(({ revision }) => {
         openSheetPreferences(tools, {
-          target: shared.selection, calculation: object(shared.workbook.calculation), signal: lifetime,
+          ...optionalField('target', shared.selection), calculation: object(shared.workbook.calculation), signal: lifetime,
           valid: () => !lifetime.aborted && shared.document?.revision === revision, versions: () => run('versions'),
         });
       }),

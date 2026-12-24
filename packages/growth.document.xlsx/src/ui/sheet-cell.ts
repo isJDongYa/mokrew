@@ -1,5 +1,5 @@
 import type { XlsxDuration, XlsxSerialDateTime } from '@mokrew/xlsx-shared/date-serial';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { sheetConditionalIcon } from './sheet-conditional-icons.js';
 import { sheetCellAlignment, sheetCellPresentation, sheetCellTextStyle as textStyle, sheetTextFamily, sheetTextFont, sheetTextLayout, sheetTextPadding } from '@mokrew/xlsx-shared/text-layout';
 import type { SheetRichText, SheetTextLayout, SheetTextMeasure, SheetTextStyle } from '@mokrew/xlsx-shared/text-layout';
@@ -235,7 +235,8 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
   if (!cell) return;
   const style = textStyle(cell);
   // Keep the editor and table semantics on the same typeface and foreground as the visible text.
-  font(td, { ...style, textDecoration: undefined });
+  const { textDecoration: _decoration, ...plain } = style;
+    font(td, plain);
   const background = style?.backgroundColor ?? style?.background;
   if (background) td.style.backgroundColor = background;
   if (style?.backgroundImage) td.style.backgroundImage = style.backgroundImage;
@@ -269,7 +270,7 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
     const {value,kind,layout}=sheetCellPresentation(cell,natural.width,browserMeasure(td.ownerDocument));
     if (cell.textKind === 'error' && !cell.cellImage) td.dataset.cellDisplay = 'error';
     if (kind==='fill' || kind==='width-overflow') td.dataset.cellDisplay=kind;
-    const presentation=kind==='original' ? cell : {...cell,richText:undefined,value};
+    const presentation=kind==='original' ? cell : omitUndefined({...cell,richText:undefined,value});
     const prefix=kind==='original' && !layout.angle && cell.textKind==='number'
       && style.horizontalMode==='general' && /^_\("([^"]+)"\* /u.exec(style.numberFormat??'')?.[1];
     if (prefix && value.startsWith(prefix)) {

@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { openAdvancedFilter } from './sheet-advanced-filter.js';
 import type { RangePicker } from './sheet-page-setup.js';
@@ -81,7 +81,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     });
     const readOnly=!selection||selection.writable===false;
     const action=(id:string,zh:string,en:string,icon?:string,disabled=readOnly):MenuAction=>
-      ({label:label(zh,en),icon,disabled,run:()=>remove(id)});
+      ({label:label(zh,en),...optionalField('icon', icon),disabled,run:()=>remove(id)});
     const submenu=(zh:string,en:string,icon:string,children:MenuAction[]):MenuAction=>
       ({...branch(zh,en,children),icon,disabled:readOnly});
     return tools.menu(['清除','Clear'],'eraser',[

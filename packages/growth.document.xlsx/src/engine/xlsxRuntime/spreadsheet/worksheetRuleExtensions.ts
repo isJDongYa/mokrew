@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxSequenceOfReferences } from './cellReference.js';
 import type { XmlElement as Element } from './xmlMappedFields.js';
@@ -115,7 +115,7 @@ export function ruleExtensionDetails(root:Element,payload:Element,uri:string|und
         if(link==='linked'&&(type!=='dataBar'||children(rule,x14,'dataBar').length!==1))
           invalid('missing linked data bar');
         if(children(rule,xm,'f').length>3)invalid('too many cfRule formulas');
-        rules.push({type,id,priority,link,scope});
+        rules.push(omitUndefined({type,id,priority,link,scope}));
       }
     }
   }

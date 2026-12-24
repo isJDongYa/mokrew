@@ -1,6 +1,6 @@
 import { list as checkList, optional, reader, shape, strings } from '@mokrew/contracts/response-checks';
 import { readSheetLayout } from './sheet-grid-results.js';
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 import { longDigitString, numericTarget } from './sheet-value-entry.js';
 import { createSheetAudit } from './sheet-audit.js';
 import type { SelectionHost, SheetWrite, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './sheet-workbench.js';
@@ -162,7 +162,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
       if(!address)return;
       await write(apply(targets),{
         sheet:selection.sheet,active:address,origin:address,extent:action==='below'?selectionRange(itemAt(targets, 0)).end:address,
-        additional:action==='below'?[]:targets.map(ref=>selectionRange(ref)),pane:context.grid?.selectionAnchor()?.pane,
+        additional:action==='below'?[]:targets.map(ref=>selectionRange(ref)),...optionalField('pane', context.grid?.selectionAnchor()?.pane),
       });
     }});
   }
@@ -183,7 +183,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
     const place = (command:Fields = transfer) => {
       if (!current()) return;
       return write(command,{ sheet,active:destination,origin:destination,extent:end,additional:[],
-        pane:context.grid?.selectionAnchor()?.pane });
+        ...optionalField('pane', context.grid?.selectionAnchor()?.pane) });
     };
     if (reorder) {
       const {axis,before} = reorder;
@@ -291,7 +291,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
     const interaction = transaction?.id ?? crypto.randomUUID();
     await write({kind:'document.batch',commands,xlsxInteraction:{id:interaction,...(transaction ? {replace:true} : {})}},{
       sheet:edit.sheet,active:sheetAddress(itemAt(edit.source.split(':'), 0)) ?? range.start,origin:range.start,extent:range.end,additional:[],
-      pane:context.grid?.selectionAnchor()?.pane,
+      ...optionalField('pane', context.grid?.selectionAnchor()?.pane),
     });
     if (context.document && context.document.revision !== revision && context.document.cursor>=cursor && edit.mode !== 'shrink') context.grid?.offerFillChoice({
       sheet:edit.sheet,source:edit.source,range:text(plan.content.range),mode:edit.mode,

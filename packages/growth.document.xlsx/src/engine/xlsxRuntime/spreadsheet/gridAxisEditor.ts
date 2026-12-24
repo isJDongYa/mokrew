@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxGridAxisMutationEdit, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { controlChoice } from '../compatibility/controlHosts.js';
@@ -384,7 +384,7 @@ function rewriteCustomSheetViewAnchors(root: OoxmlXmlElement, spreadsheetNamespa
         if (selection) {
             const rawRanges = getOoxmlAttribute(selection, undefined, 'sqref') ?? 'A1';
             const original = worksheetSelection({
-                activeCell: getOoxmlAttribute(selection, undefined, 'activeCell'),
+                ...optionalField('activeCell', getOoxmlAttribute(selection, undefined, 'activeCell')),
                 activeCellId: Number(getOoxmlAttribute(selection, undefined, 'activeCellId') ?? '0'),
                 ranges: rawRanges.trim().split(/\s+/u),
             }, true);
@@ -660,7 +660,7 @@ function referenceTransform(edit: XlsxGridAxisMutationEdit,targetSheetName?: str
         start: edit.start,
         count: edit.count,
         ...(edit.mutation === 'move' ? { before:edit.before,overwrite:edit.overwrite } : {}),
-    },{targetSheetName});
+    },{...optionalField('targetSheetName', targetSheetName)});
 }
 function vmlChildText(parent: OoxmlXmlElement, localName: string): string | undefined {
     const child = childOoxmlElements(parent, parent.name.namespaceUri, localName)[0];

@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
   SupportingPropertyBagParts, WorksheetCellTarget, XlsxMetadataModel,
@@ -303,7 +303,7 @@ function validateRichValueResourcesShape(resources: XlsxRichValueResourcesEdit):
     };
     for (const value of resources.richValues ?? []) {
         register(value.id, 'rich value');
-        validateRichValueShape({ type: value.type, fallback: value.fallback, entries: value.entries });
+        validateRichValueShape({ type: value.type, ...optionalField('fallback', value.fallback), entries: value.entries });
     }
     for (const array of resources.arrays ?? []) {
         register(array.id, 'array');

@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   RichFlagMap, XlsxFutureMetadataModel, XlsxMetadataBehaviors, XlsxMetadataBlockModel,
   XlsxMetadataModel, XlsxMetadataTypeModel, XlsxPackageInspection, XlsxResolvedCellMetadataModel,
@@ -398,7 +398,7 @@ function parseRichValueCatalog(entries: OoxmlArchiveEntries, packageModel: Ooxml
         .map(value => imageReader.bind(value, imageRelations, webImages));
     validateRichValueReferences(values, arrays, bagData.bags);
     const richStyles = parseXlsxRichStyles(entries, packageModel, {
-        dataPart, structurePart, bagsPart, bagStructuresPart, values, supportingPropertyBags: bagData.bags,
+        dataPart, structurePart, ...optionalField('bagsPart', bagsPart), ...optionalField('bagStructuresPart', bagStructuresPart), values, supportingPropertyBags: bagData.bags,
     });
     return Object.freeze({
         parts: Object.freeze({
@@ -742,7 +742,7 @@ function parseRichScalar(raw: string, type: XlsxRichValueValueType, currentIndex
         return Object.freeze({ kind: 'richArrayReference', index });
     return Object.freeze({ kind: 'supportingPropertyBagReference', index });
 }
-function parseFallback(element: OoxmlXmlElement): XlsxRichValueModel['fallback'] {
+function parseFallback(element: OoxmlXmlElement): NonNullable<XlsxRichValueModel['fallback']> {
     const rawType = getOoxmlAttribute(element, undefined, 't') ?? 'n';
     const raw = directText(element);
     if (rawType === 's')

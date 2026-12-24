@@ -1,5 +1,5 @@
 import { xlsxInlineText } from '../spreadsheet/richText.js';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {formulaProfile} from './profiles.js';
 import {worksheetBranchRisk} from '../ast/worksheetBranches.js';
 import type {XlsxPackageSource} from '../ast/packageSource.js';
@@ -54,7 +54,7 @@ export function compatibilityPage(ast:Workbook,query:Query,signal?:AbortSignal){
       const source=formulaText(cell)??f.text;
       const info=analyzeFormulaCompatibility(source);
       if(!info.issues.length&&!info.unparsed)continue;
-      items.push({sheetId:id,cell:cell.reference,source,kind:f.kind,issues:info.issues,unparsed:info.unparsed});
+      items.push({sheetId:id,cell:cell.reference,source,kind:f.kind,issues:info.issues,...optionalField('unparsed', info.unparsed)});
     }
     start+=sheet.cells.length;
     // A comment can be anchored to an empty cell with no <c>. Give each

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { PivotDefinitionEdit, PivotValue, ReportCell } from './gridEdits.js';
 import type { PivotTable, PivotCache } from './advancedData.js';
 import { isList } from './array.js';
@@ -661,8 +662,8 @@ export function applyXlsxPivotCalculation(entries: Map<string, Uint8Array>,ast: 
       writes.push({cell:ref(top+i,left+j),content:value===undefined?{kind:'blank'}:{kind:'number',value}});
     });
   });
-  writeCalculations(entries,table,cache,{mode,added,order,name,
-    formula:mode==='item'?requirePivot(calculated.find(f=>f.name===name)).program.formula:formula,old,row,reference:ref(start.row,start.column)+':'+ref(end.row+1,end.column)});
+  writeCalculations(entries,table,cache,{mode,added,...optionalField('order', order),name,
+    formula:mode==='item'?requirePivot(calculated.find(f=>f.name===name)).program.formula:formula,...optionalField('old', old),row,reference:ref(start.row,start.column)+':'+ref(end.row+1,end.column)});
   assertPivotWrites(ast,sheet,writes);
   applyXlsxNativeReportCellWrites(entries,{sheetId:edit.sheetId,writes});
   invalidateXlsxCalculationChain(entries);

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { XlsxMetadataModel, XlsxWorksheetCellModel, XlsxMetadataRecordModel, XlsxMetadataBehaviors, XlsxFormulaEdit } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxDirectFormulaReference } from '../spreadsheet/formulaReferences.js';
@@ -117,8 +118,8 @@ export function createMetadataBindingPlanner<C extends MetadataCell=XlsxWorkshee
             const cm = intern('cellMetadata', records.cellMetadata, previous?.cellMetadataIndex);
             const vm = intern('valueMetadata', records.valueMetadata, previous?.valueMetadataIndex);
             if (cm === previous?.cellMetadataIndex && vm === previous?.valueMetadataIndex) return;
-            patches.push(Object.freeze({ ref, cm, vm }));
-            pending.set(ref,{cell:previous,cm,vm});
+            patches.push(Object.freeze({ ref, ...optionalField('cm', cm), ...optionalField('vm', vm) }));
+            pending.set(ref,{cell:previous,...optionalField('cm', cm),...optionalField('vm', vm)});
         },
         result() {
             if (!patches.length) return undefined;

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE} from '@mokrew/document/opc/ooxml/namespaces';
 import {ooxmlElement,ooxmlName,setOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {attr,children,flag,structure,text,type Element} from './linkedExtension.js';
@@ -62,7 +63,7 @@ export function cacheProperties(root:Element,path?:string) {
     const {node,index}=host;
     structure(node,['pivotCacheId','slicerData','supportSubqueryNonVisual','supportSubqueryCalcMem','supportAddCalcMems'],[]);
     const extensionCacheId=attr(node,'pivotCacheId')===undefined?undefined:uint(node,'pivotCacheId');
-    return {index,properties:{extensionCacheId,slicerData:flag(node,'slicerData'),
+    return {index,properties:{...optionalField('extensionCacheId', extensionCacheId),slicerData:flag(node,'slicerData'),
       supportSubqueryNonVisual:flag(node,'supportSubqueryNonVisual'),
       supportSubqueryCalcMem:flag(node,'supportSubqueryCalcMem'),supportAddCalcMems:flag(node,'supportAddCalcMems')}};
   } catch(error){

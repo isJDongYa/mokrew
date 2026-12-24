@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlParent } from '@mokrew/document/opc/ooxml/index';
 import { xlsxCellControlLookup } from './cellControls.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
@@ -180,7 +180,7 @@ export function xlsxPresetCellStyles() {
             const builtinId = key === 'heading1' ? 16 : key === 'accent3' ? 37 : Number(id);
             const name = ({ accent4: 'Accent4', accent1pct60: '60% - Accent1' })[key] ?? format.name;
             const level = /^(?:row|col)Level([1-7])$/u.exec(key)?.[1];
-            return [[name.toLocaleLowerCase('und'), Object.freeze({ name, builtinId, outlineLevel: level ? Number(level) : undefined, parent, styles })]];
+            return [[name.toLocaleLowerCase('und'), Object.freeze({ name, builtinId, ...optionalField('outlineLevel', level ? Number(level) : undefined), parent, styles })]];
         }));
     }
     return predefinedCells;
@@ -232,11 +232,11 @@ export function resolveXlsxTableStyle(styles: StylesModel, theme: Theme, name: s
         const definition = local ?? preset;
         if (!definition || (pivot ? !definition.pivot : !definition.table)) continue;
         const source = preset ? { ...styles, differentialFormats: preset.differentialFormats } : styles;
-        return { name: definition.name, regions: Object.fromEntries(definition.elements.map((item) => [item.type, {
+        return { name: definition.name, regions: Object.fromEntries(definition.elements.map((item) => [item.type, omitUndefined({
             size: Math.max(1, item.size ?? 1),
             format: item.dxfId === undefined ? Object.freeze({}) : native
                 ? source.differentialFormats[item.dxfId] : resolveXlsxDifferentialFormat(source, theme, item.dxfId),
-        }])) };
+        })])) };
     }
     return undefined;
 }
@@ -270,7 +270,7 @@ export function tableStyleCascade(styles: StylesModel, area: TableArea, range:Ta
         const top = row === startRow, bottom = row === endRow;
         const direct = directFormats.get(styleIndex) ?? resolveXlsxCellFormat(styles,styleIndex);
         directFormats.set(styleIndex,direct);
-        const patch: {font?:Font;fill?:Fill;alignment?:Differential['alignment'];border?:Partial<Border>} = {};
+        const patch: {font?:Font;fill?:Fill;alignment?:NonNullable<Differential['alignment']>;border?:Partial<Border>} = {};
         function layer(region: TableStyleRegion | undefined, leftEdge: boolean, rightEdge: boolean, topEdge: boolean, bottomEdge: boolean) {
             const dxf = region?.format;
             if (!dxf) return;
@@ -606,7 +606,7 @@ export function parseDifferentialFormat(element: OoxmlXmlElement, namespaceUri: 
         ...(borderNode ? { border: parseBorder(borderNode, namespaceUri) } : {}),
         ...(numFmtNode ? { numberFormat: {
             id: requiredUnsigned(numFmtNode, 'numFmtId', 'dxf number format id', 0xFFFF_FFFF),
-            code: extension?.formatCode16 ?? numberFormatCode, ...extension,
+            ...optionalField('code', extension?.formatCode16 ?? numberFormatCode), ...extension,
         } } : {}),
         ...(alignmentNode ? { alignment: parseAlignment(alignmentNode) } : {}),
         ...(protectionNode ? { protection: parseProtection(protectionNode) } : {}),
@@ -638,9 +638,11 @@ function parseTableStyles(container: OoxmlXmlElement | undefined, namespaceUri: 
         });
         return Object.freeze({ name, pivot: booleanAttribute(style, 'pivot', true), table: booleanAttribute(style, 'table', true), elements: Object.freeze(elements) });
     });
+    const defaultTableStyle = getOoxmlAttribute(container, undefined, 'defaultTableStyle');
+    const defaultPivotStyle = getOoxmlAttribute(container, undefined, 'defaultPivotStyle');
     return Object.freeze({
-        ...(getOoxmlAttribute(container, undefined, 'defaultTableStyle') ? { defaultTableStyle: getOoxmlAttribute(container, undefined, 'defaultTableStyle') } : {}),
-        ...(getOoxmlAttribute(container, undefined, 'defaultPivotStyle') ? { defaultPivotStyle: getOoxmlAttribute(container, undefined, 'defaultPivotStyle') } : {}),
+        ...(defaultTableStyle && { defaultTableStyle }),
+        ...(defaultPivotStyle && { defaultPivotStyle }),
         styles: Object.freeze(styles),
     });
 }
@@ -693,7 +695,7 @@ function validateStyleResources(model: ResourceLists & {cellStyleFormats:readonl
             const report = (attribute: typeof resources[number][0] | 'numFmtId') => {
                 const value = format[attribute];
                 const issue = Object.freeze({code:'XLSX_INVALID_STYLE_REFERENCE', partPath,
-                    collection, index:format.index, attribute, value,
+                    collection, index:format.index, attribute, ...optionalField('value', value),
                     message:collection + '[' + format.index + ']/@' + attribute + ' references missing resource ' + value});
                 diagnostics.push(issue);
                 if (!target.has(format.index)) target.set(format.index, issue);
@@ -753,7 +755,8 @@ export function resolveFont(font: Font, theme: Theme, colors: Colors) {
 export function resolveDifferentialFont(font: Font, theme: Theme, colors: Colors) {
     const resolved = { ...font };
     if (font.name || font.scheme) {
-        resolved.name = schemeTypeface(font, theme) || font.name;
+        const name = schemeTypeface(font, theme) || font.name;
+        if (name !== undefined) resolved.name = name;
     }
     if (font.color)
         resolved.color = resolveColor(font.color, theme, colors);

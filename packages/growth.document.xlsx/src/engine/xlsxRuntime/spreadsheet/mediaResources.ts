@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {cellImageMime,cellImageRelationship} from '../compatibility/displayImages.js';
 import { crc32 } from 'node:zlib';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -165,7 +165,7 @@ export function inspectXlsxMedia(entries:Entries,graph:Model,profile:{documentRe
     const partPath=external?undefined:itemAt(rel.resolvedTarget.split(/[?#]/u), 0);
     const contentType=partPath?ooxmlContentTypeForPart(graph.contentTypes,partPath)?.toLowerCase():undefined;
     const item:Item={role,owner,sourcePart,relationshipId:rel.id,external,
-      ...(partPath?{partPath,contentType,uses:uses.get(partPath)}:{})};
+      ...(partPath?{partPath,...optionalField('contentType', contentType),...optionalField('uses', uses.get(partPath))}:{})};
     items.push(item);
     if(role==='thumbnail'){
       const prior=thumbnailOwners.get(sourcePart);

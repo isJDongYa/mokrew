@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlElementSource, OoxmlXmlElement as Node } from '@mokrew/document/opc/ooxml/index';
 import {posix} from 'node:path';
 import {sheetAxes,sheetDrawingBox,type SheetLayout} from '@mokrew/document/sheet-layout';
@@ -97,7 +97,7 @@ export function removeCameraPair(entries:Entries,pair:Pair){
 }
 
 export function moveCameraPair(entries:Entries,pair:Pair,model:Model,anchor:Parameters<typeof sheetDrawingBox>[1]){
-    const axes=sheetAxes({...model.layout,rows:[...model.layout.rows.values()],columns:model.columnRanges});
+    const axes=sheetAxes({...model.layout,rows:[...model.layout.rows.values()],...optionalField('columns', model.columnRanges)});
     const {start,width,height}=sheetDrawingBox(axes,anchor);
     if(!(width>0&&height>0))invalid();
     const point=(x:number,y:number)=>{

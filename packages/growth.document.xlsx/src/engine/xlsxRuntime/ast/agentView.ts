@@ -108,7 +108,7 @@ export type Worksheet = {
   ignoredErrors?: readonly {id:string;index:number;ranges:readonly string[];misleadingFormat?:boolean}[];
   protection?: {sheet?:boolean};protectedRanges?:ProtectedRanges;
   opaqueSource?: boolean; dimension?: { reference: string };
-  views?: readonly { subtotalExtensions?:ReturnType<typeof import('../spreadsheet/pivotSubtotalSettings.js').pivotSubtotalSettings>['subtotalExtensions']; id?:string; showDataTypeIcons?:boolean; pane?: import('../spreadsheet/spreadsheetTypes.js').XlsxWorksheetPaneModel; selections?:readonly ViewSelection[] }[];
+  views?: readonly { subtotalExtensions?:NonNullable<ReturnType<typeof import('../spreadsheet/pivotSubtotalSettings.js').pivotSubtotalSettings>['subtotalExtensions']>; id?:string; showDataTypeIcons?:boolean; pane?: import('../spreadsheet/spreadsheetTypes.js').XlsxWorksheetPaneModel; selections?:readonly ViewSelection[] }[];
   customViews?: readonly {id?:string;guid?:string;showDataTypeIcons?:boolean;selection?:ViewSelection;autoFilter?:FilterInfo}[]; autoFilter?:FilterInfo; sortState?:FilterSort;
   mergedRanges?: readonly { id: string; reference: string; topLeftCell: string }[];
   tables?: readonly (Structure & { partPath?:string; range?:string|{reference:string};

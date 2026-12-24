@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import { macGridRuler } from './grid-ruler.js';
 import { profileVersion, workbookPolicy, workbookReceivers } from './engine/xlsxRuntime/compatibility/profiles.js';
 import { readFileSync } from 'node:fs';
@@ -40,7 +41,7 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
   const device = drawing === undefined ? undefined : new DocumentDevice(drawing ?? undefined, '工作表网格绘制',
     request => ['grid', 'drawing-hit', 'selection-locate', 'print', 'print-band-preview', 'camera'].includes(String(request.view)));
   return new NativeFormat<WorkbookSession>('xlsx', {
-    device,
+    ...optionalField('device', device),
     policy: workbookPolicy,
     compatibility:{
       version:profileVersion,
@@ -61,7 +62,7 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
       const measure = canvas?.createCanvas(1, 1).getContext('2d');
       const families=new Map<string,ReturnType<typeof resolveSheetFont>>();
       const layoutMetrics = measure && canvas && {
-        gridRuler:process.platform==='darwin'?macGridRuler(canvas):undefined,
+        ...(process.platform==='darwin' && {gridRuler: macGridRuler(canvas)}),
         substitutions:()=>[...families.values()].filter(item=>item.substituted),
         measureText: ({ text, font }: {
         text: string; font: { family: string; sizePoints: number; bold: boolean; italic: boolean };
@@ -75,8 +76,8 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
           fontWeight: font.bold ? 700 : 400, fontStyle: font.italic ? 'italic' : 'normal' });
         return measure.measureText(text).width;
       } };
-      const options = { layoutMetrics, calculateOnOpen: true, clock: { now: () => new Date() }, random: Math.random,
-        formulaEnvironment: { documentPath: path, openWorksheetCount:isolatedRead ? undefined : openWorksheetCount, release } };
+      const options = { ...optionalField('layoutMetrics', layoutMetrics), calculateOnOpen: true, clock: { now: () => new Date() }, random: Math.random,
+        formulaEnvironment: omitUndefined({ documentPath: path, openWorksheetCount:isolatedRead ? undefined : openWorksheetCount, release }) };
       const openWorkbook = async () => {
         if (compound?.kind !== 'encrypted') return engine.createXlsxDocumentSession(name, bytes, options);
         if (compound.method === 'unknown') throw new Error('不支持此 Office 加密版本 ' + compound.version);

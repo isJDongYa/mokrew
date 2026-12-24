@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import { localFunctions } from './formulaLocal.js';
 import { formulaSnapshot, formulaIssue } from './formulaSnapshot.js';
 import { xlsxFutureFunctionCatalog } from './futureFunctionCatalog.js';
@@ -70,7 +71,7 @@ function sources(catalog: Catalog): WorkbookAuthoredExtension[] {
   }
   return catalog.values.filter(row => row.type.toLowerCase() === '_sourceattribution').map(row => ({
     kind: 'provenance', title: '_sourceattribution #' + row.index, part: catalog.parts.data,
-    source: find(row,'Source'), license: find(row,'License'),
+    ...optionalField('source', find(row,'Source')), ...optionalField('license', find(row,'License')),
   }));
 }
 
@@ -128,7 +129,7 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
     const part = link.resolved;
     if (link.type === surveyRelationship) {
       const survey=surveys?.find(item=>item.partPath===part&&item.tablePart===link.source);
-      if(survey)rows.push({kind:'survey',part,title:survey.title??link.id,description:survey.description,
+      if(survey)rows.push({kind:'survey',part,title:survey.title??link.id,...optionalField('description', survey.description),
         reference:survey.guid,sheet:survey.sheetName,details:survey.questions.map(q=>
           [q.text,q.columnName].filter(Boolean).join(' · '))});
       continue;
@@ -142,14 +143,14 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
         return (persons ? [attr(item,'displayName'),attr(item,'id')] : [attr(item,'ref'),attr(item,'personId'),body && text(body)])
           .filter(Boolean).join(' · ');
       });
-      rows.push({ kind:persons ? 'person' : 'thread',part,title:link.id,sheet:sheets.get(link.source),details });
+      rows.push({ kind:persons ? 'person' : 'thread',part,title:link.id,...optionalField('sheet', sheets.get(link.source)),details });
       continue;
     }
     if (link.type === role('table')) {
       const table = tableParts.get(part);
       if (table && (table.altText!==undefined || table.altTextSummary!==undefined))
-        rows.push({ kind:'table-access',part,title:table.displayName ?? link.id, sheet:sheets.get(link.source),
-          reference:table.range,description:table.altText,summary:table.altTextSummary });
+        rows.push({ kind:'table-access',part,title:table.displayName ?? link.id, ...omitUndefined({sheet:sheets.get(link.source),
+          reference:table.range,description:table.altText,summary:table.altTextSummary })});
       continue;
     }
     if (link.type !== role('drawing')) continue;
@@ -169,8 +170,8 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
       const flag = [...elements(properties)].find(item => item.name.namespaceUri === OOXML_NAMESPACE.drawingDecorative && item.name.localName === 'decorative');
       const decorative = flag ? ['true','1'].includes(attr(flag,'val') ?? 'true') : undefined;
       if (description === undefined && summary === undefined && decorative === undefined) continue;
-      rows.push({ kind:'chart-access',part,title:attr(properties,'name') ?? chartId ?? chartPart,sheet:sheets.get(link.source),
-        reference:chartPart,description,summary,decorative });
+      rows.push({ kind:'chart-access',part,title:attr(properties,'name') ?? chartId ?? chartPart,...omitUndefined({sheet:sheets.get(link.source),
+        reference:chartPart,description,summary,decorative })});
     }
   }
   return rows;

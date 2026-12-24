@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxCellValue, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
@@ -72,8 +73,8 @@ function packageFitPlan(entries: OoxmlArchiveEntries, edit: AutoFitEdit, axis: '
         content?.kind==='error'?content.code:
         content?.kind==='date'?content.iso:content?.value;
       const row=byRow.get(c.row)??{index:c.row,cells:new Array<LayoutCell>()};
-      row.cells.push({row:c.row,column:c.column,value:presentation?.numberFormatEvaluation?.text??value,
-        style:presentation?.resolvedStyle&&previewCellStyle(presentation.resolvedStyle,presentation.numberFormatEvaluation),
+      row.cells.push({row:c.row,column:c.column,...optionalField('value', presentation?.numberFormatEvaluation?.text??value),
+        ...optionalField('style', presentation?.resolvedStyle&&previewCellStyle(presentation.resolvedStyle,presentation.numberFormatEvaluation)),
         ...previewTextDetails(c,strings,worksheet.phoneticProperties)});
       byRow.set(c.row,row);
     }
@@ -121,7 +122,7 @@ export function projectImplicitXlsxRowHeights(worksheet: LayoutSheet|undefined, 
     const fixed = new Set(worksheet.rows.filter(row => row.customHeight || row.hidden).map(row => row.index));
     const format = worksheet.format;
     const contains = mergedCellLookup(worksheet);
-    const { columns } = sheetAxes({ ...format, columns: worksheet.columnRanges, columnDigitWidth: digitWidth });
+    const { columns } = sheetAxes({ ...format, ...optionalField('columns', worksheet.columnRanges), columnDigitWidth: digitWidth });
     const measure = sheetMeasure(metrics);
     for (const row of rows) {
         if (fixed.has(row.index)) continue;
@@ -149,7 +150,7 @@ function mergedCellLookup(worksheet: LayoutSheet) {
 function sheetMeasure(metrics: LayoutMetrics) {
     return (text: string, style: SheetTextStyle) => {
         const size = measure(metrics, text, { font: {
-            name: style.fontFamily, size: style.fontSize,
+            ...optionalField('name', style.fontFamily), ...optionalField('size', style.fontSize),
             bold: (style.fontWeight ?? 400) >= 600, italic: style.fontStyle === 'italic',
         } });
         return { width: size.width, height: size.lineHeight };

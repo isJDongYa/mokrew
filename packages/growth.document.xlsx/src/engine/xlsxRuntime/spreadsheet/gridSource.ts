@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 // Lossless index for the flat, unstyled subset of SpreadsheetML. Every
 // character is consumed by the grammar. Anything outside it, including an
 // extension, style, protected range or relationship, uses the normal reader.
@@ -220,7 +220,7 @@ export class PlainGridSource {
       const reference=m[1]+String(row);
       const content: GridContent=m[3]==='inlineStr' ? {kind:'inlineString',value:Object.freeze({kind:'plain',text:decodeSpreadsheetText(decode(m[6]??''))})}
         :m[3]==='b' ? {kind:'boolean', value:m[5]==='1'}
-        :{kind:'number',value:parseXlsxNumberLiteral(m[5]??''),lexical:m[5]};
+        :{kind:'number',value:parseXlsxNumberLiteral(m[5]??''),...optionalField('lexical', m[5])};
       values.push(Object.freeze({row,column:column(m[1]),reference,id:id+':cell:'+reference,
         storageType:m[3]??'n',phonetic:false,content:Object.freeze(content),
         ...(m[4] && {formula:Object.freeze({kind:'normal',text:row===this.number(index)?m[4]:translateRow(m[4],row)})})}));

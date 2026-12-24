@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import {parseXlsxCellRangeReference} from '../spreadsheet/cellReference.js';
 import {xlsxIsoDateSerial,type XlsxDateSystem} from '../spreadsheet/dateSerial.js';
 import {conditionalMatches} from './conditionalView.js';
@@ -55,7 +56,7 @@ function refresh(criteria:Criteria,values:number[],asOf:string,system:XlsxDateSy
     const rank=Math.min(size,sorted.length);
     const {filterValue:prior,...other}=criteria;
     if(!rank)return other;
-    return {...other,filterValue:sorted[criteria.top?sorted.length-rank:rank-1]};
+    return {...other,...optionalField('filterValue', sorted[criteria.top?sorted.length-rank:rank-1])};
   }
   const type=criteria.type;
   if(type==='null'||/^[QM]\d+$/u.test(type))return {kind:criteria.kind,type};
@@ -64,7 +65,7 @@ function refresh(criteria:Criteria,values:number[],asOf:string,system:XlsxDateSy
     if(!values.length)return other;
     // Dividing every addend first puts six identical ones below one. Keep
     // exact ties, and scale the sum only when the raw total overflows.
-    if(values.every(n=>n===values[0]))return {...other,value:values[0]};
+    if(values.every(n=>n===values[0]))return {...other,...optionalField('value', values[0])};
     const total=values.reduce((a,b)=>a+b,0);
     const scale=Number.isFinite(total)?1:values.reduce((a,b)=>Math.max(a,Math.abs(b)),0);
     const mean=Number.isFinite(total)?total/values.length:values.reduce((a,b)=>a+b/scale,0)/values.length*scale;

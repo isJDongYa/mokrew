@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { optionalField, isList } from '@mokrew/contracts/field-values';
 import { toolOwnerKey, toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { button, element, icon, resourceIcon, type Anchor, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -62,7 +62,7 @@ function command(app: Workbench, action: MenuAction): HTMLButtonElement {
 export function chooseWorkbook(app: Workbench, tab: Tab, locate = false): void {
   const local = (zh: string, en: string) => officeLabel(app, [zh, en]);
   openPathPicker(app, {
-    kind: 'file', workspace: tab.workspaceId, path: locate ? tab.path : undefined,
+    kind: 'file', ...optionalField('workspace', tab.workspaceId), ...optionalField('path', locate ? tab.path : undefined),
     title: locate ? local('打开文件位置', 'Open file location') : local('打开文件', 'Open file'),
     accept: local('打开', 'Open'),
     confirm: async ([path]) => app.openPath(path, tab.workspaceId, undefined, tab),
@@ -73,7 +73,7 @@ export function newWorkbook(app: Workbench, tab: Tab): void {
   const local = (zh: string, en: string) => officeLabel(app, [zh, en]);
   let created: string | undefined;
   openPathPicker(app, {
-    kind: 'save', workspace: tab.workspaceId, path: tab.path,
+    kind: 'save', ...optionalField('workspace', tab.workspaceId), ...optionalField('path', tab.path),
     title: local('新建空白工作簿', 'New blank workbook'), accept: local('新建', 'New'),
     name: local('工作簿1.xlsx', 'Book1.xlsx'),
     confirm: async ([name]) => {
@@ -139,7 +139,7 @@ export function showSheetTabMenu(app: Workbench, tab: Tab, anchor: Anchor, optio
   separator();
   row({ label: local('打开文件位置', 'Open file location'), icon: 'folder-open', disabled: !tab.path, run: () => app.act(async()=>{
     if(app.localRuntime&&tab.resource&&window.mokrew?.revealWorkbook&&await window.mokrew.revealWorkbook({
-      id:tab.resource,workspace:tab.workspaceId,...toolOwnerArgs(tab),
+      id:tab.resource,...optionalField('workspace', tab.workspaceId),...toolOwnerArgs(tab),
     }))return;
     chooseWorkbook(app,tab,true);
   }) });

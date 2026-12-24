@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import type {
   XlsxAutoFilterEdit, XlsxAutoFilterModel, XlsxCellPresentation, XlsxFilterCriteria, XlsxRichValueModel,
   XlsxWorksheetModel,
@@ -343,7 +344,7 @@ function prepareFilter(worksheet: FilterSheet, autoFilter: CriteriaScope|undefin
           criteria.kind==='color' ? xlsxCellFilterRgb(worksheet,cell,criteria.cellColor,ast) : filterValue(cell,sharedStrings);
         const date = criteria.kind==='values' && criteria.dateGroups.length || criteria.kind==='dynamic'
           ? filterCalendar(worksheet,cell,dateSystem,true) : undefined;
-        cells.set(cell.row,{value,date});
+        cells.set(cell.row,{value,...optionalField('date', date)});
       }
     });
   }
@@ -445,11 +446,11 @@ export function xlsxFilterChoices(worksheet: FilterSheet, columnId: number, shar
       const key = monthKey(date);
       const month = monthGroups.get(key);
       if (month) { month.count++; month.selected ||= checked }
-      else monthGroups.set(key,{key,year:date.year,month:date.month,count:1,selected:checked});
+      else monthGroups.set(key,{key,...optionalField('year', date.year),...optionalField('month', date.month),count:1,selected:checked});
     }
     if (entry) { entry.count++; entry.selected ||= checked }
     else choices.set(folded,{ key,label:String(projected?.value ?? '') || key,count:1,selected:checked,
-      ...(date?{date:{year:date.year,month:date.month,day:date.day}}:{}) });
+      ...(date?{date:omitUndefined({year:date.year,month:date.month,day:date.day})}:{}) });
   }
   if (active?.criteria?.kind === 'values') for (const key of active.criteria.values) {
     if (key===undefined) continue;
@@ -459,7 +460,7 @@ export function xlsxFilterChoices(worksheet: FilterSheet, columnId: number, shar
   for (const group of valuesFilter?.dateGroups ?? []) {
     if (group.grouping!=='month') continue;
     const key = monthKey(group);
-    if (!monthGroups.has(key)) monthGroups.set(key,{key,year:group.year,month:group.month,count:0,selected:true});
+    if (!monthGroups.has(key)) monthGroups.set(key,{key,year:group.year,...optionalField('month', group.month),count:0,selected:true});
   }
   const result = [...choices.values()].sort((a,b) => comparison.compare(a.label,b.label));
   if (blanks > 0 || valuesFilter?.blank === true) result.push({

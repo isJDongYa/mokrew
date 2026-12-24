@@ -15,7 +15,7 @@ const parts:Record<string,string[]>={
   queryTable:['queryTableRefresh'],queryTableRefresh:['sortState'],
   pivotTableDefinition:['filters'],filters:['filter'],filter:['autoFilter']
 };
-type Pick={selected:number|'fallback'|null;choices:{requires:{namespace?:string}[]}[]};
+type Pick = Parameters<NonNullable<NonNullable<Parameters<typeof processMarkupCompatibility>[2]>['onAlternate']>>[0];
 type Item={partPath:string;host:string;element:string;fallback:string|null;selected:number;reference?:string;columnId?:number};
 export type FilterBranches={items:readonly Item[];issues:readonly Issue[]};
 

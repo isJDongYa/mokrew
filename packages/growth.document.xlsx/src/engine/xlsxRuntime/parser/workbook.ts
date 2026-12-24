@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { BoundWorksheet, OfficeSpreadsheetSheet, ParseDiagnostic, SpreadsheetSnapshot, XlsxSharedStringItemModel } from '../spreadsheet/spreadsheetTypes.js';
 import { missingArrayDiagnostic, missingArrayProblem } from '../spreadsheet/missingArray.js';
 import { XLSX_WORKBOOK_AST_KIND, createXlsxNodeMeta, freezeXlsxTree } from '../ast/workbookAst.js';
@@ -32,7 +33,7 @@ type ParseOptions = {
   paged?: boolean;
   preview?: boolean;
   signal?: AbortSignal;
-  layoutMetrics?: Parameters<typeof measureXlsxColumnDigitWidth>[1];
+  layoutMetrics?: NonNullable<Parameters<typeof measureXlsxColumnDigitWidth>[1]>;
 };
 type ParsedWorkbook = ReturnType<typeof parseXlsxWorkbookModel>;
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -212,7 +213,7 @@ function bindWorkbook(resources: ReadonlyMap<string, Uint8Array>, filePath: stri
     }
     if (references.length) {
       const result=calculateXlsxModel(workbook,worksheets,sharedStrings,{
-        references,skipDataTables:true,preserveUnavailable:true,snapshot:true,signal:options.signal,
+        references,skipDataTables:true,preserveUnavailable:true,snapshot:true,...optionalField('signal', options.signal),
       });
       for (const [id,model] of worksheets) {
         let changed=false;
@@ -271,10 +272,10 @@ function bindWorkbook(resources: ReadonlyMap<string, Uint8Array>, filePath: stri
     workbook,
     source: readXlsxPackageSource(entries, workbookModel, xmlParts,previous?.source),
     worksheets,
-    metadataCatalog,
+    ...optionalField('metadataCatalog', metadataCatalog),
     columnDigitWidth: normalFont ? measureXlsxColumnDigitWidth(normalFont, options.layoutMetrics) : 7,
     sharedStrings: Object.freeze(sharedStrings),
-    textResources,
+    ...optionalField('textResources', textResources),
     preview,
     resourcePaths: Object.freeze(Object.keys(preview.resources).sort()),
     dirtyNodeIds: Object.freeze([]),

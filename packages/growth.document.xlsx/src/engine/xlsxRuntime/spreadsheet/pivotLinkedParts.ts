@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import { timelineDate as date } from './timelineDate.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -109,11 +110,11 @@ function chartSource(raw: string) {
   const table = unquote((split < 0 ? raw : raw.slice(split + 1)).trim());
   const bookEnd = position.indexOf(']');
   const bookStart = position.lastIndexOf('[', bookEnd);
-  return {
+  return omitUndefined({
     name: table, sheet: (bookEnd >= 0 ? position.slice(bookEnd + 1) : position) || undefined,
     book: bookStart >= 0 && bookEnd > bookStart ? position.slice(bookStart + 1, bookEnd) : undefined,
     externalPath: bookStart > 0,
-  };
+  });
 }
 function readChart(entries: PartMap, sheetPart: string, chartPart: string): XlsxPivotChartLink | undefined {
   const document = root(entries, chartPart);
@@ -125,7 +126,7 @@ function readChart(entries: PartMap, sheetPart: string, chartPart: string): Xlsx
   const name = text(child(source, namespace, 'name'))?.trim();
   if (!name) return;
   return {
-    ...chartSource(name), source: name, formatId: uint(attr(child(source, namespace, 'fmtId'), 'val')),
+    ...chartSource(name), source: name, ...optionalField('formatId', uint(attr(child(source, namespace, 'fmtId'), 'val'))),
     chartPart, sheetPart, worksheetPivot,
   };
 }
@@ -176,7 +177,7 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
     return children(part, namespace, entry).flatMap(element => {
       const name = attr(element, 'name'), cache = attr(element, 'cache');
       return name && cache ? [{ element, view: { sheetPart, partPath, name, cache,
-        caption: attr(element, 'caption'), style: attr(element, 'style') } }] : [];
+        ...optionalField('caption', attr(element, 'caption')), ...optionalField('style', attr(element, 'style')) } }] : [];
     });
   }
   for (const { partPath: sheetPart } of inspect.parts.sheets) {
@@ -198,19 +199,19 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
     for (const item of [...declarations(sheet, x14, 'slicerList', 'slicer'),...tableViews]) {
       for (const { element, view } of views(sheetPart, item, x14, 'slicers', 'slicer', slicerRelation)) slicerViews.push({
         ...view, columnCount: Math.max(1, uint(attr(element, 'columnCount')) ?? 1), startItem: uint(attr(element, 'startItem')) ?? 0,
-        buttonWidth:uint(getOoxmlAttribute(element,slicerUi,'buttonWidth'))??
-          (view.name===view.cache.replace('Filter','Slicer')?savedWidths.get(view.cache):undefined),
+        ...optionalField('buttonWidth', uint(getOoxmlAttribute(element,slicerUi,'buttonWidth'))??
+          (view.name===view.cache.replace('Filter','Slicer')?savedWidths.get(view.cache):undefined)),
         hideEmpty:getOoxmlAttribute(element,slicerUi,'hideEmpty')==='1',
         descending:getOoxmlAttribute(element,slicerUi,'descending')==='1',
-        rowHeight: uint(attr(element, 'rowHeight')), showCaption: bool(attr(element, 'showCaption'), true),
+        ...optionalField('rowHeight', uint(attr(element, 'rowHeight'))), showCaption: bool(attr(element, 'showCaption'), true),
         lockedPosition:bool(attr(element,'lockedPosition')),
-        ...(attr(element,'level')!==undefined?{level:uint(attr(element,'level'))}:{}),
+        ...optionalField('level', uint(attr(element,'level'))),
       });
     }
     for (const item of declarations(sheet, x15, 'timelineRefs', 'timelineRef')) {
       for (const { element, view } of views(sheetPart, item, x15, 'timelines', 'timeline', timelineRelation)) timelineViews.push({
-        ...view, relationshipId:lookup(item), level: uint(attr(element, 'level')), selectionLevel: uint(attr(element, 'selectionLevel')),
-        scrollPosition: date(attr(element, 'scrollPosition')), showHeader: bool(attr(element, 'showHeader'), true),
+        ...view, ...optionalField('relationshipId', lookup(item)), ...optionalField('level', uint(attr(element, 'level'))), ...optionalField('selectionLevel', uint(attr(element, 'selectionLevel'))),
+        ...optionalField('scrollPosition', date(attr(element, 'scrollPosition'))), showHeader: bool(attr(element, 'showHeader'), true),
         showSelectionLabel: bool(attr(element, 'showSelectionLabel'), true), showTimeLevel: bool(attr(element, 'showTimeLevel'), true),
         showHorizontalScrollbar: bool(attr(element, 'showHorizontalScrollbar'), true),
       });
@@ -228,11 +229,11 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
     const table = extChildren(part, x14, x15, 'tableSlicerCache')[0];
     if (!partPath || !name || !field) return [];
     const hide=extChildren(part,x14,x15,'slicerCacheHideItemsWithNoData')[0];
-    const hiddenLevels=children(hide,x15,'slicerCacheOlapLevelName').map(level=>({
+    const hiddenLevels=children(hide,x15,'slicerCacheOlapLevelName').map(level=>omitUndefined({
       uniqueName:attr(level,'uniqueName'),count:uint(attr(level,'count')),
     }));
     const consumers=extChildren(part,x14,x15,'slicerCachePivotTables')[0];
-    const workbookReports=children(consumers,x14,'pivotTable').map(report=>({
+    const workbookReports=children(consumers,x14,'pivotTable').map(report=>omitUndefined({
       name:attr(report,'name'),ignoredTabId:uint(attr(report,'tabId')),
     }));
     const olapData=olap?readOlapSlicer(olap):undefined;
@@ -244,17 +245,17 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
       const index = uint(attr(entry, 'x'));
       return index === undefined ? [] : [{ index, selected: bool(attr(entry, 's')), noData: bool(attr(entry, 'nd')) }];
     });
-    return [{ partPath,name,field,...(table?{tableId:uint(attr(table,'tableId')),tableColumn:uint(attr(table,'column'))}:{}),
-      ...(tableCaches.includes(item)?{declaration:{namespace:x15,relationshipId:lookup(item)}}:{}),
+    return [{ partPath,name,field,...(table?omitUndefined({tableId:uint(attr(table,'tableId')),tableColumn:uint(attr(table,'column'))}):{}),
+      ...(tableCaches.includes(item)?{declaration:{namespace:x15,...optionalField('relationshipId', lookup(item))}}:{}),
       ...(hide?{hiddenLevels}:{}),...(consumers?{workbookReports}:{}),...(tableOptions?{tableOptions}:{}),
       // Keep the declared display override separate from the schema default.
       // External omits crossFilter on table slicers and retains the sorted row order.
-      missingMode:attr(table??tabular,'crossFilter'),extensionCacheId: uint(attr(tabular ?? olap, 'pivotCacheId')),
+      ...optionalField('missingMode', attr(table??tabular,'crossFilter')),...optionalField('extensionCacheId', uint(attr(tabular ?? olap, 'pivotCacheId'))),
       ...(olapData?{olap:olapData}:{}),
       references: reports(part, x14), kind: tabular ? 'tabular' : olap ? 'olap' : table ? 'table' : 'unknown', items,
       views: slicerViews.filter(view => referenceKey(view.cache) === referenceKey(name)).map(view=>({
-        ...view,...(olap?{level:view.level??0}:{}),descending:attr(table??tabular,'sortOrder')?attr(table??tabular,'sortOrder')==='descending':view.descending,
-        hideEmpty:(olapData?hiddenLevels.some(level=>level.uniqueName===olapData.levels[view.level??0]?.uniqueName):!!hide)||view.hideEmpty,
+        ...view,...(olap?{level:view.level??0}:{}),...optionalField('descending', attr(table??tabular,'sortOrder')?attr(table??tabular,'sortOrder')==='descending':view.descending),
+        ...optionalField('hideEmpty', (olapData?hiddenLevels.some(level=>level.uniqueName===olapData.levels[view.level??0]?.uniqueName):!!hide)||view.hideEmpty),
       })) }];
   });
   const timelines: XlsxTimelineLink[] = declarations(workbook, x15, 'timelineCacheRefs', 'timelineCacheRef').flatMap(item => {
@@ -264,11 +265,11 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
     const name = attr(part, 'name'), field = attr(part, 'sourceName');
     const state = child(part, x15, 'state');
     if (!partPath || !name || !field || !state) return [];
-    return [{ partPath, name, field, relationshipId:lookup(item),extensionCacheId: uint(attr(state, 'pivotCacheId')),
-      minimalRefreshVersion:uint(attr(state,'minimalRefreshVersion')),lastRefreshVersion:uint(attr(state,'lastRefreshVersion')),
+    return [{ partPath, name, field, ...optionalField('relationshipId', lookup(item)),...optionalField('extensionCacheId', uint(attr(state, 'pivotCacheId'))),
+      ...optionalField('minimalRefreshVersion', uint(attr(state,'minimalRefreshVersion'))),...optionalField('lastRefreshVersion', uint(attr(state,'lastRefreshVersion'))),
       references: reports(part, x15), views: timelineViews.filter(view => referenceKey(view.cache) === referenceKey(name)),
-      selection: range(child(state, x15, 'selection')), bounds: range(child(state, x15, 'bounds')),
-      filter: attr(state, 'filterType'), singleRange: bool(attr(state, 'singleRangeFilterState'), true) }];
+      ...optionalField('selection', range(child(state, x15, 'selection'))), ...optionalField('bounds', range(child(state, x15, 'bounds'))),
+      ...optionalField('filter', attr(state, 'filterType')), singleRange: bool(attr(state, 'singleRangeFilterState'), true) }];
   });
   return { charts, slicers, timelines };
 }

@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { connectionOnlyMap, nonIgnorableFilter } from '../compatibility/source.js';
@@ -254,7 +254,7 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
   const byPath = new Map(parts.map(p=>[p.path,p.element]));
   const info = parts.find(p=>p.role==='xmlMaps');
   const maps = xmlMapBindingValidator(info?.element,info?.path??'');
-  const validate: { path: string; contentType: string | undefined; }[] = [];
+  const validate: { path: string; contentType?: string; }[] = [];
   const input = new Map<string,Binding>();
   for (const part of parts) {
     const {role,path,owner,element} = part;
@@ -291,7 +291,7 @@ export function validateXlsxDataSources(entries: Entries, graph: Graph, inspecti
     }
     if (roots.has(role) || role==='table') {
       input.set(path,part);
-      validate.push({path,contentType:ooxmlContentTypeForPart(graph.contentTypes,path)});
+      validate.push({path,...optionalField('contentType', ooxmlContentTypeForPart(graph.contentTypes,path))});
     }
   }
   if (!validate.length) return;

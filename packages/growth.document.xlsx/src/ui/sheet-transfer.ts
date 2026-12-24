@@ -1,6 +1,6 @@
 import { readOpened } from './sheet-action-results.js';
 import { finite, flag, isObject, reader, shape, text as checkedText } from '@mokrew/contracts/response-checks';
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import type { Tab } from '@mokrew/workbench/workbench';
@@ -22,7 +22,7 @@ export function createSheetTransfer(context: TransferHost, tab: Tab,
     const location = anchor.getBoundingClientRect();
     let destination: {path:string; source:NonNullable<TransferHost["document"]>; target:Destination; names:Fields[]; sheetName:string} | undefined;
     openPathPicker(app, {
-      kind: 'file', title: local(move?['移动到工作簿','Move to workbook']:['复制到工作簿', 'Copy to workbook']), workspace: scope.workspace, accept: app.tr('confirm'),
+      kind: 'file', title: local(move?['移动到工作簿','Move to workbook']:['复制到工作簿', 'Copy to workbook']), ...optionalField('workspace', scope.workspace), accept: app.tr('confirm'),
       confirm: async ([path]) => {
         if (!/\.(?:xlsx|xlsm|xltx|xltm)$/iu.test(path)) throw new Error(local(['请选择 Excel 工作簿','Choose an Excel workbook']));
         if (lifetime.aborted) return;

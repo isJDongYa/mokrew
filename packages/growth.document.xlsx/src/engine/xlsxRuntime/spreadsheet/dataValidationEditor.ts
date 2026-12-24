@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import type {
   OpenWorksheet, WorksheetContext, XlsxDataValidationCollectionEdit, XlsxDataValidationCollectionModel,
   XlsxDataValidationModel, XlsxDataValidationSource, XlsxDeleteDataValidationEdit,
@@ -22,10 +22,11 @@ import { parseXlsxFormula } from './formulaLanguage.js';
 // incoming non-standard children readable but never author one. Both the
 // AST planner and internal transfers use this decision before constructing
 // a rule, so the saved rule and the active revision have the same identity.
-function validationTarget(sheet: XlsxWorksheetModel, edit: XlsxSetDataValidationEdit, existing: XlsxDataValidationModel | undefined) {
+function validationTarget(sheet: XlsxWorksheetModel, edit: XlsxSetDataValidationEdit, existing: XlsxDataValidationModel | undefined): XlsxSetDataValidationEdit {
     if (edit.listText == null) return edit;
     if (edit.source === 'x14' && (edit.type === 'custom' || !edit.listText.includes('"'))) {
-        const formula = { ...edit, formula1: edit.listText, listText: undefined };
+        const {listText, ...other} = edit;
+        const formula = { ...other, formula1: listText };
         validateXlsxDataValidationRule(formula);
         return formula;
     }
@@ -44,15 +45,16 @@ function validationTarget(sheet: XlsxWorksheetModel, edit: XlsxSetDataValidation
         // Pin the target's attribute presence as well as its values. The
         // compiler may see both containers again while replaying this edit.
         const target = base ?? requested;
-        collection = {
+        collection = omitUndefined({
             disablePrompts: target.disablePrompts,
             xWindow: target.explicitXWindow ? target.xWindow : null,
             yWindow: target.explicitYWindow ? target.yWindow : null,
-        };
+        });
     }
     if (moving && sheet.dataValidations.some(rule => rule.source === 'base' && rule.uid === existing.uid))
         throw new Error('XLSX quoted validation would duplicate a base rule UID');
-    return { ...edit, source: 'base' as const, collection, referenceState: undefined };
+    const {referenceState: _referenceState, ...baseEdit} = edit;
+    return { ...baseEdit, source: 'base' as const, ...optionalField('collection', collection) };
 }
 export function applyXlsxSetDataValidationEdit(entries: Map<string, Uint8Array>, edit: XlsxSetDataValidationEdit, plannedUid?: string): readonly string[] {
     const before = snapshotXlsxPartState(entries);

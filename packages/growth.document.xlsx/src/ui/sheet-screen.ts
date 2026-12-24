@@ -1,3 +1,4 @@
+import { omitUndefined, optionalField } from '@mokrew/contracts/field-values';
 import { sheetAxes, sheetSplitPanes, type SheetLayout, type SheetView } from '@mokrew/document/sheet-layout';
 
 export type GridTypeface={name?:string;size?:number;fixedHeight?:boolean;
@@ -25,7 +26,7 @@ export function worksheetRowHeading(density:number,last:number,zoom=1){
 }
 
 export function worksheetScreen(layout:SheetLayout|undefined,normal:GridTypeface|undefined,mac:boolean):Screen{
-  if(!layout||!normal?.ruler||!mac)return {scale:1,layout};
+  if(!layout||!normal?.ruler||!mac)return {scale:1,...optionalField('layout', layout)};
   const {scale,digitWidth,minimumHeight}=normal.ruler;
   const pixelsPerPoint=scale*4/3;
   const height=layout.defaultRowHeight??15;
@@ -113,7 +114,7 @@ export function worksheetScreenAxes({layout,scale,measure}:Screen,zoom=1){
   const digit=layout.columnDigitWidth;
   const pixels=(width:number)=>snapped(width*digit,zoom);
   const axes=sheetAxes({columnDigitWidth:1,defaultColumnWidth:pixels(layout.defaultColumnWidth),
-    columns:layout.columns?.map(({min,max,width,hidden})=>({min,max,hidden,width:width===undefined?undefined:pixels(width)})),
+    ...optionalField('columns', layout.columns?.map(({min,max,width,hidden})=>omitUndefined({min,max,hidden,width:width===undefined?undefined:pixels(width)}))),
     defaultRowHeight:points(measure.normal),
     rows:Array.from(measure.custom,([row,size])=>({row,height:points(size)}))});
   const restore=(axis:typeof axes.rows,ratio:number)=>({...axis,total:axis.total/ratio,

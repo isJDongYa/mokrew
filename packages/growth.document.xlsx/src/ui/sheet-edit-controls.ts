@@ -3,7 +3,7 @@ import { sheetColumn, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-
 import { borderControl, splitTool, styleRanges, sheetFontSizes } from './sheet-style-actions.js';
 import { element, button } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -97,12 +97,12 @@ export function sheetFontControls(tools: OfficeTools, style: Fields, styleComman
   return [
     sheetFormatPicker(tools,{caption:['字体','Font family'],value:family,mixed:mixed.includes('fontFamily'),choices:names,
       fontCatalog:palette,preview:palette.preview,
-      familyStyle:allowed ? (name,bold,italic)=>dispatch(styleCommand({font:{name,bold,italic,scheme:'none'}})) : undefined,
-      apply:allowed ? (value,scheme)=>dispatch(styleCommand({font:{name:value,scheme:scheme??'none'}})) : undefined}),
+      ...optionalField('familyStyle', allowed ? (name,bold,italic)=>dispatch(styleCommand({font:{name,bold,italic,scheme:'none'}})) : undefined),
+      ...optionalField('apply', allowed ? (value:string,scheme?:'major'|'minor')=>dispatch(styleCommand({font:{name:value,scheme:scheme??'none'}})) : undefined)}),
     sheetFormatPicker(tools,{caption:['字号','Font size'],value:points,mixed:mixed.includes('fontSize'),
       choices:sheetFontSizes.map(points=>sizeChoice(String(points))),requireInput:true,
       parse:size,invalid:['字号无效，请输入 1 到 409 之间的数值','Font size must be between 1 and 409 pt'],preview:palette.preview,
-      apply:allowed ? value=>dispatch(styleCommand({font:{size:Number(value)}})) : undefined}),
+      ...optionalField('apply', allowed ? (value:string)=>dispatch(styleCommand({font:{size:Number(value)}})) : undefined)}),
     toggle('bold',['加粗','Bold'],'bold'),
     toggle('italic',['斜体','Italic'],'italic'),
     splitTool(toggle('underline',['下划线','Underline'],'underline'),options),
@@ -149,7 +149,7 @@ export function sheetPasteItems(tools: OfficeTools, clipboard: Clipboard, format
     const shortcut=!disabled ? undefined : cutting ? tools.label(['剪切仅支持完整粘贴','Cut requires Paste all'])
       : disjoint ? tools.label(['请选择连续区域','Select a single range'])
       : axis ? tools.label(['整行或整列不适用','Not for whole rows or columns']) : undefined;
-    return {label:tools.label(caption),icon,disabled,shortcut,separated:mode==='all',run:()=>tools.app.act(()=>clipboard.paste(mode,keep))};
+    return {label:tools.label(caption),icon,disabled,...optionalField('shortcut', shortcut),separated:mode==='all',run:()=>tools.app.act(()=>clipboard.paste(mode,keep))};
   });
   items.splice(7,0,{label:tools.label(['选择性粘贴设置…','Paste special settings…']),icon:'sliders-horizontal',
     disabled:disjoint || cutting || !!formats && !formats.range && !formats.text,separated:true,
@@ -237,7 +237,7 @@ export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:strin
     ...(locations.length?[{id:'sheet',label:tools.label(['工作表','Worksheet']),value:'',options:[
       {value:'',label:tools.label(['使用目标中的工作表','From link target'])},...locations]}]:[]),
     {id:'destination',label:tools.label(['链接目标','Link target']),value:destination},
-    {id:'tooltip',label:tools.label(['提示文字','Screen tip']),value:source?.tooltip},
+    {id:'tooltip',label:tools.label(['提示文字','Screen tip']),...optionalField('value', source?.tooltip)},
   ],values=>{
     const value=values.destination?.trim()??'';
     if(!value)throw new Error(tools.label(['请输入链接目标','Enter a link target']));
@@ -347,5 +347,5 @@ export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: She
       shortcut:shortcut+'1', disabled: !sheetSelectionStyle(selection,protection,{}), run:format },
     ...(picture ? [picture] : []),
     ...(reference ? [{ ...reference, separated:true }] : []),
-  ], { caption: [scope,limit].filter(Boolean).join(' · '), toolbar: sheetQuickFormat(tools,selection,protection,palette) });
+  ], { caption: [scope,limit].filter(Boolean).join(' · '), ...optionalField('toolbar', sheetQuickFormat(tools,selection,protection,palette)) });
 }

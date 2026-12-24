@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, isObject } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { xlsxInlineText } from './richText.js';
 
@@ -34,8 +34,8 @@ function cellState(cell:Cell | undefined,book:Workbook):CellState {
   const content=cell?.content;
   const formula=cell?.formula?.text;
   const style=cell?.styleIndex;
-  if (!content) return {type:'n',formula,style};
-  const result=(type:string,value?:string)=>({type,value,formula,style});
+  if (!content) return {type:'n',...optionalField('formula', formula),...optionalField('style', style)};
+  const result=(type:string,value?:string)=>omitUndefined({type,value,formula,style});
   if (content.kind==='sharedString') return result('inlineStr',strings[content.index ?? -1]?.text ?? '');
   if (content.kind==='inlineString') {
     return result('inlineStr',xlsxInlineText(content.value));

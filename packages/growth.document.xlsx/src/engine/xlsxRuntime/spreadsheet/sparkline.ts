@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
   XlsxSparklineAxisType, XlsxSparklineColor, XlsxSparklineColorRole, XlsxSparklineEmptyCells,
@@ -63,7 +63,7 @@ export function parseXlsxWorksheetSparklines(root: OoxmlXmlElement, stableSheetI
         const manualMin = optionalFiniteNumberAttribute(element, 'manualMin');
         const manualMax = optionalFiniteNumberAttribute(element, 'manualMax');
         const lineWeight = optionalFiniteNumberAttribute(element, 'lineWeight') ?? 0.75;
-        validateAxes({ minAxisType, maxAxisType, manualMin, manualMax, lineWeight });
+        validateAxes({ minAxisType, maxAxisType, ...optionalField('manualMin', manualMin), ...optionalField('manualMax', manualMax), lineWeight });
         const colors: Partial<Record<XlsxSparklineColorRole, XlsxSparklineColor>> = {};
         for (const [localName, role] of Object.entries(COLOR_ELEMENTS)) {
             const candidates = childOoxmlElements(element, XLSX_SPARKLINE_NAMESPACE, localName);
@@ -191,8 +191,8 @@ export function validateXlsxSparklineGroup(value: {
         throw new TypeError('XLSX sparkline axis type is invalid');
     validateAxes({
         minAxisType, maxAxisType,
-        manualMin: value.manualMin ?? undefined,
-        manualMax: value.manualMax ?? undefined,
+        ...optionalField('manualMin', value.manualMin ?? undefined),
+        ...optionalField('manualMax', value.manualMax ?? undefined),
         lineWeight: value.lineWeight ?? 0.75,
     });
     for (const field of ['dateAxis', 'markers', 'high', 'low', 'first', 'last', 'negative', 'displayXAxis', 'displayHidden', 'rightToLeft'] as const) {
@@ -242,10 +242,10 @@ function parseColor(element: OoxmlXmlElement): XlsxSparklineColor {
     if (getOoxmlAttribute(element, undefined, 'auto') !== undefined)
         throw new Error('XLSX sparkline colors must not use auto');
     const color: XlsxSparklineColor = {
-        ...(getOoxmlAttribute(element, undefined, 'rgb') !== undefined ? { rgb: getOoxmlAttribute(element, undefined, 'rgb') } : {}),
-        ...(optionalUnsignedIntegerAttribute(element, 'theme') !== undefined ? { theme: optionalUnsignedIntegerAttribute(element, 'theme') } : {}),
-        ...(optionalUnsignedIntegerAttribute(element, 'indexed') !== undefined ? { indexed: optionalUnsignedIntegerAttribute(element, 'indexed') } : {}),
-        ...(optionalFiniteNumberAttribute(element, 'tint') !== undefined ? { tint: optionalFiniteNumberAttribute(element, 'tint') } : {}),
+        ...optionalField('rgb', getOoxmlAttribute(element, undefined, 'rgb')),
+        ...optionalField('theme', optionalUnsignedIntegerAttribute(element, 'theme')),
+        ...optionalField('indexed', optionalUnsignedIntegerAttribute(element, 'indexed')),
+        ...optionalField('tint', optionalFiniteNumberAttribute(element, 'tint')),
     };
     validateColor(color);
     return Object.freeze(color);

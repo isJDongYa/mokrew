@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
   XlsxDataValidationCollectionModel, XlsxDataValidationErrorStyle, XlsxDataValidationImeMode,
@@ -190,14 +190,14 @@ function parseValidationChildren(container: OoxmlXmlElement, source: XlsxDataVal
             showDropDown: booleanAttribute(element, 'showDropDown', false),
             showInputMessage: booleanAttribute(element, 'showInputMessage', false),
             showErrorMessage: booleanAttribute(element, 'showErrorMessage', false),
-            errorTitle: getOoxmlAttribute(element, undefined, 'errorTitle'),
-            error: getOoxmlAttribute(element, undefined, 'error'),
-            promptTitle: getOoxmlAttribute(element, undefined, 'promptTitle'),
-            prompt: getOoxmlAttribute(element, undefined, 'prompt'),
-            formula1,
-            formula2,
-            listText,
-            referenceState,
+            ...optionalField('errorTitle', getOoxmlAttribute(element, undefined, 'errorTitle')),
+            ...optionalField('error', getOoxmlAttribute(element, undefined, 'error')),
+            ...optionalField('promptTitle', getOoxmlAttribute(element, undefined, 'promptTitle')),
+            ...optionalField('prompt', getOoxmlAttribute(element, undefined, 'prompt')),
+            ...optionalField('formula1', formula1),
+            ...optionalField('formula2', formula2),
+            ...optionalField('listText', listText),
+            ...optionalField('referenceState', referenceState),
         };
         validateXlsxDataValidationRule(raw);
         return Object.freeze({

@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type {TrialRules} from '../spreadsheet/calculationTypes.js';
 import type { DocumentTarget } from '@mokrew/contracts/document-engine';
 import { formulaPolicy } from './formulas.js';
@@ -39,7 +40,7 @@ export function calculateTrial(ast:WorkbookSnapshot,request:WorkbookTrial,signal
     return sheet?.protection?.sheet && sheet.cellPresentations?.get(cell)?.resolvedStyle?.protection?.hidden;
   };
   const result=calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings,{
-    snapshot:true,signal,formulaEnvironment:{locale:target.language},trialRules:rules,
+    snapshot:true,...optionalField('signal', signal),formulaEnvironment:{locale:target.language},...optionalField('trialRules', rules),
     preserveUnavailable:policy.cache==='keep-unavailable',
   });
   const executed=new Set(result.order);

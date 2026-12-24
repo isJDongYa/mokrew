@@ -4,7 +4,7 @@ import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, object, records } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { choosePicture, type PictureChoice } from './sheet-copy-picture.js';
 import { showPasteSpecial } from './sheet-paste-special.js';
@@ -77,7 +77,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
     await navigator.clipboard.write([new ClipboardItem({
       [chartMarker]:new Blob([token],{type:'application/x-mokrew-sheet-chart'}),
     })]);
-    charts.set(app,{source:source.id,revision:source.revision,clipboardVersion:source.clipboardVersion,sheet,drawingId,width,height,token});
+    charts.set(app,{source:source.id,revision:source.revision,...optionalField('clipboardVersion', source.clipboardVersion),sheet,drawingId,width,height,token});
     replaceClipboard();
   }
   async function nativeChart(): Promise<CopiedChart | undefined> {
@@ -139,7 +139,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       return width ?? layout?.defaultColumnWidth ?? layout?.baseColumnWidth ?? 8.43;
     });
     const selectionCopy: Copy = { source:source.id,sheet:selection.sheet,range,revision:source.revision,
-      clipboardVersion:source.clipboardVersion,widths,cut,axis,portable };
+      ...optionalField('clipboardVersion', source.clipboardVersion),widths,cut,...optionalField('axis', axis),portable };
     if (!native) {
       if (cut) throw new Error(model.message('剪切需要应用的原生剪贴板','Cut requires the native worksheet clipboard'));
       await navigator.clipboard.writeText(text);
@@ -252,7 +252,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
     if (!stillSelected()) return;
     const sheet = model.sheetName(selection.sheet);
     const settings = await showPasteSpecial(model.message,{
-      modes,signal,limitToMove:copied?.cut===true,canReadBlanks:Boolean(copied?.portable || matrix && height*width<=500),
+      modes,...optionalField('signal', signal),limitToMove:copied?.cut===true,canReadBlanks:Boolean(copied?.portable || matrix && height*width<=500),
       size:model.message('源范围 '+height+' 行 × '+width+' 列','Source range '+height+' rows × '+width+' columns'),
       destination: settings => {
         const area = copied?.axis ? axisPasteArea(selection,selected,copied,settings.mode,settings.transpose)
@@ -264,7 +264,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       },
     });
     if (!settings || !stillSelected()) return;
-    await paste(settings.mode,undefined,{...settings,height,width,copied,plain});
+    await paste(settings.mode,undefined,{...settings,height,width,...optionalField('copied', copied),...optionalField('plain', plain)});
   }
 
   type PastPaste = { interaction: string; revision: number; range: string; targetCell:string; selection: SheetSelection; copied?: Copy; plain?: string };
@@ -317,7 +317,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       {sheet:selection.sheet,active:from,start:selected.start,end:selected.end});
       const updated = model.current();
       if (updated?.id===target.id && charts.get(app)===chart) {
-        charts.set(app,{...chart,revision:updated.revision,clipboardVersion:updated.clipboardVersion});
+        charts.set(app,omitUndefined({...chart,revision:updated.revision,clipboardVersion:updated.clipboardVersion}));
       }
       return;
     }
@@ -361,7 +361,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       const last = sheetColumn(area.end.column)+area.end.row;
       const range = first===last ? first : first+':'+last;
       const receipt: PastPaste = {interaction:id,revision:updated.revision,range,targetCell:sheetColumn(area.active.column)+area.active.row,
-        selection,copied,plain};
+        selection,...optionalField('copied', copied),...optionalField('plain', plain)};
       model.offerChoice({sheet:area.sheet,range,revision:updated.revision,mode:selectedMode,
         modes,choose:next=>paste(next,receipt)});
     };
@@ -457,7 +457,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       await model.dispatch(commands.length === 1 ? itemAt(commands, 0) : {kind:'document.batch',commands},{
         sheet:selection.sheet,active:first.start,start:first.start,end:first.end,
         additional:blocks.slice(1).map(({start,end})=>({start,end,sheet:undefined})),
-        visibleRange,
+        ...optionalField('visibleRange', visibleRange),
       });
       if (copied) finishPaste(copied,target);
       return;

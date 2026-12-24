@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxPhoneticAlignment, XlsxPhoneticProperties, XlsxPhoneticRunModel, XlsxPhoneticType,
   XlsxRichTextRunEdit, XlsxRichStringEdit, XlsxRichStringModel, XlsxRichTextColor, XlsxRichTextRunModel,
@@ -123,7 +123,7 @@ export function editXlsxRichString(source: import("./spreadsheetTypes.js").CellT
         text = text.slice(0,start)+inserted+text.slice(end);
     }
     if (text !== desired) throw new Error('富文本草稿与当前单元格不一致 / The rich-text draft no longer matches the cell');
-    return { ...source, text, runs, phoneticRuns };
+    return { ...source, text, runs, ...optionalField('phoneticRuns', phoneticRuns) };
 }
 
 export function createXlsxRichStringElement(prefix: string, namespaceUri: string, localName: 'si' | 'is' | 'text', edit: XlsxRichStringEdit): OoxmlXmlElement {

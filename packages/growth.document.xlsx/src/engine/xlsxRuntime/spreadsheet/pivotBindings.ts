@@ -32,7 +32,7 @@ type Table = {
     partPath:string; name:string; cacheId:number; sourcePart:string; relationshipId:string; location?:{reference:string};
     fields:readonly {items:readonly {cacheIndex?:number}[]}[];
     rowAxis:{fields:readonly (number | undefined)[]}; columnAxis:{fields:readonly (number | undefined)[]};
-    dataFields:readonly {field:number;legacyField?:number}[]; pageFields:readonly {field:number | undefined; selected?:number}[];
+    dataFields:readonly {field:number;legacyField?:number}[]; pageFields:readonly {field?:number; selected?:number}[];
 };
 type Workbook = {
     definedNames:readonly {name:string}[];

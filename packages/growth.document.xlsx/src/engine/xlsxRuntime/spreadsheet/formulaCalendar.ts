@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { xlsxMinimumSerial, xlsxDateTimeToSerial, xlsxSerialToDateTime } from './dateSerial.js';
 
 export type DateSystem = '1900' | '1904' | 'strict1900';
@@ -48,7 +49,7 @@ function parseDateParts(value: string, system: DateSystem, currentYear: () => nu
     fraction = (hours * 3600 + minutes * 60 + seconds + Number('0.' + (time[4] ?? '0'))) / secondsPerDay;
   }
   const date = (time ? input.slice(0, time.index) : input).trim();
-  if (!date) return time ? { time: fraction } : undefined;
+  if (!date) return time ? { ...optionalField('time', fraction) } : undefined;
   const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/u.exec(date);
   const numeric = /^(\d{1,2})[-/](\d{1,2})(?:[-/](\d{2}|\d{4}))?$/u.exec(date);
   const dayFirst = /^(\d{1,2})[-\s]+([A-Za-z]+)(?:[-,\s]+(\d{2}|\d{4}))?$/u.exec(date);
@@ -60,7 +61,7 @@ function parseDateParts(value: string, system: DateSystem, currentYear: () => nu
   if (rawYear?.length === 2) year += year < 30 ? 2000 : 1900;
   const month = name ? months.findIndex(full => name === full || name === full.slice(0, 3)) + 1 : Number(iso?.[2] ?? numeric?.[1]);
   const day = Number(iso?.[3] ?? numeric?.[2] ?? dayFirst?.[1] ?? monthFirst?.[2]);
-  try { return { date: xlsxDateTimeToSerial({ year, month, day }, system), time: fraction }; }
+  try { return { date: xlsxDateTimeToSerial({ year, month, day }, system), ...optionalField('time', fraction) }; }
   catch { return undefined; }
 }
 

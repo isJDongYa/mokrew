@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxMetadataModel, XlsxPackageInspection, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlXmlElement, XlsxConformance, XlsxNamespaceProfile } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree, readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -115,7 +115,7 @@ function reachableParts(entries: OoxmlArchiveEntries, model: OoxmlPackageModel, 
             }
             if (!pending.has(path)) {
                 pending.add(path);
-                parts.set(path,{path,contentType});
+                parts.set(path,{path,...optionalField('contentType', contentType)});
             }
         }
     }

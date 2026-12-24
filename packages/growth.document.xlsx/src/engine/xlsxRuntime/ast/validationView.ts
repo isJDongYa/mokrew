@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { CalculationSheet, CalendarWorkbook, StringTable, CalculationOptions, FormulaValue } from '../spreadsheet/calculationTypes.js';
 import type { CalculationContext, XlsxDataValidationModel as Rule, XlsxWorksheetModel } from '../spreadsheet/spreadsheetTypes.js';
@@ -108,7 +108,7 @@ function validationVerdict(proposed:ReturnType<typeof scalar>,values:Calculation
 export function currentValidationVerdicts(ast:Reader,sheetId: string,cell: string,environment:CalculationContext|undefined) {
   const rules=applicable(ast.worksheets.get(sheetId),cell);
   if (!rules.length) return [];
-  const values=calculation(ast,{formulaEnvironment:environment});
+  const values=calculation(ast,{...optionalField('formulaEnvironment', environment)});
   const proposed=scalar(values.readAt(sheetId,cell));
   return rules.map((rule)=>{
     const verdict=validationVerdict(proposed,values,rule,sheetId,cell);
@@ -134,7 +134,7 @@ export function inspectXlsxDataValidationInputs(ast:Reader, mutations:Iterable<T
       if (verdict.valid) continue;
       issues.push(Object.freeze({
         cell, sheetId: sheet.id, ruleId: rule.id, severity: rule.errorStyle,
-        title: rule.errorTitle, message: rule.error, reason: verdict.reason,
+        ...optionalField('title', rule.errorTitle), ...optionalField('message', rule.error), reason: verdict.reason,
       }));
     }
   }
@@ -234,7 +234,6 @@ export function readXlsxValidationOptions(ast:Reader,request:Query, options: Cal
   }
   return { options: choices.slice(offset, offset + count), total: choices.length };
 }
-
 
 function removalAreas(cuts:readonly Rectangle[]) {
   const ref=(point: XlsxCellReference)=>formatXlsxCellReference(point);

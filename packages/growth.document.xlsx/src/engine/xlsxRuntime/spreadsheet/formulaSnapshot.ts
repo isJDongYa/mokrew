@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import { formulaRestricted } from '../ast/protectionView.js';
 import { calculateXlsxModel } from './formulaCalculation.js';
@@ -41,7 +42,7 @@ export function formulaSnapshot(ast:SnapshotSource, formulaEnvironment?:XlsxForm
   const cached = snapshots.get(ast);
   if (cached && cached.key === key && cached.rtd === formulaEnvironment?.rtd) return cached.result;
   const result = calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{
-    skipDataTables:true,preserveUnavailable:true,snapshot:true,formulaEnvironment,
+    skipDataTables:true,preserveUnavailable:true,snapshot:true,...optionalField('formulaEnvironment', formulaEnvironment),
   });
   snapshots.set(ast,{key,result,rtd:formulaEnvironment?.rtd});
   return result;

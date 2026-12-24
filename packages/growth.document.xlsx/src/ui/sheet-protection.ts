@@ -1,4 +1,4 @@
-import { isObject } from '@mokrew/contracts/field-values';
+import { optionalField, isObject } from '@mokrew/contracts/field-values';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { button, element, field } from '@mokrew/workbench/ui/elements';
@@ -58,7 +58,7 @@ export function protectionAction(view:SheetWorkbench,sheetId:string|undefined,pr
   const glyph=book ? unlock?'shield-off':'shield' : unlock?'lock-open':'lock';
   if(unlock && verifier==null) return tools.command(caption,glyph,protectedNow ? remove : undefined);
   return tools.action(caption,glyph,anchor=>openProtectionDialog(view,sheetId,(owner??anchor).getBoundingClientRect(),
-    {book,unlock,prior,remove,caption}),{disabled:(!book && !sheetId) || unlock!==protectedNow || !supported || Boolean(!unlock && prior)});
+    {book,unlock,...optionalField('prior', prior),remove,caption}),{disabled:(!book && !sheetId) || unlock!==protectedNow || !supported || Boolean(!unlock && prior)});
 }
 
 export function openProtectionDialog(view:SheetWorkbench,sheetId:string|undefined,position:DOMRect,

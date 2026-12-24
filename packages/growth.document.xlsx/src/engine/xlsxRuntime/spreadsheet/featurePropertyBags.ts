@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -77,7 +77,7 @@ export function catalogue(root:Element,links?:readonly Link[]){
       if(item.type==='bagId'&&Number(item.value)>=id)invalid('forward reference at '+id);
       return {key,...item};
     });
-    return {index:id,type,extension,properties};
+    return {index:id,type,...optionalField('extension', extension),properties};
   });
   function keyed(bag:Bag,key:string,type:string):Property;
   function keyed(bag:Bag,key:string,type:string,optional:true):Property|undefined;

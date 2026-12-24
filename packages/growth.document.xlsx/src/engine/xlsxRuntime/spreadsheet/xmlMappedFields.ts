@@ -1,5 +1,5 @@
 import { xlsxInlineText } from './richText.js';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, inspectXlsxPartTree } from '../opc/partTrees.js';
 import { decodeOoxmlXmlSource, parseOoxmlXml, serializeOoxmlXml, getOoxmlAttribute, childOoxmlElements,
@@ -165,7 +165,7 @@ function readMaps(contents: XmlElement | undefined, part: string) {
       throw new Error('Unresolved XML RootElement '+rootName+' in '+part);
     const append = ['true','1'].includes(attr(item,'Append')??'0');
     maps.set(key,{ id,rootName,part,schemaId,namespace,
-      name:attr(item,'Name')??rootName,schema:embedded,namespaces,bindings:[],
+      name:attr(item,'Name')??rootName,...optionalField('schema', embedded),namespaces,bindings:[],
       ...(append?{error:'This map appends data, which requires expanding the authored table range'}:{}) });
   }
   return maps;
@@ -256,7 +256,7 @@ function discover(entries:Entries,sheets:Iterable<readonly [string,{name:string;
       const {path,repeat} = resolveMapField(map,xpath);
       if (table ? repeat===undefined : repeat!==undefined)
         throw new Error(table ? 'No repeating XML ancestor declared in the embedded schema' : 'A repeated XML field cannot target a single cell');
-      map.bindings.push({...binding,xpath,type,path,repeat,target});
+      map.bindings.push({...binding,xpath,type,path,...optionalField('repeat', repeat),target});
     } catch (error) { map.bindings.push({...binding,xpath,type,target,error:error instanceof Error?error.message:String(error)}) }
   };
   for (const [sheetId,sheet] of sheets) {

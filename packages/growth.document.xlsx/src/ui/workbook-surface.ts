@@ -7,7 +7,7 @@ import { officeLabel } from '@mokrew/workbench/ui/values';
 import { blurOfficeInput } from '@mokrew/document/ui/office-workbench';
 import { createSheetInspector } from './sheet-inspector.js';
 import { createWorkbookTransactions } from './workbook-transactions.js';
-import { object, records, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object, records, type Fields } from '@mokrew/contracts/field-values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
 import { createSheetSelectionActions } from './sheet-selection-actions.js';
@@ -155,8 +155,8 @@ export function createWorkbookSurface(host: Host) {
       change => shared.grid?.pickLocalRange(change), pictureUrl);
     const { selection, drawing: retainDrawing } = edits.consumeRestore();
     const grid = mountSheetView(app, documentRoot, view.pageTools, {
-      ...page, ...source, statusTools: session.statusTools, circledValidationSheets, retainDrawing, formNumbers, zoomEdits: edits.zoomEdits,
-      spell: window.mokrew?.checkSpelling ? review.spell : undefined,
+      ...page, ...source, statusTools: session.statusTools, circledValidationSheets, ...optionalField('retainDrawing', retainDrawing), formNumbers, zoomEdits: edits.zoomEdits,
+      ...optionalField('spell', window.mokrew?.checkSpelling ? review.spell : undefined),
       downloadAttachment: view.sheetAttachment,
       openLocalLink: path => app.openPath(path, tab.workspaceId, undefined, tab),
       openAnnotation: (anchor, sheetId, cell) => review.annotations(anchor, 'view', { sheet: sheetId, cell }),
@@ -190,14 +190,14 @@ export function createWorkbookSurface(host: Host) {
         officeRibbon.activate('drawing');
         ribbon.querySelector<HTMLButtonElement>('.office-ribbon-body button[aria-label="' + CSS.escape(name) + '"]')?.click();
       },
-      drawing: selectDrawing, tabCommands,
+      drawing: selectDrawing, ...optionalField('tabCommands', tabCommands),
       ...(editable ? {
         group: { sheets:grouped, changed:ids => { grouped = ids } },
         clearTrace: actions.audit.clear,
         axisCommand: shared.dispatch,
         resizeTable: (sheetId,tableId,range) => shared.dispatch({ kind:'sheet.manageStructuredTable', action:'resize', sheetId, tableId, range }),
         sheetTools: (anchor,item,named) => openTabMenu({
-          view, commands:tabCommands, order:shared.sheets(), finalized, duplicateName, copyTo:copySheet,
+          view, ...optionalField('commands', tabCommands), order:shared.sheets(), finalized, duplicateName, copyTo:copySheet,
           theme:object(shared.workbook.theme), tabSize:() => shared.grid?.tabSize() ?? 12, setTabSize:n => shared.grid?.setTabSize(n),
         },anchor,item,named),
       } : {}),

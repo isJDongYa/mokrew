@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {isDeepStrictEqual} from 'node:util';
 import {processMarkupCompatibility} from '@mokrew/document/opc/ooxml/mce';
 import {OOXML_NAMESPACE as ns,SUPPORTED_XLSX_NAMESPACES} from '@mokrew/document/opc/ooxml/namespaces';
@@ -193,8 +193,8 @@ type GridInput={kind:string;sheet?:string;sheetId?:string;sourceSheetId?:string;
 export function assertGridBranchEdit(ast:BranchBook,input:GridInput) {
   if(input.kind==='sheet.moveRange'||input.kind==='sheet.moveCell'||input.kind==='sheet.copyRange'||input.kind==='sheet.copyCell'){
 
-    if(input.kind.startsWith('sheet.move'))assertGridBranchEdit(ast,{kind:'sheet.deleteCells',sheetId:input.sourceSheetId});
-    assertGridBranchEdit(ast,{kind:'sheet.insertCells',sheetId:input.destinationSheetId});
+    if(input.kind.startsWith('sheet.move'))assertGridBranchEdit(ast,{kind:'sheet.deleteCells',...optionalField('sheetId', input.sourceSheetId)});
+    assertGridBranchEdit(ast,{kind:'sheet.insertCells',...optionalField('sheetId', input.destinationSheetId)});
     return;
   }
   const write=scalar.has(input.kind);

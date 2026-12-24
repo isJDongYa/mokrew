@@ -1,5 +1,5 @@
 import { choiceSelect } from './sheet-inputs.js';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import {sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -109,7 +109,7 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
       const op=fieldChoice(t('值汇总方式','Summarize values by'),[
         ['sum',t('求和','Sum')],['average',t('平均值','Average')],['count',t('非空计数','Count')],
         ['countNums',t('数值计数','Count numbers')],['max',t('最大值','Maximum')],['min',t('最小值','Minimum')]],defaults.op);
-      selectedPivot=()=>queryPivot(matrix,{row:rows.value,column:columns.value||undefined,
+      selectedPivot=()=>queryPivot(matrix,{row:rows.value,...optionalField('column', columns.value||undefined),
         value:values.value,op:op.selectedValue()});
     }
     let confirmed=false;

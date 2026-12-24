@@ -1,5 +1,5 @@
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object } from '@mokrew/contracts/field-values';
+import { optionalField, numeric, object } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -90,7 +90,7 @@ export function installSheetDrawingEditor(app: Workbench, node: HTMLElement, dra
     const listeners = new AbortController();
     const bounds = node.getBoundingClientRect();
     const x = bounds.left+bounds.width/2, y = bounds.top+bounds.height/2;
-    sizing = { pointer:event.pointerId,from:{x:event.clientX,y:event.clientY},handle,scale:options.scale(),next:box,listeners,frame:0,moved:false,
+    sizing = { pointer:event.pointerId,from:{x:event.clientX,y:event.clientY},...optionalField('handle', handle),scale:options.scale(),next:box,listeners,frame:0,moved:false,
       ...(rotate ? {turn:{x,y,initial:Math.atan2(event.clientY-y,event.clientX-x),next:rotation}} : {}) };
     window.addEventListener('pointermove',move,{signal:listeners.signal});
     window.addEventListener('pointerup',event=>finish(event,true),{signal:listeners.signal});

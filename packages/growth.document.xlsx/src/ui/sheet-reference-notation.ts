@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, omitUndefined, itemAt } from '@mokrew/contracts/field-values';
 import { sheetAddress, sheetColumn, sheetLimits } from '@mokrew/document/sheet-layout';
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 
@@ -99,8 +99,8 @@ export function r1c1FormulaReferences(source: string, origin: Address): R1Refere
       const name = (sheet?.[1]?.replaceAll("''","'") ?? sheet?.[2]) ?? '';
       const external = /\[([^\]]+)\](.*)/u.exec(name);
       const [sheetName,sheetEnd] = (external?.[2] ?? name).split(':');
-      const scope = sheet ? {sheet:sheetName,sheetEnd,workbook:external?.[1]} : undefined;
-      references.push({start:index,addressStart:position,end:position+match.length,reference:match.reference,scope});
+      const scope = sheet ? omitUndefined({sheet:sheetName,sheetEnd,workbook:external?.[1]}) : undefined;
+      references.push({start:index,addressStart:position,end:position+match.length,reference:match.reference,...optionalField('scope', scope)});
       index = position+match.length;
       continue;
     }

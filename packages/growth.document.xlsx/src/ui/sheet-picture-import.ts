@@ -4,7 +4,7 @@ import { sheetRevision } from './sheet-inputs.js';
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import type { RangePicker } from './sheet-page-setup.js';
 import { captureSheetCamera, cameraPage } from './sheet-camera.js';
@@ -97,7 +97,7 @@ export async function planPictureImport(read:Read,sheet:string,files:OfficeFile[
     const image={sheetId:sheet,mimeType:file.mime,dataBase64:file.base64};
     const name=stem(file.name);
     if(rowHeight!==undefined)heights.add(row);
-    placements.push({file:i,cell,caption});
+    placements.push({file:i,cell,...optionalField('caption', caption)});
     if(mode==='cell')commands.push({kind:'sheet.insertCellImage',...image,cell,alt:name});
     else{
       const offset=mode==='stack'?i*8:0;
@@ -325,7 +325,7 @@ function pictureAction(view:SheetWorkbench,selected:()=>SheetSelection|undefined
           origin.sheet!==undefined&&origin.sheet.toLowerCase()!==sheetName?.toLowerCase())
           throw Error(t('请选择当前工作表的一个起始格','Select one starting cell on this sheet'));
         const options:ImportOptions={mode:insertion.value,start:ref(origin.start.row,origin.start.column),direction:direction.value,
-          count:stack?1:Number(count.value),rowHeight:shape.value==='custom'?Number(height.value):undefined,
+          count:stack?1:Number(count.value),...optionalField('rowHeight', shape.value==='custom'?Number(height.value):undefined),
           names:stack?'none':names.value,match:stack?'none':match.value,keys:keys.value.value};
         const plan=await planPictureImport(read,sheet,files,options,t);
         if(token!==generation)return;

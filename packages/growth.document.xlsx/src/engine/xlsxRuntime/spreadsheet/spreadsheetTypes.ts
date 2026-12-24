@@ -391,7 +391,7 @@ export type XlsxWebSourceType = typeof XLSX_WEB_SOURCE_TYPES[number];
 
 export type XlsxCellPresentation = {
   readonly displayValue?: string;
-  readonly temporal?: ReturnType<typeof import('./worksheetModel.js').xlsxCellDisplayPresentation>['temporal'];
+  readonly temporal?: NonNullable<ReturnType<typeof import('./worksheetModel.js').xlsxCellDisplayPresentation>['temporal']>;
   readonly numberFormatEvaluation?: ReturnType<typeof import('./numberFormat.js').evaluateXlsxNumberFormat>;
   readonly effectiveStyleIndex:number;
   readonly styleSource:{kind:string;cell?:number;row?:number;column?:number};
@@ -406,7 +406,7 @@ export type XlsxWorksheetDrawing = ParsedDrawing & {
   readonly tree?: import('./worksheetDrawingSource.js').DrawingSourceTree;
   readonly chartPartPath?: string;
   readonly relationshipId?: string;
-  readonly chart?: Extract<ParsedDrawing, {chart: object|undefined}>['chart'] & {pivotSource?:string};
+  readonly chart?: NonNullable<Extract<ParsedDrawing, {chartPartPath:string}>['chart']> & {pivotSource?:string};
   readonly camera?: ReturnType<typeof import('./cameraDrawing.js').readWorksheetCamera>;
   readonly indirectObject?: boolean;
   readonly lockedCanvas?: boolean;
@@ -484,8 +484,8 @@ export interface XlsxWorksheetModel {
   conditionalFormattingExtensionPriorities?: readonly number[];
   threadedComments: ThreadedReview['comments'];
   drawings: readonly XlsxWorksheetDrawing[];
-  embeddedObjects?: AttachmentBinding['embeddedObjects'];
-  embeddedDiagnostics?: AttachmentBinding['embeddedDiagnostics'];
+  embeddedObjects?: NonNullable<AttachmentBinding['embeddedObjects']>;
+  embeddedDiagnostics?: NonNullable<AttachmentBinding['embeddedDiagnostics']>;
 }
 
 export interface XlsxWorksheetPropertiesModel {
@@ -601,7 +601,7 @@ export interface XlsxWorksheetCellModel {
   readonly content?: XlsxCellContentModel;
   readonly formula?: XlsxCellFormulaModel;
   readonly formulaMembership?: XlsxFormulaMembershipModel;
-  readonly styleDiagnostic?: XlsxCellPresentation['styleDiagnostic'];
+  readonly styleDiagnostic?: NonNullable<XlsxCellPresentation['styleDiagnostic']>;
   readonly formulaResultSource?: 'calculated'|'edited-cache'|'derived-on-open';
   readonly preserveOnSpillClear?: true;
   readonly opaqueValue?: true;
@@ -1765,7 +1765,7 @@ export interface XlsxPackageInspection {
     readonly calcChain?: string;
     readonly metadata?: string;
   };
-  displayImages?: ReturnType<typeof import('../compatibility/displayImages.js').readDisplayImages>;
+  displayImages?: NonNullable<ReturnType<typeof import('../compatibility/displayImages.js').readDisplayImages>>;
   identity: import('@mokrew/contracts/spreadsheet-package').WorkbookPackageIdentity;
   contentType: string;
 }
@@ -2783,7 +2783,7 @@ export interface SpreadsheetDataToolView {
   readonly workbook: import('./calculationTypes.js').CalendarWorkbook;
   readonly sharedStrings: import('./calculationTypes.js').StringTable;
   readonly worksheets: ReadonlyMap<string, ToolSheet|UnavailableToolSheet>;
-  readonly numberFormatRanges?: import('../ast/agentView.js').XlsxReadAst['numberFormatRanges'];
+  readonly numberFormatRanges?: NonNullable<import('../ast/agentView.js').XlsxReadAst['numberFormatRanges']>;
 }
 
 type WorkbookModel = ReturnType<typeof parseXlsxWorkbookModel>;
@@ -2822,7 +2822,7 @@ export type PreviewCell = Omit<OfficeSpreadsheetCell, 'rawValue' | 'value'> & {
   value: string | number | boolean;
   rawValue?: string | number | boolean;
   cellImage?: {resourceId: string; partPath: string; relationshipId: string; alt: string; displayMode?: string | number};
-  temporal?: XlsxCellPresentation['temporal'];
+  temporal?: NonNullable<XlsxCellPresentation['temporal']>;
   richText?: Extract<ReturnType<typeof import('./cellPresentation.js').previewTextDetails>, {richText:object}>['richText'];
 };
 type PreviewSummary = Pick<OfficeSpreadsheetSheet, 'id' | 'name' | 'partPath' | 'state' | 'position'> & {
@@ -2907,7 +2907,7 @@ export interface SpreadsheetSnapshot {
   readonly relocation?: readonly import('../ast/relocation.js').RelativeBinding[];
   readonly linkIndex?: Pick<import('../ast/packageSource.js').XlsxPackageSource, 'relationships' | 'parts'>;
   readonly parseDiagnostics: readonly ParseDiagnostic[];
-  readonly metadataCatalog?: ReturnType<typeof import('./metadata.js').parseXlsxMetadataModel>;
+  readonly metadataCatalog?: NonNullable<ReturnType<typeof import('./metadata.js').parseXlsxMetadataModel>>;
   readonly paged: boolean;
   readonly modelVersion: 1;
   readonly preview: BookPreview;

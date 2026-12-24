@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { WorkbookEditContext, XlsxWorkbookStructureEdit } from './spreadsheetTypes.js';
 import type { OoxmlPackageModel, OoxmlRelationshipMutation, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { availableWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
@@ -45,7 +45,7 @@ export function applyXlsxWorksheetTransferParts(entries: Map<string, Uint8Array>
     validateXlsxSheetName(preferred);
     const names = new Set<string>(before.model.sheets.map((sheet)=>sheet.name.toLocaleLowerCase('und')));
     const name = availableWorksheetName(preferred, names);
-    addSheet(entries,before,{kind:'addSheet',name,position});
+    addSheet(entries,before,{kind:'addSheet',name,...optionalField('position', position)});
     const after = workbookEditContext(entries);
     const sheet = after.model.sheets.find((item)=>item.name===name);
     if (!sheet) throw new Error('找不到复制后的目标工作表。');
@@ -82,7 +82,7 @@ export function applyXlsxWorksheetTransferParts(entries: Map<string, Uint8Array>
     for (const local of source.localNames) {
         const text={kind:'text' as const,value:rewriteXlsxFormulaSheetReference(local.formula,source.name,name)};
         rewriteCopiedTableFormula([text],tableNames);
-        applyXlsxDefinedNameEdit(entries,{kind:'upsertDefinedName',scopeSheetId:sheet.id,name:local.name,formula:text.value,hidden:local.hidden});
+        applyXlsxDefinedNameEdit(entries,{kind:'upsertDefinedName',scopeSheetId:sheet.id,name:local.name,formula:text.value,...optionalField('hidden', local.hidden)});
     }
     return {name,sheetId:sheet.id,partPath:sheet.partPath,parts:cloned};
 }

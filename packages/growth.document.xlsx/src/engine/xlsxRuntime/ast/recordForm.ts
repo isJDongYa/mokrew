@@ -1,5 +1,5 @@
 import type { StructuralChange } from './structuralChange.js';
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 type PreviewRow = {index:number;cells:import('../spreadsheet/spreadsheetTypes.js').PreviewCell[]};
 import type { RecordAppendEdit } from '../spreadsheet/gridEdits.js';
 import type { RecordTable } from './gridIndex.js';
@@ -176,7 +176,7 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: Form) {
     return Object.freeze({...item,range:nextRange,filter:Object.freeze({...filter,reference:filterRange})});
   };
   const tables = !table ? sheet.tables : Object.freeze(sheet.tables.map((item) => item === table ? expandTable(item) : item));
-  if (table) changes.push(Object.freeze({kind:'property',nodeId:`xlsx:table:${table.id}`,property:'range',before:table.range,after:nextRange}));
+  if (table) changes.push(Object.freeze({kind:'property',nodeId:`xlsx:table:${table.id}`,property:'range',before:table.range,...optionalField('after', nextRange)}));
   const worksheets = new Map(ast.worksheets);
   const meta = createNodeMeta({...ast.meta,dirtyState:'modified'});
   worksheets.set(sheet.id,Object.freeze({...sheet,cells:Object.freeze(cells.sort((a,b)=>a.row-b.row || a.column-b.column)),
@@ -200,9 +200,9 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: Form) {
         Object.freeze({...entry,cells:Object.freeze(entry.cells.sort((a,b)=>a.column-b.column))}))),
       // An AST-only session omits the optional table presentation. The
       // worksheet table above is the binding used for record creation.
-      tables:!table || !item.tables ? item.tables : Object.freeze(item.tables.map((candidate) =>
+      ...(table && item.tables && {tables:Object.freeze(item.tables.map((candidate) =>
         candidate.id === table.id || candidate.name === table.displayName || candidate.name === table.name
-          ? expandTable(candidate) : candidate)),
+          ? expandTable(candidate) : candidate))}),
     });
   });
   const edit:RecordAppendEdit = Object.freeze({kind:'sheet.appendRecordGrid',sheetId:sheet.id,row,expansion,startColumn:range.start.column,
@@ -210,8 +210,8 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: Form) {
       const style = cell.styleIndex ?? sheet.cellPresentations.get(cell.reference)?.effectiveStyleIndex;
       return style === undefined ? [] : [[address(cell.row+1,cell.column),style]];
     }))),
-    ...(table ? {tablePart:table.partPath,previousRange:table.range,nextRange,
-      filterRange} : {}),
+    ...(table ? {tablePart:table.partPath,previousRange:table.range,...optionalField('nextRange', nextRange),
+      ...optionalField('filterRange', filterRange)} : {}),
   });
   const changedNodeIds = Object.freeze([...references].map(ref => `xlsx:cell:${sheet.id}:${ref}`));
   return {changes,changedNodeIds,ast:Object.freeze({...ast,meta,workbook:Object.freeze({...ast.workbook,meta}),worksheets,

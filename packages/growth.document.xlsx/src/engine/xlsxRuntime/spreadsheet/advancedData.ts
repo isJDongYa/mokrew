@@ -1,3 +1,4 @@
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import type { XlsxPackageInspection } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { localQueryTitle, readLocalQuery } from './localQuery.js';
@@ -104,7 +105,7 @@ function parsePivotCacheDefinition(entries: OoxmlArchiveEntries, packageModel: O
     const dynamicSource=pivotDynamicSource(root,inspection.profile.relationshipAttributes);
     return Object.freeze({
         id: `workbook:pivot-cache-definition:${declaredCacheId ?? relationship.id}`,
-        cacheId: declaredCacheId,
+        ...optionalField('cacheId', declaredCacheId),
         ...(dynamicSource&&{dynamicSource}),
         ...pivotSubtotalSettings(root),
         ...readXlsxPivotCacheExtensions(root, ns),
@@ -118,16 +119,16 @@ function parsePivotCacheDefinition(entries: OoxmlArchiveEntries, packageModel: O
             kind: getOoxmlAttribute(source, undefined, 'type') ?? 'unknown',
             ...(worksheetSource ? {
                 ...(sourceId !== undefined && { relationshipId: sourceId }),
-                sheetName: getOoxmlAttribute(worksheetSource, undefined, 'sheet'),
-                reference: getOoxmlAttribute(worksheetSource, undefined, 'ref'),
-                definedName: getOoxmlAttribute(worksheetSource, undefined, 'name'),
+                ...optionalField('sheetName', getOoxmlAttribute(worksheetSource, undefined, 'sheet')),
+                ...optionalField('reference', getOoxmlAttribute(worksheetSource, undefined, 'ref')),
+                ...optionalField('definedName', getOoxmlAttribute(worksheetSource, undefined, 'name')),
             } : {}),
-            ...(optionalUnsigned(source, 'connectionId') !== undefined ? { connectionId: optionalUnsigned(source, 'connectionId') } : {}),
+            ...optionalField('connectionId', optionalUnsigned(source, 'connectionId')),
         }),
         ...(booleanAttribute(root,'invalid',false)&&{invalid:true}),
         saveData: booleanAttribute(root, 'saveData', true),
         refreshOnLoad: booleanAttribute(root, 'refreshOnLoad', false),
-        recordCount: optionalUnsigned(root, 'recordCount'),
+        ...optionalField('recordCount', optionalUnsigned(root, 'recordCount')),
         fields: Object.freeze(fields),
         calculatedItems: Object.freeze(calculatedItems),
         ...parsePivotDimensions(root, ns),
@@ -176,11 +177,11 @@ function parseCacheField(element: OoxmlXmlElement, index: number, namespaceUri: 
         index,
         name: requiredText(element, 'name'),
         ...standardCacheField(element),
-        ...(optionalUnsigned(element, 'numFmtId') !== undefined ? { numberFormatId: optionalUnsigned(element, 'numFmtId') } : {}),
+        ...optionalField('numberFormatId', optionalUnsigned(element, 'numFmtId')),
         databaseField: booleanAttribute(element, 'databaseField', true),
-        caption: getOoxmlAttribute(element, undefined, 'caption'),
-        formula: getOoxmlAttribute(element, undefined, 'formula'),
-        group: parsePivotFieldGroup(firstOoxmlElement(element, namespaceUri, 'fieldGroup'), namespaceUri),
+        ...optionalField('caption', getOoxmlAttribute(element, undefined, 'caption')),
+        ...optionalField('formula', getOoxmlAttribute(element, undefined, 'formula')),
+        ...optionalField('group', parsePivotFieldGroup(firstOoxmlElement(element, namespaceUri, 'fieldGroup'), namespaceUri)),
         sharedItems: Object.freeze(sharedItems),
         ...(shared ? { sharedItemTypes: Object.freeze(childOoxmlElements(shared).map(item => item.name.localName)) } : {}),
     });
@@ -200,7 +201,7 @@ function parsePivotFieldGroup(group: OoxmlXmlElement | undefined, namespace: str
         return source !== undefined && Number.isFinite(Number(source)) ? Number(source) : undefined;
     };
     return Object.freeze({
-        parent: optionalUnsigned(group, 'par'), base: optionalUnsigned(group, 'base'),
+        ...optionalField('parent', optionalUnsigned(group, 'par')), ...optionalField('base', optionalUnsigned(group, 'base')),
         range: range ? Object.freeze({
             kind: getOoxmlAttribute(range, undefined, 'groupBy') ?? 'range',
             autoStart: booleanAttribute(range, 'autoStart', true), autoEnd: booleanAttribute(range, 'autoEnd', true),
@@ -261,7 +262,7 @@ function parsePivotCacheRecords(entries: OoxmlArchiveEntries, inspection: XlsxPa
 // Preserve authored thresholds in the AST for inspection without applying a
 // worksheet predicate to the report or evaluating unrelated criteria.
 function pivotDynamicThresholds(container: OoxmlXmlElement, ns: string) {
-    const rows: Array<Record<'filterId'|'field'|'reference'|'columnId'|'type'|'value'|'maximumValue'|'valueIso'|'maximumValueIso',string | undefined>> = [];
+    const rows: Array<Partial<Record<'filterId'|'field'|'reference'|'columnId'|'type'|'value'|'maximumValue'|'valueIso'|'maximumValueIso',string>>> = [];
     const attr = (node: OoxmlXmlElement, key: string) => getOoxmlAttribute(node, '', key);
     for (const filter of childOoxmlElements(container, ns, 'filter')) {
         const auto = firstOoxmlElement(filter, ns, 'autoFilter');
@@ -269,12 +270,12 @@ function pivotDynamicThresholds(container: OoxmlXmlElement, ns: string) {
         for (const col of childOoxmlElements(auto, ns, 'filterColumn')) {
             const criterion = firstOoxmlElement(col, ns, 'dynamicFilter');
             if (!criterion) continue;
-            rows.push(Object.freeze({
+            rows.push(Object.freeze(omitUndefined({
                 filterId: attr(filter, 'id'), field: attr(filter, 'fld'), reference: attr(auto, 'ref'),
                 columnId: attr(col, 'colId'), type: attr(criterion, 'type'), value: attr(criterion, 'val'),
                 maximumValue: attr(criterion, 'maxVal'), valueIso: attr(criterion, 'valIso'),
                 maximumValueIso: attr(criterion, 'maxValIso'),
-            }));
+            })));
         }
     }
     return rows.length ? Object.freeze(rows) : undefined;
@@ -306,18 +307,18 @@ function parsePivotTable(entries: OoxmlArchiveEntries, packageModel: OoxmlPackag
             items:Object.freeze([]),subtotals:Object.freeze([])});
         const itemsElement = firstOoxmlElement(field, ns, 'items');
         const items = childOoxmlElements(itemsElement ?? field, ns, 'item').map(item => Object.freeze({
-            cacheIndex: optionalUnsigned(item, 'x'), kind: getOoxmlAttribute(item, undefined, 't') ?? 'data',
-            hidden: booleanAttribute(item, 'h', false), caption: getOoxmlAttribute(item, undefined, 'n'),
+            ...optionalField('cacheIndex', optionalUnsigned(item, 'x')), kind: getOoxmlAttribute(item, undefined, 't') ?? 'data',
+            hidden: booleanAttribute(item, 'h', false), ...optionalField('caption', getOoxmlAttribute(item, undefined, 'n')),
             ...(getOoxmlAttribute(item, '', 'sd') !== undefined ? { detailsHidden: booleanAttribute(item, 'sd', true) } : {}),
         }));
         assertCount(itemsElement, items.length, 'pivot field items');
         const subtotals = ['sum', 'countA', 'avg', 'max', 'min', 'product', 'count', 'stdDev', 'stdDevP', 'var', 'varP'];
         return Object.freeze({
-            ...(optionalUnsigned(field, 'numFmtId') !== undefined ? { numberFormatId: optionalUnsigned(field, 'numFmtId') } : {}),
+            ...optionalField('numberFormatId', optionalUnsigned(field, 'numFmtId')),
             properties: pivotAttributes(field),
-            index, axis: getOoxmlAttribute(field, undefined, 'axis'), name: getOoxmlAttribute(field, undefined, 'name'),
+            index, ...optionalField('axis', getOoxmlAttribute(field, undefined, 'axis')), ...optionalField('name', getOoxmlAttribute(field, undefined, 'name')),
             compact: booleanAttribute(field, 'compact', true), outline: booleanAttribute(field, 'outline', true),
-            ...(getOoxmlAttribute(field, '', 'sortType')!==undefined?{sortType:getOoxmlAttribute(field, '', 'sortType')}:{}),
+            ...optionalField('sortType',getOoxmlAttribute(field, '', 'sortType')),
             ...(getOoxmlAttribute(field, '', 'includeNewItemsInFilter')!==undefined?
                 {includeNewItemsInFilter:booleanAttribute(field,'includeNewItemsInFilter',false)}:{}),
             defaultSubtotal: booleanAttribute(field, 'defaultSubtotal', true),
@@ -334,13 +335,14 @@ function parsePivotTable(entries: OoxmlArchiveEntries, packageModel: OoxmlPackag
     const dataFieldsElement = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'dataFields');
     const dataFields = childOoxmlElements(dataFieldsElement ?? root, inspection.profile.spreadsheetml, 'dataField').map((field,index) => {
         const aggregate = calculations.aggregates.get(index);
+        const futureField = properties.futureFields.get(index);
         return Object.freeze({
         name: getOoxmlAttribute(field, undefined, 'name') ?? '', field: requiredUnsigned(field, 'fld'),
         subtotal: properties.counts.get(index)?.isCountDistinct ? 'countDistinct' : getOoxmlAttribute(field, '', 'subtotal') ?? 'sum',
         showDataAs: properties.data.get(index)?.pivotShowAs ?? getOoxmlAttribute(field, '', 'showDataAs') ?? 'normal',
-        ...(properties.data.get(index)?.sourceField!==undefined&&{sourceField:properties.data.get(index)?.sourceField}),
-        ...(properties.futureFields.has(index)&&{
-            legacyField:requiredUnsigned(field,'fld'),field:properties.futureFields.get(index),sourceField:properties.futureFields.get(index),
+        ...optionalField('sourceField', properties.data.get(index)?.sourceField),
+        ...(futureField!==undefined&&{
+            legacyField:requiredUnsigned(field,'fld'),field:futureField,sourceField:futureField,
         }),
         ...(aggregate&&{
             legacyField:requiredUnsigned(field,'fld'),legacySubtotal:getOoxmlAttribute(field,'','subtotal')??'sum',
@@ -367,14 +369,14 @@ function parsePivotTable(entries: OoxmlArchiveEntries, packageModel: OoxmlPackag
         relationshipId: relationship.id,
         partPath: relationship.resolvedTarget,
         name: requiredText(root, 'name'),
-        cacheId: requiredUnsigned(root, 'cacheId'), cachePartPath: cacheLink?.resolvedTarget,
+        cacheId: requiredUnsigned(root, 'cacheId'), ...optionalField('cachePartPath',cacheLink?.resolvedTarget),
         layout: Object.freeze({ mode: compact ? 'compact' : outline ? 'outline' : 'tabular', compact, outline,
             compactData: booleanAttribute(root, 'compactData', true), outlineData: booleanAttribute(root, 'outlineData', false),
             indent: optionalUnsigned(root, 'indent') ?? 1 }),
         dataCaption: requiredText(root, 'dataCaption'),
         ...reportProperties(root),
-        ...(getOoxmlAttribute(root,'','grandTotalCaption')!==undefined &&
-            {grandTotalCaption:getOoxmlAttribute(root,'','grandTotalCaption')}),
+        ...optionalField('grandTotalCaption', getOoxmlAttribute(root,'','grandTotalCaption')),
+
         ...(filters && {hasFilters:true}),
         ...(dynamicThresholds && {dynamicThresholds}),
         showDrill: booleanAttribute(root, 'showDrill', true),showHeaders:booleanAttribute(root,'showHeaders',true),
@@ -403,8 +405,8 @@ function parsePivotTable(entries: OoxmlArchiveEntries, packageModel: OoxmlPackag
         rowAxis: parsePivotFormulaAxis(root, 'row', ns),
         columnAxis: parsePivotFormulaAxis(root, 'col', ns),
         pageFields: Object.freeze(childOoxmlElements(firstOoxmlElement(root, ns, 'pageFields') ?? root, ns, 'pageField')
-            .map(field => Object.freeze({ field: signedPivotField(getOoxmlAttribute(field, undefined, 'fld')),
-                selected: optionalUnsigned(field, 'item'), caption: getOoxmlAttribute(field, undefined, 'cap') }))),
+            .map(field => Object.freeze(omitUndefined({ field: signedPivotField(getOoxmlAttribute(field, undefined, 'fld')),
+                selected: optionalUnsigned(field, 'item'), caption: getOoxmlAttribute(field, undefined, 'cap') })))),
         rowGrandTotals: booleanAttribute(root, 'rowGrandTotals', true),
         columnGrandTotals: booleanAttribute(root, 'colGrandTotals', true),
         execution: 'blocked',
@@ -431,7 +433,7 @@ function parsePivotFormulaAxis(root: OoxmlXmlElement, prefix: string, ns: string
         .map(field => signedPivotField(getOoxmlAttribute(field, undefined, 'x')));
     const displayed = childOoxmlElements(items ?? root, ns, 'i').map(item => Object.freeze({
         kind: getOoxmlAttribute(item, undefined, 't') ?? 'data',
-        dataField: optionalUnsigned(item, 'i'), repeat: optionalUnsigned(item, 'r') ?? 0,
+        ...optionalField('dataField', optionalUnsigned(item, 'i')), repeat: optionalUnsigned(item, 'r') ?? 0,
         indexes: Object.freeze(childOoxmlElements(item, ns, 'x').map(index => optionalSigned(index, 'v') ?? 0)),
     }));
     if (fields && !assignments.length) throw new Error('XLSX '+prefix+'Fields cannot be empty');
@@ -447,12 +449,12 @@ function parseQueryTable(entries: OoxmlArchiveEntries, inspection: XlsxPackageIn
     const refresh = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'queryTableRefresh');
     const fieldsElement = firstOoxmlElement(refresh ?? root, inspection.profile.spreadsheetml, 'queryTableFields');
     const fields = childOoxmlElements(fieldsElement ?? root, inspection.profile.spreadsheetml, 'queryTableField').map((field) => Object.freeze({
-        id: requiredUnsigned(field, 'id'), name: getOoxmlAttribute(field, undefined, 'name'),
+        id: requiredUnsigned(field, 'id'), ...optionalField('name', getOoxmlAttribute(field, undefined, 'name')),
         dataBound: booleanAttribute(field, 'dataBound', true),
         rowNumbers: booleanAttribute(field, 'rowNumbers', false),
         clipped: booleanAttribute(field, 'clipped', false),
         fillFormulas: booleanAttribute(field, 'fillFormulas', false),
-        ...(optionalUnsigned(field, 'tableColumnId') !== undefined ? { tableColumnId: optionalUnsigned(field, 'tableColumnId') } : {}),
+        ...optionalField('tableColumnId', optionalUnsigned(field, 'tableColumnId')),
     }));
     assertCount(fieldsElement, fields.length, 'query table fields');
     const deleted = firstOoxmlElement(refresh ?? root, inspection.profile.spreadsheetml, 'queryTableDeletedFields');

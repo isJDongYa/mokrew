@@ -1,3 +1,4 @@
+import { optionalField, omitUndefined } from '@mokrew/contracts/field-values';
 import type { WorkbookEmbeddedImage, WorkbookEmbeddedObject, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
 import { xlsxVmlVisibility } from './legacyDrawingValidation.js';
 import { contentDrawingNamespace } from './drawingContent.js';
@@ -127,7 +128,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
         existing.relationships.push(...used);
       } else {
         rows.push({ id: shapeId ?? objectType + ':' + rows.length, kind: objectType === 'Note' ? 'note' : 'control',
-          sheet, part, shape: shapeId, controlType: objectType, relationships: used, ...appearance });
+          sheet, part, ...optionalField('shape', shapeId), controlType: objectType, relationships: used, ...omitUndefined(appearance) });
       }
     }
   }
@@ -161,7 +162,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
           const fallbackLink = imageRelationships.find(item => item.resolved === image);
           const id = linked.find(item => type(item, 'diagramData'))?.id ?? linked[0]?.id;
           if (id) rows.push({ id, kind: 'diagram', part, sheet,
-            relationships: [relationship, ...linked, ...nested, ...companions, ...fallbackLink ? [fallbackLink] : []], fallback: image });
+            relationships: [relationship, ...linked, ...nested, ...companions, ...fallbackLink ? [fallbackLink] : []], ...optionalField('fallback', image) });
         }
         if (node.name.localName !== 'contentPart' || ![drawingNamespace, strictDrawingNamespace, contentDrawingNamespace].includes(node.name.namespaceUri)) continue;
         // Only the explicit r:id identifies the XML content. Descendants
@@ -176,7 +177,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
           const image = fallback(imageRelationships);
           const fallbackLink = imageRelationships.find(item => item.resolved === image);
           rows.push({ id: asset.id, kind: 'ink', part: target, sheet,
-            relationships: [relationship, asset, ...fallbackLink ? [fallbackLink] : []], fallback: image });
+            relationships: [relationship, asset, ...fallbackLink ? [fallbackLink] : []], ...optionalField('fallback', image) });
         }
       }
     }
@@ -210,22 +211,27 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
       const source = internal(relation);
       const shapeRelationships = relationshipsOf(e, part);
       const record: WorkbookEmbeddedObject = { id: (relation?.id ?? shape) || sheet.name + ':' + rows.length, kind: control ? 'control' : 'ole',
-        sheet: sheet.name, part: source ?? part, shape, name: attribute(e, 'name'), progId: attribute(e, 'progId'),
-        fallback: fallback(shapeRelationships), relationships: shapeRelationships };
+        sheet: sheet.name, part: source ?? part, ...omitUndefined({shape, name: attribute(e, 'name'), progId: attribute(e, 'progId'),
+        fallback: fallback(shapeRelationships)}), relationships: shapeRelationships };
       if (source && control && type(relation, 'control')) {
         const controlRoot = root(source);
         if (controlRoot && named(controlRoot, activeXNamespace, 'ocx')) {
-          record.classId = attribute(controlRoot, 'classid', activeXNamespace);
-          record.persistence = attribute(controlRoot, 'persistence', activeXNamespace);
+          const classId = attribute(controlRoot, 'classid', activeXNamespace);
+          const persistence = attribute(controlRoot, 'persistence', activeXNamespace);
+            if (classId !== undefined) record.classId = classId;
+          if (persistence !== undefined) record.persistence = persistence;
           const binaries = relationshipsOf(controlRoot, source).filter(item => item.type === activeXRelationship);
           record.relationships.push(...binaries);
           const binary = internal(binaries[0]);
-          if (binary) record.binaryBytes = entries.get(binary)?.length;
+          const buffer = binary ? entries.get(binary) : undefined;
+          if (buffer) record.binaryBytes = buffer.length;
         }
       } else if (source && !control) {
-        record.binaryBytes = entries.get(source)?.length;
+        const buffer = entries.get(source);
+        if (buffer) record.binaryBytes = buffer.length;
         const properties = child(e, 'objectPr', profile.spreadsheetml);
-        record.name ??= (properties && attribute(properties,'altText')) || source.split('/').at(-1);
+        const name = (properties && attribute(properties,'altText')) || source.split('/').at(-1);
+        if (name !== undefined) record.name ??= name;
       }
       rows.push(record);
       if (shape) known.set(shape, record);
@@ -241,7 +247,7 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
     for (const connection of childOoxmlElements(connections, profile.spreadsheetml, 'connection')) {
       const description = attribute(connection, 'description');
       if (description === undefined) continue;
-      rows.push({ id: attribute(connection, 'id') ?? relation.id, kind: 'connection', part, name: attribute(connection, 'name'),
+      rows.push({ id: attribute(connection, 'id') ?? relation.id, kind: 'connection', part, ...optionalField('name', attribute(connection, 'name')),
         description, relationships: [relation] });
     }
   }

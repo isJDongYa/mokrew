@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns,SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { ooxmlContentTypeForPart,type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -111,9 +112,9 @@ function question(e:Element,columns:Map<number,Column>):Question {
   const decimalPlaces=attr(e,'decimalPlaces')!==undefined?unsigned(attr(e,'decimalPlaces')):undefined;
   if(decimalPlaces!==undefined&&decimalPlaces>15)throw new Error('survey decimalPlaces exceeds 15');
   const rowSource=optional(e,'rowSource');
-  return {binding,columnName:column.name,index:column.index,required:required==='1'||required==='true',
+  return omitUndefined({binding,columnName:column.name,index:column.index,required:required==='1'||required==='true',
     type,format,decimalPlaces,text:optional(e,'text'),helpText:optional(e,'helpText'),defaultValue:optional(e,'defaultValue'),
-    rowSource,choices:rowSource===undefined?undefined:choices(rowSource),questionPr:style(e,'questionPr')};
+    rowSource,choices:rowSource===undefined?undefined:choices(rowSource),questionPr:style(e,'questionPr')});
 }
 function surveyRoot(entries:Entries,part:string,uri:string,name:string):Element {
   const tree=processMarkupCompatibility(inspectXlsxPartTree(entries,part),SUPPORTED_XLSX_NAMESPACES);
@@ -139,9 +140,9 @@ function parseSurvey(entries:Entries,tablePart:string,partPath:string,sml:string
   structure(list,[],['questionsPr','question'],'question');
   const questions=children(list,x15,'question').map(item=>question(item,columns));
   if(!questions.length)throw new Error('empty survey questions');
-  return {id:unsigned(attr(root,'id')),guid,title:optional(root,'title'),description:optional(root,'description'),
+  return omitUndefined({id:unsigned(attr(root,'id')),guid,title:optional(root,'title'),description:optional(root,'description'),
     tableName:optional(table,'displayName')??optional(table,'name')??'',questions,
-    surveyPr:style(root,'surveyPr'),titlePr:style(root,'titlePr'),descriptionPr:style(root,'descriptionPr'),questionsPr:style(list,'questionsPr')};
+    surveyPr:style(root,'surveyPr'),titlePr:style(root,'titlePr'),descriptionPr:style(root,'descriptionPr'),questionsPr:style(list,'questionsPr')});
 }
 
 // §2.1.9, §2.4.69 and §2.6.142–145. The question binds to tableColumn@id

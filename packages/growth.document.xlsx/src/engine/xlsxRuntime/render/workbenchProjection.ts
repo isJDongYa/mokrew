@@ -1,5 +1,5 @@
 import { shape, finite, optional, flag } from '@mokrew/contracts/response-checks';
-import { itemAt, strings, isObject } from '@mokrew/contracts/field-values';
+import { omitUndefined, optionalField, itemAt, strings, isObject } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { WorkbookDisplayWindow } from './workbookTarget.js';
 import { resolveChartExclusions } from '../spreadsheet/chartFilter.js';
@@ -112,7 +112,7 @@ function sheetVisibility(ast: WorkbookAst, sheet: Sheet, axes: ReturnType<typeof
     if (!layout) {
       const native=ast.worksheets.get(fromSheet.id);
       if (!native || native.opaqueSource) return;
-      layout=sheetAxes({rows:native.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:native.columnRanges});
+      layout=sheetAxes({rows:native.rows.map(row=>omitUndefined({row:row.index,hidden:row.hidden,height:row.height})),columns:native.columnRanges});
       layouts.set(fromSheet.id,layout);
     }
     const indices:number[]=[];
@@ -262,16 +262,16 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
     for (const row of pages.rows) if(pages.hidden(row.index)) rowEntries.set(row.index,{row:row.index,hidden:true});
   }
   if(!pages) for (const row of model?.rows ?? []) rowEntries.set(row.index, {
-    row: row.index, height: row.height, hidden: row.hidden,
+    row: row.index, ...optionalField('height', row.height), ...optionalField('hidden', row.hidden),
   });
   const layout: SheetLayout = {
     ...preview?.layout,
-    defaultRowHeight: model?.format?.defaultRowHeight ?? preview?.layout?.defaultRowHeight,
-    defaultColumnWidth: model ? model.format?.defaultColumnWidth : preview?.layout?.defaultColumnWidth,
+    ...optionalField('defaultRowHeight', model?.format?.defaultRowHeight ?? preview?.layout?.defaultRowHeight),
+    ...optionalField('defaultColumnWidth', model ? model.format?.defaultColumnWidth : preview?.layout?.defaultColumnWidth),
     baseColumnWidth: model?.format?.baseColumnWidth ?? preview?.layout?.baseColumnWidth ?? 8,
     columnDigitWidth: ast.columnDigitWidth,
     rows: [...rowEntries.values()],
-    columns: model?.columnRanges ?? preview?.layout?.columns,
+    ...optionalField('columns', model?.columnRanges ?? preview?.layout?.columns),
   };
   const ranges: NumberFormatRange[] = sheetNumberFormatRanges(ast, sheet.id);
   const sourceRows: Row[] = preview?.rows.map(row=>({...row,cells:[...row.cells]})) ?? [];
@@ -347,7 +347,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
     customProperties: model?.customProperties, customViews: model?.customViews,
     hasDataTypeIcons,
     hiddenDrawings:model?.drawings?.filter(d=>d.hidden).map(d=>({id:d.id,name:d.name,hidden:true}))??[],
-    drawings: sheetDrawings(ast, sheet, preview?.drawings ?? [], visibleIndices), sparklines, review: preview?.review,
+    drawings: sheetDrawings(ast, sheet, preview?.drawings ?? [], visibleIndices), sparklines, ...optionalField('review', preview?.review),
     spills: pages ? [] : model?.cells.flatMap(cell => {
       const formula = cell.formula;
       if (formula?.kind !== 'dynamicArray' || !formula.range) return [];
@@ -388,10 +388,10 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
   const prior=preview?.printSettings;
   const settings=itemBreaks.size ? {...prior,rowBreaks:{breaks:[...(prior?.rowBreaks?.breaks??[]),
     ...[...itemBreaks].map(position=>({position,manual:true}))]}} : prior;
-  const printSource = {...outline,...(!area&&printExtent(axes,outline)),notes:preview?.review?.classicComments,rightToLeft:outline.view?.rightToLeft===true,printSettings:settings,
-    fitToPage:model?.properties?.fitToPage ?? false,autoPageBreaks:model?.properties?.autoPageBreaks ?? true,area,titles,bottomTitles};
+  const printSource = omitUndefined({...outline,...(!area&&printExtent(axes,outline)),notes:preview?.review?.classicComments,rightToLeft:outline.view?.rightToLeft===true,printSettings:settings,
+    fitToPage:model?.properties?.fitToPage ?? false,autoPageBreaks:model?.properties?.autoPageBreaks ?? true,area,titles,bottomTitles});
   function print(selection?: string, image = false) {
-    const source = {...printSource,area:selection ?? area,titles:selection ? undefined : titles,bottomTitles:selection?undefined:bottomTitles};
+    const source = omitUndefined({...printSource,area:selection ?? area,titles:selection ? undefined : titles,bottomTitles:selection?undefined:bottomTitles});
     if (image && selection) return createSheetSelectionImage(source, selection, outline.view?.showGridLines !== false);
     return createSheetPrintLayout(source);
   }
@@ -530,7 +530,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const formulaTrace: NonNullable<import('../spreadsheet/calculationTypes.js').CalculationOptions['formulaTrace']> =
       {sheetId:request.sheet,reference,steps:[],limit:false};
     calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings ?? [],{
-      references:[[request.sheet,reference]],skipDataTables:true,preserveUnavailable:false,formulaEnvironment,formulaTrace,
+      references:[[request.sheet,reference]],skipDataTables:true,preserveUnavailable:false,...optionalField('formulaEnvironment', formulaEnvironment),formulaTrace,
     });
     return {reference,expression,steps:formulaTrace.steps,limited:formulaTrace.limit};
   }
@@ -567,7 +567,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     if (!anchor || !ast.worksheets.has(sheet)) return { cells: [] };
     const ref = sheetColumn(anchor.column) + anchor.row;
     const result = calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings,
-      { references: [[sheet, ref]], skipDataTables: true, preserveUnavailable: true, formulaEnvironment });
+      { references: [[sheet, ref]], skipDataTables: true, preserveUnavailable: true, ...optionalField('formulaEnvironment', formulaEnvironment) });
     const key=sheet+'!'+ref;
     const spill=result.spillSources.get(key);
     return { cells:result.spillBlockers.get(key)??[],...(spill?.blocker?{blocker:spill.blocker}:{}) };
@@ -718,7 +718,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     ast.sharedStrings ?? [],ast.conditionalStyles,(row, column) => {
       const cell = view.byIndex.get(row)?.cells.find(cell=>cell.column===column);
       const format = cell?.style?.numberFormat;
-      return cell && {value:String(cell.value ?? ''),style:{numberFormat:typeof format === 'string' ? format : undefined}};
+      return cell && {value:String(cell.value ?? ''),style:optionalField('numberFormat', typeof format === 'string' ? format : undefined)};
     },
     ast.workbook.properties.dateSystem, typeof request.tableId==='string'?request.tableId:'',ast);
   }

@@ -73,7 +73,7 @@ export function sheetTextLayout(text: string, style: SheetTextStyle, rich: Sheet
       const segment = segments[index];
       if (!segment || segment.start >= finish) break;
       const value = text.slice(Math.max(start, segment.start), Math.min(finish, segment.end));
-      if (value) parts.push({ text: value, style: segment.style });
+      if (value) parts.push({ text: value, ...(segment.style && {style: segment.style}) });
     }
     return parts;
   };
@@ -105,7 +105,7 @@ export function sheetTextLayout(text: string, style: SheetTextStyle, rich: Sheet
     }
     const reading = pronunciation ? measure(pronunciation.text, { ...style, ...pronunciation.style }) : undefined;
     return { start, runs, width: Math.max(width, reading?.width ?? 0), height: baseHeight + (reading?.height ?? 0),
-      baseHeight, pronunciation, space: !pronunciation && whiteSpace.test(text.slice(start, end)) };
+      baseHeight, ...(pronunciation && {pronunciation}), space: !pronunciation && whiteSpace.test(text.slice(start, end)) };
   }
   for (const paragraph of paragraphs) {
     let line: TextUnit[] = [];

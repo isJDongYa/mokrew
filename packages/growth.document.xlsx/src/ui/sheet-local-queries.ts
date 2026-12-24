@@ -8,7 +8,7 @@ import type {WorkbookDataSourceRecord as RecordRow} from '@mokrew/contracts/spre
 import { element, button, field, input } from '@mokrew/workbench/ui/elements';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import type {DataContext} from './sheet-local-data.js';
-import { itemAt, records, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, records, object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import {openQueryEditor,type QueryItem,type QueryResult} from './sheet-query-editor.js';
@@ -68,7 +68,7 @@ export function localQueries(host:Host){
   const browse=async(path:string)=>app.api('workspace.browse',{workspace:scope.workspace,path,skipSymbolicLinks:true}).then(readPathListing);
   const choose=(caption:string,extensions?:string[],multiple=false)=>new Promise<string[]>(resolve=>{
     let values:string[]=[];
-    const shared={title:caption,workspace:scope.workspace,accept:app.tr('confirm'),
+    const shared={title:caption,...optionalField('workspace', scope.workspace),accept:app.tr('confirm'),
       confirm:async(paths:string[])=>{values=paths},accepted:()=>resolve(values),cancelled:()=>resolve([])};
     openPathPicker(app,extensions?{kind:'file',extensions,multiple,...shared}:{kind:'directory',...shared});
   });
@@ -181,7 +181,7 @@ export function localQueries(host:Host){
         const sheet=activeTab(initial,row.sheet??'');
         const origin=sheet?.id&&row.reference&&row.connection&&!object(sheet.protection).sheet
           ?{sheetId:stringValue(sheet.id),range:row.reference}:undefined;
-        existing.push({name,steps:source.steps,matrix:[],origin,connectionOnly:row.kind==='connection',reload:()=>acquire(source,path)});
+        existing.push({name,steps:source.steps,matrix:[],...optionalField('origin', origin),connectionOnly:row.kind==='connection',reload:()=>acquire(source,path)});
         continue;
       }
       const sheet=activeTab(initial,row.sheet??'');
@@ -297,10 +297,10 @@ export function localQueries(host:Host){
     const selectedIndex=rows.findIndex(row=>focus?row.part===focus.part:inSelection(row));
     guard(initial);
     openQueryEditor(tools,{items:selections,existing,selectedItem:Math.max(0,selections.length-1),
-      selectedExisting:!selections.length&&selectedIndex>=0?selectedIndex:undefined,
+      ...optionalField('selectedExisting', !selections.length&&selectedIndex>=0?selectedIndex:undefined),
       sheets:sheets.filter(s=>s.hidden!==true).map(s=>({id:stringValue(s.id),name:title(s)})),output,
-      add:locked?undefined:async kind=>{guard(initial);return fromFiles(kind==='folder')},
-      update:locked?undefined:changeExisting});
+      ...(!locked && {add:async kind=>{guard(initial);return fromFiles(kind==='folder')},
+      update:changeExisting})});
   }
 
   async function fromFiles(folder=false,supplied?:string[]):Promise<boolean>{
@@ -321,11 +321,11 @@ export function localQueries(host:Host){
       return {spec,name:folder?(listing?'目录-':'合并结果-')+name:item.name,path:folder?itemAt(paths, 0):item.path};
     };
     openQueryImport(tools,{folder,items:inputs.slice(),
-      add:folder?undefined:async()=>{
+      ...optionalField('add', folder?undefined:async()=>{
         const newItems=await items(await pickFiles());
         if(newItems.some(n=>inputs.some(i=>i.file===n.file)))throw Error('已添加同名文件。');
         inputs.push(...newItems);return newItems;
-      },
+      }),
       submit:async rows=>{
         const selected:Input[]=[];
         for(const s of rows){
@@ -554,7 +554,7 @@ export function localQueries(host:Host){
           ...(description.value!==(row.description??'')?{description:description.value}:{}),
           ...(spec!==original&&next!==row.localSpec?{localSpec:next}:{})};
         if(Object.keys(changes).length)await tools.dispatch({kind:'workbook.setConnection',connectionId:Number(row.connection),...changes});
-        if(path)context.authorized.set(key({...row,localSpec:changes.localSpec??row.localSpec}),path);
+        if(path)context.authorized.set(key({...row,...optionalField('localSpec', changes.localSpec??row.localSpec)}),path);
         form.panel.close();
         await done();
       }catch(error){form.status.textContent=errorText(error)}

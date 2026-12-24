@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxPackageInspection } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -230,7 +230,8 @@ export function worksheetDrawingTheme(entries: OoxmlArchiveEntries, model: Theme
     if (!root) throw new Error('Invalid XLSX theme root');
     const ns = root.name.namespaceUri;
     const elements = requiredSingleChild(root, ns, 'themeElements', 'theme');
-    return {model, matrix:firstOoxmlElement(elements, ns, 'fmtScheme'),
+    const matrix = firstOoxmlElement(elements, ns, 'fmtScheme');
+    return {model, ...(matrix && { matrix }),
         fontScheme:!!firstOoxmlElement(elements, ns, 'fontScheme')};
 }
 
@@ -251,7 +252,7 @@ export function drawingThemeColor(parent: OoxmlXmlElement | undefined,theme: Pal
         const base=kind==='schemeClr' ?
             role==='phClr'?placeholder?.rgb&&'FF'+placeholder.rgb.slice(1):role===undefined?undefined:theme?.colors[role]?.rgb :
             parseThemeColor(parent,ns,'shape').sourceRgb;
-        if(!base)return {kind,value,transforms,unresolved:!theme&&kind==='schemeClr'?'theme':'color'};
+        if(!base)return {kind,...optionalField('value', value),transforms,unresolved:!theme&&kind==='schemeClr'?'theme':'color'};
         const rgb=applyThemeColorTransforms(base,transforms);
         // Keep alpha in its native 1/1000 percent units until rasterization.
         let opacity=role==='phClr'?placeholder?.opacity??100000:Number.parseInt(base.slice(0,2),16)/255*100000;
@@ -262,9 +263,9 @@ export function drawingThemeColor(parent: OoxmlXmlElement | undefined,theme: Pal
             if(transform.kind==='alphaOff')opacity+=transform.value;
             opacity=Math.max(0,Math.min(100000,opacity));
         }
-        return {kind,value,rgb:'#'+rgb.slice(2),opacity:Math.round(opacity),transforms};
+        return {kind,...optionalField('value', value),rgb:'#'+rgb.slice(2),opacity:Math.round(opacity),transforms};
     }catch{
-        return {kind,value,unresolved:'color'};
+        return {kind,...optionalField('value', value),unresolved:'color'};
     }
 }
 

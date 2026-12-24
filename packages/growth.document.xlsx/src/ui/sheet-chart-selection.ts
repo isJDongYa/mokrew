@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import { chartCanvasHeight, chartCanvasWidth } from '@mokrew/document/ui/office-chart-hit';
 import type { ChartHit, ChartHitList } from '@mokrew/document/ui/office-chart-hit';
@@ -54,7 +55,7 @@ export function installSheetChartSelection(node:HTMLElement,regions:ChartHitList
     const left=Math.min(...entries.map(part=>part.box[0])),top=Math.min(...entries.map(part=>part.box[1]));
     const right=Math.max(...entries.map(part=>part.box[0]+part.box[2])),bottom=Math.max(...entries.map(part=>part.box[1]+part.box[3]));
     const name=regions.find(part=>part.kind==='legend' && part.seriesIndex===index)?.label;
-    return {kind:'series',seriesIndex:index,box:[left,top,right-left,bottom-top],label:name} satisfies Part;
+    return {kind:'series',seriesIndex:index,box:[left,top,right-left,bottom-top],...optionalField('label', name)} satisfies Part;
   }
   node.addEventListener('worksheet-chart-target',event=>{
     if(!active())return;

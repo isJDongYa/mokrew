@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {childOoxmlElements,firstOoxmlElement,getOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {worksheetDrawingObject} from './worksheetDrawingSource.js';
@@ -41,7 +42,7 @@ export function drawingChoice(root:Element,owner:Element,art:string,dgm:string):
     if(!diagram&&attribute(data,'uri')!==cx&&!child(data,cx,'chart'))continue;
     const required=attribute(branch,'Requires')?.trim().split(/\s+/u)??[];
     const resolved=required.map(prefix=>[branch,carrier,owner,root].map(n=>attribute(n,prefix,ns.xmlns)).find(v=>v!==undefined));
-    const match:Choice={anchor,frame,data,fallback:substitute,wrapper:outer?'anchor':'object'};
+    const match:Choice={anchor,frame,data,...optionalField('fallback', substitute),wrapper:outer?'anchor':'object'};
     if(resolved.length&&resolved.every(uri=>uri===(diagram?dgm:cx)))return match;
     unsupported={...match,unsupported:true};
   }

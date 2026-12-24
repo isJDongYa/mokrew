@@ -107,7 +107,7 @@ export function sheetSelectionSummary(app:Workbench,container:HTMLElement,storag
     app.popups.menu(anchor,[
       ...metrics.map(([key,caption])=>{
         const value=number(key);
-        return {label:caption,checked:enabled.has(key),toggle:true,shortcut:value===undefined?undefined:format(value),run:()=>{
+        return {label:caption,checked:enabled.has(key),toggle:true,...(value!==undefined && {shortcut:format(value)}),run:()=>{
           if(!enabled.delete(key))enabled.add(key);
           localStorage.setItem(storage,JSON.stringify([...enabled]));
           paint();

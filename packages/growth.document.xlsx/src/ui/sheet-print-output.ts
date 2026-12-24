@@ -4,7 +4,7 @@ import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { exportOfficePdf, officeArchive, printableClone } from '@mokrew/document/ui/office-print';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
-import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { resolveSheetPaper, sheetPaper } from './sheet-print-view.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import { renderSheetCamera } from './sheet-camera.js';
@@ -194,7 +194,7 @@ export function openSheetPrintOutput(context:Context, initialFormat:'pdf'|'png'=
       {text:text.value.trim(),color:ink.value,opacity:Number(opacity.value),angle:Number(angle.value),size:Number(font.value),tiled:tile.checked};
     if(mark&&(!mark.text||water.value==='custom'&&[opacity,angle,font].some(c=>!c.value||!c.validity.valid)))
       throw new Error(t('请检查水印文字、字号、角度与不透明度','Check watermark text, size, angle and opacity'));
-    return {format:format.selectedValue(),scope:scope.value,scale:scale.value==='1'?1:2,color:color.selectedValue(),mark};
+    return {format:format.selectedValue(),scope:scope.value,scale:scale.value==='1'?1:2,color:color.selectedValue(),...optionalField('mark', mark)};
   }
   function show(){
     preview.replaceChildren();

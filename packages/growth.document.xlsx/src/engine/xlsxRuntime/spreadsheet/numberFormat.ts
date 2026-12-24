@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxDateSystem } from './spreadsheetTypes.js';
 import { xlsxSerialToDateTime, xlsxSerialToDuration } from './dateSerial.js';
@@ -205,7 +205,7 @@ function parseNumberFormatSection(source: string, index: number) {
             else if (parsed.kind === 'locale') {
                 if (locale)
                     throw new Error(`XLSX number format section ${index + 1} contains duplicate locale declarations`);
-                locale = Object.freeze({ currency: parsed.currency, localeId: parsed.localeId });
+                locale = Object.freeze({ currency: parsed.currency, localeId: 'localeId' in parsed && typeof parsed.localeId === 'string' ? parsed.localeId : undefined });
             }
             offset = end + 1;
             continue;
@@ -277,10 +277,10 @@ function bracketToken(raw: string, content: string) {
         // The last component of "de-DE" also looks like a hex number.
         const tagged = /^\$(.*?)-((?:[a-z]{2,8}|[ix])(?:-[a-z0-9]{1,8})*(?:,[0-9a-f]{1,4})?)$/iu.exec(content);
         if (tagged?.[2] && tagged[1]!==undefined && !/^[0-9a-f]{3,}$/iu.test(tagged[2]))
-            return token('locale', raw, { currency: tagged[1], localeId: tagged[2] });
+            return token('locale', raw, { currency: tagged[1], ...optionalField('localeId', tagged[2]) });
         const separator = content.lastIndexOf('-');
         if (separator < 0 && content.length > 1)
-            return token('locale', raw, { currency: content.slice(1), localeId: undefined });
+            return token('locale', raw, { currency: content.slice(1) });
         if (separator > 0 && /^[0-9A-F]+$/iu.test(content.slice(separator + 1))) {
             return token('locale', raw, {
                 currency: content.slice(1, separator),

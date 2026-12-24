@@ -1,5 +1,5 @@
-import { itemAt } from '@mokrew/contracts/field-values';
-import type { WorkbookSourceBranch, WorkbookSourceRow, WorkbookSourceSpan, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
+import type { WorkbookSourceRow, WorkbookSourceSpan, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -14,7 +14,7 @@ type Element = { kind: 'element'; name: QName; attributes: Attribute[]; children
 type Node = Element | { kind: string };
 type Range = { start: number; end: number };
 type AttributeRange = { start: number; valueStart: number; valueEnd: number };
-type Branches = { choices: WorkbookSourceBranch[]; selected: WorkbookSourceRow['selected'] };
+
 type Entries = ReadonlyMap<string, Uint8Array>;
 type RecordRow = Omit<WorkbookSourceRow, 'source'> & { anchor: { range: Range; id: string } };
 type AttributeEntry = { node: Element; attribute: Attribute; location: AttributeRange; path: string; occurrence: number };
@@ -73,7 +73,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
       const occurrence = (occurrences.get(name) ?? 0) + 1;
       occurrences.set(name, occurrence);
       const ownerPath = path + '/' + node.name.qualifiedName + '[' + occurrence + ']';
-      yield { node, parentName, path: ownerPath, occurrence };
+      yield { node, ...optionalField('parentName', parentName), path: ownerPath, occurrence };
       yield* elements(node.children, ownerPath, name);
     }
   }
@@ -83,7 +83,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
       const { start, end } = entry.anchor.range;
       const cell = cellAddress(node);
       yield { ...entry, ...(cell ? { cell } : {}),
-        element: { parent: parentName, path, occurrence, length: end - start } };
+        element: { ...optionalField('parent', parentName), path, occurrence, length: end - start } };
     }
   }
   function* attributes(): Generator<AttributeEntry, void, void> {
@@ -120,8 +120,10 @@ function readCompatibility(bytes: Uint8Array, part: string) {
       onUnknown(_kind: string, _name: QName, node: Element, attribute?: Attribute) {
         traces.push(row('unknown', node, attribute));
       },
-      onAlternate(branches: Branches, node: Element) {
-        traces.push({ ...row('alternate', node), ...branches });
+      onAlternate({choices, selected}, node) {
+        traces.push({ ...row('alternate', node), selected, choices: choices.map(({requires, supported}) => ({
+          supported, requires: requires.map(({prefix, namespace}) => ({prefix, ...optionalField('namespace', namespace)})),
+        })) });
       },
     });
   } catch (error) { diagnostic = error instanceof Error ? error.message : String(error) }
@@ -230,7 +232,7 @@ export function workbookCompatibilityInspection() {
         const {start,end}=anchor.range;
         if (start<position) continue;
         if (start>position) break;
-        return {parts:listing.parts,part,partLength:text.length,rows:[],total:0,offset,pageSize:defaultPage,revision,
+        return {parts:listing.parts,part,partLength:text.length,rows:[],total:0,offset,pageSize:defaultPage,...optionalField('revision', revision),
           valueChunk:valueChunk(text,start,end,offset)};
       }
       throw new Error('Could not find the workbook XML element');
