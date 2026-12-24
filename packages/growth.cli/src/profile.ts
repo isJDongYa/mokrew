@@ -1,3 +1,4 @@
+import { finite, isObject, strings } from '@mokrew/contracts/field-values';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -34,6 +35,31 @@ interface ProfileState {
   submissions: Record<string, Submission>;
 }
 
+const optionalText=(value:unknown)=>value===undefined||typeof value==='string';
+function isChoice(value:unknown):value is Choice {
+  if(!isObject(value)||typeof value.providerId!=='string'||!optionalText(value.modelId))return false;
+  const {thinking}=value;
+  return thinking===undefined || thinking===null || isObject(thinking)&&optionalText(thinking.level)
+    && (thinking.mode===undefined||thinking.mode==='on'||thinking.mode==='off'||thinking.mode==='auto')
+    && (thinking.budget===undefined||finite(thinking.budget));
+}
+
+function isFocus(value:unknown):value is Focus {
+  if(!isObject(value)||typeof value.version!=='string'||!isObject(value.workspace))return false;
+  const {workspace,session}=value;
+  return typeof workspace.id==='string'&&typeof workspace.name==='string'&&optionalText(workspace.path)
+    &&optionalText(workspace.restoredFrom) && (session===undefined||isObject(session)&&typeof session.id==='string'&&typeof session.name==='string');
+}
+
+function profileState(value:unknown):value is ProfileState {
+  return isObject(value)&&optionalText(value.tree)&&optionalText(value.homeSlot)&&(value.focus===undefined||isFocus(value.focus))
+    && isObject(value.choices)&&Object.values(value.choices).every(isChoice)
+    && isObject(value.permissions)&&Object.values(value.permissions).every(mode=>mode==='read-only'||mode==='approval'||mode==='full')
+    && isObject(value.numbers)&&Object.values(value.numbers).every(strings)
+    && isObject(value.submissions)&&Object.values(value.submissions).every(item=>isObject(item)&&typeof item.requestId==='string'
+      &&finite(item.draftVersion)&&optionalText(item.focusVersion));
+}
+
 const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 const empty = (tree?: string): ProfileState => ({ tree, choices: {}, permissions: {}, numbers: {}, submissions: {} });
 export const pageKey = (workspaceId: string, sessionId?: string) => sessionId ? 'session:' + sessionId : 'home:' + workspaceId;
@@ -51,7 +77,10 @@ export class Profile {
     const schema = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'profiles'").get();
     if (!schema) return empty();
     const row = db.prepare('SELECT state FROM profiles WHERE endpoint = ?').get(this.key);
-    return row ? JSON.parse(String(row.state)) as ProfileState : empty();
+    if(!row)return empty();
+    const saved:unknown=JSON.parse(String(row.state));
+    if(!profileState(saved))throw new Error('命令行配置格式无效');
+    return saved;
   }
 
   read(tree?: string) {

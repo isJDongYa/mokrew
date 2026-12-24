@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { checkingGoal, defaultPromptId, promptVariant, providerModels, selectedModel, selectedProviderId, sessionPermissionMode, turnRequestId } from '@mokrew/contracts/schema';
 import type { AssistantStep, ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Template, TemplateSummary, Turn, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticIsLive, diagnosticMessage, receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
@@ -74,6 +75,52 @@ export interface DraftInput {
   pendingRequestId?: string;
   template?: string;
   permissionMode?: PermissionMode;
+}
+
+function permission(value: unknown): value is PermissionMode | undefined {
+  return value===undefined || value==='read-only' || value==='approval' || value==='full';
+}
+
+function submission(value: unknown): value is Submission {
+  return isObject(value) && typeof value.requestId==='string'
+    && (value.mode==='send' || value.mode==='replace' || value.mode==='steer')
+    && (value.directive===undefined || value.directive==='goal') && permission(value.permissionMode)
+    && ['submissionId','workspace','template','language','turnId'].every(key=>value[key]===undefined || typeof value[key]==='string');
+}
+
+function pending(value: unknown): value is PendingTarget {
+  return isObject(value) && typeof value.kind==='string' && typeof value.requestId==='string'
+    && typeof value.id==='string' && typeof value.version==='number' && Number.isSafeInteger(value.version)
+    && ['queued','supplement','undelivered','replacement','goal','peer'].includes(value.kind);
+}
+
+// A queue edit temporarily replaces the composer. Recover both drafts together
+// so cancelling the edit can still restore the previous text and references.
+export function readComposerDraft(input: unknown): DraftInput | undefined {
+  const seen=new Set<object>();
+  function read(value: unknown): DraftInput | undefined {
+    if (!isObject(value) || seen.has(value) || typeof value.text!=='string') return;
+    seen.add(value);
+    const draft: DraftInput={text:value.text,references:parseReferences(value.references)};
+    if(value.directive==='goal')draft.directive='goal';
+    if(typeof value.pendingRequestId==='string')draft.pendingRequestId=value.pendingRequestId;
+    if(typeof value.template==='string')draft.template=value.template;
+    if(value.permissionMode!==undefined && permission(value.permissionMode))draft.permissionMode=value.permissionMode;
+    if(isObject(value.replace) && typeof value.replace.turnId==='string' && typeof value.replace.requestId==='string')
+      draft.replace={turnId:value.replace.turnId,requestId:value.replace.requestId};
+    if(value.submission!==undefined) {
+      if(!submission(value.submission))return;
+      draft.submission=value.submission;
+    }
+    if(value.queueEdit!==undefined) {
+      if(!isObject(value.queueEdit)||!pending(value.queueEdit.target))return;
+      const previous=read(value.queueEdit.previous);
+      if(!previous)return;
+      draft.queueEdit={target:value.queueEdit.target,previous};
+    }
+    return draft;
+  }
+  try {return read(input)} catch {return}
 }
 
 export function systemPromptOption(entry: TemplateSummary, locale = 'zh-CN', boundLanguage?: string) {

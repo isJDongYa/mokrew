@@ -1,3 +1,4 @@
+import { decodeJson } from '@mokrew/contracts/json-values';
 import { markdownPalette, palettes } from '@mokrew/workbench/theme/theme';
 import type { Theme } from '@mokrew/workbench/theme/theme';
 import { codeLanguageName } from './code-languages.js';
@@ -290,7 +291,7 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
       const language = declared === 'plaintext' || declared === 'plain' ? 'text' : declared;
       if (language === 'chart') {
         try {
-          const figure = renderResultChart(JSON.parse(source));
+          const figure = decodeJson(source,renderResultChart);
           if (figure) { pre.replaceWith(figure); continue }
         } catch { /* Show the source when the chart has invalid data. */ }
       }

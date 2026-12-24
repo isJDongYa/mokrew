@@ -1,3 +1,4 @@
+import { finite, isObject } from '@mokrew/contracts/field-values';
 import type { PathEntry, PathListing, PathLocation } from '@mokrew/contracts/paths';
 import type { Label } from '../workbench-ui.js';
 import { button, element, field, icon, input, resourceIcon } from './elements.js';
@@ -35,8 +36,9 @@ const pickerSizeSteps: Record<string, [number, number]> = {
 function resizePicker(dialog: HTMLDialogElement, handle: HTMLButtonElement): () => boolean {
   let preferred: PickerSize | undefined;
   try {
-    const saved = JSON.parse(localStorage.getItem(pickerSizeKey) ?? 'null') as PickerSize | null;
-    if (saved && Number.isFinite(saved.width) && saved.width > 0 && Number.isFinite(saved.height) && saved.height > 0) preferred = saved;
+    const saved:unknown = JSON.parse(localStorage.getItem(pickerSizeKey) ?? 'null');
+    if (isObject(saved) && finite(saved.width) && saved.width > 0 && finite(saved.height) && saved.height > 0)
+      preferred = {width:saved.width,height:saved.height};
   } catch { /* The default size works without saved preferences. */ }
 
   const apply = (size?: PickerSize) => {

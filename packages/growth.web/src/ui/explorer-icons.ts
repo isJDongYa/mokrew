@@ -1,3 +1,4 @@
+import { isObject, stringFields } from '@mokrew/contracts/field-values';
 import { element, resourceIcon } from '@mokrew/workbench/ui/elements';
 
 interface FileIconTheme {
@@ -41,7 +42,11 @@ function fallbackIcon(name: string): HTMLElement {
 export function loadFileIcons(): Promise<FileIcon> {
   return fileIcons ??= fetch('/file-icons/theme.json').then(async response => {
     if (!response.ok) throw new Error('Could not load file icons');
-    const theme = await response.json() as FileIconTheme;
+    const data:unknown=await response.json();
+    if(!isObject(data)||typeof data.fallback!=='string'||!stringFields(data.fileNames)
+      ||!stringFields(data.fileExtensions)||!stringFields(data.icons))throw new Error('Invalid file icon theme');
+    const {fallback,fileNames,fileExtensions,icons}=data;
+    const theme:FileIconTheme={fallback,fileNames,fileExtensions,icons};
     return (name: string) => iconFor(theme, name);
   }).catch(() => fallbackIcon);
 }

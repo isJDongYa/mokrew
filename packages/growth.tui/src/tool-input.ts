@@ -1,3 +1,4 @@
+import { finite, isList } from '@mokrew/contracts/field-values';
 import { obj, type Obj } from '@mokrew/contracts/json-values';
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Field, SettingsHost } from './settings.js';
@@ -28,7 +29,12 @@ export function showToolInput(host: SettingsHost & { showText(title: string, lin
         if (!raw && !required.has(key)) return [];
         const type = obj(value).type;
         if (!raw && type !== 'string') throw new Error((zh ? '请填写 ' : 'Required field ') + key);
-        return [[key, type === 'integer' || type === 'number' || type === 'array' || type === 'boolean' ? JSON.parse(raw) : raw]];
+        if (type!=='integer' && type!=='number' && type!=='array' && type!=='boolean')return [[key,raw]];
+        const candidate:unknown=JSON.parse(raw);
+        if(type==='array'? !isList(candidate) : type==='boolean'?typeof candidate!=='boolean'
+          : !finite(candidate)||type==='integer'&&!Number.isInteger(candidate))
+          throw new Error((zh?'输入类型无效 ':'Invalid input type ')+key);
+        return [[key,candidate]];
       }));
       return resolve('accept', content);
     } });

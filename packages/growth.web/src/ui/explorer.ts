@@ -1,3 +1,4 @@
+import { isObject, strings } from '@mokrew/contracts/field-values';
 import { parentDirectory } from '@mokrew/contracts/file-observation';
 import type { FileReplaceReport, FileSearchReport, Workspace } from '@mokrew/contracts/schema';
 import type { Label } from '@mokrew/workbench/workbench-ui';
@@ -275,7 +276,10 @@ export function createFilePanel(app: Workbench, tab: Tab, host: HTMLElement): Pa
     }
     outlineKey = app.storage(':file-tree:' + tabKey(tab) + ':' + value.id);
     const position = Number(localStorage.getItem(outlineKey + ':scroll')) || 0;
-    try { expanded = new Set(JSON.parse(localStorage.getItem(outlineKey) ?? '[]') as string[]) }
+    try {
+      const saved:unknown=JSON.parse(localStorage.getItem(outlineKey) ?? '[]');
+      expanded=new Set(strings(saved)?saved:[]);
+    }
     catch { expanded = new Set() }
     if (reference && reference.workspaceId === value.id && reference.path.startsWith(value.path)) {
       let path = reference.path;
@@ -320,7 +324,14 @@ const searchFields = (host: HTMLFormElement, ...controls: HTMLElement[]) => {
 export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel {
   const key = app.storage(':search-input:' + tabKey(tab));
   const initial: SearchInput = { query: '', replacement: '', include: '', exclude: '', expanded: false };
-  try { Object.assign(initial, JSON.parse(localStorage.getItem(key) ?? '{}')) } catch { /* use empty fields */ }
+  try {
+    const saved:unknown=JSON.parse(localStorage.getItem(key) ?? '{}');
+    if(isObject(saved)){
+      for(const field of ['query','replacement','include','exclude'] as const)
+        if(typeof saved[field]==='string')initial[field]=saved[field];
+      if(typeof saved.expanded==='boolean')initial.expanded=saved.expanded;
+    }
+  } catch { /* use empty fields */ }
   const body = element('div', 'search-panel');
   const form = element('form', 'search-form');
   form.setAttribute('role', 'search');

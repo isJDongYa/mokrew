@@ -1,7 +1,7 @@
 import { describeTool as describe, isTerminalRun, toolTitle as titleForTool } from '@mokrew/workbench/tool-ui';
 export { approvalCapability } from '@mokrew/workbench/tool-ui';
-import { obj, str } from '@mokrew/contracts/json-values';
-import type { Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
+import { isToolResult, obj, str } from '@mokrew/contracts/json-values';
+import type { Session, ToolCall } from '@mokrew/contracts/schema';
 import { answerText } from '@mokrew/contracts/questions';
 import { toolFields, toolOutput } from './conversation-tool-output.js';
 import { resourceTarget, resultTarget, toolOperation, toolTarget } from './conversation-tool-target.js';
@@ -228,8 +228,8 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
       const pages: string[] = [];
       const reader = resultPager(app, session, result.detailResource, signal, (text, last) => {
         if (!last) { pages.push(text); return }
-        const restored = JSON.parse(pages.join('') + text) as ToolResult;
-        if (!restored || typeof restored.ok !== 'boolean' || typeof restored.text !== 'string') {
+        const restored:unknown = JSON.parse(pages.join('') + text);
+        if (!isToolResult(restored)) {
           throw new Error(app.tr('toolResultUnavailable'));
         }
         pages.length = 0;

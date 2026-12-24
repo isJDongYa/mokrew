@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { parentDirectory } from '@mokrew/contracts/file-observation';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
@@ -18,6 +19,10 @@ import type { Workbench } from './web.js';
 
 import type { WordTabPosition } from '@mokrew/contracts/desktop-bridge';
 export type { WordTabPosition } from '@mokrew/contracts/desktop-bridge';
+function viewClient(value: unknown): value is import('@mokrew/growth/sdk').ViewClient {
+  return isObject(value) && typeof value.mount==='function';
+}
+
 export interface Panel {
   wordWindowPosition?: (target:Tab) => WordTabPosition | undefined;
   wordWindowChanged?: () => void;
@@ -400,9 +405,9 @@ export function createPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel 
         app.act(async () => {
           try {
             const url = '/_ui/' + view.module + '/index.js?v=' + entry.evidence;
-            const client = await import(url) as import('@mokrew/growth/sdk').ViewClient;
+            const client:unknown = await import(url);
             signal.throwIfAborted();
-            if (typeof client.mount !== 'function') throw new Error('Growth UI 缺少 mount');
+            if (!viewClient(client)) throw new Error('Growth UI 缺少 mount');
             const cleanup = await client.mount(panel, Object.freeze({
               signal, language: app.language, path: tab.path, workspace: tab.workspaceId, readOnly: tab.readOnly,
               invoke: (input: unknown, operation = action) => app.api('growth.invoke',

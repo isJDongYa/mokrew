@@ -1,4 +1,4 @@
-import { array, integer, obj, str } from '@mokrew/contracts/json-values';
+import { array, integer, obj, str, parseJson } from '@mokrew/contracts/json-values';
 import type { ToolCall, ToolResult } from '@mokrew/contracts/schema';
 import { describeTool, terminalShellStatus } from '@mokrew/workbench/tool-ui';
 import { button, element, icon, resourceIcon } from '@mokrew/workbench/ui/elements';
@@ -413,7 +413,7 @@ export function formattedText(display: ToolDisplay, text: string): HTMLElement |
   const source = text.trim();
   if (!source) return undefined;
   if (source.startsWith('{') || source.startsWith('[')) {
-    try { return readableValue(display, JSON.parse(source)) } catch { /* A plain-text result can begin with braces. */ }
+    try { return readableValue(display, parseJson(source)) } catch { /* A plain-text result can begin with braces. */ }
   }
   return textOutput(text);
 }

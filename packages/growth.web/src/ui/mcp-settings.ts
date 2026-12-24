@@ -1,6 +1,6 @@
 import type { Snapshot } from '@mokrew/workbench/workbench-ui';
 import { errorText } from '@mokrew/contracts/schema';
-import { array, obj, str, type Obj } from '@mokrew/contracts/json-values';
+import { array, obj, str, parseJson, type Obj } from '@mokrew/contracts/json-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { invoke, output } from '@mokrew/workbench/ui/panel-tools';
 import type { Panel } from './panels.js';
@@ -105,10 +105,10 @@ export function createMcpSettings(app: Workbench, parent: HTMLElement, revealCon
         transport: transport.value, version: version.value, timeout: timeout.value ? Number(timeout.value) : undefined,
         includeTools: allowed.value.trim() ? lines(allowed.value) : null,
         excludeTools: lines(exclude.value), readOnlyTools: lines(trusted.value),
-        ...(local ? { command: command.value, args: JSON.parse(args.value || '[]'), cwd: cwd.value, confirmStart: approval.checked,
-          env: env.value.trim() ? JSON.parse(env.value) : undefined }
+        ...(local ? { command: command.value, args: parseJson(args.value || '[]'), cwd: cwd.value, confirmStart: approval.checked,
+          env: env.value.trim() ? parseJson(env.value) : undefined }
           : { url: url.value, token: token.value || undefined, clearCredential: clear.checked, oauth: oauth.value === 'yes',
-            oauthClientId: clientId.value, headers: headers.value.trim() ? JSON.parse(headers.value) : undefined }),
+            oauthClientId: clientId.value, headers: headers.value.trim() ? parseJson(headers.value) : undefined }),
       });
       await app.refresh();
       update();

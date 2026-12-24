@@ -1,3 +1,4 @@
+import { finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
 import type { Panel } from './panels.js';
@@ -5,7 +6,31 @@ import type { Panel } from './panels.js';
 type Seats = { active:string[]; counted:string[]; seats?:number; operators?:number; free?:number; reviewDue?:boolean; scope?:string; rights?:string[] };
 interface Report {
   acceptance?: {name:string; time:string};
-  orders: { order:string; holder:string; until:string; deployment:string; error?:string; internal?:Seats; special?:Seats }[];
+  orders: { order:string; holder?:string; until?:string; deployment?:string; error?:string; internal?:Seats; special?:Seats }[];
+}
+
+function isSeats(value:unknown):value is Seats {
+  if(!isObject(value)||!strings(value.active)||!strings(value.counted))return false;
+  return ['seats','operators','free'].every(key=>value[key]===undefined||finite(value[key]))
+    && (value.scope===undefined||typeof value.scope==='string') && (value.rights===undefined||strings(value.rights))
+    && (value.reviewDue===undefined||typeof value.reviewDue==='boolean');
+}
+
+function isReport(value:unknown):value is Report {
+  if(!isObject(value)||!isList(value.orders))return false;
+  const {acceptance}=value;
+  if(acceptance!==undefined&&(!isObject(acceptance)||typeof acceptance.name!=='string'||typeof acceptance.time!=='string'))return false;
+  for(const order of value.orders){
+    if(!isObject(order)||typeof order.order!=='string'
+      ||['holder','until','deployment','error'].some(key=>order[key]!==undefined&&typeof order[key]!=='string')
+      ||order.internal!==undefined&&!isSeats(order.internal)||order.special!==undefined&&!isSeats(order.special))return false;
+    if(!order.error&&(!order.holder||!order.until||!order.deployment))return false;
+  }
+  return true;
+}
+
+function isInstalled(value:unknown):value is {id:string;version:string;evidence:string}{
+  return isObject(value)&&typeof value.id==='string'&&typeof value.version==='string'&&typeof value.evidence==='string';
 }
 
 export function createLicensePanel(app:Workbench, body:HTMLElement):Panel {
@@ -78,7 +103,8 @@ export function createLicensePanel(app:Workbench, body:HTMLElement):Panel {
     save.hidden = true;
     record.hidden = true;
     if (growth && !reuse) {
-      const choices:{id:string;version:string;evidence:string}[] = await app.licenseAction({action:name},signal);
+      const choices:unknown = await app.licenseAction({action:name},signal);
+      if(!isList(choices)||!choices.every(isInstalled))throw new Error(t('组件清单无效','Invalid component list'));
       if (id !== serial || signal.aborted) return;
       installed.replaceChildren(...choices.map(c=>new Option(c.id+' '+c.version+' · '+c.evidence.slice(0,8),c.evidence)));
       if (!choices.length) {
@@ -86,14 +112,21 @@ export function createLicensePanel(app:Workbench, body:HTMLElement):Panel {
         return;
       }
     }
-    const text:string = growth ? (await app.licenseAction({action:name,evidence:installed.value},signal)).text : await read(key);
+    let text:string;
+    if(growth){
+      const notice:unknown=await app.licenseAction({action:name,evidence:installed.value},signal);
+      if(!isObject(notice)||typeof notice.text!=='string')throw new Error(t('文档无法读取','Cannot read document'));
+      text=notice.text;
+    }else text=await read(key);
     if (id !== serial || signal.aborted) return;
     installed.hidden = !growth;
     filter.hidden = !growth && name !== 'third-party' && name !== 'components';
     if (filter.hidden) reader.textContent = text;
     else {
       if (name === 'components') {
-        const inventory = JSON.parse(text);
+        const inventory:unknown = JSON.parse(text);
+        if(!isObject(inventory)||!isList(inventory.npm)||!isList(inventory.supplements)
+            ||!isList(inventory.resources)||!isList(inventory.sources))throw new Error(t('组件清单无效','Invalid component list'));
         blocks = [...inventory.npm,...inventory.supplements,...inventory.resources,...inventory.sources].map(item=>JSON.stringify(item,null,2));
       } else blocks = text.split(separator);
       find();
@@ -113,7 +146,8 @@ export function createLicensePanel(app:Workbench, body:HTMLElement):Panel {
     busy = true;
     feedback.textContent = '';
     try {
-      const report:Report = await app.licenseAction({action,...args},signal);
+      const report:unknown = await app.licenseAction({action,...args},signal);
+      if(!isReport(report))throw new Error(t('许可状态无效','Invalid license status'));
       if (signal.aborted) return;
       controls.replaceChildren(element('strong','',t('本机商业授权','Local commercial grants')));
       record.replaceChildren();
@@ -170,7 +204,9 @@ export function createLicensePanel(app:Workbench, body:HTMLElement):Panel {
           const item = file.files?.[0];
           if (!item) return;
           if (item.size > 65536) throw new Error(t('文件过大','File too large'));
-          await submit('import',{ document:JSON.parse(await item.text()) });
+          const document:unknown=JSON.parse(await item.text());
+      if(!isObject(document))throw new Error(t('凭证文件无效','Invalid grant document'));
+      await submit('import',{document});
         } catch (error) { fail(error) }
         finally { file.value = '' }
       };
@@ -182,11 +218,13 @@ export function createLicensePanel(app:Workbench, body:HTMLElement):Panel {
     } finally { busy = false }
   }
   async function open() {
-    const info = JSON.parse(await read('source'));
+    const info:unknown = JSON.parse(await read('source'));
+    if(!isObject(info)||typeof info.version!=='string'||typeof info.termsId!=='string'||typeof info.repository!=='string'
+        ||typeof info.source!=='string'||typeof info.contact!=='string')throw new Error(t('许可信息无效','Invalid license information'));
     if (info.status === 'effective') termsId = info.termsId;
     identity.append(element('strong','', 'Mokrew '+info.version),element('span','muted','© 2026 陈建东 · Chen Jiandong'));
     const links = element('div','legal-toolbar');
-    for (const [url,label] of [[info.repository,t('官方 GitHub','Official GitHub')],[info.source,info.sourceType === 'working-copy' ? t('索取本地构建源码','Request build source') : t('对应源码','Source code')],[info.contact,t('授权联系','Licensing contact')]]) {
+    for (const [url,label] of [[info.repository,t('官方 GitHub','Official GitHub')],[info.source,info.sourceType === 'working-copy' ? t('索取本地构建源码','Request build source') : t('对应源码','Source code')],[info.contact,t('授权联系','Licensing contact')]] as const) {
       const link = element('a','legal-link',label);
       link.href = url;
       link.target = '_blank';

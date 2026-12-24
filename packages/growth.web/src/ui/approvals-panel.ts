@@ -1,3 +1,4 @@
+import { strings } from '@mokrew/contracts/field-values';
 import type { ApprovalRule } from '@mokrew/contracts/schema';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
@@ -102,7 +103,10 @@ export function createApprovalsPanel(app: Workbench, tab: Tab, host: HTMLElement
     const key = workspace && app.storage(':approval-folds:' + tabKey({ ...tab, workspaceId: workspace.id }));
     if (key !== foldKey) {
       foldKey = key;
-      try { folded = new Set(key ? JSON.parse(localStorage.getItem(key) ?? '[]') as string[] : []) }
+      try {
+        const saved:unknown=JSON.parse(key ? localStorage.getItem(key) ?? '[]' : '[]');
+        folded=new Set(strings(saved)?saved:[]);
+      }
       catch { folded = new Set() }
     }
     if (!workspace) {

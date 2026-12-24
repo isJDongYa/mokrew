@@ -203,7 +203,7 @@ export class AccountControl {
     this.setupLogin = this.onboarding;
     // Reserve the tab during the click so browser popup protection can stay enabled.
     const tab = window.mokrew ? null : window.open('about:blank', '_blank');
-    if (tab) tab.opener = null;
+    if (tab) Object.assign(tab,{opener:null});
     let used = false;
     try {
       const state = await this.request('account.login');

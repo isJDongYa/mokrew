@@ -1,3 +1,4 @@
+import { finite, isObject } from '@mokrew/contracts/field-values';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
@@ -19,8 +20,15 @@ export function unsupportedFile(app: Workbench, name: string): HTMLElement {
 export function createImageView(app: Workbench, tab: Tab, host: HTMLElement, load: Loader): Panel {
   host.classList.add('image-pane');
   const storage = app.storage(':image:' + tabKey(tab));
-  let previous: Partial<ViewState> = {};
-  try { previous = JSON.parse(localStorage.getItem(storage) || '{}') ?? {} } catch { /* Use the defaults. */ }
+  const previous: Partial<ViewState> = {};
+  try {
+    const saved:unknown=JSON.parse(localStorage.getItem(storage) || '{}');
+    if(isObject(saved)){
+      if(finite(saved.zoom))previous.zoom=saved.zoom;
+      if(typeof saved.fit==='boolean')previous.fit=saved.fit;
+      if(finite(saved.page))previous.page=saved.page;
+    }
+  } catch { /* Use the defaults. */ }
   const state: ViewState = {
     zoom: Math.min(maxZoom, Math.max(minZoom, Number(previous.zoom) || 100)),
     fit: previous.fit !== false,

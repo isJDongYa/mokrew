@@ -18,7 +18,7 @@ export function createMcpInputCard(app: Workbench) {
     const read = new Map<string, () => unknown>();
     const resolve = (action: string) => app.api('mcp.input.resolve', { id: request.id, action,
       content: action === 'accept' && request.kind === 'form'
-        ? Object.fromEntries([...read].map(([name, value]) => [name, value()]).filter(([, value]) => value !== undefined)) : undefined });
+        ? Object.fromEntries([...read].map(([name, value]): [string,unknown] => [name, value()]).filter(([, value]) => value !== undefined)) : undefined });
     const dialog = mcpDialog(app, request.server + ' · ' + copy('需要输入', 'Input required'),
       request.kind === 'url' ? copy('已完成', 'Done') : app.tr('confirm'), () => resolve('accept'));
     dialog.content.append(element('p', '', request.message));

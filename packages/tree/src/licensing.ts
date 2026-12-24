@@ -1,3 +1,4 @@
+import { isList, isObject, stringFields } from '@mokrew/contracts/field-values';
 import { existsSync, mkdirSync, readFileSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { atomicWrite } from '@mokrew/storage';
@@ -18,9 +19,49 @@ export function licenseText(key: string, release = installation()): string | und
   if (path) return readFileSync(release.legalMaterial(path),'utf8');
 }
 
-type Event = { action:'add'|'remove'|'replace'; time:string; operator:string; next?:string; reason?:string; kind:'internal'|'special' };
+export function licenseInfo(release = installation()): LicenseInfo {
+  const source=licenseText('source',release);
+  if(!source)throw new Error('缺少许可信息');
+  const data:unknown=JSON.parse(source);
+  if(!isObject(data)||typeof data.version!=='string'||typeof data.licenseVersion!=='string'
+      ||typeof data.termsId!=='string'||typeof data.repository!=='string'||typeof data.source!=='string'
+      ||typeof data.contact!=='string'||(data.status!=='effective'&&data.status!=='review')||!stringFields(data.issuers))
+    throw new Error('许可信息无效');
+  const {version,licenseVersion,termsId,repository,source:location,contact,status,issuers}=data;
+  return {version,licenseVersion,termsId,repository,source:location,contact,status,issuers};
+}
+
+type Event = { time:string; operator:string; kind:'internal'|'special' } &
+  ({ action:'add'|'remove' } | { action:'replace'; next:string; reason:string });
 type Acceptance = { name:string; authority:string; termsId:string; version:string; time:string; action:'accept'; language:string };
 type Data = { acceptances:Acceptance[]; orders:Record<string,{document:unknown; events:Event[]}> };
+function validLedger(value:unknown):value is Data {
+  if(!isObject(value)||!isList(value.acceptances)||!isObject(value.orders))return false;
+  for(const entry of value.acceptances){
+    if(!isObject(entry)||entry.action!=='accept'||typeof entry.name!=='string'||typeof entry.authority!=='string'
+        ||typeof entry.termsId!=='string'||typeof entry.version!=='string'||typeof entry.time!=='string'
+        ||typeof entry.language!=='string')return false;
+  }
+  for(const order of Object.values(value.orders)) {
+    if(!isObject(order)||!Object.hasOwn(order,'document')||!isList(order.events))return false;
+    for(const event of order.events){
+      if(!isObject(event)||typeof event.operator!=='string'||typeof event.time!=='string'
+          ||(event.kind!=='internal'&&event.kind!=='special'))return false;
+      if(event.action==='replace'){
+        if(typeof event.next!=='string'||typeof event.reason!=='string')return false;
+      }else if(event.action!=='add'&&event.action!=='remove')return false;
+    }
+  }
+  return true;
+}
+
+function loadLedger(file:string):Data {
+  if(!existsSync(file))return {acceptances:[],orders:{}};
+  const value:unknown=JSON.parse(readFileSync(file,'utf8'));
+  if(!validLedger(value))throw new Error('本机许可记录格式无效');
+  return value;
+}
+
 const stamp = (time: number) => new Date(time + 8 * 3600000).toISOString().slice(0,7);
 function seats(events: Event[], kind: Event['kind'], now: number) {
   const active = new Set<string>(), counted = new Set<string>(), replaced = new Set<string>();
@@ -33,7 +74,7 @@ function seats(events: Event[], kind: Event['kind'], now: number) {
     else {
       active.delete(entry.operator);
       if (entry.action === 'replace') {
-        active.add(entry.next!);
+        active.add(entry.next);
         if (current) { counted.delete(entry.operator); replaced.add(entry.operator) }
       }
     }
@@ -66,7 +107,7 @@ export function licensing(directory:string, info:LicenseInfo, request:Record<str
     mkdirSync(lock,{mode:0o700});
   }
   try {
-    const data:Data = existsSync(file) ? JSON.parse(readFileSync(file,'utf8')) : {acceptances:[],orders:{}};
+    const data=loadLedger(file);
     const orders = data.orders;
     function valid(key:string) {
       if (!Object.hasOwn(orders,key)) throw new Error('无此订单');

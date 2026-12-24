@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { isObject } from '@mokrew/contracts/field-values';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import type { AccountStatus } from '@mokrew/contracts/account';
@@ -24,6 +25,10 @@ import { licenseCommand } from './license.js';
 import { findCommand, help, usage } from './command-line.js';
 
 type Command = typeof commands[number];
+
+function tuiLauncher(value:unknown):value is {runTui():Promise<void>} {
+  return isObject(value)&&typeof value.runTui==='function';
+}
 
 function parse(command: Command, args: string[]): Input {
   const positional: string[] = [];
@@ -181,8 +186,9 @@ async function main(args: string[]): Promise<number> {
   if (group === 'tui') {
     if (input.json || !process.stdin.isTTY || !process.stdout.isTTY) throw new Error('请在交互式终端运行 mokrew tui');
     const path = installation().launcher('tui');
-    const { runTui } = await import(pathToFileURL(path).href) as { runTui(): Promise<void> };
-    await runTui();
+    const launcher:unknown=await import(pathToFileURL(path).href);
+    if(!tuiLauncher(launcher))throw new Error('TUI 启动入口无效');
+    await launcher.runTui();
     return 0;
   }
 

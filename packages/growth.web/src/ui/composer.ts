@@ -1,3 +1,4 @@
+import { decodeJson } from '@mokrew/contracts/json-values';
 import { createQueueBar } from './composer-queue.js';
 import { activeTurn, canSteer, keepQueueEdit, staleQueueEdit, queueEditCommand, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission, composerPermissions as permissions,
   confirmSubmission, hasComposerContent, prepareSubmission, submittingDraft, withoutSubmission } from '@mokrew/workbench/session-ui';
@@ -816,7 +817,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     event.stopPropagation();
     delete editor.dataset.dragging;
     const internal = event.dataTransfer.getData(referenceTransfer);
-    if (internal) app.act(() => appendReferences(parseReferences(JSON.parse(internal))));
+    if (internal) app.act(() => appendReferences(decodeJson(internal,parseReferences)));
     else void dropLocalPaths(event.dataTransfer).catch(error => app.alert(error));
   });
   draft.update = update;

@@ -1,3 +1,4 @@
+import { parseJson } from '@mokrew/contracts/json-values';
 import { createInterface } from 'node:readline/promises';
 import { pendingMessages, queueCommand, type PendingAction } from '@mokrew/contracts/pending';
 import { resolve } from 'node:path';
@@ -837,7 +838,7 @@ export const commands = [
         const [first, action, body] = input.positional;
         const path = fromPath && first ? context.remote || /^https:\/\//iu.test(first) ? first : resolve(first) : undefined;
         const data = await context.call('growth.' + operation, operation === 'invoke'
-          ? { growth: first, action, input: body && JSON.parse(body) }
+          ? { growth: first, action, input: body && parseJson(body) }
           : { path, evidence: fromPath ? value(input, 'digest') : first, replace: value(input, 'replace'),
             development: input.flags.has('dev'), trust: input.flags.has('trust'), grant: input.flags.has('grant'), enable: !input.flags.has('inactive') });
         return show(data, JSON.stringify(data, null, 2));

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,7 +23,7 @@ import { withTuiFramework } from '@mokrew/tree/startup';
 import { activeTurn, canSteer, editQueuedDraft, keepQueueEdit, pendingLabels, queueEditCommand, staleQueueEdit,
   composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
   composerPermissions, confirmSubmission, goalStateLabel, hasComposerContent, prepareSubmission, readSystemPrompt, resolveSessionHome,
-  selectedSystemPrompt, sessionInputs, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
+  readComposerDraft, selectedSystemPrompt, sessionInputs, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
 import { archivedSessionTreeRows, followEvents, sessionDraftKey, sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { SessionTreeRow } from '@mokrew/workbench/workbench';
@@ -57,6 +58,46 @@ type Position = Pages & { anchor?: { id: string; inset: number; row?: number }; 
 type Preference = { page: Page; session?: string; workspace?: string; folds: string[]; archiveFolds: string[];
   homeModels?: Record<string, ModelSelection>;
   positions?: Record<string, Position>; lang?: string; theme?: 'light' | 'dark' };
+function isPosition(value:unknown):value is Position {
+  if(!isObject(value)||!finite(value.v)||!finite(value.h)||(value.follow!==undefined&&typeof value.follow!=='boolean')
+      ||(value.leading!==undefined&&!finite(value.leading)))return false;
+  const {anchor}=value;
+  return anchor===undefined || isObject(anchor)&&typeof anchor.id==='string'&&finite(anchor.inset)
+    &&(anchor.row===undefined||finite(anchor.row));
+}
+
+function isSelection(value:unknown):value is ModelSelection {
+  if(!isObject(value)||typeof value.modelId!=='string'||typeof value.providerId!=='string')return false;
+  const {thinking}=value;
+  return thinking===undefined || isObject(thinking) && (thinking.level===undefined||typeof thinking.level==='string')
+    && (thinking.mode===undefined||thinking.mode==='on'||thinking.mode==='off'||thinking.mode==='auto')
+    && (thinking.budget===undefined||finite(thinking.budget));
+}
+
+function preferences(value:unknown):Partial<Preference> {
+  if(!isObject(value))return {};
+  const page=pageLabels.find(([id])=>id===value.page)?.[0];
+  if(!page)return {};
+  const result:Partial<Preference>={page};
+  if(typeof value.session==='string')result.session=value.session;
+  if(typeof value.workspace==='string')result.workspace=value.workspace;
+  if(typeof value.lang==='string')result.lang=value.lang;
+  if(value.theme==='dark'||value.theme==='light')result.theme=value.theme;
+  if(strings(value.folds))result.folds=value.folds;
+  if(strings(value.archiveFolds))result.archiveFolds=value.archiveFolds;
+  if(isObject(value.positions)){
+    const positions:Record<string,Position>={};
+    for(const [key,item] of Object.entries(value.positions))if(isPosition(item))positions[key]=item;
+    result.positions=positions;
+  }
+  if(isObject(value.homeModels)){
+    const models:Record<string,ModelSelection>={};
+    for(const [key,item] of Object.entries(value.homeModels))if(isSelection(item))models[key]=item;
+    result.homeModels=models;
+  }
+  return result;
+}
+
 type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string; anchor?: string; turnId?: string;
   command?: CommandPalette; dropdown?: Dropdown; approval?: ApprovalPanel; questions?: QuestionPanel };
 type CommandPalette = { editor: TuiTextEditor; selection: PanelSelection; error?: string };
@@ -135,8 +176,8 @@ class Tui {
     this.restoreDrafts();
     try {
       if (!existsSync(path)) return;
-      const saved: Partial<Preference> = JSON.parse(readFileSync(path, 'utf8'));
-      if (saved.page && pageLabels.some(([id]) => id === saved.page)) this.preference = { ...this.preference, ...saved };
+      const saved:unknown=JSON.parse(readFileSync(path,'utf8'));
+      this.preference = { ...this.preference, ...preferences(saved) };
     } catch { /* The default session tree is available without preferences. */ }
   }
 
@@ -211,7 +252,9 @@ class Tui {
       if (record.kind !== 'composer' || this.pendingDrafts.has(record.slot) || this.draftWrites.has(record.slot) || this.dirtyDrafts.has(record.slot)) continue;
       if (this.editing?.composer && record.slot === this.draftKey()) continue;
       if (record.revision < (this.draftRevisions.get(record.slot) ?? 0)) continue;
-      this.drafts.set(record.slot, record.value as unknown as DraftInput);
+      const draft=readComposerDraft(record.value);
+      if(!draft)continue;
+      this.drafts.set(record.slot, draft);
       this.draftRevisions.set(record.slot, record.revision);
     }
   }
@@ -221,10 +264,17 @@ class Tui {
     const file = this.path + '.drafts';
     if (!existsSync(file)) return;
     try {
-      for (const write of JSON.parse(readFileSync(file, 'utf8')) as RecoveryDraft[]) {
-        if (!write.slot || typeof write.value?.text !== 'string' || !Number.isSafeInteger(write.composerRevision)) continue;
+      const saved:unknown=JSON.parse(readFileSync(file, 'utf8'));
+      if(!isList(saved))throw new Error('Invalid composer draft list');
+      for (const item of saved) {
+        if(!isObject(item)||typeof item.slot!=='string'||!item.slot||!finite(item.composerRevision)
+            ||!Number.isSafeInteger(item.composerRevision))continue;
+        const value=readComposerDraft(item.value);
+        if(!value)continue;
+        const write:RecoveryDraft={slot:item.slot,value,composerRevision:item.composerRevision};
+        if(typeof item.session==='string')write.session=item.session;
+        if(typeof item.workspace==='string')write.workspace=item.workspace;
         if (!write.session && write.slot === 'new') write.slot = sessionDraftKey(write);
-        write.value.references = parseReferences(write.value.references);
         this.unsynced.set(write.slot, write);
         this.dirtyDrafts.set(write.slot, write);
         this.drafts.set(write.slot, write.value);
@@ -345,7 +395,9 @@ class Tui {
       const command = saving ? queueEditCommand(session.id, draft) : queueCommand(session, action, item, position);
       const result = await this.call<{ restored?: WorkbenchRecord }>('message.queue', { ...command, destination: 'composer', draftRevision });
       if (result.restored) {
-        this.restoreEditor(result.restored.value as unknown as DraftInput, result.restored.revision);
+        const restored=readComposerDraft(result.restored.value);
+        if(!restored)throw new Error(this.tr('draftRecoveryFailed'));
+        this.restoreEditor(restored, result.restored.revision);
         if (saving) this.notify(this.tr('queueSaved'));
       }
       await this.refresh();
