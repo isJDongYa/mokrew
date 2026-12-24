@@ -1,3 +1,4 @@
+import { omitUndefined } from '@mokrew/contracts/field-values';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -50,7 +51,7 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
         const id=String(callbacks.size);
         callbacks.set(id,fn);
         if (checked !== undefined) checkable.add(id);
-        return {label,id,enabled:!disabled&&enabled,shortcut,checked,radio};
+        return omitUndefined({label,id,enabled:!disabled&&enabled,shortcut,checked,radio});
       };
       const group=(label:string,children:Entry[]):Entry=>({label,children});
       // A menu refresh reads each current tab once. Never retain the index

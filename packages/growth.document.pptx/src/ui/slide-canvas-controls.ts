@@ -3,7 +3,7 @@ import { previewFrame, pointerSurfaceDeactivated, trackPointer } from '@mokrew/w
 import type { DrawingGeometrySource } from '@mokrew/document/drawing/shape-geometry-core';
 import { isStraightDrawingLinePreset, snapDrawingLineEndpoint } from '@mokrew/document/drawing/drawing-line';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -134,7 +134,7 @@ export function mountSlideDrawingTool(paper: HTMLElement, size: { width: number;
 export function slideTargets(items: Fields[], parent?: Fields, depth = 0, frontFirst = false): Target[] {
   const siblings = frontFirst ? items.toReversed() : items;
   return siblings.flatMap(shape => [
-    { shape, parent, depth }, ...slideTargets(records(shape.children), shape, depth + 1, frontFirst),
+    { shape, ...optionalField('parent', parent), depth }, ...slideTargets(records(shape.children), shape, depth + 1, frontFirst),
   ]);
 }
 

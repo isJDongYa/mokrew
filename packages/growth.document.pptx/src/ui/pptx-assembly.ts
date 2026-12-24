@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { finite, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { isJsonValue } from '@mokrew/contracts/json-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
@@ -88,7 +89,7 @@ export function openPresentationAssembly(app: Workbench, tab: Tab, id: string, p
   const show=input(t('完成后打开输出目录','Show folder after completion'),'','checkbox');
   let limit=120, reveal=false;
   const browse=(value:string, confirm:(dir:string)=>void) => openPathPicker(app, {
-    kind:'directory', workspace, initialDirectory:value || undefined,
+    kind:'directory', ...optionalField('workspace', workspace), ...optionalField('initialDirectory', value || undefined),
     title:t('选择输出目录','Choose an output directory'),accept:app.tr('confirm'),
     confirm:async ([p])=>confirm(p),
   });
@@ -116,7 +117,7 @@ export function openPresentationAssembly(app: Workbench, tab: Tab, id: string, p
     settings.showModal();
   },undefined,'flat-button');
   const add=textButton(t('添加演示文稿','Add presentations'),()=>{
-    openPathPicker(app, {kind:'file',multiple:true,workspace,title:t('添加演示文稿','Add presentations'),accept:app.tr('confirm'),
+    openPathPicker(app, {kind:'file',multiple:true,...optionalField('workspace', workspace),title:t('添加演示文稿','Add presentations'),accept:app.tr('confirm'),
       confirm:async paths=>{
         for (const path of paths) {
           if(!/\.pptx$/iu.test(path)) throw new Error(t('请选择 PPTX 文件','Select a PPTX file'));
@@ -252,7 +253,7 @@ function refresh() {
         files.append(entry);
       }
       status.textContent=t('已完成 ','Completed ')+completed+' / '+tasks.length;
-      if(reveal) openPathPicker(app, {kind:'file',workspace,initialDirectory:outputFolder,
+      if(reveal) openPathPicker(app, {kind:'file',...optionalField('workspace', workspace),initialDirectory:outputFolder,
         title:t('输出目录','Output directory'),accept:t('打开','Open'),
         confirm:async ([path])=>{close();await app.openPath(path,workspace,undefined,tab)},
       });

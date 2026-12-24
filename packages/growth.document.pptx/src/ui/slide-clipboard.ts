@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import { slidePasteModes, type SlideClipboardText, type SlidePasteMode } from './slide-clipboard-text.js';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -35,7 +35,7 @@ export async function writeSlideNativeClipboard(app: Workbench, plain: string,
       'text/plain': new Blob([plain], { type: 'text/plain' }),
       [marker]: new Blob([token], { type: 'application/x-mokrew-presentation-selection' }),
     })]);
-    selections.set(app, { token, data, preview: preview?.().catch(() => undefined) });
+    selections.set(app, { token, data, ...optionalField('preview', preview?.().catch(() => undefined)) });
     return true;
   });
   writing.set(app, pending);
@@ -53,7 +53,11 @@ export async function readSlideClipboard(app: Workbench, includePicture = false)
   for (const item of items) {
     if (current && item.types.includes(marker) && await (await item.getType(marker)).text() === current.token) {
       result.native = current.data;
-      if (includePicture) result.image = await current.preview;
+      if (includePicture) {
+        const image = await current.preview;
+        if (image !== undefined) result.image = image;
+        else delete result.image;
+      }
     }
     if (!result.plain && item.types.includes('text/plain')) result.plain = await (await item.getType('text/plain')).text();
     if (!result.html && item.types.includes('text/html')) result.html = await (await item.getType('text/html')).text();

@@ -1,5 +1,5 @@
 import { button, cursor, element } from '@mokrew/workbench/ui/elements';
-import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { slideGroupTarget, slideSelectionRoots, slideShapeBounds, slideTargets, suppressSlideGestureClick } from './slide-canvas-controls.js';
@@ -252,9 +252,9 @@ export function mountSlideMove(node: HTMLElement, surface: HTMLElement, slide: F
         };
         const selectedEdges: MoveEdges = { x: edges('x'), y: edges('y') };
         const primary = members.length > 1 ? members.find(item => item.key === selected.at(-1))?.edges : undefined;
-        const snap = slideMoveSnapping({ moving: selectedEdges, primary, peers, size: limits, scale, references: fixedAt,
+        const snap = slideMoveSnapping({ moving: selectedEdges, ...optionalField('primary', primary), peers, size: limits, scale, references: fixedAt,
           smart: settings.snapToObjects === true,
-          grid: settings.snapToGrid === true ? { x: numeric(spacing.width), y: numeric(spacing.height) } : undefined });
+          ...optionalField('grid', settings.snapToGrid === true ? { x: numeric(spacing.width), y: numeric(spacing.height) } : undefined) });
         return { selectedEdges, snap };
       }
       const copyLayout = layout(moving);

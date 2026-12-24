@@ -1,4 +1,4 @@
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import type { SlideEditorCursor } from './slide-editor-host.js';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -55,11 +55,11 @@ export function createSlideTextRecovery(cursor: SlideEditorCursor, host: Recover
     const key = slideDraftKey(address, source);
     const initial = drafts.get(key);
     const retainDraft = (draft: SlideInlineDraft) => {
-      drafts.retain({ documentId: id, key, address, draft, placementBounds });
+      drafts.retain({ documentId: id, key, address, draft, ...optionalField('placementBounds', placementBounds) });
       host.changed();
     };
     return {
-      recovery: initial?.draft,
+      ...(initial ? { recovery: initial.draft } : {}),
       retainDraft,
       onDiscard: () => { if (initial) forgetSlideTextDraft(initial) },
       commit: (draft: SlideInlineDraft) => {

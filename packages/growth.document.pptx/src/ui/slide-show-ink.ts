@@ -1,4 +1,4 @@
-import { itemAt } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt } from '@mokrew/contracts/field-values';
 import type { SlideInkBrush, SlideStroke } from './slide-ink.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
@@ -70,7 +70,7 @@ export function showPens(stage: HTMLElement, local:(caption: Caption)=>string, s
     if (mode==='watercolor') return {color,width:6,highlighter:true,transparency:40};
     if (mode==='highlighter') return {color:tone(),width:14,highlighter:true};
     const outline=mode==='line'||mode==='rectangle'||mode==='ellipse'?mode:undefined;
-    return {color,width:2.5,outline};
+    return {color,width:2.5,...optionalField('outline', outline)};
   }
   const choice=(label:Caption,key?:Mode):ShowTool=>({label:local(label),run:()=>use(key),selected:mode===key});
   function palette(selected:string,update:(v:string)=>void) {

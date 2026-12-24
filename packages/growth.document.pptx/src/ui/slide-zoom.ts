@@ -95,7 +95,7 @@ export function connectSlideZoom(app: Workbench, viewport: HTMLElement, signal: 
   viewport.addEventListener('touchend', endPinch, { signal });
   viewport.addEventListener('touchcancel', endPinch, { signal });
   return {
-    extraField: upper,
+    ...(upper ? { extraField: upper } : {}),
     sync() { fit?.setAttribute('aria-pressed', String(read().mode === 'page')) },
   };
 }

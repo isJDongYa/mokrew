@@ -168,7 +168,7 @@ export function mountSlideNotesPane(app: Workbench, pane: HTMLElement,
     draft.pending = apply(draft.id, paragraphs, draft.expected).then(() => {
       draft.expected = paragraphs;
       if (sameNoteParagraphs(noteDraftParagraphs(draft), paragraphs)) drafts.delete(draft.id);
-    }).finally(() => { draft.pending = undefined });
+    }).finally(() => { delete draft.pending });
     return draft.pending;
   }
 

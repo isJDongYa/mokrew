@@ -37,7 +37,7 @@ import { slideTextOutlineWidth } from './slide-text-paint.js';
 import { slideShapeOutline } from './slide-shape-outline.js';
 import { type SlideColor } from './slide-color-picker.js';
 import { pptxPlaceholderContent, type PptxPlaceholderContent } from '@mokrew/pptx-shared/pptx-placeholders';
-import { tableKeys, itemAt, isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
+import { optionalField, tableKeys, itemAt, isList, numeric, object, records, solidColor, stringValue } from '@mokrew/contracts/field-values';
 import { encodeBase64, type Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeOption, OfficeTab } from '@mokrew/document/ui/office-ribbon';
@@ -343,7 +343,8 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const dated = records(object(footerDate?.textBody).paragraphs).some(p =>
     records(p.runs).some(run => stringValue(run.fieldType).startsWith('datetime')));
   const pageNumber = records(slide?.elements).some(shape => object(shape.placeholder).type === 'sldNum');
-  const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, options });
+  const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]): OfficeField =>
+    ({ id, label, value, type, ...(options ? { options } : {}) });
   const masterPartPath = stringValue(object(slide?.master).partPath);
   const slideMaster = records(presentation.masters).find(master => master.partPath === masterPartPath);
   const masterTheme = object(slideMaster?.theme);
@@ -882,7 +883,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     return tools.action(caption, icon, anchor => openSlideContentPicker(view, anchor, kind, command => {
       return tools.dispatch({ ...command, slideId, ...(placeholderId ? { placeholderId } : { bounds }) });
     },object(object(slide?.theme).colors),kind === 'table' && !placeholderId
-      ? (rows,columns,headerScheme)=>canvas.draw({ kind: 'table', rows, columns, headerScheme }) : undefined), { disabled: !slideId, ...(kind === 'table' ? { pressed: canvas.drawing?.kind === 'table' } : {}) });
+      ? (rows,columns,headerScheme)=>canvas.draw({ kind: 'table', rows, columns, ...optionalField('headerScheme', headerScheme) }) : undefined), { disabled: !slideId, ...(kind === 'table' ? { pressed: canvas.drawing?.kind === 'table' } : {}) });
   };
   const nextShapeId = () => {
     const ids = slideTargets(records(slide?.elements)).map(({ shape }) => Number(shape.id)).filter(Number.isSafeInteger);
@@ -947,7 +948,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       openSlideLayoutPicker(tools, layoutChoices, presentation,
         availableLayouts.filter(layout => layout.partPath !== blankLayout?.partPath), addWithLayout,
         { current: previousLayout === blankLayout?.partPath ? '' : previousLayout,
-          blank: availableLayouts.length ? blankLayout ?? {} : undefined,
+          ...optionalField('blank', availableLayouts.length ? blankLayout ?? {} : undefined),
           nested: Boolean(layoutChoices.closest('.office-group-popup')),
           onClose: () => layoutChoices.setAttribute('aria-expanded', 'false'), fromFile: () => canvas.importFromFile(anchor),
           fromTemplate: () => canvas.importFromFile(anchor, true) });
@@ -1006,7 +1007,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       let reset: (() => void) | undefined;
       const clear = () => { reset?.(); reset = undefined };
       const picker = slideColorPicker(tools.app, {
-        ...palette, theme: object(canvas.currentSlide().theme), sample:palette.shortcut!=='highlight'&&(palette.shortcut || palette.text) ? canvas.pickSlideColor : undefined,
+        ...palette, theme: object(canvas.currentSlide().theme), ...optionalField('sample', palette.shortcut!=='highlight'&&(palette.shortcut || palette.text) ? canvas.pickSlideColor : undefined),
         choose: paint => {
           tools.app.popups.close();
           rememberSlideColor(tools.app, paint);
@@ -1064,14 +1065,14 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     const combo = (caption: Caption, value: string | null | undefined, options: readonly OfficeOption[],
       parse: (value: string) => string | undefined, invalid: Caption, style: (value: string) => Fields | undefined) => slideFormatCombo({
       popups: tools.app.popups, label: tools.label(caption), value: value ?? '',
-      placeholder: value === null ? tools.label(mixedCaption) : undefined,
+      ...optionalField('placeholder', value === null ? tools.label(mixedCaption) : undefined),
       items: [...(options === typefaces ? themeFamilies : []),...options.map(([name]) => name)], parse, invalid: tools.label(invalid),
-      fontHint: options !== typefaces ? undefined : family=> [
+      ...(options === typefaces ? { fontHint: (family: string) => [
         ...(family===value ? [tools.label(['当前','Current'])] : []),
         ...(themeFamilies.includes(family) ? [tools.label(['主题字体','Theme'])] : []),
-      ].join(' · '),
+      ].join(' · ') } : {}),
       preview: picked => canvas.formatting.preview(picked ? style(picked) : undefined),
-      apply: enabled ? picked => { const change = style(picked); if (change) return applyFormat(change) } : undefined,
+      ...(enabled ? { apply(picked: string) { const change = style(picked); if (change) return applyFormat(change) } } : {}),
       focus: canvas.formatting.begin, cancel: canvas.formatting.focus, settled: canvas.formatting.settled,
     });
     const toggle = (caption: Caption, glyph: string, value: boolean | null | undefined, style: Fields, key?: string) => {
@@ -1115,7 +1116,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       toggle(['下标', 'Subscript'], 'subscript', lowered, { baseline: lowered === true ? 0 : -25 }),
       colorControl(['文字颜色', 'Font color'], textColor,
         enabled ? value => applyFormat({ color: value.toUpperCase() }) : undefined, 'type', {
-          shortcut:'font', current: activeColor, automatic: true, noFill:true, transparency: true, text: true,
+          shortcut:'font', ...optionalField('current', activeColor), automatic: true, noFill:true, transparency: true, text: true,
           apply: paint => applyFormat({textPaint:paint.kind==='automatic'?{kind:'inherit'}:paint}),
           preview: paint => {
             if (paint.kind !== 'solid') return;
@@ -1126,7 +1127,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       colorControl(['文字高亮', 'Text highlight'], highlight === null ? null : highlight || '#fff087',
         enabled ? value => applyFormat({ highlight: value }) : undefined, 'highlighter',{
           shortcut:'highlight', text:true, clearHighlight:true,
-          current:highlight?{kind:'solid',color:highlight}:undefined,
+          ...optionalField('current', highlight?{kind:'solid',color:highlight}:undefined),
           apply:paint=>applyFormat({highlight:paint.kind==='solid'?paint.color:null}),
           preview:paint=>{
             if(paint.kind!=='solid')return;
@@ -1145,7 +1146,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     const width = characterOutline.kind === 'solid' ? characterOutline.width : numeric(characterOutline.width) || 1;
     const control = colorControl(['文字轮廓颜色','Text outline color'],solidColor(characterOutline.color),
       canFormat ? color=>applyFormat({textOutline:{kind:'solid',color,width}}) : undefined,'pen-tool',{
-        current:slidePaletteColor(characterOutline), text:true, transparency:true,
+        ...optionalField('current', slidePaletteColor(characterOutline)), text:true, transparency:true,
         apply:paint=>{ if (paint.kind==='solid') applyFormat({textOutline:{...paint,width}}) },
         preview:paint=>{
           if (paint.kind!=='solid') return;
@@ -1665,13 +1666,13 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
   const shapeColors = () => [
     colorControl(['形状填充', 'Shape fill'], fillShapes ? sharedValue(target.shapes, item => solidColor(item.fill).toUpperCase()) : undefined,
       fillShapes ? value => runCommand(paintShapes({ fill: { color: value } })) : undefined, 'paint-bucket', {
-        shortcut:'fill', current: keys.length === 1 ? slidePaletteColor(object(shape?.fill)) : undefined, noFill: true, transparency: true,
+        shortcut:'fill', ...optionalField('current', keys.length === 1 ? slidePaletteColor(object(shape?.fill)) : undefined), noFill: true, transparency: true,
         apply: paint => runCommand(paintShapes({ fill: paint.kind === 'solid' ? paint : null })),
         preview: paint => canvas.previewObjectColor('fill', paint),
       }),
     colorControl(['形状轮廓', 'Shape outline'], outlineShapes ? sharedValue(target.shapes, item => solidColor(object(item.line).color).toUpperCase()) : undefined,
       outlineShapes ? value => runCommand(paintShapeOutline({color:value})) : undefined, 'pen-line', {
-        shortcut:'line', current: keys.length === 1 ? slidePaletteColor(object(shape?.line)) : undefined, transparency: true,
+        shortcut:'line', ...optionalField('current', keys.length === 1 ? slidePaletteColor(object(shape?.line)) : undefined), transparency: true,
         apply: paint => { if (paint.kind === 'solid') runCommand(paintShapeOutline(paint)) },
         preview: paint => canvas.previewObjectColor('line', paint),
       }),
@@ -2413,12 +2414,12 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         tools.action(['设置参考线位置','Set guide position'], 'move', anchor => tools.app.popups.menu(anchor, guides.map((guide, at) => ({
           label: guideLabel(guide), disabled: guide.locked === true,
           run: () => tools.app.form(anchor, [{ id: 'position', type: 'number', step: 'any',
-            label: tools.label(['位置（pt）','Position (pt)']), value: guideField(guide.position).value }],
+            label: tools.label(['位置（pt）','Position (pt)']), ...optionalField('value', guideField(guide.position).value) }],
           values => tools.dispatch(editView({ guides: guides.map((old, index) =>
             index === at ? { ...old, ...guideAt(old.orientation, values.position) } : old) }))),
         }))), { disabled: !guides.length }),
         tools.action(['管理参考线','Manage guides'], 'settings-2', anchor => tools.app.popups.menu(anchor, guides.map((guide, at) => ({
-          label: guideLabel(guide), icon: guide.locked ? 'lock' : undefined, run: () => {},
+          label: guideLabel(guide), ...(guide.locked ? { icon: 'lock' } : {}), run: () => {},
           children: slideGuideActions(tools.app, anchor, guides, at, guide.orientation === 'horizontal' ? height : width,
             next => tools.dispatch(editView({ guides: next }))),
         }))), { disabled: !guides.length }),
@@ -2545,7 +2546,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
         || !numeric(rect.width) || !numeric(rect.height) }),
       tools.action(['编辑顶点', 'Edit points'], 'spline', canvas.editPath, {
         disabled: !shapeId || keys.length !== 1 || object(shape?.geometry).kind !== 'custom' || object(shape?.locks).noEditPoints === true,
-        pressed: canvas.editingPath,
+        ...optionalField('pressed', canvas.editingPath),
       })),
       tools.group(['翻转', 'Flip'], tools.rows([
         tools.command(['向左旋转 90°','Rotate left 90°'],'rotate-ccw',turn(-90)),
@@ -3478,7 +3479,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       });
       const color = (key:string,caption:Caption,source:Fields,glyph:string) => colorControl(caption,
         solidColor(source),value=>runCommand(command({[key]:{color:value}})),glyph,{
-          current:slidePaletteColor(source),noFill:key!=='textColor',transparency:true,
+          ...optionalField('current', slidePaletteColor(source)),noFill:key!=='textColor',transparency:true,
           apply:paint=>runCommand(command({[key]:paint.kind==='solid' ? paint : null})), preview:()=>undefined,
         });
       const alignment = (value:string,caption:Caption,glyph:string) => tools.command(caption,glyph,

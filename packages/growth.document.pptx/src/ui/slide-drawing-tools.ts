@@ -1,4 +1,4 @@
-import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountSlideDrawingTool, type SlideDrawingTool } from './slide-canvas-controls.js';
 import { mountSlideFreeform } from './slide-freeform.js';
@@ -110,7 +110,7 @@ export function createSlideDrawingTools(canvas: SlideEditorCursor, bridge: Drawi
       }
       return token;
     });
-    const capturing = { kind, slideId, shapeId, cellId: canvas.cell, textStyle, textOnly, ready, continuous };
+    const capturing = { kind, slideId, shapeId, ...optionalField('cellId', canvas.cell), ...optionalField('textStyle', textStyle), ...optionalField('textOnly', textOnly), ready, continuous };
     configureSlideTool(undefined, capturing);
     try { await ready }
     catch (error) {

@@ -1,5 +1,5 @@
 import { optional, reader, shape, text as isText } from '@mokrew/contracts/response-checks';
-import { itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { pictureBitmap } from '@mokrew/workbench/ui/picture';
@@ -161,7 +161,7 @@ export function createSlidePictureEditing(context: SlideEditorCursor, host: Slid
         part:slidePictureResources(shape).resource,name:text(shape.name),
       })),settings), 0) : 'slide-pictures.zip';
       openPathPicker(app,{kind:'save',title:local(['另存图片','Save pictures']),accept:app.tr('save'),
-        workspace:scope.workspace,path:host.document.path,name,
+        ...optionalField('workspace', scope.workspace),...optionalField('path', host.document.path),name,
         async confirm([path]) {
           const save=(overwriteVersion?:string)=>app.api('document.save',
             {...scope,copy:'pptx-pictures',path,revision,picturePositions:positions,...settings,overwriteVersion},signal).then(readSavedFile);

@@ -1,4 +1,4 @@
-import { hasKey } from '@mokrew/contracts/field-values';
+import { optionalField, hasKey } from '@mokrew/contracts/field-values';
 import { finite, list, optional, reader, shape, strings, text } from '@mokrew/contracts/response-checks';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
@@ -143,7 +143,7 @@ export async function packagePresentation(app:Workbench,scope:Scope,source:{name
   footer.append(button(app.tr('cancel'),close),textButton(accept,()=>{
     close();
     const name=source.name.replace(/\.pptx$/iu,'')+officeLabel(app,['-打包','-package'])+(archive?'.zip':'');
-    openPathPicker(app, {kind:'save',name,title,accept,path:source.path,workspace:scope.workspace,
+    openPathPicker(app, {kind:'save',name,title,accept,...optionalField('path', source.path),...optionalField('workspace', scope.workspace),
       async confirm([path]){
         await app.api('document.save',{...scope,copy:'pptx-handoff',path,archive,paths:content.paths,revision:source.revision},signal);
       },

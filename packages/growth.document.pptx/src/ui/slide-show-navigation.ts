@@ -1,7 +1,7 @@
 import type { ShowTool } from './slide-show-ink.js';
 import { menuRect } from '@mokrew/workbench/workbench';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
-import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 
 interface ShowControls {
@@ -275,7 +275,7 @@ export function slideShowNavigation(config: ShowControls) {
       if (!row.disabled) children.push(row);
     }
     screen.append(list);
-    layers.push({panel:list,anchor});
+    layers.push({panel:list,...optionalField('anchor', anchor)});
     const parent=anchor?.parentElement?.getBoundingClientRect();
     const source=anchor && parent ? { x:parent.left,y:anchor.getBoundingClientRect().top,width:parent.width,height:anchor.offsetHeight }
       : {...point,width:0,height:0};

@@ -1,6 +1,6 @@
 import { paintSlideText, paintSlideTable, type SlideTextPage } from './slide-text-painter.js';
 import { element, icon } from '@mokrew/workbench/ui/elements';
-import { isList, object as obj, numeric as number, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
+import { omitUndefined, isList, object as obj, numeric as number, records as list, stringValue as text, solidColor as color, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, officeLinkTarget, type Caption } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { renderWordMath, wordMathNode, wordMathSlot } from '@mokrew/document/ui/office-math';
@@ -392,10 +392,10 @@ export function createSlidePainter(host: Page) {
     if (shape.appearance3d && threeDimensionalFront) mountPptxDrawing3d(node,threeDimensionalFront,shape,pointSize);
     return { childFill: directFill.kind ? effectiveFill : inheritedFill, geometry, preset, vector, lineShape, orientation, paintRotation };
   };
-  const textPage: SlideTextPage = {
+  const textPage: SlideTextPage = omitUndefined({
     base, item, slides, local, documentSurface, resourceUrl, slideRun, editingSignal,
     lifetime: host.lifetime, measure: host.measure, slideTypography: host.slideTypography,
-  };
+  });
   return {
     groupLabel, unavailableSlideLink, markUnavailableSlideLink, draw,
     paintTable: paintSlideTable.bind(undefined, textPage),

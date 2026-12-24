@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import { finite, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
@@ -26,7 +27,7 @@ export function offerPresentationRecovery(app:Workbench, name:string, source:str
   const save=textButton(saveLabel,()=>{
     const workspace=typeof scope.workspace==='string'?scope.workspace:undefined;
     let result:{path:string;parts:number;slides:number}|undefined;
-    openPathPicker(app,{kind:'save',title:saveLabel,accept:app.tr('save'),workspace,
+    openPathPicker(app,{kind:'save',title:saveLabel,accept:app.tr('save'),...optionalField('workspace', workspace),
       name:name.replace(/\.pptx$/iu,label(['-恢复副本.pptx','-recovered.pptx'])),path:source,
       confirm:async ([path])=>{ result=readRecoveredPresentation(await app.api('document.recoverPptx',{...scope,source,path})); },
       accepted:async()=>{

@@ -1,5 +1,5 @@
 import { button, element, updateIconButton } from '@mokrew/workbench/ui/elements';
-import { isObject, itemAt, strings, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { optionalField, isObject, itemAt, strings, isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { type Caption } from '@mokrew/workbench/ui/values';
 import type { SlideEditorCursor, SlideEditorHost } from './slide-editor-host.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
@@ -569,7 +569,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
       } else history.run('entry', immediate);
       syncForward();
       const transition = obj(page.transition);
-      cancelTransition = playSlideTransition(surface, transition, obj(page.transitionFallback), { surface: previousSurface,
+      cancelTransition = playSlideTransition(surface, transition, obj(page.transitionFallback), { ...optionalField('surface', previousSurface),
         source: list(source?.elements), destination: list(page.elements) });
       playCue(transition);
       advanceClock.enter(remaining===undefined?transition:{...transition,advanceAfterMs:Math.ceil(remaining)},
@@ -582,7 +582,7 @@ export function createSlidePlayer(deck: SlideEditorHost, cursor: SlideEditorCurs
       // Each route therefore needs its own occurrence history and media clocks.
       if (route?.length && !parentShow) {
         if (presentedSurface) history.leave(current,presentedSurface);
-        parentShow={ pages:[...slides],index:current,history,navigation:navigation.save(),remaining:advanceClock.remaining() };
+        parentShow={ pages:[...slides],index:current,history,navigation:navigation.save(),...optionalField('remaining', advanceClock.remaining()) };
         history=slideShowHistory();
         navigation.restore();
         loop=false;

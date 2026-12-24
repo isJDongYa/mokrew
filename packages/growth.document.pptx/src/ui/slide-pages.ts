@@ -1,3 +1,4 @@
+import { optionalField } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -48,7 +49,7 @@ export function mountSlidePages(app: Workbench, viewport: HTMLElement, toolbar: 
   const scroll = trackPageScroll(viewport, pages, options.signal, {
     continuous: () => mode === 'continuous',
     beforeMeasure: restoreResizePosition,
-    afterScroll: viewportKey ? rememberViewport : undefined,
+    ...optionalField('afterScroll', viewportKey ? rememberViewport : undefined),
     select(index) {
       // Resizing may make every slide fit, clamping scrollTop to zero.
       if (viewport.scrollHeight > viewport.clientHeight + 1) choosePage(index);

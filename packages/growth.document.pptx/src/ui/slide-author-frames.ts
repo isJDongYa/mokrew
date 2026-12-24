@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { optionalField, itemAt, isList } from '@mokrew/contracts/field-values';
 type Line = { start:number; end:number; paragraph:number; x:number; y:number; width:number };
 export type SlideFrame = {scale:number;displayScale?:number;clipped:boolean;exhausted:boolean;lines:Line[]};
 
@@ -14,7 +14,7 @@ export function readSlideFrame(value: unknown): SlideFrame | undefined {
     || !('scale' in value) || typeof value.scale !== 'number' || !('clipped' in value) || typeof value.clipped !== 'boolean'
     || !('exhausted' in value) || typeof value.exhausted !== 'boolean') return;
   const displayScale = 'displayScale' in value && typeof value.displayScale === 'number' ? value.displayScale : undefined;
-  return { scale: value.scale, displayScale, clipped: value.clipped, exhausted: value.exhausted, lines: value.lines };
+  return { scale: value.scale, ...optionalField('displayScale', displayScale), clipped: value.clipped, exhausted: value.exhausted, lines: value.lines };
 }
 
 // Keep the logical runs for editing and lookup. Visual line fragments are
