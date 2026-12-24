@@ -9,7 +9,7 @@ type CommentThread = Readonly<{
 }>;
 const threadingUri = '{C676402C-5697-4E1C-873F-D02D1690AC5C}';
 const children = (node: Element, namespace: string, name: string) =>
-  childOoxmlElements(node, namespace, name) as Element[];
+  childOoxmlElements(node, namespace, name);
 
 function integer(node: Element, key: string, signed = false) {
   const value = getOoxmlAttribute(node,'',key)?.trim();

@@ -222,7 +222,7 @@ function deleteSlide(entries: Map<string, Uint8Array>, command: PresentationEdit
       ownedParts.push(data.propertiesPart);
     }
   }
-  for (const partPath of ownedParts) deletePart(entries, partPath as string);
+  for (const partPath of ownedParts) deletePart(entries, partPath);
   deletePart(entries, slide.partPath);
   updateOoxmlContentTypes(entries, {
     overrides: Object.fromEntries([slide.partPath, ...ownedParts].map((partPath) => [partPath, null])),
@@ -250,7 +250,7 @@ function relationshipReferences(node: OoxmlXmlElement | undefined) {
     for (const item of element.attributes) {
       if (item.name.namespaceUri.includes('/relationships') && item.value) output.push(item.value);
     }
-    for (const child of element.children) visit(child as OoxmlXmlElement);
+    for (const child of element.children) if (child.kind === 'element') visit(child);
   };
   visit(node);
   return [...new Set(output)];
@@ -346,7 +346,7 @@ function addSlide(entries: Map<string, Uint8Array>, command: PresentationEdit) {
   const slideId = allocateSlideId(inspection.parts.slides, inspection.retiredSlideIds, command.allocatedSlideId);
   const p = inspection.profile.presentationml;
   const a = inspection.profile.drawingml;
-  const document = {
+  const document: OoxmlXmlDocument = {
     kind: 'document', declaration: { version: '1.0', encoding: 'UTF-8', standalone: 'yes' }, children: [
       ooxmlElement(ooxmlName('p', 'sld', p), [
         { name: ooxmlName('xmlns', 'p', 'http://www.w3.org/2000/xmlns/'), value: p },
@@ -366,7 +366,7 @@ function addSlide(entries: Map<string, Uint8Array>, command: PresentationEdit) {
       ]),
     ],
   };
-  writeArchiveText(entries, partPath, serializeOoxmlXml(document as OoxmlXmlDocument));
+  writeArchiveText(entries, partPath, serializeOoxmlXml(document));
   updateOoxmlContentTypes(entries, { overrides: { [partPath]: SLIDE_CONTENT_TYPE } });
   updateOoxmlRelationships(entries, partPath, { upsert: [{
     id: 'rId1', type: `${inspection.profile.documentRelationships}/slideLayout`,

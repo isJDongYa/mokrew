@@ -19,7 +19,7 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
     if (image.type !== 'image' || !image.pictureEffectMarkup) {
       throw new TypeError(`PPTX shape is not a still image: ${command.shapeId}`);
     }
-    const markup = editPptxPictureEffectMarkup(image.pictureEffectMarkup, command as Parameters<typeof editPptxPictureEffectMarkup>[1]);
+    const markup = editPptxPictureEffectMarkup(image.pictureEffectMarkup, command);
     if (markup === image.pictureEffectMarkup) return noChange(ast);
     const projection = projectPptxPictureEffectMarkup(markup.effects.map(({ value }) => value));
     return updateImage(ast, slide, slideIndex, image, 'pictureEffectMarkup', { pictureEffectMarkup: markup, ...projection },
@@ -58,7 +58,8 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
   } else if (property === 'crop' && changedValue && command.resizeFrame === true && unlockedFrame) {
     frame = cropDrawingFrame(image, previous ?? { left: 0, right: 0, top: 0, bottom: 0 }, value);
   }
-  if (frame && Object.entries(frame).every(([key, value]) => image.bounds[key as keyof typeof image.bounds] === value)) frame = undefined;
+  const proposed = frame;
+  if (proposed && (['x','y','width','height'] as const).every(key => image.bounds[key] === proposed[key])) frame = undefined;
   if (!changedValue && !frame) return noChange(ast);
   return updateImage(ast, slide, slideIndex, image, changedValue ? property : 'transform',
     { ...(changedValue ? { [property]: value } : {}), ...(frame ? { bounds: frame, transformExplicit: true } : {}) },

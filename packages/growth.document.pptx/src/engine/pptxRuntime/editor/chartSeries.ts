@@ -98,6 +98,7 @@ type SourceValueEdit = Readonly<{
 }>;
 
 const sourceFields = { name: 'nameFormula', categories: 'categoryFormula', values: 'valueFormula', xValues: 'categoryFormula', bubbleSizes: 'bubbleFormula' } as const;
+const sourceKeys = ['name', 'categories', 'values', 'xValues', 'bubbleSizes'] as const satisfies readonly (keyof typeof sourceFields)[];
 const categoryValue = new Set(['bar', 'bar-3d', 'line', 'line-3d', 'pie', 'pie-3d', 'doughnut', 'area', 'area-3d',
   'radar', 'stock', 'surface', 'surface-3d', 'of-pie']);
 
@@ -322,7 +323,7 @@ function requiredText(value: string, field: string): string {
 export function updatePptxNativeChartCache(series: Series, change: SourceValueEdit): PptxChartSeriesSources | undefined {
   if (!series.sources) return undefined;
   const sources = { ...series.sources };
-  for (const key of Object.keys(sourceFields) as (keyof typeof sourceFields)[]) {
+  for (const key of sourceKeys) {
     const value = change[key];
     const field = key === 'values' && sources.yValues ? 'yValues' : key;
     const source = sources[field];
@@ -410,7 +411,7 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
     const position = positions.get(change.index);
     const previous = position === undefined ? undefined : chart.series[position];
     if (!previous) continue;
-    for (const key of Object.keys(sourceFields) as (keyof typeof sourceFields)[]) {
+    for (const key of sourceKeys) {
       const value = change[key];
       if (value === undefined) continue;
       const before = previous[key] ?? [];

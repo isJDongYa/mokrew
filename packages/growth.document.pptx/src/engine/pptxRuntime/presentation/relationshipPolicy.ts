@@ -40,7 +40,7 @@ function extract(path:string,bytes:Uint8Array|undefined,mime:string):Part {
   if (!bytes || !/xml$|vmlDrawing$/iu.test(mime)) return data;
   try {
     const doc=parseOoxmlXml(decodeOoxmlXmlSource(bytes),path);
-    const [root]=childOoxmlElements(doc,undefined,undefined) as Element[];
+    const [root]=childOoxmlElements(doc,undefined,undefined);
     data.root=root?.name.localName ?? '';
     data.namespace=root?.name.namespaceUri;
     visitOoxmlElements(doc,(element:Element)=>{

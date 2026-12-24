@@ -65,13 +65,14 @@ function skiaDrawingContours(svg: string): Contour[] {
   const arity = { M:2, L:2, H:1, V:1, Q:4, C:6, Z:0 } as const;
   const types = { M:'moveTo', L:'lnTo', H:'lnTo', V:'lnTo', Q:'quadBezTo', C:'cubicBezTo', Z:'close' } as const;
   type Step = keyof typeof arity;
+  const isStep = (token: string): token is Step => Object.hasOwn(arity, token);
   let step: Step | undefined;
   let origin = [0,0];
   let end = [0,0];
   const result: Contour[] = [];
   for (let offset = 0; offset < tokens.length;) {
     const token = itemAt(tokens, offset);
-    if (Object.hasOwn(arity,token)) { step = token as Step; offset++ }
+    if (isStep(token)) { step = token; offset++ }
     if (!step || result.length === 0 && step !== 'M') throw new Error('Native combined path has an unsupported command');
     const count = arity[step];
     let values = tokens.slice(offset,offset+count).map(Number);
@@ -155,7 +156,7 @@ function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], comma
   const slide = ast.presentation.slides.find((item: { id: string }) => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found');
   const located = ids.map(id => {
-    const entry = locateShape(slide.elements as Parameters<typeof locateShape>[0], id);
+    const entry = locateShape(slide.elements, id);
     if (!entry) throw new Error('PPTX shape was not found: ' + id);
     return entry;
   });
@@ -165,7 +166,7 @@ function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], comma
   }
   const selected = new Set(ids.map(pptxLocalReferenceId));
   const consumed = new Set(ids.slice(1).map(pptxLocalReferenceId));
-  if (hasAttachedEndpoints(slide.elements as Parameters<typeof hasAttachedEndpoints>[0], selected) || hasTimingTargets(slide.timing,command.operation==='fragment'?selected:consumed)) {
+  if (hasAttachedEndpoints(slide.elements, selected) || hasTimingTargets(slide.timing,command.operation==='fragment'?selected:consumed)) {
     throw new Error('Disconnect attached connectors or move effects from the other selected shapes before merging');
   }
   const models = located.map(({ shape }) => {
@@ -251,7 +252,7 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
       const clear = replaceDrawingText(next,target,{ kind:'presentation.setShapeText',slideId:slide.id,shapeId:id,
         paragraphs:[{runs:[{text:''}]}] },undefined);
       if (!clear || !('ast' in clear)) throw new Error('Unable to separate the fragment caption');
-      next = clear.ast as typeof next;
+      next = clear.ast;
     }
   }
   const nodeId = `pptx:shape:${slide.id}:${shapeId}`;
@@ -263,7 +264,7 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
     return result;
   };
   const slides = next.presentation.slides.map((page: typeof slide) => page.id === slide.id ? Object.freeze({ ...page,
-    elements: replace(page.elements as Parameters<typeof replace>[0]),
+    elements: replace(page.elements),
     ...(page.directElements ? { directElements: replace(page.directElements) } : {}),
   }) : page);
   changedNodeIds.add(nodeId);

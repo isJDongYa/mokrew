@@ -36,7 +36,7 @@ export function writePptxTiming(entries: Map<string, Uint8Array>, slide: Present
     previous = timing && effectiveSources.get(timing);
   }
   const timing = slide.timing && cloneOoxmlNode(slide.timing);
-  if (timing) writeParagraphClicks(timing, slide.elements as Parameters<typeof writeParagraphClicks>[1], new Set(slide.paragraphClickIds));
+  if (timing) writeParagraphClicks(timing, slide.elements, new Set(slide.paragraphClickIds));
   if (previous) {
     const parent = findParent(target, previous);
     if (!parent) throw new Error('Missing PPTX XML parent');

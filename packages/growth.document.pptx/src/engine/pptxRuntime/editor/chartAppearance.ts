@@ -28,7 +28,7 @@ type ChartDrawing = Readonly<{
   series: readonly import('./chartSeries.js').Series[];
 }>;
 
-export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxChartAppearanceCommand, themeColors: Readonly<Record<string,string>> = {}) {
+export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxChartAppearanceCommand, themeColors: Readonly<Record<string,string | undefined>> = {}) {
   // A source ID may be negative. It is a selector, not a new definition.
   // Existing documents can still edit such an axis without rewriting its ID.
   if ('axisId' in command && command.axisId !== undefined && !validChartAxisId(command.axisId)
@@ -135,7 +135,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         return { edit:Object.freeze({ ...target, kind:'chartPlotType' as const, chartType }),
           drawing:Object.freeze({ ...preview, compatibility,
             ...newPptxChartSeriesFilter(String(preview.chartType), isList(preview.series) ? preview.series.length : 0,
-              !appearance.canFilterSeries, preview.direction === 'bar') }) as ChartDrawing };
+              !appearance.canFilterSeries, preview.direction === 'bar') }) };
       }
       const newPlot = chartType === 'bar' ? 'column' : 'line';
       const compatibility = convertedChartCompatibility(drawing, chartType);
@@ -154,7 +154,8 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       const layout = command.mode === 'compact' ? PPTX_COMPACT_CHART_LAYOUT : null;
       const { layout: previous, ...others } = appearance;
       if (layout === null && !previous || layout && previous
-        && Object.entries(layout).every(([field, value]) => previous[field as keyof typeof previous] === value)) return undefined;
+        && (['target', 'xMode', 'yMode', 'wMode', 'hMode', 'x', 'y', 'width', 'height'] as const)
+          .every(field => previous[field] === layout[field])) return undefined;
       return finish({ ...target, kind: 'chartLayout', layout }, { ...others, ...(layout ? { layout } : {}) });
     }
     case 'presentation.setChartElementFill': {
@@ -317,7 +318,7 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
         throw new Error('PPTX chart series was not found');
       }
       const defaults = labelDefaults(appearance.labels);
-      const fields = Object.keys(labels) as (keyof typeof labels)[];
+      const fields = ['position', 'showValue', 'showSeries', 'showCategory', 'separator'] as const;
       const changed = (current: typeof appearance.labels, inherited = false) => {
         // A plot edit must reach conflicting series defaults. Keep inherited
         // fields implicit when the series has only point overrides or formatting.
@@ -445,8 +446,8 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       const { dataTable, hiddenDataTable, ...others } = appearance;
       if (!command.visible) return dataTable
         ? finish({ ...target, kind: 'chartDataTable', flags: null }, { ...others, hiddenDataTable: dataTable }) : undefined;
-      const values = (Object.fromEntries(PPTX_CHART_DATA_TABLE_FLAGS.map(flag => [flag, dataTable?.[flag] ?? hiddenDataTable?.[flag] ?? true]))) as Record<
-        keyof PptxChartDataTable, boolean>;
+      const initial = (flag: keyof PptxChartDataTable) => dataTable?.[flag] ?? hiddenDataTable?.[flag] ?? true;
+      const values = { horizontal: initial('horizontal'), vertical: initial('vertical'), outline: initial('outline'), keys: initial('keys') };
       const flags: Partial<typeof values> = {};
       for (const field of PPTX_CHART_DATA_TABLE_FLAGS) {
         const value = command[field];

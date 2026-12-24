@@ -5,7 +5,7 @@ import type { DrawingNode as Node } from '../ast/drawingExtensions.js';
 const dgm14='http://schemas.microsoft.com/office/drawing/2010/diagram';
 const numbering='http://schemas.microsoft.com/office/drawing/2016/11/diagram';
 const style='http://schemas.microsoft.com/office/drawing/2016/12/diagram';
-const children=(node:Node|undefined,ns:string,name?:string):Node[]=>node ? childOoxmlElements(node,ns,name) as Node[] : [];
+const children=(node:Node|undefined,ns:string,name?:string):Node[]=>node ? childOoxmlElements(node,ns,name) : [];
 const attr=(node:Node|undefined,name:string):string|undefined=>node && getOoxmlAttribute(node,'',name);
 const flag=(value?:string)=>value==='true'||value==='1';
 const single=(nodes:Node[])=>nodes.length===1 ? nodes[0] : undefined;

@@ -25,12 +25,12 @@ export function pictureExtension(blip: Element, key: 'svg' | 'photo' | 'dpi') {
 type Measurements = { width: number; height: number; dpiX?: number; dpiY?: number };
 const defaultDpi = 96;
 const emuPerInch = 914400;
-const cssUnits = { '': 1, px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, pt: 96 / 72, pc: 16, q: 96 / 101.6 };
+const cssUnits: Readonly<Record<string, number>> = { '': 1, px: 1, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, pt: 96 / 72, pc: 16, q: 96 / 101.6 };
 
 function cssLength(value: string | undefined): number | undefined {
   const match = value?.trim().match(/^([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(px|in|cm|mm|pt|pc|q)?$/iu);
   if (!match) return undefined;
-  const size = Number(match[1]) * cssUnits[(match[2]?.toLowerCase() ?? '') as keyof typeof cssUnits];
+  const size = Number(match[1]) * (cssUnits[match[2]?.toLowerCase() ?? ''] ?? NaN);
   return Number.isFinite(size) && size > 0 ? size : undefined;
 }
 

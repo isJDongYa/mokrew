@@ -2,7 +2,7 @@ import { itemAt } from '@mokrew/contracts/field-values';
 import { fitDrawingLine } from '@mokrew/document/drawing/drawing-line';
 import {
   childDrawingFrame, convertDrawingPoint, isInDrawingGroup, pageFrame, pointInParent,
-  type DrawingBounds, type DrawingFrame, type DrawingPoint,
+  type DrawingFrame, type DrawingPoint,
 } from './drawingFrame.js';
 import { isSealedPptxSnapshot } from '../ast/immutable.js';
 import { isPptxShapeArrangement } from '../ast/shapeArrangement.js';
@@ -159,7 +159,7 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
     startPoint?: DrawingPoint, endPoint?: DrawingPoint) => {
     const shape = connector.shape;
     const next = fitConnector(connector, scene, start, end, startPoint, endPoint);
-    const identical = Object.entries(next.bounds).every(([key, value]) => value === shape.bounds[key as keyof DrawingBounds])
+    const identical = (['x','y','width','height'] as const).every(key => next.bounds[key] === shape.bounds[key])
       && (shape.rotation ?? 0) === next.rotation
       && !!shape.flipHorizontal === next.flipHorizontal && !!shape.flipVertical === next.flipVertical;
     if (!identical) apply({ kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: shape.id, ...next });

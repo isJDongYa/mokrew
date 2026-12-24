@@ -35,7 +35,7 @@ const office = 'urn:schemas-microsoft-com:office:office';
 const activeX = 'http://schemas.microsoft.com/office/2006/activeX';
 const shapeKinds = new Set(['shape', 'rect', 'roundrect', 'oval', 'image']);
 const absoluteUnits = Object.freeze({ pt: 12_700, px: 9_525, in: 914_400, cm: 360_000, mm: 36_000, pc: 152_400 });
-const pictureExtensions = Object.freeze({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff' });
+const pictureExtensions: Readonly<Record<string, string>> = Object.freeze({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff' });
 const attr = (item: OoxmlXmlElement | undefined, namespace: string, name: string) => getOoxmlAttribute(item, namespace, name);
 const relationshipId = (item: OoxmlXmlElement | undefined, name = 'id') => item?.attributes.find(attribute =>
   attribute.name.localName === name && attribute.name.namespaceUri.endsWith('/relationships'))?.value;
@@ -57,8 +57,9 @@ function readLength(value: string | undefined, extent: number, viewport?: number
   if (!match) return undefined;
   const magnitude = Number(match[1]);
   const unit = match[2]?.toLowerCase();
+  const multiplier = Object.entries(absoluteUnits).find(([name]) => unit === name)?.[1];
   const emu = unit === '%' ? magnitude * extent / 100
-    : unit ? magnitude * absoluteUnits[unit as keyof typeof absoluteUnits]
+    : unit ? magnitude * (multiplier ?? NaN)
       : viewport ? (magnitude - (position ? origin : 0)) * extent / viewport : magnitude * absoluteUnits.px;
   return Number.isFinite(emu) && Math.abs(emu) <= 2_147_483_647 ? Math.round(emu) : undefined;
 }
@@ -82,7 +83,7 @@ function embeddedAsset(context: LegacyContext, relations: readonly OoxmlPackageR
   const bytes = partPath && context.entries.get(partPath);
   if (!bytes) return undefined;
   const mime = ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath)
-    ?? pictureExtensions[partPath.split('.').at(-1)?.toLowerCase() as keyof typeof pictureExtensions];
+    ?? pictureExtensions[partPath.split('.').at(-1)?.toLowerCase() ?? ''];
   if (!mime?.startsWith('image/')) return undefined;
   const measurements = pptxPictureMeasurements(bytes, mime);
   return Object.freeze({

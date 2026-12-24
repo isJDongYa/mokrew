@@ -50,7 +50,7 @@ function reconcileParagraphs(body: Xml, source: Xml) {
     elementChildren(paragraph, 'r').forEach((run, i) => inheritProperties(run, runs[Math.min(i, runs.length - 1)], 'rPr'));
     return paragraph;
   });
-  if (paragraphs.length) body.children = [...body.children.filter(node => !previous.includes(node as Xml)), ...paragraphs];
+  if (paragraphs.length) body.children = [...body.children.filter(node => node.kind !== 'element' || !previous.includes(node)), ...paragraphs];
 }
 
 function applyFontReference(body: Xml, style: Xml | undefined) {

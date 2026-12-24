@@ -65,7 +65,7 @@ export function readPptxAttachedMetadata(
   const sync = relationships.find(relation => relation.type === profile.documentRelationships + '/slideUpdateInfo'
     && relation.targetMode === 'Internal');
   const syncNode = root(entries, sync?.resolvedTarget, p, 'sldSyncPr');
-  const server = sync?.resolvedTarget ? (pptxRelationshipsFor(packageModel, sync.resolvedTarget) as Relationship[]).find(relation =>
+  const server = sync?.resolvedTarget ? (pptxRelationshipsFor(packageModel, sync.resolvedTarget)).find(relation =>
     relation.type === profile.documentRelationships + '/slideUpdateUrl' && relation.targetMode === 'External') : undefined;
   return tags.length || attachments.length || sync ? Object.freeze({
     ...(tags.length ? { tags: Object.freeze(tags) } : {}),
@@ -88,7 +88,7 @@ export function readPptxHtmlPublication(packageModel: PackageModel, profile: Pro
   const declaration = settingsRoot && firstOoxmlElement(settingsRoot, profile.presentationml, 'htmlPubPr');
   if (!declaration) return undefined;
   const id = getOoxmlAttribute(declaration, profile.relationshipAttributes, 'id');
-  const relationship = (pptxRelationshipsFor(packageModel, partPath) as Relationship[]).find(relation =>
+  const relationship = (pptxRelationshipsFor(packageModel, partPath)).find(relation =>
     relation.id === id && relation.type === profile.documentRelationships + '/htmlPubSaveAs' && relation.targetMode === 'External');
   return Object.freeze({
     partPath,

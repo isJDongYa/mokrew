@@ -67,7 +67,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
   const isPlaceholder = makeMarkup === createPptxSlidePlaceholderMarkup;
   const layout = isPlaceholder ? ast.presentation.layouts.find((item) => item.partPath === slide.layout?.partPath) : undefined;
   const master = isPlaceholder ? ast.presentation.masters.find((item) => item.partPath === slide.master?.partPath) : undefined;
-  const inheritance = isPlaceholder && pptxSlideTextInheritance(command.placeholder && 'type' in command.placeholder ? command.placeholder : undefined, layout, master, ast.textInheritance);
+  const inheritance = isPlaceholder ? pptxSlideTextInheritance(command.placeholder && 'type' in command.placeholder ? command.placeholder : undefined, layout, master, ast.textInheritance) : undefined;
   const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide, sourcePart, sourceEntries, undefined, profile);
   const resources = new Set(ast.resourcePaths);
   const mimeTypes = { ...ast.resourceMimeTypes };
@@ -86,7 +86,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
       const mathFallback = source && fallbacks?.get(source);
       textBody = Object.freeze({ syntax: source,
         ...(mathFallback ? { mathFallback } : {}),
-        inheritedListStyles: (inheritance as Exclude<typeof inheritance, "" | false | 0>)?.styles ?? Object.freeze([]), inheritedBoxProperties: (inheritance as Exclude<typeof inheritance, "" | false | 0>)?.properties ?? Object.freeze({}),
+        inheritedListStyles: inheritance?.styles ?? Object.freeze([]), inheritedBoxProperties: inheritance?.properties ?? Object.freeze({}),
       });
     },
   });

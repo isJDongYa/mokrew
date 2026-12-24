@@ -34,7 +34,7 @@ function timingContext(ast: PresentationSnapshot, slide: PresentationSlide) {
 
 function projectTiming(slideRoot: OoxmlXmlElement, profile: Pick<PresentationNamespaces, 'presentationml'>, timing: OoxmlXmlElement | undefined) {
   const [projected] = processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES).children;
-  const effectiveTiming = firstChildInNamespace(projected as OoxmlXmlElement | undefined, 'timing', profile.presentationml);
+  const effectiveTiming = firstChildInNamespace(projected?.kind === 'element' ? projected : undefined, 'timing', profile.presentationml);
   return capturePptxTiming(timing, effectiveTiming);
 }
 

@@ -1,5 +1,5 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE as ns, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -9,7 +9,7 @@ const chart2010 = 'http://schemas.microsoft.com/office/drawing/2007/8/2/chart';
 // Recognize c14 for this style carrier only. Other c14 constructs have
 // independent support requirements and must still reach their fallbacks.
 const supported = new Set<string>([...SUPPORTED_PPTX_NAMESPACES, chart2010]);
-type Xml = { name: { namespaceUri: string; localName: string } };
+type Xml = OoxmlXmlElement;
 type Selection = { selected: number | 'fallback' | null; choices: { requires: { namespace?: string }[] }[] };
 type Choice = { alternateStyle: PptxAlternateChartStyle; style?: number; pair?: { primary: Xml; fallback: Xml } };
 const elements = (node: Xml): Xml[] => childOoxmlElements(node, undefined, undefined);
@@ -30,7 +30,7 @@ export function pptxChartStyleChoice(root: Xml): Choice | undefined {
   const carrier = itemAt(carriers, 0);
   const selections: Selection[] = [];
   try {
-    processMarkupCompatibility({ children: [{ ...root, children: [carrier as OoxmlXmlNode] } as OoxmlXmlNode] } as import('@mokrew/document/opc/ooxml/index').OoxmlXmlDocument, supported, {
+    processMarkupCompatibility({ kind: 'document', children: [{ ...root, children: [carrier] }] }, supported, {
       validateOrder: true, onAlternate: (choice: Selection, element: Xml) => {
         if (element === carrier) selections.push(choice);
       },

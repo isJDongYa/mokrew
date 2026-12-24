@@ -9,7 +9,7 @@ import { openPptxPresentationPropertiesPart } from '../presentation/presentation
 import type { RecentColor } from '../ast/documentDefaults.js';
 
 type Entries = Map<string,Uint8Array>;
-type Model = { partPath:string; declaredConformance?:'strict'|'transitional'; tableStyles:{ defaultId:string; source:{partPath:string} }; recentColors?:readonly RecentColor[] };
+type Model = { partPath:string; declaredConformance?:'strict'|'transitional'|'unknown'; tableStyles:{ defaultId?:string; source?:{partPath:string} }; recentColors?:readonly RecentColor[] };
 
 function writeColors(entries: Entries, colors: readonly RecentColor[]) {
   const part = openPptxPresentationPropertiesPart(entries);
@@ -24,12 +24,13 @@ function writeColors(entries: Entries, colors: readonly RecentColor[]) {
     return node;
   });
   if (old) settings.children.splice(settings.children.indexOf(old),1,list);
-  else insertBeforeNamedChildren(settings,list as Parameters<typeof insertBeforeNamedChildren>[1],['extLst']);
+  else insertBeforeNamedChildren(settings,list,['extLst']);
   part.write();
 }
 
 function writeDefaultStyle(entries: Entries, catalog: Model['tableStyles']) {
   const { parts, profile, packageModel } = inspectPptxPackage(entries);
+  if (!catalog.source) throw new Error('Missing PPTX table style source');
   const path = catalog.source.partPath;
   const create = !parts.tableStyles;
   if (create ? entries.has(path) : parts.tableStyles.partPath !== path) throw new Error('PPTX table styles part changed before compilation');
@@ -53,6 +54,7 @@ function writeDefaultStyle(entries: Entries, catalog: Model['tableStyles']) {
 
 export function writeDocumentDefaults(entries: Entries, model: Model, fields: readonly string[]) {
   if (fields.includes('declaredConformance')) {
+    if (model.declaredConformance === 'unknown') throw new TypeError('Cannot write an unrecognized conformance');
     const document=parseOoxmlXml(readArchiveText(entries,model.partPath),model.partPath);
     setOoxmlAttribute(root(document),ooxmlName('','conformance',''),model.declaredConformance);
     writeArchiveText(entries,model.partPath,serializeOoxmlXml(document));

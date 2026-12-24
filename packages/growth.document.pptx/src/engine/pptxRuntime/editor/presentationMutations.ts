@@ -1,3 +1,7 @@
+import {
+  readChartAppearance, readChartExtension, readChartSource, readDrawing3d, readIconPaint,
+  readPaper, readShapeGeometry, readShapeMerge,
+} from './commandInputs.js';
 import { itemAt, isList, isObject } from '@mokrew/contracts/field-values';
 import type { PresentationParagraph } from '../presentation/drawingModel.js';
 import { type PresentationCell, type EditParagraph, type PresentationRow, isPresentationTable } from '../presentationTypes.js';
@@ -140,7 +144,7 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
   if (command.kind === 'presentation.importPictureSlides') return importPptxPictureSlides(ast, command, entries);
   if (command.kind === 'presentation.duplicateSlide') return duplicatePptxAstSlide(ast, command, copyPptxTextBodies);
   if (command.kind === 'presentation.duplicateShape') return duplicatePptxAstDrawing(ast, command, options);
-  if (command.kind === 'presentation.mergeShapes') return editPptxAstMergeShapes(ast, command as Parameters<typeof editPptxAstMergeShapes>[1]);
+  if (command.kind === 'presentation.mergeShapes') return editPptxAstMergeShapes(ast, readShapeMerge(command));
   if (command.kind === 'presentation.addInk') return addPptxAstInk(ast, command);
   if (command.kind === 'presentation.deleteShape' || command.kind === 'presentation.eraseInk') return deletePptxAstShape(ast, command);
   if (command.kind === 'presentation.deleteSlide') return deletePptxAstSlide(ast, command);
@@ -162,7 +166,7 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
     return setPrintProperties(ast, command);
   }
   if (command.kind === 'presentation.setAuxiliaryMasterPlaceholder' || command.kind === 'presentation.setHandoutPaper') {
-    const update = editPptxAuxiliaryPaper(ast.presentation, command as Parameters<typeof editPptxAuxiliaryPaper>[1]);
+    const update = editPptxAuxiliaryPaper(ast.presentation, readPaper(command));
     if (!update) return noChange(ast);
     const { edit, nodeId, field, before, after, presentation } = update;
     const result = rootChange(ast, {
@@ -182,7 +186,7 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
   if (command.kind === 'presentation.paintShapeFormat') return paintPptxAstShapeFormat(ast, command, entries, fragment);
   if (command.kind === 'presentation.addTable') return addPptxAstTable(ast, command);
   if (command.kind === 'presentation.addAttachment') return addPptxAstAttachment(ast, command, entries);
-  if (command.kind === 'presentation.setSvgPaint') return editPptxAstIconPaint(ast, command as Parameters<typeof editPptxAstIconPaint>[1], entries);
+  if (command.kind === 'presentation.setSvgPaint') return editPptxAstIconPaint(ast, readIconPaint(command), entries);
   if (command.kind === 'presentation.insertMath' && command.range !== undefined) {
     return editPptxAstTextRange(ast, command, entries);
   }
@@ -282,7 +286,7 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
   if (command.kind === 'presentation.setChartExtension') {
     const target = shapeContext(ast, command.slideId, command.shapeId);
     if (!editableSeriesChart(target.element)) throw new TypeError('Expected a chart with editable native extensions');
-    const update = editChartExtension(target.element, command as typeof command & Parameters<typeof editChartExtension>[1]);
+    const update = editChartExtension(target.element, readChartExtension(command));
     if (!update) return noChange(ast);
     const result = updateChartDrawing(ast, target, update.drawing, update.edit, 'chartFields', {
       kind:'pptx.internal.restore', commandKind:command.kind,
@@ -293,7 +297,7 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
   if (command.kind === 'presentation.setChartSeriesSource' || command.kind === 'presentation.addChartSeries') {
     const target = shapeContext(ast, command.slideId, command.shapeId);
     if (!editableSeriesChart(target.element)) throw new Error('PPTX chart series cannot be edited');
-    const update = editPptxAstChartSeries(target.element, command as typeof command & Parameters<typeof editPptxAstChartSeries>[1],ast.presentation.chartTrackingRefBased===true);
+    const update = editPptxAstChartSeries(target.element, readChartSource(command), ast.presentation.chartTrackingRefBased===true);
     if (!update) return noChange(ast);
     const property = command.kind === 'presentation.setChartSeriesSource' ? 'chartSeriesSource' : 'chartSeries';
     const result = updateChartDrawing(ast, target, update.drawing, update.edit, property, {
@@ -303,8 +307,9 @@ function applyPresentationEdit(ast: PresentationSnapshot, command: PresentationE
   }
   if (isPptxChartAppearanceCommand(command.kind)) {
     const target = shapeContext(ast, command.slideId, command.shapeId);
-    const update = editPptxAstChartAppearance(target.element as typeof target.element & Parameters<typeof editPptxAstChartAppearance>[0], command as typeof command & Parameters<typeof editPptxAstChartAppearance>[1],
-      command.kind === 'presentation.setChartElementFill' ? pptxTableThemeColors(target.slide.theme) as Parameters<typeof editPptxAstChartAppearance>[2] : undefined);
+    if (!editableSeriesChart(target.element)) throw new TypeError('Expected a native PPTX chart');
+    const update = editPptxAstChartAppearance(target.element, readChartAppearance(command),
+      command.kind === 'presentation.setChartElementFill' ? pptxTableThemeColors(target.slide.theme) : undefined);
     if (!update) return noChange(ast);
     const result = updateChartDrawing(ast, target, update.drawing, update.edit, 'chartAppearance', {
       kind: 'pptx.internal.restore', commandKind: command.kind,
@@ -400,10 +405,13 @@ function replaceText(ast: PresentationSnapshot, command: PresentationEdit) {
       if (offset < 0) break;
     }
   }
+  const { paragraph, offset, length } = command;
+  const shapeMatch = paragraph !== undefined && offset !== undefined && length !== undefined
+    ? { paragraph, offset, length } : undefined;
   function revise(body: {paragraphs: Parameters<typeof replacePptxParagraphText>[0]} | undefined) {
-    const match = exact ? command.cellId === undefined && !noteMatch ? command : cellMatch(body?.paragraphs) : undefined;
+    const match = exact ? command.cellId === undefined && !noteMatch ? shapeMatch : cellMatch(body?.paragraphs) : undefined;
     if (exact && !match) return undefined;
-    const edit = replacePptxParagraphText(body?.paragraphs, search, replacement, command.matchCase === true, remaining, match as Parameters<typeof replacePptxParagraphText>[5]);
+    const edit = replacePptxParagraphText(body?.paragraphs, search, replacement, command.matchCase === true, remaining, match);
     remaining -= edit.count;
     return edit.changed ? edit.paragraphs : undefined;
   }
@@ -719,7 +727,7 @@ function setObject3d(ast: PresentationSnapshot, command: PresentationEdit) {
     return Object.freeze({ ...result, reportChangedParts:true });
   }
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
-  const patch = editPptxDrawing3d(target.element, profile, target.slide.theme, command as Parameters<typeof editPptxDrawing3d>[3]);
+  const patch = editPptxDrawing3d(target.element, profile, target.slide.theme, readDrawing3d(command));
   if (!patch) return noChange(ast);
   const replace = (element: PresentationDrawing) => Object.freeze({ ...element, ...patch });
   const directElements = target.slide.directElements && updateElement(target.slide.directElements, target.element.id, replace);
@@ -1218,8 +1226,8 @@ function setEmbeddedWorkbookCells(ast: PresentationSnapshot, command: Presentati
     throw new Error('Cannot update a workbook shared by several frames');
   }
   if (command.appendRows!==undefined) {
-    if (command.appendRows!==true || !chart || command.dataScope==='shared') throw new Error('Expected a local chart append');
-    const updated = appendChartSourceRows(element as typeof element & Parameters<typeof appendChartSourceRows>[0],command.changes);
+    if (command.appendRows!==true || !chart || !editableSeriesChart(element) || command.dataScope==='shared') throw new Error('Expected a local chart append');
+    const updated = appendChartSourceRows(element,command.changes);
     checkWorkbookInputs(book,updated.changes);
     const edit=Object.freeze({kind:'presentation.setChartData',slideId:slide.id,shapeId:element.id,
       appendedRows:updated.changes,workbookPart:part});
@@ -1583,7 +1591,7 @@ function updateChartDrawing(ast: PresentationSnapshot, target: ShapeTarget, draw
 function setShapeGeometry(ast: PresentationSnapshot, command: PresentationEdit) {
   const target = shapeContext(ast, command.slideId, command.shapeId);
   const authored = findElement(target.slide.directElements ?? target.slide.elements, target.element.id);
-  const change = editPptxShapeGeometry({ ...target.element, geometry: authored?.geometry }, command as Parameters<typeof editPptxShapeGeometry>[1]);
+  const change = editPptxShapeGeometry({ ...target.element, geometry: authored?.geometry }, readShapeGeometry(command));
   if (!change) return noChange(ast);
   const { field, geometry } = change;
   const elements = updateElement(target.slide.elements, target.element.id,

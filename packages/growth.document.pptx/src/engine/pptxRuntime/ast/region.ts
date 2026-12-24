@@ -1,4 +1,4 @@
-import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { itemAt, isObject, finite } from '@mokrew/contracts/field-values';
 import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent } from '@mokrew/pptx-shared/drawing-frame';
 import type { DrawingBounds, DrawingFrame, DrawingPoint as Point } from '@mokrew/pptx-shared/drawing-frame';
 import type { Presentation, Shape, Slide } from './agentView.js';
@@ -14,12 +14,12 @@ type Hit = {
 // Coordinates refer to the page, excluding editor gutters or letterboxing.
 // Pixel input describes the entire raster, not the size of the selection.
 export function pptxPageRectangle(size: Size, value: unknown) {
-  if (!value || typeof value !== 'object' || isList(value)) throw new TypeError('请提供要反查的矩形区域。');
-  const { x, y, width, height, pixelWidth, pixelHeight } = value as Record<string, number>;
+  if (!isObject(value)) throw new TypeError('请提供要反查的矩形区域。');
+  const { x, y, width, height, pixelWidth, pixelHeight } = value;
   const pixels = pixelWidth !== undefined || pixelHeight !== undefined;
-  if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)
-    || !width || !height || width <= 0 || height <= 0 || !Number.isFinite(width) || !Number.isFinite(height)
-    || pixels && (!pixelWidth || !pixelHeight || !Number.isSafeInteger(pixelWidth) || !Number.isSafeInteger(pixelHeight)
+  if (!finite(x) || !finite(y)
+    || !finite(width) || !finite(height) || width <= 0 || height <= 0
+    || pixels && (!finite(pixelWidth) || !finite(pixelHeight) || !Number.isSafeInteger(pixelWidth) || !Number.isSafeInteger(pixelHeight)
       || pixelWidth < 1 || pixelHeight < 1)) throw new TypeError('区域坐标或页面像素尺寸无效。');
   const sx = size.width / (pixelWidth ?? size.width), sy = size.height / (pixelHeight ?? size.height);
   const left = Math.max(0, x * sx), top = Math.max(0, y * sy);

@@ -1,3 +1,4 @@
+import { drawingLockDefinition } from '../ast/drawingLocks.js';
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { compactPptxFields as compact } from '../ast/dictionary.js';
 import type { PresentationTheme, PresentationDrawing } from '../presentationTypes.js';
@@ -641,7 +642,7 @@ function parsePicture(node: OoxmlXmlElement, context: DrawingContext) {
     identity.officeAddIn=Object.freeze({...base,status:'unavailable'});
     if(path&&context.entries.has(path)&&ooxmlContentTypeForPart(context.packageModel.contentTypes,path)==='application/vnd.ms-office.webextension+xml'){
       try {
-        const details=readOfficeAddIn(rootElement(parseOoxmlXml(readArchiveText(context.entries,path),path)) as Parameters<typeof readOfficeAddIn>[0]);
+        const details=readOfficeAddIn(rootElement(parseOoxmlXml(readArchiveText(context.entries,path),path)));
         if(details) {
           const references=context.packageModel.relationshipSets.flatMap(owner =>owner.relationships
             .filter(relation =>relation.resolvedTarget===path&&relation.type===addInRelationship)
@@ -659,7 +660,7 @@ function parsePicture(node: OoxmlXmlElement, context: DrawingContext) {
     if(part && context.entries.has(part)) {
       try {
         const source=parseOoxmlXml(readArchiveText(context.entries,part),part);
-        const extension=actionSummary(itemAt(choices, 0),rootElement(source) as Parameters<typeof actionSummary>[1]);
+        const extension=actionSummary(itemAt(choices, 0),rootElement(source));
         if(extension)identity.drawingExtensions=Object.freeze([...(identity.drawingExtensions ?? []),extension]);
       } catch { /* An unsupported choice must never prevent use of its static fallback. */ }
     }
@@ -832,7 +833,7 @@ function pictureSources(blip: OoxmlXmlElement | undefined, context: DrawingConte
   const vector = read(relationshipAttribute(svg, 'embed'), PPTX_SVG_MIME);
   const vectorLink = read(relationshipAttribute(svg, 'link'), PPTX_SVG_MIME);
   const [source, duplicate] = layer?.attributes.filter(({ name }) => name.localName === 'embed'
-    && ([OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes] as readonly string[]).includes(name.namespaceUri)) ?? [];
+    && [OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes].some(uri => uri === name.namespaceUri)) ?? [];
   // Retain the presence of an ambiguous layer so compression cannot discard it.
   const original: PictureSource | undefined = extra || duplicate ? Object.freeze({ ambiguous: true }) : read(source?.value, undefined, layer);
   return Object.freeze(compact({ embedded, link, vector, vectorLink, original,
@@ -866,7 +867,7 @@ function parsePictureEffects(blip: OoxmlXmlElement | undefined, theme: Presentat
       }
     })();
     if (!parsed) return [];
-    return [{ node, value: Object.freeze(compact({ kind, ...parsed })) as {kind: string} }];
+    return [{ node, value: Object.freeze(compact({ kind, ...parsed })) }];
   });
 }
 
@@ -1015,8 +1016,8 @@ function parseGraphicFrame(node: OoxmlXmlElement, context: DrawingContext) {
     const relationshipId = relationshipAttribute(chartReference, 'id');
     const relationship = relationshipId ? context.relationshipMap.get(relationshipId) : undefined;
     const extended = uri === chartExtensionNamespace;
-    const linked = extended && linkedPptxChartExtension(context.entries, context.packageModel, relationship);
-    const partPath = extended ? (linked as typeof linked & { partPath: string })?.partPath : relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
+    const linked = extended ? linkedPptxChartExtension(context.entries, context.packageModel, relationship) : undefined;
+    const partPath = extended ? linked?.partPath : relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
     const chart = !partPath || !context.entries.has(partPath) ? emptyChart()
       : linked ? { ...linked, ...readPptxChartStyleParts(context.entries, context.packageModel, partPath) }
       : parseChart(context.entries, partPath, context.packageModel, context.theme, context.chartWorkbooks);
@@ -1138,7 +1139,7 @@ function parseContentPart(node: OoxmlXmlElement, context: DrawingContext) {
 }
 
 function parseIdentity(node: OoxmlXmlElement, context: DrawingContext) {
-  const container = DRAWING_LOCK_PATHS[node?.name?.localName as keyof typeof DRAWING_LOCK_PATHS]?.[0];
+  const container = drawingLockDefinition(node.name.localName)?.path[0];
   const properties = container ? firstChild(firstChild(node, container), 'cNvPr') : firstDescendant(node, 'cNvPr');
   const drawing = node.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   return compact({
@@ -1159,13 +1160,6 @@ function parseIdentity(node: OoxmlXmlElement, context: DrawingContext) {
   });
 }
 
-const DRAWING_LOCK_PATHS = Object.freeze({
-  sp: Object.freeze(['nvSpPr', 'cNvSpPr', 'spLocks']),
-  pic: Object.freeze(['nvPicPr', 'cNvPicPr', 'picLocks']),
-  graphicFrame: Object.freeze(['nvGraphicFramePr', 'cNvGraphicFramePr', 'graphicFrameLocks']),
-  grpSp: Object.freeze(['nvGrpSpPr', 'cNvGrpSpPr', 'grpSpLocks']),
-  cxnSp: Object.freeze(['nvCxnSpPr', 'cNvCxnSpPr', 'cxnSpLocks']),
-});
 const DRAWING_LOCK_ATTRIBUTES = Object.freeze([
   'noAdjustHandles', 'noChangeArrowheads', 'noChangeAspect', 'noChangeShapeType', 'noCrop',
   'noDrilldown', 'noEditPoints', 'noGrp', 'noMove', 'noResize', 'noRot', 'noSelect',
@@ -1173,9 +1167,10 @@ const DRAWING_LOCK_ATTRIBUTES = Object.freeze([
 ]);
 
 function parseDrawingLocks(node: OoxmlXmlElement) {
-  const path = DRAWING_LOCK_PATHS[node?.name?.localName as keyof typeof DRAWING_LOCK_PATHS];
+  const definition = drawingLockDefinition(node.name.localName);
+  const path = definition?.path;
   const container = path ? firstChild(firstChild(node, path[0]), path[1]) : undefined;
-  const locks = container ? firstChild(container, path[2]) : undefined;
+  const locks = container ? firstChild(container, definition?.element) : undefined;
   return Object.freeze(compact(Object.fromEntries(DRAWING_LOCK_ATTRIBUTES.map((name) => [
     name,
     optionalBoolean(attribute(locks, name)),
@@ -1183,7 +1178,7 @@ function parseDrawingLocks(node: OoxmlXmlElement) {
 }
 
 function drawingNvPr(node: OoxmlXmlElement) {
-  const container = DRAWING_LOCK_PATHS[node.name.localName as keyof typeof DRAWING_LOCK_PATHS]?.[0];
+  const container = drawingLockDefinition(node.name.localName)?.path[0];
   if (!container) return;
   const ns = node.name.namespaceUri;
   const properties = elementChildren(node, container).find((child: OoxmlXmlElement) => child.name.namespaceUri === ns);
@@ -1556,7 +1551,7 @@ function parseAlpha(node: OoxmlXmlElement) {
 
 function applyColorTransforms(color: string | undefined, transforms: readonly { type: string; amount: number }[]) {
   if (!color) return undefined;
-  let [red, green, blue] = (hexChannels(color)) as [number, number, number];
+  let [red, green, blue] = hexChannels(color);
   for (const { type, amount } of transforms) {
     if (type === 'tint') {
       red += (255 - red) * amount; green += (255 - green) * amount; blue += (255 - blue) * amount;
@@ -1611,7 +1606,7 @@ function parseParagraph(paragraph: OoxmlXmlElement, theme: PresentationTheme | u
     if (!equation) return;
     const ordinal = mathOrdinal++;
     const id = `paragraph:${index}:math:${ordinal}`;
-    const text = officeMathLinearSource(equation) ?? elementText(equation as OoxmlXmlElement);
+    const text = officeMathLinearSource(equation) ?? elementText(equation);
     return Object.freeze({ id, text, math: Object.freeze({
       id, ordinal, display: equation.name.localName === 'oMathPara' ? 'block' : 'inline', ast: projectPptxOfficeMath(equation),
     }) });
@@ -2135,8 +2130,9 @@ function hslToRgb(hueDegrees: number, saturationPercent: number, lightnessPercen
   return [channel(1 / 3), channel(0), channel(-1 / 3)].map((value) => Math.round(value * 255));
 }
 
-function hexChannels(value: string) {
-  return [value.slice(1, 3), value.slice(3, 5), value.slice(5, 7)].map((channel) => Number.parseInt(channel, 16));
+function hexChannels(value: string): [number, number, number] {
+  const channel = (start: number) => Number.parseInt(value.slice(start, start + 2), 16);
+  return [channel(1), channel(3), channel(5)];
 }
 
 function mimeTypeForPath(partPath: string) {

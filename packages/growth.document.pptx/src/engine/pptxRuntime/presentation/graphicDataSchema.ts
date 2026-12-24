@@ -52,7 +52,8 @@ export function graphicDataChecks(family: OoxmlSchemaFamily, iso2026?: Uint8Arra
   const drawing = family === 'strict' ? ns.strictDrawingml : ns.drawingml;
   const presentation = family === 'strict' ? ns.strictPresentationml : ns.presentationml;
   const canvas = family === 'strict' ? ns.strictLockedCanvas : ns.lockedCanvas;
-  const report = { policy: iso2026 ? 'lax' : 'strict', inspected: 0, skipped: 0, samples: [] as Hit[] };
+  const samples: Hit[] = [];
+  const report = { policy: iso2026 ? 'lax' : 'strict', inspected: 0, skipped: 0, samples };
   const check = (part: string, xml: string, emit: (issue: {part: string; detail: string; xpath?: string}) => void) => {
     if (!xml.includes('graphicData')) return;
     const [root] = children(parseOoxmlXml(xml, part));

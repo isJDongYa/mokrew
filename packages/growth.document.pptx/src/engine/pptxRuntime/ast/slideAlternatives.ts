@@ -14,7 +14,7 @@ const rules=new Map<string,{ns:string;required:readonly string[];fallback:string
     return [name,{ns:uri,required:[uri],fallback:kind==='summary'?'grpSp':'pic'}] as const;
   }),
 ]);
-const children=(item?:Node,namespace?:string,name?:string):Node[]=>item ? childOoxmlElements(item,namespace,name) as Node[] : [];
+const children=(item?:Node,namespace?:string,name?:string):Node[]=>item ? childOoxmlElements(item,namespace,name) : [];
 const only=(items:Node[])=>items.length===1?items[0]:undefined;
 const one=(owner:Node|undefined,namespace:string,name:string)=>only(children(owner,namespace,name));
 const attr=(node:Node|undefined,name:string,namespace=''):string|undefined=>node && getOoxmlAttribute(node,namespace,name);
@@ -48,7 +48,7 @@ export function matchedAlternative(info:ChoiceInfo,wrapper:Node) {
   if(info.selected!=='fallback'||info.choices.length!==1||children(wrapper).length!==2)return;
   const selected=only(children(one(wrapper,ns.markupCompatibility,'Choice')));
   const picture=only(children(one(wrapper,ns.markupCompatibility,'Fallback')));
-  if(!selected||!picture||!([ns.presentationml,ns.strictPresentationml] as readonly string[]).includes(picture.name.namespaceUri))return;
+  if(!selected||!picture||![ns.presentationml,ns.strictPresentationml].some(uri=>uri===picture.name.namespaceUri))return;
   const rule=rules.get(selected.name.localName);
   const required=itemAt(info.choices, 0).requires.map(entry=>entry.namespace);
   if(!rule||rule.fallback!==picture.name.localName||rule.ns!==selected.name.namespaceUri

@@ -5,8 +5,6 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import type { ChartField } from '../ast/chartFields.js';
 
 type Node={name:{namespaceUri:string;localName:string}};
-type Link={id:string;type:string;resolvedTarget?:string;targetMode:string};
-type Links={sourcePart:string;relationships:readonly Link[]};
 const main=OOXML_NAMESPACE.spreadsheetml;
 const rel=OOXML_NAMESPACE.relationshipAttributes;
 const excel='http://schemas.microsoft.com/office/spreadsheetml/';
@@ -24,7 +22,7 @@ function extensions(owner:Node|undefined,uri:string,key:string,ns=x15) {
 function resolvePivot(input:Uint8Array,reference:string) {
   const archive=readOoxmlArchive(input,{packIri:true});
   const pkg=parseOoxmlPackageModel(archive,{packIri:true});
-  const sets=new Map((pkg.relationshipSets as readonly Links[]).map(set=>[set.sourcePart,set.relationships]));
+  const sets=new Map((pkg.relationshipSets).map(set=>[set.sourcePart,set.relationships]));
   const links=(part:string,kind:string)=> (sets.get(part)??[]).filter(link=>link.type===rel+'/'+kind);
   function linked(origin:string,kind:string,id?:string) {
     if(origin!==''&&!id) return;
@@ -36,7 +34,7 @@ function resolvePivot(input:Uint8Array,reference:string) {
   function xml(path:string|undefined,key:string) {
     if(!path) return;
     const xml=parseOoxmlXml(readArchiveText(archive,path),path);
-    return (childOoxmlElements(xml,main,key) as Node[])[0];
+    return (childOoxmlElements(xml,main,key))[0];
   }
   const workbook=linked('','officeDocument');
   const root=xml(workbook,'workbook');

@@ -186,7 +186,7 @@ function restoreComment(ast: PresentationSnapshot, command: PresentationEdit) {
   const slide = itemAt(ast.presentation.slides, slideIndex);
   const slides = replaceSlide(ast.presentation.slides, slideIndex, Object.freeze({
     ...slide, comments: command.comments, meta: dirtyMeta(slide.meta),
-  }) as Parameters<typeof replaceSlide>[2]);
+  }));
   const rootMeta = dirtyMeta(ast.meta);
   const next = Object.freeze({
     ...ast,

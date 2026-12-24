@@ -75,7 +75,7 @@ export function inspectPptxRelationshipTargets(entries: Entries, model: PackageM
     signal?.throwIfAborted();
     checked.push(set.relationshipPart);
     let index = 0;
-    for (const item of set.relationships as readonly Relationship[]) {
+    for (const item of set.relationships) {
       index++;
       const outside = item.targetMode === 'External';
       if (outside) external++;
@@ -101,7 +101,7 @@ function selectedParts(entries: Entries, model: PackageModel, target?: string) {
   const parts: Part[] = [];
   for (const path of entries.keys()) {
     if (target && path !== target) continue;
-    parts.push({ path, contentType: ooxmlContentTypeForPart(model.contentTypes, path) as string | undefined });
+    parts.push({ path, contentType: ooxmlContentTypeForPart(model.contentTypes, path) });
   }
   return parts;
 }

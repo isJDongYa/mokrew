@@ -163,7 +163,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
   }
   const picture = (id: string, crop: Partial<NonNullable<PresentationDrawing['crop']>> | undefined, w: number, h: number, target?: Target, tint?: string) => {
     signal?.throwIfAborted();
-    const handle = pptxPreviewResource(ast as Parameters<typeof pptxPreviewResource>[0], id);
+    const handle = pptxPreviewResource(ast, id);
     const bytes = handle && readPptxResourceBytes(ast, entries, id);
     if (!bytes || !handle) return problem(target, 'missing-image', id);
     if (!resources.has(id)) resources.set(id, hash(bytes));

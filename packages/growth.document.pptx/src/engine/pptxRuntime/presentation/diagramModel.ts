@@ -45,8 +45,8 @@ export function modelRecords(part: OoxmlXmlElement | undefined) {
 
 export function textShapes(records: ReturnType<typeof modelRecords>, drawing: OoxmlXmlElement | undefined, id: string | undefined) {
   const ids = new Set([id, ...records.filter(item => item.association === id).map(item => item.id)]);
-  return cachedShapes(drawing).filter(shape => ids.has(attribute(shape as OoxmlXmlElement, 'modelId'))
-    && firstChild(shape as OoxmlXmlElement, 'txBody'));
+  return cachedShapes(drawing).filter(shape => ids.has(attribute(shape, 'modelId'))
+    && firstChild(shape, 'txBody'));
 }
 
 function modelConnections(part: OoxmlXmlElement) {
@@ -123,8 +123,8 @@ export function projectPptxDiagramMarkup(markup: DiagramMarkup, parseDrawing: Pa
   const tree = firstChild(resolved?.drawing, 'spTree');
   const relationships = parts.drawing?.relationships ?? [];
   const native = root(model.syntax);
-  const extensionProperties = diagramExtensions(native as Parameters<typeof diagramExtensions>[0],readColor);
-  const tints = extensionProperties?.recolorImages && diagramTints(native as Parameters<typeof diagramTints>[0],parts.colors?.element,readColor);
+  const extensionProperties = diagramExtensions(native,readColor);
+  const tints = extensionProperties?.recolorImages && diagramTints(native,parts.colors?.element,readColor);
   const rawShapes = tree ? parseDrawing(tree, new Map(relationships.map(relation => [relation.id, relation]))) : [];
   const shapes: PresentationDrawing[] = !tints ? rawShapes : rawShapes.map((shape: PresentationDrawing)=>{
     const diagramTint=shape.fill?.kind==='image' && shape.diagramModelId && tints.get(shape.diagramModelId);
@@ -137,8 +137,8 @@ export function projectPptxDiagramMarkup(markup: DiagramMarkup, parseDrawing: Pa
   const width: number = Number(attribute(extent, 'cx')) || Math.max(1, ...shapes.map((shape: PresentationDrawing) => shape.bounds.x + shape.bounds.width - x));
   const height: number = Number(attribute(extent, 'cy')) || Math.max(1, ...shapes.map((shape: PresentationDrawing) => shape.bounds.y + shape.bounds.height - y));
   const layout = parts.layout?.element;
-  const drawingIds = new Set(cachedShapes(drawing).filter(shape => firstChild(shape as OoxmlXmlElement, 'txBody'))
-    .map(shape => attribute(shape as OoxmlXmlElement, 'modelId')));
+  const drawingIds = new Set(cachedShapes(drawing).filter(shape => firstChild(shape, 'txBody'))
+    .map(shape => attribute(shape, 'modelId')));
   const matches = new Map<string, string[]>();
   for (const item of records) if (item.id && drawingIds.has(item.id)) {
     const key = item.association ?? item.id;
@@ -150,11 +150,13 @@ export function projectPptxDiagramMarkup(markup: DiagramMarkup, parseDrawing: Pa
   const id = attribute(layout,'uniqueId');
   const supported = !!appearance.layout || id === 'urn:microsoft.com/office/officeart/2005/8/layout/hierarchy1'
     || id === 'urn:mokrew:drawingml:layout/picture-caption-list/1'
-    || Object.keys(pptxDiagramComposites).some(kind => id === pptxDiagramLayoutId(kind as Parameters<typeof pptxDiagramLayoutId>[0]));
+    || Object.keys(pptxDiagramComposites)
+      .filter((kind): kind is keyof typeof pptxDiagramComposites => Object.hasOwn(pptxDiagramComposites, kind))
+      .some(kind => id === pptxDiagramLayoutId(kind));
   const anchors: ReadonlyMap<string | undefined, string | undefined> = new Map(shapes.filter((shape: PresentationDrawing) => shape.diagramModelId)
     .map((shape: PresentationDrawing) => [shape.diagramModelId, shape.textBody?.properties?.anchor]));
   const pointProperties = new Map(elementChildren(firstChild(native,'ptLst'),'pt')
-    .map(point => [attribute(point,'modelId'), diagramExtensions(point as Parameters<typeof diagramExtensions>[0],readColor)]));
+    .map(point => [attribute(point,'modelId'), diagramExtensions(point,readColor)]));
   const imageViews = new Map<string, { resourceId: string; drawingId: string }[]>();
   for (const shape of shapes) {
     if (!shape.diagramModelId || shape.fill?.kind !== 'image' || !shape.fill.resourceId || shape.fill.externalSource) continue;

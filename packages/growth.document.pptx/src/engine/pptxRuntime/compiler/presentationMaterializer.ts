@@ -159,7 +159,7 @@ export function materializePptxPresentationAst(ast: PresentationSnapshot, source
   materializeSlideChanges(entries, ast, dirtyNodeIds, retiredTransitionParts, false, bindings);
   for (const edit of retiredDesignParts) entries = writePptxMasterDesign(entries, ast, edit);
   materializePresentationProperties(entries, ast, dirtyNodeIds);
-  if (ast.dirtyFields?.['pptx:presentation:slide-size']?.includes('frames')) writePptxSlideFrames(entries, ast.presentation as Parameters<typeof writePptxSlideFrames>[1]);
+  if (ast.dirtyFields?.['pptx:presentation:slide-size']?.includes('frames')) writePptxSlideFrames(entries, ast.presentation);
   writePptxAuxiliaryPaper(entries, ast.auxiliaryPaperEdits ?? []);
   writePptxCustomProperties(entries, ast);
   writePptxExtendedProperties(entries, ast);
@@ -233,7 +233,7 @@ function materializeSlideChanges(entries: Map<string, Uint8Array>, ast: SlideCha
   for (const edit of ast.tableEdits) materializeTableEdit(entries, edit);
   for (const edit of ast.commentEdits) materializeCommentEdit(entries, edit);
   for (const slide of ast.presentation.slides) materializeSlide(entries, ast, slide, dirtyNodeIds, retiredTransitionParts, bindings);
-  writePptxModernComments(entries, ast as Parameters<typeof writePptxModernComments>[1]);
+  writePptxModernComments(entries, ast);
   const publications: Parameters<typeof applyPptxChartDataEdit>[2] = new Map<{ changes: readonly import('../presentationTypes.js').WorkbookCellChange[]; }, Map<string, Set<string>>>();
   for (const edit of ast.chartDataEdits) materializeChartEdit(entries, edit, publications, copied);
   for (const edit of ast.drawingEffectEdits ?? []) writePptxDrawingObjectEffect(entries, edit);
@@ -456,7 +456,7 @@ function materializePresentationProperties(entries: Map<string, Uint8Array>, ast
     if (!ast.presentation.printProperties) throw new Error('Missing edited PPTX print properties');
     writePptxPrintProperties(entries, ast.presentation.printProperties, ast.dirtyFields[PPTX_PRINT_PROPERTIES_NODE] ?? []);
   }
-  if (dirtyNodeIds.has(PPTX_DEFAULTS_NODE)) writeDocumentDefaults(entries, ast.presentation as Parameters<typeof writeDocumentDefaults>[1], ast.dirtyFields[PPTX_DEFAULTS_NODE] ?? []);
+  if (dirtyNodeIds.has(PPTX_DEFAULTS_NODE)) writeDocumentDefaults(entries, ast.presentation, ast.dirtyFields[PPTX_DEFAULTS_NODE] ?? []);
 }
 
 function flattenElements(elements: readonly PresentationDrawing[]): PresentationDrawing[] {

@@ -73,7 +73,7 @@ export function applyPptxShapeTextEdit(entries: Map<string, Uint8Array>, command
   const relationshipPlan = preparePptxTextRelationships(context, validateParagraphs(command.paragraphs));
   replaceTextBodyParagraphs(textBody, relationshipPlan.paragraphs, context.inspection.profile);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  reconcilePptxTextRelationships(context, previousRelationshipIds as Set<string>, relationshipPlan.upsert);
+  reconcilePptxTextRelationships(context, previousRelationshipIds, relationshipPlan.upsert);
 }
 
 export function applyPptxShapeTextCharacters(entries: Map<string, Uint8Array>, command: PresentationEdit,
@@ -133,7 +133,7 @@ export function applyPptxShapeActionEdit(entries: Map<string, Uint8Array>, comma
       actionSetting = 'ppaction://hlinksldjump';
     }
     else if (action.kind === 'relative') {
-      const jump = PPTX_RELATIVE_SHAPE_ACTIONS[action.jump as keyof typeof PPTX_RELATIVE_SHAPE_ACTIONS];
+      const jump = Object.entries(PPTX_RELATIVE_SHAPE_ACTIONS).find(([key]) => key === action.jump)?.[1];
       if (!jump) throw new TypeError(`Unsupported PPTX relative shape action: ${action.jump}`);
       actionSetting = `ppaction://hlinkshowjump?jump=${jump}`;
     }
@@ -174,7 +174,7 @@ export function applyPptxShapeActionEdit(entries: Map<string, Uint8Array>, comma
     if (!previous) insertBeforeNamedChildren(identity, link, event === 'hlinkClick' ? ['hlinkHover', 'extLst'] : ['extLst']);
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  reconcilePptxTextRelationships(context, previousRelationshipIds as Set<string>, upsert, ['slide']);
+  reconcilePptxTextRelationships(context, previousRelationshipIds, upsert, ['slide']);
 }
 
 export function preparePptxTextRelationships(context: SlideEditContext, paragraphs: readonly EditParagraph[]) {
@@ -300,7 +300,7 @@ export function reconcilePptxTextRelationships(context: SlideEditContext, previo
     .filter((partPath: string) => !pptxPartReferencedAfterRelationshipRemoval(
       context.inspection.packageModel, partPath, context.slide.partPath, new Set(removeIds),
     ));
-  for (const partPath of new Set(removedImageParts)) deletePart(context.entries, partPath as string);
+  for (const partPath of new Set(removedImageParts)) deletePart(context.entries, partPath);
   if (removedImageParts.length > 0) {
     updateOoxmlContentTypes(context.entries, {
       overrides: Object.fromEntries(removedImageParts.map((partPath: string) => [partPath, null])),
@@ -392,7 +392,7 @@ export function applyPptxShapeStyleEdit(entries: Map<string, Uint8Array>, comman
   if (command.fill !== undefined) setShapePaint(shapeProperties, command.fill, context.inspection.profile);
   if (command.line !== undefined) setLine(shapeProperties, command.line, context.inspection.profile);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  if (previous) reconcilePptxTextRelationships(context, referencedPptxRelationshipIds(previous) as Set<string>, []);
+  if (previous) reconcilePptxTextRelationships(context, referencedPptxRelationshipIds(previous), []);
 }
 
 export function applyPptxShapeMetadataEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
@@ -449,12 +449,12 @@ export function applyPptxNotesTextEdit(entries: Map<string, Uint8Array>, command
   const notesRoot = root(document);
   const commonSlide = firstChildInNamespace(notesRoot, 'cSld', profile.presentationml);
   const tree = firstChildInNamespace(commonSlide, 'spTree', profile.presentationml);
-  const target = pptxNotesBody(tree as Parameters<typeof pptxNotesBody>[0], profile.presentationml);
+  const target = pptxNotesBody(tree, profile.presentationml);
   if (target.issue) throw new Error('Cannot edit speaker notes: ' + target.issue + ' in ' + relation.resolvedTarget);
   if (target.textBody) {
-    replaceTextBodyParagraphs(target.textBody as OoxmlXmlElement, paragraphs, profile, command.paragraphOrigins);
+    replaceTextBodyParagraphs(target.textBody, paragraphs, profile, command.paragraphOrigins);
   } else if (target.shape) {
-    insertBeforeNamedChildren(target.shape as OoxmlXmlElement, createTextBody(paragraphs, profile), ['extLst']);
+    insertBeforeNamedChildren(target.shape, createTextBody(paragraphs, profile), ['extLst']);
   } else {
     if (!tree) throw new Error('PPTX notes have no shape tree');
     const shape = notesPlaceholder(profile, paragraphs, allocateShapeId(notesRoot), target.index);
@@ -488,7 +488,7 @@ function createNotesSlide(entries: Map<string, Uint8Array>, context: SlideEditCo
   const p = profile.presentationml;
   const a = profile.drawingml;
   const xmlns = 'http://www.w3.org/2000/xmlns/';
-  const document = {
+  const document: OoxmlXmlDocument = {
     kind: 'document', declaration: { version: '1.0', encoding: 'UTF-8', standalone: 'yes' }, children: [
       ooxmlElement(ooxmlName('p', 'notes', p), [
         { name: ooxmlName('xmlns', 'p', xmlns), value: p },
@@ -510,7 +510,7 @@ function createNotesSlide(entries: Map<string, Uint8Array>, context: SlideEditCo
       ]),
     ],
   };
-  writeArchiveText(entries, partPath, serializeOoxmlXml(document as OoxmlXmlDocument));
+  writeArchiveText(entries, partPath, serializeOoxmlXml(document));
   updateOoxmlContentTypes(entries, { overrides: { [partPath]: NOTES_CONTENT_TYPE } });
   updateOoxmlRelationships(entries, slide.partPath, { upsert: [{
     id: relationshipId,
@@ -518,7 +518,7 @@ function createNotesSlide(entries: Map<string, Uint8Array>, context: SlideEditCo
     target: relativeTarget(slide.partPath, partPath),
     targetMode: 'Internal',
   }] });
-  const notesRelationships = [{
+  const notesRelationships: OoxmlRelationshipMutation[] = [{
     id: 'rId1',
     type: `${profile.documentRelationships}/slide`,
     target: relativeTarget(partPath, slide.partPath),
@@ -531,7 +531,7 @@ function createNotesSlide(entries: Map<string, Uint8Array>, context: SlideEditCo
     target: relativeTarget(partPath, notesMaster.partPath),
     targetMode: 'Internal',
   });
-  updateOoxmlRelationships(entries, partPath, { upsert: notesRelationships as OoxmlRelationshipMutation[] });
+  updateOoxmlRelationships(entries, partPath, { upsert: notesRelationships });
 }
 
 export function applyPptxReplaceTextEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {
@@ -609,7 +609,7 @@ export function applyPptxSlideBackgroundEdit(entries: Map<string, Uint8Array>, c
     }
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  if (imageEdit || previousIds.size) reconcilePptxTextRelationships(context, previousIds as Set<string>, relationships);
+  if (imageEdit || previousIds.size) reconcilePptxTextRelationships(context, previousIds, relationships);
 }
 
 export function applyPptxSlideTransitionEdit(entries: Map<string, Uint8Array>, command: PresentationEdit) {

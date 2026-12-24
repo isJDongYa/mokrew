@@ -48,7 +48,7 @@ export function applyPptxEraseInkEdit(entries: Map<string, Uint8Array>, command:
     throw new TypeError('PPTX eraser target has no InkML part');
   }
   const references = removePptxInkDrawing(context.slideRoot, target);
-  removeUnusedPptxDeletedShapeRelationships(context, references as string[]);
+  removeUnusedPptxDeletedShapeRelationships(context, references);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 

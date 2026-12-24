@@ -191,7 +191,7 @@ export function slideTemplate(presentation: TemplatePresentation, slide: Templat
     ];
     const accepts = info.type === 'obj' ? ['text','image','table','chart','diagram','media']
       : ['title','ctrTitle','subTitle','body'].includes(info.type) ? ['text']
-      : ({ pic:['image'], tbl:['table'], chart:['chart'], media:['media'], dgm:['diagram'] } as Record<string,string[]>)[info.type] ?? [];
+      : ({ pic:['image'], tbl:['table'], chart:['chart'], media:['media'], dgm:['diagram'] })[info.type] ?? [];
     return { ...info, status, layoutShapeId: shape.id, source: bound?.placeholderSources ?? shape.placeholderSources,
       bounds: bound?.bounds ?? shape.bounds, accepts, restrictions,
       binding: { masterPartPath: layout?.master?.partPath, layoutPartPath: path, layoutShapeId: shape.id,

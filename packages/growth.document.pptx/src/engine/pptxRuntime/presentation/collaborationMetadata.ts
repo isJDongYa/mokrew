@@ -86,7 +86,7 @@ type ObjectChangeSpec = Readonly<{
 type OrderedChildDescriptor = readonly [namespaceUri: string, localName: string, order: number];
 
 export function parsePptxRevisionInfo(entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, presentationPart: string) {
-  const partPath = resolveCollaborationPart(entries, packageModel as OoxmlPackageModel, presentationPart, {
+  const partPath = resolveCollaborationPart(entries, packageModel, presentationPart, {
     contentType: PPTX_REVISION_INFO_CONTENT_TYPE,
     label: 'revision information',
     relationshipType: PPTX_REVISION_INFO_RELATIONSHIP,
@@ -122,7 +122,7 @@ export function parsePptxRevisionInfo(entries: OoxmlArchiveEntries, packageModel
 }
 
 export function parsePptxChangesInfo(entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>, presentationPart: string) {
-  const partPath = resolveCollaborationPart(entries, packageModel as OoxmlPackageModel, presentationPart, {
+  const partPath = resolveCollaborationPart(entries, packageModel, presentationPart, {
     contentType: PPTX_CHANGES_INFO_CONTENT_TYPE,
     label: 'changes information',
     relationshipType: PPTX_CHANGES_INFO_RELATIONSHIP,
@@ -146,11 +146,11 @@ export function parsePptxChangesInfo(entries: OoxmlArchiveEntries, packageModel:
   return Object.freeze({
     partPath,
     changeLists: Object.freeze(listElements.map(parseDocumentChangeList)),
-    ...slideBaseMonikers(listElements as Parameters<typeof slideBaseMonikers>[0]),
+    ...slideBaseMonikers(listElements),
   });
 }
 
-function resolveCollaborationPart(entries: OoxmlArchiveEntries, packageModel: OoxmlPackageModel, presentationPart: string, {
+function resolveCollaborationPart(entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes'>, presentationPart: string, {
   contentType,
   label,
   relationshipType,
@@ -490,13 +490,14 @@ function parseDrawingObjectChanges(children: OoxmlXmlElement[], parent: DrawingO
   return children
     // MS-PPTX §5.3 declares the change element in pc, with its type
     // and moniker list in ac. Also retain older producers' ac elements.
-    .filter(({ name }) => ([OOXML_NAMESPACE.powerpoint2013Command, OOXML_NAMESPACE.drawing2013Command] as readonly string[]).includes(name.namespaceUri)
+    .filter(({ name }) => [OOXML_NAMESPACE.powerpoint2013Command, OOXML_NAMESPACE.drawing2013Command].some(uri => uri === name.namespaceUri)
       && Object.hasOwn(OBJECT_CHANGE_SPECS, name.localName))
     .map((element) => parseDrawingObjectChange(element, parent));
 }
 
 function parseDrawingObjectChange(element: OoxmlXmlElement, parent: DrawingObjectParent) {
-  const spec = OBJECT_CHANGE_SPECS[element.name.localName as keyof typeof OBJECT_CHANGE_SPECS];
+  const spec = Object.entries(OBJECT_CHANGE_SPECS).find(([name]) => name === element.name.localName)?.[1];
+  if (!spec) throw new Error('Unexpected drawing change element');
   const types = requiredChangeTypes(element, spec.types, spec.label);
   const children = orderedChildren(element, [
     [OOXML_NAMESPACE.drawing2013Command, 'chgData', 0],
@@ -520,9 +521,9 @@ function parseDrawingObjectChange(element: OoxmlXmlElement, parent: DrawingObjec
 }
 
 function parseDrawingObjectMonikerList(element: OoxmlXmlElement, spec: ObjectChangeSpec, parent: DrawingObjectParent) {
-  const baseNames = (parent.kind as string) === 'slide'
+  const baseNames = (parent.kind) === 'slide'
     ? ['sldMk']
-    : (parent.kind as string) === 'layout' ? ['sldMasterMk', 'sldLayoutMk'] : ['sldMasterMk'];
+    : (parent.kind) === 'layout' ? ['sldMasterMk', 'sldLayoutMk'] : ['sldMasterMk'];
   const children = element.children.filter((node) => node.kind === 'element');
   const presentationNames = ['docMk', ...baseNames];
   const object = itemAt(children, presentationNames.length);

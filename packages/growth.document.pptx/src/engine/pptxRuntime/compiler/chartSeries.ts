@@ -59,7 +59,7 @@ export function writePptxChartSeries(entries: Map<string, Uint8Array>, edit: Ppt
         setElementText(ref,value);
       }
     }
-    replaceChartCache(source, edit.values as Parameters<typeof replaceChartCache>[1], 'number', source.name.prefix, source.name.namespaceUri);
+    replaceChartCache(source, edit.values, 'number', source.name.prefix, source.name.namespaceUri);
   }
   writeArchiveText(entries, part, serializeOoxmlXml(document));
 }
@@ -114,6 +114,6 @@ function arrangeSeries(plot: OoxmlXmlElement, edit:Extract<PptxChartSourceEdit,{
     }
     return current;
   });
-  plot.children=plot.children.filter(node=>!members.includes(node as OoxmlXmlElement));
+  plot.children=plot.children.filter(node=>node.kind!=='element'||!members.includes(node));
   plot.children.splice(start,0,...replacements);
 }

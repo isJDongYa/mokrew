@@ -73,7 +73,7 @@ const STRICT_PROFILE = Object.freeze({
   documentRelationships: PPTX_STRICT_RELATIONSHIPS,
 });
 
-export function resolvePptxPresentationPart(entries: OoxmlArchiveEntries, packageModel: Pick<OoxmlPackageModel, 'relationshipSets' | 'contentTypes' | 'propertyParts' | 'specialParts'>) {
+export function resolvePptxPresentationPart(entries: OoxmlArchiveEntries, packageModel: OoxmlPackageModel) {
   return resolveOoxmlOfficeDocumentPart(entries, {
     label: 'PPTX',
     relationshipTypes: [
@@ -81,7 +81,7 @@ export function resolvePptxPresentationPart(entries: OoxmlArchiveEntries, packag
       `${PPTX_STRICT_RELATIONSHIPS}/officeDocument`,
     ],
     contentTypes: Object.keys(MAIN_CONTENT_TYPES),
-  }, packageModel as OoxmlPackageModel);
+  }, packageModel);
 }
 
 export function inspectPptxPackage(entries: OoxmlArchiveEntries, inspectSlide?: SlideInspector) {
@@ -127,6 +127,8 @@ export function* inspectPptxPackageSteps(entries: OoxmlArchiveEntries, inspectSl
   yield;
   const presentationPart = resolvePptxPresentationPart(entries, packageModel);
   const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, presentationPart);
+  const identity = Object.entries(MAIN_CONTENT_TYPES).find(([key]) => key === contentType)?.[1];
+  if (!identity) throw new Error('Unsupported PPTX main content type');
   const presentationDocument = parsePart(entries, presentationPart);
   const rawRoot = documentRoot(presentationDocument, 'presentation', presentationPart);
   const profile = profileForPresentation(rawRoot, presentationPart);
@@ -263,7 +265,7 @@ export function* inspectPptxPackageSteps(entries: OoxmlArchiveEntries, inspectSl
     packageModel,
     profile,
     contentType,
-    identity: MAIN_CONTENT_TYPES[contentType as keyof typeof MAIN_CONTENT_TYPES],
+    identity,
     retiredSlideIds: readPptxRetiredIds(rawRoot, 256, PPTX_MAX_SLIDE_ID),
     documents: Object.freeze({
       presentation: presentationDocument,
@@ -496,7 +498,7 @@ function requiredInternalPart(entries: OoxmlArchiveEntries, relationship: OoxmlP
 
 function assertPartRoot(entries: OoxmlArchiveEntries, partPath: string, localName: string, namespaceUri: string, document = parsePart(entries, partPath)) {
   const raw = documentRoot(document, localName, partPath);
-  const semantic = hasPptxCompatibilityMarkup(document as Parameters<typeof hasPptxCompatibilityMarkup>[0])
+  const semantic = hasPptxCompatibilityMarkup(document)
     ? documentRoot(processPptxMarkup(document, partPath), localName, partPath) : raw;
   if (raw.name.namespaceUri !== namespaceUri || semantic.name.namespaceUri !== namespaceUri) {
     throw new Error(`PPTX ${localName} namespace does not match the presentation in ${partPath}`);

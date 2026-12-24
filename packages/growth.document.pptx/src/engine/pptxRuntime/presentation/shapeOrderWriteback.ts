@@ -1,17 +1,11 @@
 import { itemAt } from '@mokrew/contracts/field-values';
-import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { attribute, directShapeIdentity, elementChildren, firstChildInNamespace, root } from './editorXmlSupport.js';
 import { relativePptxShapePosition } from './shapeOrder.js';
 
-type Element = {
-  kind: 'element';
-  name: { localName: string; namespaceUri: string };
-  attributes: readonly { name: Element['name']; value: string }[];
-  children: Child[];
-};
-type Child = Element | { kind: string };
+type Element = OoxmlXmlElement;
 type OrderEdit = Readonly<{
   shapeId: string;
   siblingOrder?: readonly string[];
@@ -24,7 +18,7 @@ const drawingNames = new Set(['sp', 'pic', 'graphicFrame', 'grpSp', 'cxnSp', 'co
 
 export function writePptxDrawingOrder(sourceRoot: Element, edit: OrderEdit): boolean {
   const originals = new WeakMap<Element, Element>();
-  const projection = processMarkupCompatibility({ kind: 'document', children: [sourceRoot as OoxmlXmlNode] }, SUPPORTED_PPTX_NAMESPACES, {
+  const projection = processMarkupCompatibility({ kind: 'document', children: [sourceRoot] }, SUPPORTED_PPTX_NAMESPACES, {
     onElement(source: Element, projected: Element) { originals.set(projected, source); },
   });
   const namespace = sourceRoot.name.namespaceUri;
@@ -54,7 +48,7 @@ export function writePptxDrawingOrder(sourceRoot: Element, edit: OrderEdit): boo
 }
 
 function findSiblingSets(parent: Element, id: string): { parent: Element; shapes: Element[] }[] {
-  const shapes = (elementChildren(parent as OoxmlXmlElement, undefined) as Element[]).filter(shape => drawingNames.has(shape.name.localName));
+  const shapes = (elementChildren(parent, undefined)).filter(shape => drawingNames.has(shape.name.localName));
   const matches = shapes.filter(shape => drawingId(shape) === id).map(() => ({ parent, shapes }));
   for (const shape of shapes) {
     if (shape.name.localName === 'grpSp') matches.push(...findSiblingSets(shape, id));
@@ -63,7 +57,7 @@ function findSiblingSets(parent: Element, id: string): { parent: Element; shapes
 }
 
 function drawingId(shape: Element): string {
-  const id = attribute(directShapeIdentity(shape as OoxmlXmlElement), 'id');
+  const id = attribute(directShapeIdentity(shape), 'id');
   if (id || shape.name.localName !== 'contentPart') return id ?? '';
   return shape.attributes.find(({ name }) => name.localName === 'id' && (
     name.namespaceUri === OOXML_NAMESPACE.relationshipAttributes || name.namespaceUri === OOXML_NAMESPACE.strictRelationshipAttributes))?.value ?? '';
@@ -88,7 +82,7 @@ function permuteDrawingChildren(node: Element, ranks: ReadonlyMap<Element, numbe
   const slots: { slot: number; child: Element; bounds: Bounds }[] = [];
   for (const [slot, item] of node.children.entries()) {
     if (item.kind !== 'element') continue;
-    const child = item as Element;
+    const child = item;
     const bounds = permuteDrawingChildren(child, ranks);
     if (bounds) slots.push({ slot, child, bounds });
   }

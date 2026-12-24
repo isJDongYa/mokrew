@@ -26,7 +26,8 @@ const prohibited = new Set(['cGp', 'cGpRule', 'cSp', 'mcJc', 'rSp', 'rSpRule']);
 export function mathSchemaChecks(family: OoxmlSchemaFamily, iso2026?: Uint8Array, signal?: AbortSignal) {
   const [p,a,m] = family === 'strict' ? [ns.strictPresentationml,ns.strictDrawingml,ns.strictMath] as const
     : [ns.presentationml,ns.drawingml,ns.math] as const;
-  const report = { inspected: 0, invalidContent: 0, unprotected: 0, samples: [] as MathHost[] };
+  const samples: MathHost[] = [];
+  const report = { inspected: 0, invalidContent: 0, unprotected: 0, samples };
   function check(part: string, source: OoxmlXmlDocument, emit: (issue: {part: string; detail: string; xpath: string}) => void) {
     const [root] = nodes(source);
     if (!root || root.name.namespaceUri !== p || !findOoxmlElements(source, ns.drawing2010, 'm').length) return;

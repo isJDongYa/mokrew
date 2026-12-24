@@ -15,13 +15,7 @@ type SourceChoices = Readonly<{ embedded?: PptxModel3dSource; linked?: PptxModel
 export type PptxModel3d = Readonly<{
   drawingId?: string;
   pairedDrawing?: boolean;
-  display?: Readonly<{
-    camera?: Readonly<Record<string, unknown>>;
-    transform?: Readonly<Record<string, unknown>>;
-    viewport?: Readonly<Record<string, unknown>>;
-    lightCount?: number;
-    lighting?: readonly Readonly<Record<string, unknown>>[];
-  }>;
+  display?: import('../parser/model3d.js').PptxModel3dDisplay;
   primaryDrawingId?: string;
   relationshipId?: string;
   relationshipType?: string;
@@ -56,7 +50,7 @@ export function modelPerspective(model?: PptxModel3d) {
   const camera = model?.display?.camera;
   if (!model?.pairedDrawing || !model.primaryDrawingId || !model.sources.embedded?.validRelationship ||
     !model.resourceId || !camera?.perspective || camera.orthographic) return;
-  const value = (camera.perspective as {fov?:string}).fov;
+  const value = camera.perspective.fov;
   if (!value || !/^\d+$/u.test(value)) return;
   const angle = Number(value) / 60_000;
   if (angle > 0 && angle < 180) return angle;

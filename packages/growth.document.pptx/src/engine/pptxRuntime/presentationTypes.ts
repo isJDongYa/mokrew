@@ -90,7 +90,7 @@ type ChartSeriesInput = {
 };
 
 // Internal editing helpers also accept the payload after dispatch has consumed the command kind.
-export type PresentationEdit = import('./ast/tableStructure.js').TableGridMarkup & {
+export type PresentationEdit = import('./presentation/showExtensions.js').ShowExtensionValues & import('./ast/tableStructure.js').TableGridMarkup & {
   recentColors?: readonly string[];
   defaultTableStyleId?: string;
   declaredConformance?: string | null;

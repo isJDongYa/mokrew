@@ -145,6 +145,7 @@ export function describePptxModel3d(model: Element, source: ModelSource): PptxMo
 
 // The model and its preview share one owner. Only grant that owner the
 // exact XML nodes visited while reading the model, never its entire namespace.
+export type PptxModel3dDisplay = ReturnType<typeof inspectModel>['display'];
 const modelReaders = new WeakMap<Element, ReturnType<typeof inspectModel>>();
 export function modelSites(node: Element, a: string) {
   const cached = modelReaders.get(node);

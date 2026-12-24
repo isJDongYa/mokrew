@@ -44,7 +44,8 @@ export function isVmlDrawing(part: Part) {
 export function validateVmlDrawings(entries: ReadonlyMap<string,Uint8Array>, parts: readonly Part[],
   model: ReturnType<typeof parseOoxmlPackageModel>, family: OoxmlSchemaFamily, emit: (issue: Issue) => void,
   iso2026?: Uint8Array, signal?: AbortSignal) {
-  const report = { checkedParts: 0, roots: 0, references: 0, samples: [] as DrawingSample[] };
+  const samples: DrawingSample[] = [];
+  const report = { checkedParts: 0, roots: 0, references: 0, samples };
   for (const {path:part} of parts.filter(isVmlDrawing)) {
     signal?.throwIfAborted();
     report.checkedParts++;
@@ -71,7 +72,7 @@ export function validateVmlDrawings(entries: ReadonlyMap<string,Uint8Array>, par
     }
     const links = new Map<string,Link>();
     const source = model.relationshipSets.find(set=>set.sourcePart===part);
-    for (const rel of (source?.relationships ?? []) as readonly Link[]) links.set(rel.id,rel);
+    for (const rel of (source?.relationships ?? [])) links.set(rel.id,rel);
     const fragments = new Map<string,Buffer>();
     function visit(parent: Node, xpath: string) {
       const siblings = new Map<string,number>();
