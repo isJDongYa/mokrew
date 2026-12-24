@@ -206,7 +206,7 @@ export function sheetCopyTools(tools:OfficeTools,selected:()=>SheetSelection|und
         radios.set(id,item.control);grid.append(item.label);
       }
       same.control.oninput=()=>{
-        if(layer!=='value-number'){layer='values';radios.get(layer)!.checked=true}
+        if(layer!=='value-number'){layer='values';const radio=radios.get(layer);if(radio)radio.checked=true}
       };
       params.append(element('strong','',t('粘贴选项','Paste options')),grid,element('strong','',t('存放位置','Location')),same.label,other.label);
     }

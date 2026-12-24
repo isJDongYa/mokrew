@@ -148,6 +148,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
             const guard=(version:number|undefined)=>{
               if(version===undefined||revision()!==version)
                 throw new Error(local(['工作簿已更改，请重新预览。','Workbook changed. Preview again.']));
+                return version;
             };
             openSheetWhatIf(app,anchor,tool,selection,read,apply,{
               pick:change=>shared.grid?.pickLocalRange(change),
@@ -155,8 +156,8 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
                 await shared.pending;
                 const version=revision();
                 const result=await read(fields,signal);
-                guard(version);
-                return {version:version!,result:obj(result)};
+                const checked=guard(version);
+                return {version:checked,result:obj(result)};
               },
               submit:async(command,version)=>{
                 await shared.pending;

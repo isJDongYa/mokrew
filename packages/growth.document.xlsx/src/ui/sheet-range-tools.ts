@@ -144,9 +144,9 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
       {label:label('数字转为文本型数字','Number to numeric text'),icon:'type',disabled,run:()=>convert('to-text')},
       {label:label('文本型数字转为数字','Numeric text to number'),icon:'hash',disabled,run:()=>convert('to-number')},
       {label:label('文本转超链接','Convert text to hyperlinks'),icon:'link',disabled,run:toLinks},
-      value!,formula!,literal!,round!,
+      ...[value,formula,literal,round].filter(item=>item!==undefined),
       branch('转英文大小写','Change letter case',textTools('changeCase')),
-      branch('转换中英文符号','Convert punctuation',textTools('punctuation').reverse()),script!,
+      branch('转换中英文符号','Convert punctuation',textTools('punctuation').reverse()),...(script?[script]:[]),
     ];
   }
 
@@ -174,7 +174,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     };
     const option=(control:HTMLInputElement)=>{
       const wrapper=element('label','office-flatten-option');
-      wrapper.append(control,element('span','',control.getAttribute('aria-label')!));
+      wrapper.append(control,element('span','',control.getAttribute('aria-label')??''));
       return wrapper;
     };
     const scope=select(label('对比范围','Scope'),[
@@ -202,7 +202,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     const controls=element('div','sheet-local-body sheet-text-fields');
     const columns=element('fieldset');
     const rangeField=field(rangeInput.placeholder,rangeInput),otherField=field(otherInput.placeholder,otherInput);
-    const dropdown=(control:HTMLSelectElement)=>field(control.getAttribute('aria-label')!,control);
+    const dropdown=(control:HTMLSelectElement)=>field(control.getAttribute('aria-label')??'',control);
     const firstField=dropdown(firstSheet),secondField=dropdown(otherSheet),method=dropdown(by);
     const descending=select(label('排名顺序','Rank order'),[['desc',label('降序','Descending')],['asc',label('升序','Ascending')]]);
     const target=select(label('输出位置','Destination'),[['new',label('新工作表','New sheet')],['current',label('当前工作表','Current sheet')]]);
@@ -246,7 +246,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         reference='A1:'+sheetColumn(Number(last.column??item?.maxColumn))+Number(last.row??item?.maxRow);
       }
       const bounds=sheetRange(reference);
-      if(bounds?.sheet)id=stringValue(sheets.find(s=>stringValue(s.name).toLowerCase()===bounds.sheet!.toLowerCase())?.id);
+      if(bounds?.sheet)id=stringValue(sheets.find(s=>stringValue(s.name).toLowerCase()===bounds.sheet?.toLowerCase())?.id);
       if(!id||!bounds)throw new Error(label('请输入有效的数据区域','Enter a valid range'));
       const {start,end}=bounds,width=end.column-start.column+1;
       const rows:Block['rows']=[];
@@ -301,14 +301,16 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         const result=row.map(cell=>cell.value);
         if(op==='count'||frequencies.checked)result.push(n);
         values.push(result);
-        if(marking)ranges.push(row.length===1?itemAt(row, 0).ref:itemAt(row, 0).ref+':'+row.at(-1)!.ref);
+        if(marking)ranges.push(row.length===1?itemAt(row, 0).ref:itemAt(row, 0).ref+':'+itemAt(row,row.length-1).ref);
       }
       return {values,ranges};
     };
     const paint=()=>{
       outputName.hidden=target.value!=='new';outputCell.hidden=target.value==='new';
       columns.hidden=perCell();method.hidden=scope.value==='cells';
-      if(op==='extractUnique')keep.parentElement!.hidden=removeAll.parentElement!.hidden=!!other;
+      if(op==='extractUnique')for(const control of [keep,removeAll]){
+        if(control.parentElement)control.parentElement.hidden=!!other;
+      }
       const action=marking?label('确认标记','Mark'):comparing&&target.value==='new'?label('提取到新工作表','Extract to new sheet'):tools.app.tr('confirm');
       confirm.textContent=action;confirm.setAttribute('aria-label',action);
       if(!ready||submitting)return;
@@ -364,10 +366,11 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         // Coalesce adjacent rows so a long run of matches remains one undoable format change.
         let previous:ReturnType<typeof sheetRange>;
         for(const ref of ranges){
-          const area=sheetRange(ref)!;
+          const area=sheetRange(ref);
+          if (!area) throw new Error('Invalid worksheet command range');
           if(previous&&previous.end.row+1===area.start.row&&previous.start.column===area.start.column&&previous.end.column===area.end.column){
             previous.end=area.end;
-            commands.at(-1)!.range=sheetColumn(previous.start.column)+previous.start.row+':'+sheetColumn(area.end.column)+area.end.row;
+            itemAt(commands,commands.length-1).range=sheetColumn(previous.start.column)+previous.start.row+':'+sheetColumn(area.end.column)+area.end.row;
           }else{
             commands.push({kind:'sheet.setRangeStyle',sheetId:list.id,range:ref,style});
             previous=area;

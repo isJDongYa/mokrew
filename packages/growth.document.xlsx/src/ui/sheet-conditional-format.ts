@@ -265,7 +265,7 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
     underline.setAttribute('aria-label', underlineLabel);
     underline.append(new Option(label('保持', 'Keep'), ''), new Option(label('无', 'None'), 'none'),
       new Option(label('单线', 'Single'), 'single'), new Option(label('双线', 'Double'), 'double'));
-    underline.value = ['none','single','double'].includes(originalFont?.underline ?? '') ? originalFont!.underline! : '';
+    underline.value = ['none','single','double'].includes(originalFont?.underline ?? '') ? originalFont?.underline??'' : '';
     function checkbox(value: HTMLInputElement, display: string) {
       const line = element('label', 'sheet-conditional-checkbox');
       line.append(value, element('span', '', display));

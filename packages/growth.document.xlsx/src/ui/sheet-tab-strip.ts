@@ -25,7 +25,7 @@ export function worksheetTabStrip(app: Workbench,tabs: HTMLElement,model: Model)
   }))),'list');
   all.setAttribute('aria-haspopup','menu');
   const first = button(label('第一张工作表','First worksheet'),()=>model.choose(itemAt(model.tabs, 0).index),'chevrons-left');
-  const last = button(label('最后一张工作表','Last worksheet'),()=>model.choose(model.tabs.at(-1)!.index),'chevrons-right');
+  const last = button(label('最后一张工作表','Last worksheet'),()=>{const tab=model.tabs.at(-1);if(tab)model.choose(tab.index)},'chevrons-right');
   first.disabled = last.disabled = model.tabs.length < 2;
   nav.append(first,before,after,last);
   const extra=element('div','worksheet-tab-navigation worksheet-tab-list');

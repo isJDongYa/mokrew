@@ -33,7 +33,7 @@ export function changePrecision(code:string, delta:number, raw:string) {
     const [base,decimals='']=token.split('.');
     const digits=Math.max(0,Math.min(30,decimals.length+delta));
     changed ||= digits!==decimals.length;
-    return base!+(digits?'.'+'0'.repeat(digits):'');
+    return (base??'')+(digits?'.'+'0'.repeat(digits):'');
   });
   return changed ? result : undefined;
 }

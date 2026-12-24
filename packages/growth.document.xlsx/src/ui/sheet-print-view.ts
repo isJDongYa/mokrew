@@ -264,7 +264,7 @@ function applyPrintGrayscale(surface: HTMLElement) {
     for (const property of Array.from(node.style).filter(name => /^(--worksheet-icon-color|color|background(?:-.+)?|border(?:-.+)?)$/u.test(name))) {
       const value = node.style.getPropertyValue(property);
       const tile = /^url\("data:image\/svg\+xml,(.+)"\)$/u.exec(value);
-      const mono = tile ? `url("data:image/svg+xml,${encodeURIComponent(grayscale(decodeURIComponent(tile[1]!)))}")` : grayscale(value);
+      const mono = tile ? `url("data:image/svg+xml,${encodeURIComponent(grayscale(decodeURIComponent(itemAt(tile,1))))}")` : grayscale(value);
       if (mono !== value) node.style.setProperty(property, mono);
     }
     for (const attribute of ['stroke', 'fill']) {
@@ -397,7 +397,8 @@ export async function mountSheetPrint(app: Workbench, viewport: HTMLElement, too
     }
     for (let index = low; index <= high; index++) {
       if (!active.has(index)) add(index);
-      const slot = active.get(index)!.slot;
+      const slot = active.get(index)?.slot;
+      if (!slot) continue;
       slot.style.width = initial.width * scale + 'px';
       slot.style.height = initial.height * scale + 'px';
       slot.style.top = (mode === 'single' ? 8 : (index - 1) * stride + 8) + 'px';

@@ -60,7 +60,7 @@ export function sparklineTab(tools:OfficeTools,sheet:Fields,selection:SheetSelec
       if(lines.length<2)continue;
       const other=lines.filter(item=>!selected.includes(item));
       const separated=lines.filter(item=>selected.includes(item));
-      if(!other.length)other.push(separated.shift()!);
+      if(!other.length && separated.length)other.push(...separated.splice(0,1));
       const original=object(itemAt(lines, 0).group);
       edits.push(setGroup(id,original,other),...separated.map(line=>setGroup(id,original,[line],{},true)));
     }

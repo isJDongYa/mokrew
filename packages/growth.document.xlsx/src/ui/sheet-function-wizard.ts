@@ -291,7 +291,8 @@ export function openSheetFunctionWizard(options:Options) {
     const templates=stats?['COUNTIF','SUMIF','AVERAGEIF','COUNTIFS','SUMIFS','AVERAGEIFS','MAXIFS','MINIFS']:
       ['SUMIF','COUNTIF','AVERAGEIF','IF','VLOOKUP','XLOOKUP','RANK.EQ','TEXT','ROUND','LARGE','FILTER','UNIQUE','SORT','TEXTJOIN','COUNTBLANK'];
     for (const id of templates) {
-      const spec=functions.find(fn=>fn.name===id)!;
+      const spec=functions.find(fn=>fn.name===id);
+      if (!spec) throw new Error('Unknown XLSX function');
       choices.add(new Option(id+' · '+functionHint(spec,label),id));
     }
     choices.onchange=()=>{

@@ -30,7 +30,8 @@ async function checkSingleGlyphs(view:SheetWorkbench,canvas:HTMLCanvasElement,re
   const template=matched.find(row=>row.every(Boolean));
   if(!template||position!==lines.length||matched.some((row,r)=>row.some((cell,c)=>(cell?.text??'')!==itemAt(table, r)[c])))return;
   const {width,height}=canvas;
-  const source=canvas.getContext('2d')!;
+  const source=canvas.getContext('2d');
+  if (!source) throw new Error('OCR requires a 2D canvas');
   const candidates:{row:number;column:number;x:number;y:number;w:number;h:number}[]=[];
   for(const [row,entries] of matched.entries()){
     const neighbor=entries.find(Boolean);
@@ -59,19 +60,20 @@ async function checkSingleGlyphs(view:SheetWorkbench,canvas:HTMLCanvasElement,re
   if(!candidates.length)return;
   const strip=element('canvas');
   strip.width=210;strip.height=candidates.length*64;
-  const ctx=strip.getContext('2d')!;
+  const ctx=strip.getContext('2d');
+  if (!ctx) throw new Error('OCR requires a 2D canvas');
   ctx.fillStyle='white';ctx.fillRect(0,0,strip.width,strip.height);
   for(const [i,box] of candidates.entries()){
     const w=32*box.w/box.h;
     for(let j=0;j<4;j++)ctx.drawImage(canvas,box.x,box.y,box.w,box.h,12+j*(w+1),16+i*64,w,32);
   }
   try{
-    const scan=await recognizeSheetImage(view,strip.toDataURL('image/png').split(',')[1]!,signal);
+    const scan=await recognizeSheetImage(view,itemAt(strip.toDataURL('image/png').split(','),1),signal);
     for(const {text,rect,confidence} of scan.lines){
       const target=candidates[Math.floor((1-(rect[1]+rect[3])/2)*candidates.length)];
       const repeated=/^([\p{L}\p{N}])\1{3}$/u.exec(text.replaceAll(' ',''));
       if(target&&repeated&&confidence>0){
-        itemAt(table, target.row)[target.column]=repeated[1]!;
+        itemAt(table, target.row)[target.column]=itemAt(repeated,1);
         review.add(sheetColumn(target.column+1)+(target.row+1));
       }
     }
@@ -88,10 +90,11 @@ async function scan(view:SheetWorkbench,blob:Blob,signal:AbortSignal,table:boole
     const factor=Math.min(1,3600/Math.max(bitmap.width,bitmap.height));
     canvas.width=Math.max(1,Math.round(bitmap.width*factor));
     canvas.height=Math.max(1,Math.round(bitmap.height*factor));
-    const context=canvas.getContext('2d')!;
+    const context=canvas.getContext('2d');
+    if (!context) throw new Error('OCR requires a 2D canvas');
     context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);
     context.drawImage(bitmap,0,0,canvas.width,canvas.height);
-    const result=await recognizeSheetImage(view,canvas.toDataURL('image/png').split(',')[1]!,signal);
+    const result=await recognizeSheetImage(view,itemAt(canvas.toDataURL('image/png').split(','),1),signal);
     const review=new Set<string>();
     if(table)await checkSingleGlyphs(view,canvas,result,signal,review);
     return {...result,review};
@@ -225,7 +228,7 @@ export function sheetPictureOcr(view:SheetWorkbench,selected:()=>SheetSelection|
         holder.style.cssText='overflow:auto;max-height:35vh';
         const grid=element('table','sheet-range-preview');
         grid.style.minWidth=itemAt(page.table, 0).length*120+'px';
-        const merges=page.merges.map(ref=>sheetRange(ref)!);
+        const merges=page.merges.map(ref=>sheetRange(ref)).filter(area=>area!==undefined);
         for(const [r,row] of page.table.entries()){
           const line=grid.insertRow();
           for(const [c,value] of row.entries()){
@@ -295,7 +298,9 @@ export function sheetPictureOcr(view:SheetWorkbench,selected:()=>SheetSelection|
           commands.push({kind:'sheet.setRange',sheet:sheetId,startCell:'A'+(offset+1),
             values:values.slice(offset,offset+page.table.length)});
           for(const ref of page.merges){
-            const {start,end}=sheetRange(ref)!;
+            const area=sheetRange(ref);
+    if (!area) throw new Error('Invalid OCR cell range');
+    const {start,end}=area;
             const range=sheetColumn(start.column)+(start.row+offset)+':'+sheetColumn(end.column)+(end.row+offset);
             commands.push({kind:'sheet.mergeCells',sheetId,range});
           }
@@ -303,7 +308,7 @@ export function sheetPictureOcr(view:SheetWorkbench,selected:()=>SheetSelection|
         }
       }else{
         const startCell=target.value.trim().toUpperCase(),start=sheetAddress(startCell);
-        const width=values[0]!.length;
+        const width=itemAt(values,0).length;
         if(!start||start.column+width-1>sheetLimits.columns||start.row+values.length-1>sheetLimits.rows)
           throw new Error(t('请检查插入位置。','Check the destination.'));
         const range=startCell+':'+sheetColumn(start.column+width-1)+(start.row+values.length-1);

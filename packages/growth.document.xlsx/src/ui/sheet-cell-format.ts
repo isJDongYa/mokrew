@@ -132,7 +132,11 @@ export function openSheetCellFormat(app: Workbench, selection: SheetSelection,
   pending.push(()=>{if (!indent.control.disabled && Number(indent.control.value)!==numeric(style.indent)) alignment.indent=Number(indent.control.value)});
   const wrap=check(['自动换行','Wrap text'],style.whiteSpace==='pre-wrap',alignment,'wrapText');
   const shrink=check(['缩小字体填充','Shrink to fit'],style.shrinkToFit===true,alignment,'shrinkToFit');
-  const box=(node:HTMLElement)=>node.querySelector('input')!;
+  const box=(node:HTMLElement)=>{
+    const input=node.querySelector('input');
+    if(!input)throw new Error('Missing worksheet format checkbox');
+    return input;
+  };
   for (const [one,two] of [[wrap,shrink],[shrink,wrap]] as const) box(one).onchange=()=>{
     if (box(one).checked) { box(two).indeterminate=false; box(two).checked=false }
   };
@@ -253,7 +257,7 @@ export function openSheetCellFormat(app: Workbench, selection: SheetSelection,
     void preview(value,request.signal).then(result => {
       if (request.signal.aborted) return;
       sample.value = result.text;
-      example.firstElementChild!.textContent=local(['格式预览','Format preview'])+' · '+selection.cell;
+      if(example.firstElementChild)example.firstElementChild.textContent=local(['格式预览','Format preview'])+' · '+selection.cell;
       sample.style.color = result.color ?? '';
       note.textContent = result.sample ? local(['预览使用示例数值','Preview uses a sample value']) : '';
       formatted = value;

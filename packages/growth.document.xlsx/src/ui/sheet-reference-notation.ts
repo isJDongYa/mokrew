@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { sheetAddress, sheetColumn, sheetLimits } from '@mokrew/document/sheet-layout';
 import { tokenizeXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 
@@ -36,7 +37,8 @@ export function showR1C1Formula(source: string, origin: Address): string {
       value = [token.first,token.last].map(item=>{
         const bare = item.replaceAll('$','');
         const coordinate = axis === 'R' ? Number(bare) : sheetAddress(bare+'1')?.column;
-        return relative(axis,coordinate!,axis==='R'?origin.row:origin.column,item.startsWith('$'));
+        if (!coordinate) throw new Error('Invalid worksheet coordinate');
+        return relative(axis,coordinate,axis==='R'?origin.row:origin.column,item.startsWith('$'));
       }).join(':');
     } else continue;
     output = output.slice(0,token.start)+value+output.slice(token.end);
@@ -63,12 +65,12 @@ function sourceAxis(value: string, kind: 'row'|'column', origin: Address): strin
 function matchR1C1(rest: string, origin: Address) {
   const cell = cellOperand.exec(rest);
   if (cell && endBoundary(rest,cell[0].length)) {
-    return { length:cell[0].length, reference:sourceCell(cell[1]!,cell[2]!,origin) };
+    return { length:cell[0].length, reference:sourceCell(itemAt(cell,1),itemAt(cell,2),origin) };
   }
   for (const [kind,pattern] of [['row',rowRange],['column',columnRange]] as const) {
     const range = pattern.exec(rest);
     if (!range || !endBoundary(rest,range[0].length)) continue;
-    const first = sourceAxis(range[1]!,kind,origin), last = sourceAxis(range[2]!,kind,origin);
+    const first = sourceAxis(itemAt(range,1),kind,origin), last = sourceAxis(itemAt(range,2),kind,origin);
     return {length:range[0].length,reference:first==='#REF!'||last==='#REF!'?'#REF!':first+':'+last};
   }
   const single = singleAxis.exec(rest);
@@ -130,7 +132,7 @@ export function readR1C1Address(source: string, origin: Address): string {
   const value = source.slice(sheet.length);
   const refs = value.split(':').map(part=>{
     const match = cellOperand.exec(part);
-    return match && match[0].length===part.length ? sourceCell(match[1]!,match[2]!,origin).replaceAll('$','') : undefined;
+    return match && match[0].length===part.length ? sourceCell(itemAt(match,1),itemAt(match,2),origin).replaceAll('$','') : undefined;
   });
   return refs.length<=2 && refs.every(ref=>ref && ref!=='#REF!') ? sheet+refs.join(':') : source;
 }

@@ -58,7 +58,7 @@ export function sheetSymbols(app:Workbench,anchor:HTMLElement,font:string,insert
     set.style.fontFamily=typeface.value;
     set.replaceChildren(...Array.from(itemAt(itemAt(groups, group.selectedIndex), 1),symbol=>{
       const node=button(symbol,()=>{app.popups.closeAll();insert(symbol)});
-      node.title='U+'+symbol.codePointAt(0)!.toString(16).toUpperCase().padStart(4,'0');
+      node.title='U+'+(symbol.codePointAt(0)??0).toString(16).toUpperCase().padStart(4,'0');
       return node;
     }));
   }

@@ -61,8 +61,8 @@ function arithmetic(v:Value) {
   try {
     visitXlsxFormula(parseXlsxFormula(expr),(node:{kind:string;operator?:string})=>{
       if(['number','group','percent'].includes(node.kind)||
-        node.kind==='unary'&&['+','-'].includes(node.operator!)||
-        node.kind==='binary'&&['+','-','*','/','^'].includes(node.operator!))return true;
+        node.kind==='unary'&&['+','-'].includes(node.operator??'')||
+        node.kind==='binary'&&['+','-','*','/','^'].includes(node.operator??''))return true;
       throw new Error('Non-arithmetic input');
     });
     return expr;
@@ -111,24 +111,24 @@ export async function lookupHeaders(read:Read,sheet:string,ranges:string[],t:Lab
 
 function lookup(source:Grid,target:Grid,request:FormulaRequest,sheet:string,t:Label):FormulaPlan {
   const [key,from,match,to]=request.columns??[];
-  if([key,from,match,to].some((n,i)=>n==null||!Number.isInteger(n)||n<0||n>=itemAt((i<2?source:target).rows, 0).length)
+  if(key==null||from==null||match==null||to==null||[key,from,match,to].some((n,i)=>n==null||!Number.isInteger(n)||n<0||n>=itemAt((i<2?source:target).rows, 0).length)
     ||key===from||match===to||overlaps(source.area,target.area))
     throw new Error(t('请选择不重叠的两表，并为键和内容选择不同列','Use separate tables and distinct key and value columns'));
   const commands:Fields[]=[],warnings:string[]=[],preview:string[][]=[];
   const values=new Map<string,Cell>(),repeated=new Set<string>();
   const id=(v:Value)=>text(v).trim().toLowerCase();
   for(const row of source.rows.slice(1)){
-    const label=id(itemAt(row, key!).value);
+    const label=id(itemAt(row, key).value);
     if(!label)continue;
     if(values.has(label))repeated.add(label);
-    else values.set(label,itemAt(row, from!));
+    else values.set(label,itemAt(row, from));
   }
   if(repeated.size){
-    const labels=source.rows.slice(1).map(row=>text(itemAt(row, key!).value)).filter(name=>repeated.has(id(name)));
+    const labels=source.rows.slice(1).map(row=>text(itemAt(row, key).value)).filter(name=>repeated.has(id(name)));
     warnings.push(t('重复键，已跳过 ','Duplicate keys skipped ')+[...new Set(labels)].join('、'));
   }
   for(const row of target.rows.slice(1)){
-    const k=itemAt(row, match!),dest=itemAt(row, to!),label=id(k.value),item=values.get(label);
+    const k=itemAt(row, match),dest=itemAt(row, to),label=id(k.value),item=values.get(label);
     if(!label||repeated.has(label))continue;
     if(!item){warnings.push(k.ref+t(' 未匹配 ',' unmatched ')+text(k.value));continue}
     if(nonempty(dest)&&request.mode!=='replace')continue;
@@ -173,9 +173,9 @@ export async function planFormulaTool(read:Read,sheet:string,request:FormulaRequ
     }else{
       const operands=rules.flatMap((rule,j)=>{
         const data=itemAt(conditions, j).rows;
-        return [itemAt(itemAt(data, 0), 0).ref+':'+itemAt(data.at(-1)!, 0).ref,quoted(rule.op+rule.value)];
+        return [itemAt(itemAt(data, 0), 0).ref+':'+itemAt(itemAt(data,data.length-1), 0).ref,quoted(rule.op+rule.value)];
       });
-      if(option!=='count')operands.unshift(itemAt(itemAt(rows, 0), 0).ref+':'+itemAt(rows.at(-1)!, 0).ref);
+      if(option!=='count')operands.unshift(itemAt(itemAt(rows, 0), 0).ref+':'+itemAt(itemAt(rows,rows.length-1), 0).ref);
       formulas=[(option==='count'?'COUNTIFS':option==='average'?'AVERAGEIFS':'SUMIFS')+'('+operands.join(',')+')'];
     }
     const results=await evaluate(read,sheet,startCell,formulas.slice(0,8));
@@ -189,13 +189,14 @@ export async function planFormulaTool(read:Read,sheet:string,request:FormulaRequ
       }
     }
   }else if(kind==='evaluate'){
-    const expr=rows.map(([c])=>arithmetic(c!.value));
+    const expr=rows.map(row=>arithmetic(itemAt(row,0).value));
     const results=await evaluate(read,sheet,startCell,expr);
-    values=rows.map(([c],i)=>{
+    values=rows.map((row,i)=>{
+      const c=itemAt(row,0);
       const result=results[i];
       if(expr[i]&&result&&!result.error&&result.value!==undefined&&Number.isFinite(Number(result.value)))return [Number(result.value)];
       const reason=stringValue(result?.error)||t('无效算式','Invalid expression');
-      warnings.push(c!.ref+' '+reason);
+      warnings.push(c.ref+' '+reason);
       return [reason];
     });
   }else if(kind==='join'){
@@ -204,19 +205,21 @@ export async function planFormulaTool(read:Read,sheet:string,request:FormulaRequ
   }else if(kind==='interval'){
     const other=await source(request.second??'');
     if(other.rows.length!==rows.length||itemAt(other.rows, 0).length!==1)throw new Error(t('请选择等长的两列日期','Select date columns of equal length'));
-    values=rows.map(([c],i)=>{
-      const result=dateDifference(c!.value,itemAt(itemAt(other.rows, i), 0).value,dateSystem,option,t);
-      if(typeof result==='string')warnings.push(c!.ref+' / '+itemAt(itemAt(other.rows, i), 0).ref+' '+result);
+    values=rows.map((row,i)=>{
+      const c=itemAt(row,0);
+      const result=dateDifference(c.value,itemAt(itemAt(other.rows, i), 0).value,dateSystem,option,t);
+      if(typeof result==='string')warnings.push(c.ref+' / '+itemAt(itemAt(other.rows, i), 0).ref+' '+result);
       return [result];
     });
   }else if(kind==='rank'){
-    const numbers=rows.map(([cell])=>cell!.value).filter((v):v is number=>typeof v==='number');
+    const numbers=rows.map(row=>itemAt(row,0).value).filter((v):v is number=>typeof v==='number');
     numbers.sort((a,b)=>option==='asc'?a-b:b-a);
     const ranks=new Map<number,number>();
     numbers.forEach((n,i)=>{if(!ranks.has(n))ranks.set(n,mode==='dense'?ranks.size+1:i+1)});
-    values=rows.map(([c])=>{
-      if(typeof c!.value==='number')return [ranks.get(c!.value)!];
-      warnings.push(c!.ref+t(' 不是数字',' is not numeric'));return [null];
+    values=rows.map((row)=>{
+      const c=itemAt(row,0);
+      if(typeof c.value==='number')return [ranks.get(c.value)??null];
+      warnings.push(c.ref+t(' 不是数字',' is not numeric'));return [null];
     });
   }
 

@@ -160,7 +160,8 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
       if(type.value==='connection')return {...result,onlyConnection:true};
       if(type.value==='pivot'){
         if(!original&&!selectedPivot)configurePivot();
-        result.pivot=original?queryPivot(matrix):selectedPivot!();
+        if(!original && !selectedPivot)throw new Error('Missing query pivot source');
+        result.pivot=original || !selectedPivot?queryPivot(matrix):selectedPivot();
       }
       if(!choice.value)return result;
       const ref=sheetRange(start.value.trim());
@@ -169,7 +170,8 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
         start.focus();throw Error(t('请输入有效的起始单元格。','Enter a valid starting cell.'));
       }
       if(origin&&choice.value===origin.sheetId){
-        const prior=sheetRange(origin.range)!;
+        const prior=sheetRange(origin.range);
+        if (!prior) throw new Error('Invalid query range');
         const rows=result.pivot?18:matrix.length,cols=result.pivot?3:itemAt(matrix, 0).length;
         if(ref.start.row<=prior.end.row&&ref.start.column<=prior.end.column&&
           ref.start.row+rows>prior.start.row&&ref.start.column+cols>prior.start.column){
@@ -292,7 +294,8 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
         const placement=locations[index];
         const destination=placement?.destination;
         if(destination&&!placement.pivot){
-          const range=sheetRange(destination.startCell)!;
+          const range=sheetRange(destination.startCell);
+          if (!range) throw new Error('Invalid query destination');
           if(range.start.row+matrix.length-1>sheetLimits.rows||range.start.column+itemAt(matrix, 0).length-1>sheetLimits.columns)
             throw Error(item.name+t(' 的结果超出工作表范围。',' exceeds the worksheet bounds.'));
         }
@@ -374,7 +377,7 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
     const actions=element('div','sheet-settings-actions');
     const confirm=button(ok,()=>{},undefined,'primary-button');confirm.type='submit';
     actions.append(button(cancel,()=>dialog.close()),confirm);
-    form.append(element('strong','',name),...controls.map(el=>field(el.ariaLabel!,el)),error,actions);
+    form.append(element('strong','',name),...controls.map(el=>field(el.ariaLabel??'',el)),error,actions);
     form.onsubmit=e=>{
       e.preventDefault();
       try{change(step());dialog.close()}

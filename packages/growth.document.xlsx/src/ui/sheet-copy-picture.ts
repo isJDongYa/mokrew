@@ -31,7 +31,8 @@ export async function choosePicture(t:Message,signal?:AbortSignal):Promise<Pictu
   const print=()=>new FormData(form).get('appearance')==='print';
   appearance.addEventListener('change',()=>{
     format.disabled=print();
-    if (format.disabled) format.querySelector<HTMLInputElement>('input[value=picture]')!.checked=true;
+    const picture=format.querySelector<HTMLInputElement>('input[value=picture]');
+  if (format.disabled && picture) picture.checked=true;
   });
   const actions=element('div','actions');
   const cancel=button(t('取消','Cancel'),()=>dialog.close(),undefined,'flat-button');
@@ -71,7 +72,8 @@ async function pictureSvg(source:HTMLElement,frame:HTMLElement,page:SheetCameraP
   if (!page.cameraDrawings.length && !page.monochrome && !page.rightToLeft) {
     for (const line of source.querySelectorAll<HTMLElement>('.worksheet-cell-line')) {
       if (!line.textContent?.trim() || line.querySelector('.worksheet-cell-run,ruby')) continue;
-      const block=line.closest<HTMLElement>('.worksheet-cell-text')!;
+      const block=line.closest<HTMLElement>('.worksheet-cell-text');
+      if(!block)continue;
       if (!new DOMMatrix(getComputedStyle(block).transform).isIdentity) continue;
       const style=getComputedStyle(line);
       if (style.direction!=='ltr'||style.visibility!=='visible'||style.writingMode!=='horizontal-tb') continue;

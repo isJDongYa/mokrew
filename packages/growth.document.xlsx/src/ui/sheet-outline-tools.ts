@@ -87,8 +87,8 @@ export function sheetOutlineActions(app:Workbench, selection:SheetSelection|unde
       choices.append(field);
       return radio;
     });
-    const first=radios.find(r=>eligible(r.value as Axis))!;
-    first.checked=true;
+    const first=radios.find(r=>eligible(r.value as Axis));
+    if(first)first.checked=true;
     dialog.form.append(choices);
     dialog.form.onsubmit=e=>{
       e.preventDefault();

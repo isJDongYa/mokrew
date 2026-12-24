@@ -132,7 +132,10 @@ export function createSheetSearch(context:SearchHost, navigation:Navigation) {
   function pause() {
     if (activeDialog?.dialog.open) {
       const parked=parkedDialogs.get(app) ?? new Map<string,SheetFindSnapshot>();
-      if(!parked.has(id) && parked.size>=16) parked.delete(parked.keys().next().value!);
+      if(!parked.has(id) && parked.size>=16){
+      const oldest=parked.keys().next();
+      if(!oldest.done)parked.delete(oldest.value);
+    }
       parked.set(id,activeDialog.snapshot());
       parkedDialogs.set(app,parked);
     }

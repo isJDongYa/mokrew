@@ -253,7 +253,7 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
     const select=(caption:string, options:string[][])=>{
       const el=element('select');
       el.setAttribute('aria-label',caption);
-      for (const [value,zh,en] of options) el.append(new Option(label(zh!,en!),value));
+      for (const [value,zh,en] of options) if(zh!==undefined && en!==undefined)el.append(new Option(label(zh,en),value));
       fields.append(field(caption,el));
       return el;
     };
@@ -280,10 +280,10 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
       const location=select(label('存放位置','Output'),[['source','替换源数据','Replace original'],['target','存放新位置','New location']]);
       add(destination);
       const update=()=>{
-        row.hidden=mode!.value!=='category';
+        row.hidden=mode?.value!=='category';
         destination.disabled=location.value==='source';
         destination.required=!destination.disabled;
-        destination.parentElement!.hidden=destination.disabled;
+        if(destination.parentElement)destination.parentElement.hidden=destination.disabled;
       };
       mode.onchange=location.onchange=update;
       update();
@@ -295,8 +295,9 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
       vertical=select(label('字符位置','Character position'),options);
       for(const [key,zh,en] of categories.slice(0,4)) scripts[key]=select(label(zh,en),[['','不变','Unchanged'],...options]);
       const update=()=>{
-        count.parentElement!.hidden=vertical!.parentElement!.hidden=mode!.value!=='tail';
-        for(const select of Object.values(scripts)) select.parentElement!.hidden=mode!.value!=='category';
+        if (!mode || !vertical) return;
+        for(const control of [count,vertical]) if(control.parentElement)control.parentElement.hidden=mode.value!=='tail';
+        for(const select of Object.values(scripts)) if(select.parentElement)select.parentElement.hidden=mode.value!=='category';
       };
       mode.onchange=update;
       update();
@@ -334,7 +335,8 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
             td.title=value;tr.append(td);
           }
           if(op==='script'&&row.commands.length){
-            const td=tr.lastElementChild!;
+            const td=tr.lastElementChild;
+            if(!td)return;
             td.replaceChildren();
             for (const run of records(object(itemAt(row.commands, 0).item).runs)) {
               const alignment=object(run.properties).verticalAlignment;
@@ -365,7 +367,8 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
           if(JSON.stringify(await snapshot(range))!==JSON.stringify(cells))
             throw new Error(label('数据已更改，请重新预览','Data changed. Preview again.'));
           if(!destination.disabled&&destination.value){
-            const start=sheetAddress(destination.value)!;
+            const start=sheetAddress(destination.value);
+            if (!start) throw new Error('Invalid worksheet text destination');
             const end=sheetColumn(start.column+bounds.end.column-bounds.start.column)+(start.row+bounds.end.row-bounds.start.row);
             const targets=await snapshot(destination.value.trim()+':'+end);
             const planned=new Set(commands.map(c=>c.cell));

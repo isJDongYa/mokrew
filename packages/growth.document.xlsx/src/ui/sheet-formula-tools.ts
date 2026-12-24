@@ -167,8 +167,10 @@ export function sheetFormulaTools(tools:OfficeTools,active:()=>SheetSelection|un
       if(busy)return;
       const tick=++generation;
       current=undefined;allow.checked=false;warning.hidden=true;
-      if(target)target.closest('label')!.hidden=['insert','overwrite'].includes(mode?.value??'');
-      if(kind==='stats')source!.closest('label')!.hidden=option!.value==='count';
+      const destinationLabel=target?.closest('label');
+      if(destinationLabel)destinationLabel.hidden=['insert','overwrite'].includes(mode?.value??'');
+      const sourceLabel=source?.closest('label');
+      if(kind==='stats'&&sourceLabel)sourceLabel.hidden=option?.value==='count';
       const first=kind==='lookup'&&!mapped;
       back.hidden=!mapped;preview.replaceChildren();report.textContent='';
       submit.textContent=first?next:confirm;submit.setAttribute('aria-label',submit.textContent);
@@ -184,9 +186,11 @@ export function sheetFormulaTools(tools:OfficeTools,active:()=>SheetSelection|un
       },140);
     }
     async function mapFields(){
-      const [a,b]=await lookupHeaders(read,sheet,[source!.value,second!.value],t);
-      const options=(rows:typeof a):SelectItem[]=>rows!.map((item,i)=>[String(i),item.column+' · '+item.name]);
-      const pairs=a!.map(h=>b!.findIndex(g=>h.name!==''&&h.name.trim().toLowerCase()===g.name.trim().toLowerCase()));
+      if(!source || !second)return;
+      const [a,b]=await lookupHeaders(read,sheet,[source.value,second.value],t);
+      if(!a || !b)return;
+      const options=(rows:typeof a):SelectItem[]=>(rows??[]).map((item,i)=>[String(i),item.column+' · '+item.name]);
+      const pairs=a.map(h=>b.findIndex(g=>h.name!==''&&h.name.trim().toLowerCase()===g.name.trim().toLowerCase()));
       const key=Math.max(0,pairs.findIndex(i=>i>=0));
       const match=Math.max(0,itemAt(pairs, key));
       let from=pairs.findIndex((index,i)=>i!==key&&index>=0&&index!==match);

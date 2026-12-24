@@ -108,7 +108,8 @@ export function openPivotSlicerInsertion(app:Workbench,anchor:HTMLElement,select
   position.setAttribute('aria-label',position.placeholder);
   caption.setAttribute('aria-label',caption.placeholder);
   const picker=slicerDialog(app,anchor,'sheet-pivot-slicer-editor',label(['插入切片器','Insert slicer']),async indexes=>{
-    const current=pivot!;
+    const current=pivot;
+    if(!current)return;
     await apply(transaction(indexes.map((index,i)=>({kind:'sheet.insertPivotSlicer',sheetId:selection.sheet,
       pivotId:current.pivotId,field:itemAt(current.fields, index).index,cell:at(position.value.trim(),i),
       caption:indexes.length===1?caption.value.trim():''}))));

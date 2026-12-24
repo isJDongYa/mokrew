@@ -31,7 +31,7 @@ export function sheetFindConditions(label:(caption:Caption)=>string,cell:string|
     option(kinds,'boolean',['逻辑值','Logical']),option(kinds,'error',['错误','Errors'])];
   const basis=element('small','muted');
   const actions=element('div','sheet-find-actions');
-  const selected=()=>radios.find(r=>r.checked)!.value;
+  const selected=()=>radios.find(r=>r.checked)?.value??'';
   const checked=(list:HTMLInputElement[])=>list.filter(box=>box.checked).map(box=>box.value);
   const locate=button(label(['定位','Go to']),()=>{
     const mode=selected(),values=checked(types),kinds=checked(formulas);

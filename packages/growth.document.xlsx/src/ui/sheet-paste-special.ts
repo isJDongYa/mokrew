@@ -91,7 +91,8 @@ export function showPasteSpecial(label: Localize, options: {
   function refresh(): void {
     const mode = settings().mode;
     operationGroup.disabled = options.limitToMove || !options.canReadBlanks || mode!=='values';
-    if (operationGroup.disabled) operationGroup.querySelector<HTMLInputElement>('input[value=none]')!.checked = true;
+    const none=operationGroup.querySelector<HTMLInputElement>('input[value=none]');
+    if (operationGroup.disabled && none) none.checked = true;
     blanks.input.disabled = options.limitToMove || !options.canReadBlanks || mode==='column-widths';
     transpose.input.disabled = options.limitToMove || mode==='column-widths';
     if (blanks.input.disabled) blanks.input.checked = false;

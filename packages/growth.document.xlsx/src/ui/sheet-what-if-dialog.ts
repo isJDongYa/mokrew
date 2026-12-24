@@ -46,7 +46,7 @@ export function openWhatIfDialog(app:Workbench,selection:SheetSelection,seek:boo
     active=entry;
     header.textContent=title+' · '+entry.ariaLabel;
     dialog.classList.add('compact');
-    entry.parentElement!.classList.add('picking');
+    entry.parentElement?.classList.add('picking');
     entry.focus();entry.select();
   };
   const restore=(accept:boolean)=>{
@@ -56,7 +56,7 @@ export function openWhatIfDialog(app:Workbench,selection:SheetSelection,seek:boo
     compact=undefined;
     header.textContent=title;
     dialog.classList.remove('compact');
-    field.parentElement!.classList.remove('picking');
+    field.parentElement?.classList.remove('picking');
     field.focus();
   };
   function make(name:string,value='',kind:'ref'|'number'='ref',holder:HTMLElement=fields){
@@ -100,7 +100,8 @@ export function openWhatIfDialog(app:Workbench,selection:SheetSelection,seek:boo
     if(!first.value.trim()&&!second.value.trim())throw Error(t('可变单元格引用无效。','Invalid input cell reference.'));
     const row=first.value.trim()?reference(first):'';
     const col=second.value.trim()?reference(second):'';
-    const params={range:area!.value.toUpperCase().replaceAll('$','').trim(),orientation:row&&col?'two':row?'row':'column',
+    if (!area) throw new Error('Missing XLSX data table range');
+    const params={range:area.value.toUpperCase().replaceAll('$','').trim(),orientation:row&&col?'two':row?'row':'column',
       input1:row||col,...(row&&col?{input2:col}:{})};
     const {result,version}=await read({action:'table',...params});
     const plan={version,command:{kind:'sheet.createWhatIfTable',sheetId,...params}};
@@ -123,9 +124,10 @@ export function openWhatIfDialog(app:Workbench,selection:SheetSelection,seek:boo
     const target=reference(first),inputCell=reference(second);
     if(!goal?.value||!Number.isFinite(goal.valueAsNumber))throw Error(t('请输入有效的目标值。','Enter a numeric target.'));
     const params={target,input:inputCell,goal:goal.valueAsNumber};
-    const automatic=!minimum!.value&&!maximum!.value;
-    if(!automatic&&(!minimum!.value||!maximum!.value))throw Error(t('请同时输入上下界。','Enter both bounds.'));
-    const interval=automatic?{}:{minimum:minimum!.valueAsNumber,maximum:maximum!.valueAsNumber};
+    if (!minimum || !maximum) throw new Error('Missing goal seek bounds');
+    const automatic=!minimum.value&&!maximum.value;
+    if(!automatic&&(!minimum.value||!maximum.value))throw Error(t('请同时输入上下界。','Enter both bounds.'));
+    const interval=automatic?{}:{minimum:minimum.valueAsNumber,maximum:maximum.valueAsNumber};
     const visible=Array.from(document.querySelectorAll<HTMLElement>('.worksheet-grid:not([hidden]) td[data-cell]'),cell=>cell.dataset.cell);
     const {result,version}=await read({action:'seek',...params,...interval,visible});
     if(result.found===true){

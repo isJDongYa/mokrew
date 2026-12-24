@@ -80,7 +80,7 @@ function pattern(value:string) {
 
 const operators:Record<string,string>={'=':'equal','<>':'notEqual','>':'greaterThan','<':'lessThan','>=':'greaterThanOrEqual','<=':'lessThanOrEqual'};
 function criterion(columnId:number,condition:Scalar) {
-  const [,op='',term='']=/^(<>|>=|<=|=|>|<)?(.*)$/su.exec(String(condition))!;
+  const [,op='',term='']=/^(<>|>=|<=|=|>|<)?(.*)$/su.exec(String(condition))??[];
   const value=!op&&typeof condition==='string'?term+'*':term;
   const number=value.trim()?Number(value):NaN;
   const wildcard=(!op||op==='='||op==='<>')&&/[*?~]/u.test(value)?pattern(value):undefined;
@@ -100,7 +100,8 @@ async function plan(options:Options,draft:Draft,t:Label,current:()=>boolean) {
   if(!draft.copy&&tableId&&range(list)!==reference)throw new Error(t('就地筛选需保留表格的完整范围','Use the full table for in-place filtering'));
   const [header,...rows]=await matrix(options,list,t,current);
   const [names,...criteria]=test?await matrix(options,test,t,current):[[]];
-  const indexes=names!.map(h=>header!.findIndex(name=>folded(name)===folded(h)&&folded(h)!==''));
+  if(!names || !header)throw new Error(t('区域应包含标题和数据','Include headers and data'));
+  const indexes=names.map(h=>header.findIndex(name=>folded(name)===folded(h)&&folded(h)!==''));
   if(indexes.includes(-1))throw new Error(t('条件标题与列表列名不匹配','A criteria header does not match the list'));
   const alternatives=criteria.map(line=>line.flatMap((v,i)=>v===null||v===''?[]:[criterion(itemAt(indexes, i),v)]));
   const seen=new Set<string>();
@@ -147,7 +148,7 @@ async function plan(options:Options,draft:Draft,t:Label,current:()=>boolean) {
     commands.push({...command,columnId:column,criteria:{kind:'custom',conditions:filters.map(f=>f.condition),and:alternatives.length===1&&filters.length===2}});
   }else if(result.count!==result.total){
     const keep=rows.filter((_,i)=>selected[i]);
-    const columnId=[...new Set([...indexes,...header!.map((_,i)=>i)])].find(i=>{
+    const columnId=[...new Set([...indexes,...header.map((_,i)=>i)])].find(i=>{
       const values=new Set(keep.map(row=>folded(row[i]??null)));
       return rows.every((row,n)=>values.has(folded(row[i]??null))===selected[n]);
     });
@@ -260,7 +261,8 @@ export function openAdvancedFilter(options:Options) {
   const showError=(e:unknown)=>{error.textContent=e instanceof Error?e.message:String(e)};
   const refresh=()=>{
     out.entry.disabled=out.select.disabled=expand.disabled=!copy.checked;
-    out.row.style.opacity=expand.parentElement!.style.opacity=copy.checked?'1':'.45';
+    out.row.style.opacity=copy.checked?'1':'.45';
+    if(expand.parentElement)expand.parentElement.style.opacity=out.row.style.opacity;
     const id=++sequence;
     const current=()=>id===sequence&&panel.isConnected;
     clearTimeout(timer);

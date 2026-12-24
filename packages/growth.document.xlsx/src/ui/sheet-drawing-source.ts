@@ -249,7 +249,8 @@ export function installSheetPictureHitTest(node:HTMLElement,image:HTMLImageEleme
   const addHitArea = () => {
     if(!image.complete){image.addEventListener('load',addHitArea,{once:true});return}
     if (!image.naturalWidth || !image.naturalHeight || !node.contains(image)) return;
-    const picture = image.parentElement!;
+    const picture = image.parentElement;
+    if(!picture)return;
     const {naturalWidth,naturalHeight} = image;
     const scale = Math.min(1,128/Math.max(naturalWidth,naturalHeight));
     const canvas = document.createElement('canvas');

@@ -167,7 +167,8 @@ export function openLookupEntry(tools:OfficeTools,sheetId:string,sheets:Fields[]
   summary.onclick=()=>{expanded=!expanded;refresh()};
 
   function mapping(output:boolean){
-    const {left,right}=tables!;
+    if (!tables) throw new Error('Missing XLSX lookup tables');
+    const {left,right}=tables;
     const rows=output?fields.outputs:fields.keys;
     const name=output?t('录入字段','Output fields'):t('查找字段','Key fields');
     const panel=element('div','sheet-lookup-map');
@@ -212,10 +213,12 @@ export function openLookupEntry(tools:OfficeTools,sheetId:string,sheets:Fields[]
 
   let page=0;
   function plan(){
-    return planEntry(tables!.left,tables!.right,fields.keys,fields.outputs,mode,choices,t);
+    if (!tables) throw new Error('Missing XLSX lookup tables');
+    return planEntry(tables.left,tables.right,fields.keys,fields.outputs,mode,choices,t);
   }
   function results(result:ReturnType<typeof planEntry>){
-    const left=tables!.left;
+    if (!tables) throw new Error('Missing XLSX lookup tables');
+    const left=tables.left;
     const table=element('table');
     const top=table.insertRow();
     for(const title of [t('录入行','Target row'),t('查找值','Key'),t('匹配来源','Source row'),t('录入内容','Values')])top.insertCell().textContent=title;

@@ -15,8 +15,9 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
   read:(after:number,signal:AbortSignal,all:boolean)=>Promise<SpellingPage>,
   write:(version:SpellingPage,corrections:Correction[])=>Promise<boolean>,
   locate:(cell:string)=>void):void {
-  const check=window.mokrew?.checkSpelling;
-  if (!check) return;
+  const hostCheck=window.mokrew?.checkSpelling;
+  if (!hostCheck) return;
+  const check=hostCheck;
   const label=(caption:Caption)=>officeLabel(app,caption);
   const title=label(['拼写检查','Spelling']);
   const panel=element('div','menu form-popover sheet-spelling');
@@ -135,7 +136,7 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
         for (let offset=0;offset<unknown.length;offset+=64) {
           request.signal.throwIfAborted();
           const batch=unknown.slice(offset,offset+64);
-          const findings=new Map((await check!(batch,canonical ?? '')).map(item=>[item.word,item.suggestions]));
+          const findings=new Map((await check(batch,canonical ?? '')).map(item=>[item.word,item.suggestions]));
           for (const word of batch) dictionary.set(word,findings.get(word) ?? null);
         }
         page.cells.forEach((cell,row)=>{

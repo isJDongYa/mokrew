@@ -84,7 +84,8 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       field(label('行','Rows'),byRow),field(label('列','Columns'),byCol));
     controls.append(orientation);
     ref.disabled=header.disabled=byRow.disabled=byCol.disabled=!canReshape;
-    source.querySelector('button')!.disabled=!canReshape;
+    const editSource=source.querySelector('button');
+  if(editSource)editSource.disabled=!canReshape;
     const lists=element('div','sheet-chart-lists');
     const x=element('fieldset'),y=element('fieldset');
     x.append(element('legend','',label('图例项（系列）','Series')));
@@ -290,7 +291,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       axis.add(new Option(label('次坐标轴','Secondary axis'),'secondary'));
       axis.value=secondary?'secondary':'primary';
       axis.setAttribute('aria-label',label('系列绘制在','Plot series on'));
-      options.append(field(axis.ariaLabel!,axis));
+      options.append(field(axis.ariaLabel??'',axis));
     }
     for(const item of [fill,line])item.setAttribute('aria-label',item.placeholder);
     paints.append(field(fill.placeholder,fill),field(line.placeholder,line));
@@ -409,16 +410,17 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
   const status=element('small','muted');
   const actions=element('div','actions');
   const ok=button(text('插入','Insert'),()=>{
-    if(ok.disabled||!draft)return;
+    const pending=draft;
+    if(ok.disabled||!pending)return;
     app.act(async()=>{
       ok.disabled=true;
-      try{await send(draft!);if(panel.isConnected)app.popups.close()}
+      try{await send(pending);if(panel.isConnected)app.popups.close()}
       finally{ok.disabled=false}
     });
   },undefined,'primary-button');
   ok.disabled=true;
   const fields=element('div','sheet-chart-fields');
-  fields.append(field(type.getAttribute('aria-label')!,type),field(variant.getAttribute('aria-label')!,variant),
+  fields.append(field(type.getAttribute('aria-label')??'',type),field(variant.getAttribute('aria-label')??'',variant),
     field(byRow.placeholder,byRow),field(header.placeholder,header),field(labelColumn.placeholder,labelColumn),
     field(title.placeholder,title),field(target.placeholder,target),summary,sample,status);
   actions.append(button(text('取消','Cancel'),()=>app.popups.close()),ok);
@@ -539,7 +541,8 @@ export async function dashboardSnapshot(sheet:string,range:string,type:string,re
   const canvas=element('canvas');
   if(!images.length)throw new Error('No numeric columns');
   canvas.width=480*Math.min(2,images.length);canvas.height=270*Math.ceil(images.length/2);
-  const ctx=canvas.getContext('2d')!;
+  const ctx=canvas.getContext('2d');
+  if (!ctx) throw new Error('Chart rendering requires a 2D canvas');
   ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);
   images.forEach((img,i)=>ctx.drawImage(img,(i%2)*480,Math.floor(i/2)*270,480,270));
   return canvas;

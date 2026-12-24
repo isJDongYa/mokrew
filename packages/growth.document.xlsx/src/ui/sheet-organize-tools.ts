@@ -48,7 +48,9 @@ export function renamePlan(sheets:Sheet[],preview:string[],t:Label){
     let name:string;
     if(item){name=item.target;pending.delete(item.id)}
     else {
-      item=pending.values().next().value!;
+      const next=pending.values().next();
+      if(next.done)break;
+      item=next.value;
       do name='_Mokrew_'+(++suffix);while(current.has(key(name))||reserved.has(key(name)));
     }
     commands.push({kind:'workbook.renameSheet',sheetId:item.id,name});
@@ -213,7 +215,7 @@ export function sheetOrganizeTools(tools:OfficeTools,active:()=>SheetSelection|u
       let mode:Rename['mode']='add';
       const refresh=()=>{
         for(const tab of tabs.children)tab.setAttribute('aria-selected',String((tab as HTMLElement).dataset.mode===mode));
-        position.parentElement!.hidden=mode!=='add';from.parentElement!.hidden=mode==='add';to.parentElement!.hidden=mode==='remove';
+        if(position.parentElement)position.parentElement.hidden=mode!=='add';if(from.parentElement)from.parentElement.hidden=mode==='add';if(to.parentElement)to.parentElement.hidden=mode==='remove';
         const names=renamePreview(sheets,{mode,suffix:position.value==='after',from:from.value,to:to.value});
         table([[t('原名称','Current name'),t('新名称','New name')],...sheets.map((s,i)=>[s.name,itemAt(names, i)])]);
         plan(()=>renamePlan(sheets,names,t));
@@ -236,8 +238,8 @@ export function sheetOrganizeTools(tools:OfficeTools,active:()=>SheetSelection|u
         checkbox(addBack.placeholder,addBack),field(back.placeholder,back));
       const refresh=async()=>{
         const ticket=++request;
-        name.parentElement!.hidden=!!destination.value;start.parentElement!.hidden=!destination.value;
-        back.parentElement!.hidden=!addBack.checked;
+        if(name.parentElement)name.parentElement.hidden=!!destination.value;if(start.parentElement)start.parentElement.hidden=!destination.value;
+        if(back.parentElement)back.parentElement.hidden=!addBack.checked;
         const options={destination:destination.value,name:name.value,start:destination.value?start.value:'A1',back:addBack.checked?back.value:''};
         commands=[];confirm.disabled=true;
         table(sheets.filter(s=>s.visible&&s.id!==destination.value).map(s=>[s.name,s.name+'!A1']));

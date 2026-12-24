@@ -306,7 +306,8 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
   const special:Color = fill ? {key:'none',label:tools.label(['无填充','No fill'])} :
     {key:'auto',label:tools.label(['自动','Automatic']),swatch:'#000000',source:{kind:'auto'}};
   const lastKey=palette.storage+':last-'+role+'-color';
-  let last=explicitColor(fill?'#FFFF00':'#FF0000')!;
+  let last=explicitColor(fill?'#FFFF00':'#FF0000');
+  if (!last) throw new Error('Invalid XLSX color');
   try {
     const saved = readSheetSettings(localStorage.getItem(lastKey));
     const {key, label, swatch, source} = saved;

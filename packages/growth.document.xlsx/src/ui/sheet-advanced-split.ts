@@ -34,7 +34,7 @@ function splitter(request:SplitRequest,t:Label):(value:string)=>Part[] {
       for(const {segment} of segmenter.segment(value)) {
         if(/^\s+$/u.test(segment))continue;
         if(count++%width===0)parts.push({value:''});
-        parts.at(-1)!.value+=segment;
+        itemAt(parts,parts.length-1).value+=segment;
       }
       return parts;
     };
@@ -60,7 +60,7 @@ function splitter(request:SplitRequest,t:Label):(value:string)=>Part[] {
     for(const {segment} of segmenter.segment(value)) {
       const kind=typeOf(segment,t);
       if(parts.at(-1)?.kind!==kind)parts.push({value:'',kind});
-      parts.at(-1)!.value+=segment;
+      itemAt(parts,parts.length-1).value+=segment;
     }
     return parts;
   };

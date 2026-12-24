@@ -230,8 +230,8 @@ export function createSheetClipboard(app: Workbench, model: Model) {
     const plain = sameBook || copied?.portable ? undefined : await navigator.clipboard.readText();
     if (!sameBook && !copied?.portable && !plain) throw new Error(model.message('剪贴板没有表格数据','The clipboard has no worksheet data'));
     const matrix = plain ? readDelimited(plain) : undefined;
-    const height = matrix?.length ?? copied!.range.end.row-copied!.range.start.row+1;
-    const width = matrix?.[0]?.length ?? copied!.range.end.column-copied!.range.start.column+1;
+    const height = matrix?.length ?? (copied ? copied.range.end.row-copied.range.start.row+1 : 0);
+    const width = matrix?.[0]?.length ?? (copied ? copied.range.end.column-copied.range.start.column+1 : 0);
     const modes: SpecialPasteMode[] = copied?.cut ? ['all'] : sameBook
       ? ['all','values','formulas','formats','validation','column-widths']
       : copied?.portable ? ['all','values','formulas','formats','validation'] : ['values'];
@@ -410,7 +410,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       return;
     }
     if (special?.operation) {
-      const copiedValues = copied?.portable ?? portableText(readDelimited(plain!).map(row=>row.map(plainValue)));
+      const copiedValues = copied?.portable ?? portableText(readDelimited(plain??'').map(row=>row.map(plainValue)));
       const {height:rows,width:columns} = special;
       const area = transpose ? areaFor(columns,rows) : areaFor(rows,columns);
       const commands = await model.foreignPaste({mode:'values',sheet:selection.sheet,cell:reference,source:copiedValues,transpose,skipBlanks,
@@ -427,8 +427,8 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       if (!portable && copied?.source === target.id) throw new RangeError(model.message(
         '原生可见区域粘贴超出可复制的值范围。请缩小源区域。','The copied range is too large for a native visible-cell paste. Select a smaller source range.'));
       const matrix = plain ? readDelimited(plain) : undefined;
-      const height = matrix?.length ?? copied!.range.end.row-copied!.range.start.row+1;
-      const width = matrix?.[0]?.length ?? copied!.range.end.column-copied!.range.start.column+1;
+      const height = matrix?.length ?? (copied ? copied.range.end.row-copied.range.start.row+1 : 0);
+      const width = matrix?.[0]?.length ?? (copied ? copied.range.end.column-copied.range.start.column+1 : 0);
       const axes = sheetAxes(model.layout(selection.sheet));
       const explicit = selected.start.row !== selected.end.row || selected.start.column !== selected.end.column;
       const rows = visibleIndices(axes.rows,selected.start.row,explicit ? selected.end.row : sheetLimits.rows,height+Number(explicit));
@@ -562,7 +562,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
 }
 
 function portableText(values: (string | number | boolean | null)[][]) {
-  return {start:{row:1,column:1},height:values.length,width:values[0]!.length,dateSystem:'1900',
+  return {start:{row:1,column:1},height:values.length,width:values[0]?.length??0,dateSystem:'1900',
     cells:values.flatMap((row,r)=>row.map((value,c)=>({row:r+1,column:c+1,style:{},
       content:value===null ? {kind:'blank'} : typeof value==='string'
         ? {kind:'inlineString',value:{kind:'plain',text:value}} : {kind:typeof value,value},

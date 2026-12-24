@@ -540,7 +540,8 @@ function dateRows(items:readonly WorksheetFilterValue[],expanded:Set<string>,t:(
     const grouping=itemAt((['year','month','day'] as const), depth);
     const groups=new Map<number,{values:WorksheetFilterValue[];count:number}>();
     for(const item of items){
-      const key=item.date![grouping];
+      if(!item.date)continue;
+      const key=item.date[grouping];
       const part=groups.get(key)??{values:[],count:0};
       part.values.push(item);
       part.count+=item.count;
@@ -549,7 +550,9 @@ function dateRows(items:readonly WorksheetFilterValue[],expanded:Set<string>,t:(
     const sorted=[...groups.entries()].sort(([a,x],[b,y])=>order==='count'?y.count-x.count:
       order==='least'?x.count-y.count:((order==='reverse')!==(depth===0)?-1:1)*(a-b));
     for(const [part,{values}] of sorted){
-      const {year,month,day}=itemAt(values, 0).date!;
+      const date=itemAt(values,0).date;
+        if(!date)continue;
+        const {year,month,day}=date;
       const key=prefix+String(part).padStart(depth?2:4,'0');
       const caption=String(part)+t(itemAt(['年','月','日'], depth),'');
       const criterion={grouping,year,...(depth?{month}:{}),...(depth===2?{day}:{})};

@@ -77,9 +77,9 @@ export function worksheetFitRows({measure}:Screen,first:number,last:number,froze
 // Count a frozen column once even if the fitted selection includes it.
 // Column runs have the same first-defined precedence as the sheet axis.
 export function worksheetFitColumns({layout,measure}:Screen,first:number,last:number,frozen:number){
-  if(!measure||!layout)return;
-  const digit=layout.columnDigitWidth!;
-  const normal=layout.defaultColumnWidth!;
+  if(!measure||!layout||layout.columnDigitWidth===undefined||layout.defaultColumnWidth===undefined)return;
+  const digit=layout.columnDigitWidth;
+  const normal=layout.defaultColumnWidth;
   const start=Math.max(first,frozen+1);
   let ordinary=frozen+Math.max(0,last-start+1);
   const widths=new Map<number,number>();
@@ -106,12 +106,13 @@ export function worksheetFitColumns({layout,measure}:Screen,first:number,last:nu
 // size fits the document axis limit even at the maximum 400% magnification.
 // The inverse converts back to the grid's unzoomed coordinate system.
 export function worksheetScreenAxes({layout,scale,measure}:Screen,zoom=1){
-  if(!measure||!layout)return sheetAxes(layout);
+  if(!measure||!layout||layout.columnDigitWidth===undefined||layout.defaultColumnWidth===undefined)return sheetAxes(layout);
   const points=(n:number)=>snapped(n,zoom)*3/16;
   // A unit digit lets sheetAxes consume the already snapped pixel widths.
   // Rounding at 100% first compounds the error across wide selections.
-  const pixels=(width:number)=>snapped(width*layout.columnDigitWidth!,zoom);
-  const axes=sheetAxes({columnDigitWidth:1,defaultColumnWidth:pixels(layout.defaultColumnWidth!),
+  const digit=layout.columnDigitWidth;
+  const pixels=(width:number)=>snapped(width*digit,zoom);
+  const axes=sheetAxes({columnDigitWidth:1,defaultColumnWidth:pixels(layout.defaultColumnWidth),
     columns:layout.columns?.map(({min,max,width,hidden})=>({min,max,hidden,width:width===undefined?undefined:pixels(width)})),
     defaultRowHeight:points(measure.normal),
     rows:Array.from(measure.custom,([row,size])=>({row,height:points(size)}))});

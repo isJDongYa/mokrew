@@ -18,7 +18,8 @@ export function createSheetInspector(source: WorkbookContext & { current: number
 
   function remember(): void {
     for (const group of inspector.querySelectorAll<HTMLDetailsElement>('[data-sheet-property-group]')) {
-      const key = group.dataset.sheetPropertyGroup!;
+      const key = group.dataset.sheetPropertyGroup;
+      if(!key)continue;
       if (group.open) collapsed.delete(key); else collapsed.add(key);
     }
   }

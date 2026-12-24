@@ -80,7 +80,11 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     if(!cur||state.id!==cur.id||state.revision!==cur.revision)throw Error(t('工作簿已更改，请重新预览。','Workbook changed. Preview again.'));
   };
   const read=async(id:string,fields:Fields)=>app.api('document.preview',{...scope,id,...fields}).then(readPreview);
-  const current=()=>({...context.current()!,sheets});
+  const current=()=>{
+    const target=context.current();
+    if (!target) throw new Error('No workbook is open');
+    return {...target,sheets};
+  };
   async function book(path:string){
     const state=await app.api('document.open',{...scope,path,editor:context.current()?.shared===true}).then(readOpened);
     const result=await read(state.id,{view:'workbench'});
@@ -146,7 +150,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     area.oninput=()=>{seq++;p.action.disabled=true;sample.replaceChildren()};
     area.onchange=()=>void render();
     area.disabled=!area.value;
-    p.body.append(field(which.ariaLabel!,which),field(area.placeholder,area),field(name.placeholder,name),sample);
+    p.body.append(field(which.ariaLabel??'',which),field(area.placeholder,area),field(name.placeholder,name),sample);
     p.open();void render();
   }
   async function sourceRecords(){
@@ -213,7 +217,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
         set.disabled=address.disabled=!target||!!object(target.protection).sheet;
         const open=button(t('预览查询结果','Preview query results'),()=>{
           if(!target)return;
-          p.close();showData(anchor,row.title,[{name:row.title,range:row.reference!,load:async range=>(await grid(current(),target,range)).matrix}]);
+          p.close();showData(anchor,row.title,[{name:row.title,range:row.reference??'',load:async range=>(await grid(current(),target,range)).matrix}]);
         });
         const bind=button(row.localSpec?t('更改源','Change source'):t('选择本地文本源','Select local text source'),()=>{
           p.close();
@@ -330,14 +334,15 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
           const filled=itemAt(value, first).map((v,i)=>v===null||v===''?-1:i).filter(i=>i>=0);
           const matrix=value.slice(first).map(row=>filled.map(i=>row[i]??null)).filter(row=>row.some(v=>v!==null&&v!==''));
           if(!groups.has(group))groups.set(group,[]);
-          groups.get(group)!.push(matrix);
+          groups.get(group)?.push(matrix);
         }
         if(request!==generation)return;
       }
       for(const [group,values] of groups){
         if(values.length<2)continue;
         const merged=joinRows(values,mode.value==='match');
-        const label=reserveWorksheetName(name.value+(group?'-'+title(active.find(i=>title(i.sheet).toLowerCase()===group)!.sheet):''),uniqueNames,'Sheet','query');
+        const first=group && active.find(i=>title(i.sheet).toLowerCase()===group);
+        const label=reserveWorksheetName(name.value+(first?'-'+title(first.sheet):''),uniqueNames,'Sheet','query');
         commands.push({kind:'workbook.importDelimitedSheet',name:label,values:merged});
         sample.append(element('strong','',label+' · '+merged.length+' × '+itemAt(merged, 0).length),preview(merged));
       }
@@ -346,7 +351,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       plan=commands;p.action.disabled=false;
     }));
     add(source);mode.onchange=reset;name.oninput=reset;reset();
-    p.body.append(field(mode.ariaLabel!,mode),list,files,field(name.placeholder,name),prepare,sample);p.open();
+    p.body.append(field(mode.ariaLabel??'',mode),list,files,field(name.placeholder,name),prepare,sample);p.open();
   },{disabled:locked});
   const outputs=bookOutputMenu(tools,{
     current,active:()=>selected()?.sheet,

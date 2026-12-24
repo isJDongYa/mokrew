@@ -46,7 +46,7 @@ export function createSheetCompanion(app: Workbench, center: HTMLElement, key: s
     const indexes = options.sheets.flatMap((sheet,index) => sheet.state === 'hidden' || sheet.state === 'veryHidden' ? [] : [index]);
     const other = indexes.find(index => index !== current && sheetId(index));
     if (kind === 'compare' && other === undefined) return;
-    const initial = kind === 'compare' ? other! : current;
+    const initial = kind === 'compare' ? other??current : current;
     const saved = localStorage.getItem(key + ':index');
     const index = restore && saved && indexes.includes(Number(saved)) ? Number(saved) : initial;
     localStorage.setItem(key,kind);

@@ -35,7 +35,7 @@ export function openShapeGallery(tools:OfficeTools,anchor:HTMLElement,onChoose:(
   pane.onkeydown=e=>{
     const index=choices.indexOf(document.activeElement as HTMLButtonElement);
     if (index<0) return;
-    const columns=getComputedStyle(itemAt(choices, index).parentElement!).gridTemplateColumns.split(' ').length;
+    const columns=getComputedStyle(itemAt(choices,index).parentElement??itemAt(choices,index)).gridTemplateColumns.split(' ').length;
     const step=({ArrowRight:1,ArrowLeft:-1,ArrowUp:-columns,ArrowDown:columns} as Record<string,number>)[e.key];
     if (!step) return;
     e.preventDefault();e.stopPropagation();choices[index+step]?.focus();
@@ -76,14 +76,16 @@ export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,
       if (!td||!surface.contains(td)||e.button!==0) {events.abort();return}
       e.preventDefault();e.stopImmediatePropagation();
       const box=td.getBoundingClientRect();
-      start={x:e.clientX,y:e.clientY,box,ref:td.dataset.cell!,scale:box.width/Math.max(1,td.offsetWidth)};
+      if(!td.dataset.cell)return;
+      start={x:e.clientX,y:e.clientY,box,ref:td.dataset.cell,scale:box.width/Math.max(1,td.offsetWidth)};
       points.push(start);
       document.body.append(preview);
     },opts);
     window.addEventListener('pointermove',e=>{
       if (!start) return;
       e.stopImmediatePropagation();
-      const p=points.at(-1)!;
+      const p=points.at(-1);
+      if(!p)return;
       if (points.length<1023 && Math.hypot(e.clientX-p.x,e.clientY-p.y)>4) points.push({x:e.clientX,y:e.clientY});
       Object.assign(preview.style,{left:Math.min(start.x,e.clientX)+'px',top:Math.min(start.y,e.clientY)+'px',
         width:Math.abs(e.clientX-start.x)+'px',height:Math.abs(e.clientY-start.y)+'px'});
@@ -142,12 +144,12 @@ export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,
       }
     },opts);
   }
-  const controls=[
+  const controls=([
     ['label','标签','Label'],['group','分组框','Group box'],['button','按钮','Button'],['checkbox','复选框','Checkbox'],
     ['radio','选项按钮','Option button'],['list','列表框','List box'],['combo','组合框','Combo box'],
     ['scroll','滚动条','Scroll bar'],['spin','微调项','Spin button'],
-  ].map(([type,zh,en])=>{
-    const label=tools.label([zh!,en!]);
+  ] as const).map(([type,zh,en])=>{
+    const label=tools.label([zh,en]);
     return {label,disabled,run:()=>place('control',undefined,type,label)};
   });
   controls.push({label:tools.label(['窗体属性','Form properties']),disabled:!properties,run:()=>properties?.(forms)});

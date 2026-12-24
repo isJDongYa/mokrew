@@ -95,7 +95,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
       'Includes '+hiddenRows+' hidden rows and '+hiddenColumns+' hidden columns']));
     const merge = (discardCoveredContent: boolean) => {
       if (!current()) return;
-      const bounds=sheetRange(range)!;
+      const bounds=selectionRange(range);
       const command={kind:'sheet.mergeCells',sheetId:selection.sheet,range,discardCoveredContent};
       if(variant==='all')return context.dispatch(command);
       const commands=variant==='center'?
@@ -114,7 +114,7 @@ export function createSheetSelectionActions(context: SelectionHost) {
       ],{caption:caption.join(' · ')});
       return;
     }
-    const bounds=sheetRange(range)!;
+    const bounds=selectionRange(range);
     const single=bounds.start.column===bounds.end.column;
     const key=single?'column':'columns';
     const pref=mergePreference(app,key);
@@ -156,10 +156,11 @@ export function createSheetSelectionActions(context: SelectionHost) {
         ?['下方没有连续的非空单元格','No consecutive data below the selection']
         :['没有其他相同内容的单元格','No matching cells found']));
       if(!sheetSelectionStyle(selection,sheetProtection(selection.sheet),{}))return;
-      const address=sheetAddress(selection.cell)!;
+      const address=sheetAddress(selection.cell);
+      if(!address)return;
       await write(apply(targets),{
-        sheet:selection.sheet,active:address,origin:address,extent:action==='below'?sheetRange(itemAt(targets, 0))!.end:address,
-        additional:action==='below'?[]:targets.map(ref=>sheetRange(ref)!),pane:context.grid?.selectionAnchor()?.pane,
+        sheet:selection.sheet,active:address,origin:address,extent:action==='below'?selectionRange(itemAt(targets, 0)).end:address,
+        additional:action==='below'?[]:targets.map(ref=>selectionRange(ref)),pane:context.grid?.selectionAnchor()?.pane,
       });
     }});
   }
@@ -184,13 +185,13 @@ export function createSheetSelectionActions(context: SelectionHost) {
     };
     if (reorder) {
       const {axis,before} = reorder;
-      const bounds = sheetRange(source)!;
+      const bounds = selectionRange(source);
       return place({ kind:axis==='row' ? 'sheet.moveRows' : 'sheet.moveColumns',sheetId:sheet,before,
         [axis==='row' ? 'startRow' : 'startColumn']:bounds.start[axis], count:bounds.end[axis]-bounds.start[axis]+1,
       });
     }
     if (insert) {
-      const bounds = sheetRange(source)!;
+      const bounds = selectionRange(source);
       const axis = insert==='right' ? 'column' : 'row';
       const cross = axis==='column' ? 'row' : 'column';
       const intersects = bounds.end[axis]>=destination[axis] && bounds.start[cross]<=end[cross] && bounds.end[cross]>=destination[cross];
@@ -399,4 +400,10 @@ export function createSheetSelectionActions(context: SelectionHost) {
     paint: applySheetPainter,
     reset,
   };
+}
+
+function selectionRange(reference:string) {
+  const area=sheetRange(reference);
+  if(!area)throw new RangeError('Invalid worksheet selection '+reference);
+  return area;
 }

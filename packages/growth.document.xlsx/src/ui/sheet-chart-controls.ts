@@ -72,17 +72,17 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
       more(()=>form([input('title','图表标题','Chart title',caption)],v=>edit('setChartTitle',v)))]),
     menu('数据标签','Data labels',[...positions.map(([p,zh,en])=>tools.item([zh,en],labels(p))),
       more(()=>form([choices('position','标签位置','Label position','ctr',positions),flag('category','类别名称','Category names',false)],
-        v=>labels(v.position!,v.category==='1'&&v.position!=='none')))],
+        v=>labels(v.position??'',v.category==='1'&&v.position!=='none')))],
       !series.length||plots.some(p=>['of-pie','doughnut'].includes(String(p.type))||p.pieVariant==='3d')),
     menu('数据表','Data table',[...dataTable.map(([p,zh,en])=>tools.item([zh,en],table(p))),
-      more(()=>form([choices('table','数据表','Data table',chart.dataTable?chart.dataTableKeys?'keys':'plain':'none',dataTable)],v=>table(v.table!)))],
+      more(()=>form([choices('table','数据表','Data table',chart.dataTable?chart.dataTableKeys?'keys':'plain':'none',dataTable)],v=>table(v.table??'')))],
       !canFit||plots.some(p=>p.type==='scatter')),
     menu('误差线','Error bars',[
       tools.item(['无','None'],elementEdit({seriesIndex:active?.index,remove:'errBars'})),
       tools.item(['标准误差','Standard error'],error('stdErr')),tools.item(['百分比','Percentage'],error('percentage',5)),
       tools.item(['标准偏差','Standard deviation'],error('stdDev')),more(()=>form([
         choices('type','误差量','Error amount','fixedVal',[['fixedVal','固定值','Fixed value'],['percentage','百分比','Percentage'],['stdDev','标准偏差','Standard deviation']]),
-        {...input('amount','误差值','Amount',1,'number'),step:'any'}],v=>error(v.type!,Number(v.amount))))],!canFit),
+        {...input('amount','误差值','Amount',1,'number'),step:'any'}],v=>error(v.type??'',Number(v.amount))))],!canFit),
     menu('网格线','Gridlines',[...grids.map(([key,zh,en,val])=>toggle(zh,en,key+'Grid',val)),
       more(()=>form(grids.map(([key,zh,en,val])=>flag(key+'Grid',zh,en,!!val)),
         v=>elementEdit(Object.fromEntries(Object.entries(v).map(([key,val])=>[key,val==='1'])))))],!axes.length),
@@ -95,7 +95,7 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
       tools.item(['线性','Linear'],fit('linear',{forward:0})),tools.item(['指数','Exponential'],fit('exp')),
       tools.item(['线性预测','Linear forecast'],fit('linear',{forward:2})),tools.item(['移动平均','Moving average'],fit('movingAvg',{period:2})),
       more(()=>form([choices('type','趋势线类型','Trendline type','movingAvg',[['linear','线性预测','Linear forecast'],['movingAvg','移动平均','Moving average']]),
-        input('count','周期','Period',2,'number')],v=>fit(v.type!,{[v.type==='linear'?'forward':'period']:Number(v.count)})))],!canFit),
+        input('count','周期','Period',2,'number')],v=>fit(v.type??'',{[v.type==='linear'?'forward':'period']:Number(v.count)})))],!canFit),
     menu('涨跌柱线','Up/down bars',[tools.item(['无','None'],elementEdit({upDownBars:false})),
       tools.item(['涨跌柱线','Up/down bars'],elementEdit({upDownBars:true})),
       more(()=>form([input('gap','间隙宽度 (%)','Gap width (%)',line?.barGap??150,'number')],v=>elementEdit({upDownBars:true,barGap:Number(v.gap)})))],!multi),
@@ -137,7 +137,7 @@ export function chartControls(tools:OfficeTools,sheetId:string,drawing:Fields,gr
     edit('setChartAppearance',{reset:true,...(kind==='series'||kind==='point'?{seriesIndex:active?.index,pointIndex:drawing.pointIndex}:{element:kind})}));
   const format=tools.action(['设置所选内容格式','Format selection'],'palette',a=>{
     if(!axis){open(a,'format');return}
-    form([input('stroke','线条颜色','Line color',axis[kind==='grid'?'gridColor':'lineColor']??'#64748b','color')],v=>stroke(v.stroke!),a);
+    form([input('stroke','线条颜色','Line color',axis[kind==='grid'?'gridColor':'lineColor']??'#64748b','color')],v=>stroke(v.stroke??''),a);
   },{disabled:locked});
   format.setAttribute('data-format-chart','');
   const current=tools.group(['当前所选内容','Current selection'],tools.rows([selector,...(points.length>1?[point]:[])],[format,reset]));

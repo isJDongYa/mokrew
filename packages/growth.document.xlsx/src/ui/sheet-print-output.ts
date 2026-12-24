@@ -212,7 +212,11 @@ export function openSheetPrintOutput(context:Context, initialFormat:'pdf'|'png'=
     pending.abort();pending=new AbortController();
     const signal=AbortSignal.any([pending.signal,context.signal]),sequence=++token;
     const pdf=format.value==='pdf',scan=format.value==='scan';
-    custom.hidden=water.value!=='custom';scale.closest('label')!.hidden=color.closest('label')!.hidden=pdf;
+    custom.hidden=water.value!=='custom';
+    for(const control of [scale,color]){
+      const row=control.closest('label');
+      if(row)row.hidden=pdf;
+    }
     hint.textContent=scan?t('每页转为位图，保留纸型和页序。文字将无法选取，文件大小可能变化。','Each page is rasterized without changing paper size or order. Text cannot be selected and file size may change.'):
       pdf?t('保留可选文字和打印分页。','Retain selectable text and print pagination.'):
       t('工作表逐表输出，多张图片打包为 ZIP。水印仅用于此次输出。','One image per sheet or preview page. Multiple images are saved as a ZIP. Watermarks affect this export only.');

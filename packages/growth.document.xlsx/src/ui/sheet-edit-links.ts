@@ -13,7 +13,7 @@ function resolvedPath(link:Link,workbook:string|undefined){
   if(!uri||uri.startsWith('/'))return uri;
   try{
     const base=workbook?.startsWith('/')?new URL('file:///'):undefined;
-    if(base)base.pathname=workbook!.replace(/%/gu,'%25');
+    if(base&&workbook)base.pathname=workbook.replace(/%/gu,'%25');
     const url=new URL(uri.replace(/\\/gu,'/'),base);
     if(url.protocol==='file:'&&!url.host&&!/%2f/iu.test(url.pathname))return decodeURIComponent(url.pathname);
   }catch{/* An unresolvable relationship may still be displayed and replaced. */}

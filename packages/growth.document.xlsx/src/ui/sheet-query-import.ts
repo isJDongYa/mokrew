@@ -29,7 +29,7 @@ const group=(items:ImportItem[])=>{
   items.forEach(({file,modified,size},index)=>{
     const name=file.split(/[/\\]/u).at(-1)??file;
     if(!found.has(file))found.set(file,{file,name,indexes:[],extension:name.match(/\.[^.]+$/u)?.[0]??'',modified,size});
-    found.get(file)!.indexes.push(index);
+    found.get(file)?.indexes.push(index);
   });
   return [...found.values()];
 };
@@ -186,8 +186,9 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
   const right=element('div','query-import-preview');
   const choiceFor=(index:number)=>{
     if(step==='merge')return mergeChoice;
-    if(!choices.has(index))choices.set(index,defaults());
-    return choices.get(index)!;
+    const choice=choices.get(index)??defaults();
+    choices.set(index,choice);
+    return choice;
   };
   const active=()=>items[current];
   const activeBook=()=>matched.find(b=>b.file===sample);
@@ -229,7 +230,8 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
       const picker=select(t('示例文件','Sample file'),matched.map(b=>[b.file,b.name]),sample,value=>{
         const name=active()?.name;
         sample=value;
-        const book=activeBook()!;
+        const book=activeBook();
+        if (!book) throw new Error('Missing query workbook');
         focusItem(book.indexes.find(i=>itemAt(items, i).name===name)??itemAt(book.indexes, 0));
       });
       split.append(label(t('示例文件','Sample file'),picker),element('strong','',t('工作表','Worksheets')),list);
@@ -446,7 +448,8 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
     sources();void showPreview();
   }
   function matchingIndexes(){
-    const item=active()!,example=activeBook()!;
+    const item=active(),example=activeBook();
+    if (!item||!example) throw new Error('Missing query example');
     const indexes:number[]=[];
     for(const book of matched){
       let index=book.indexes.find(i=>item.text?itemAt(items, i).text:!itemAt(items, i).text&&itemAt(items, i).name===item.name);
@@ -463,7 +466,9 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
     if(busy||primary.disabled)return;
     if(step==='filter'&&!custom){
       if(!activeBook())sample=itemAt(matched, 0).file;
-      current=itemAt(activeBook()!.indexes, 0);
+      const book=activeBook();
+      if (!book)return;
+      current=itemAt(book.indexes,0);
       render('merge');return;
     }
     setBusy(true);error.textContent=t('正在处理…','Preparing…');

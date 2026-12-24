@@ -15,7 +15,7 @@ function formatValue(language:string,grouping:Grouping) {
     if(grouping==='none')return plain.format(value);
     if(grouping==='thousands')return grouped.format(value);
     const [whole,fraction]=digits.format(Math.abs(value)).split('.');
-    const parts=whole!.match(/\d{1,4}(?=(?:\d{4})*$)/gu);
+    const parts=(whole??'').match(/\d{1,4}(?=(?:\d{4})*$)/gu);
     if(!parts || parts.length>units.length)return grouped.format(value);
     const text=grouping==='myriads'?parts.join(' '):parts.map((part,i)=>
       part==='0000'&&(!fraction||i!==parts.length-1)?'':part+units[parts.length-1-i]).join('');

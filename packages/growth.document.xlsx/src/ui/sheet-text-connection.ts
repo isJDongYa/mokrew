@@ -117,7 +117,7 @@ export function openTextConnection(tools:OfficeTools,file:string,base64:string,p
           for(let i=0;i<count;i++){
             const label=t('第 '+(i+1)+' 列','Column '+(i+1));
             const select=button(label,()=>{active=i;render()});
-            select.textContent=formats.find(x=>x[0]===options.types[i])![1];select.ariaPressed=String(i===active);
+            select.textContent=formats.find(x=>x[0]===options.types[i])?.[1]??'';select.ariaPressed=String(i===active);
             header.insertCell().append(select);
           }
         }

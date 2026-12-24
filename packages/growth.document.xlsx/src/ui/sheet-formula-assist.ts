@@ -57,7 +57,10 @@ function currentFunction(value: string, caret: number) {
         ? {name:functionName(before.value),argument:0} : undefined);
       else if (token.value === '{') stack.push(undefined);
       else if (token.value === ')' || token.value === '}') stack.pop();
-      else if (token.value === ',' && stack.at(-1)) stack.at(-1)!.argument++;
+      else if (token.value === ',') {
+      const frame=stack.at(-1);
+      if(frame)frame.argument++;
+    }
     }
     before = token;
   }

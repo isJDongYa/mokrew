@@ -19,6 +19,10 @@ export async function renderOfficePageImages({ app, projection, name, read, reso
       details.push(stringValue(sheet?.name)+' '+page.index+'/'+page.count+range+' · '+Math.round(Number(page.scale)*100)+'%');
       return page;
     },resource,t,signal},{scope:'workbook',format:'scan',color:'color',scale:2},signal);
-  for(const page of pages)files.push({base64:page.image!.split(',')[1]!,width:page.width*.75,height:page.height*.75});
+  for(const page of pages){
+    const base64=page.image?.split(',')[1];
+    if (!base64) throw new Error(t('工作表图像生成失败','Could not render the worksheet image'));
+    files.push({base64,width:page.width*.75,height:page.height*.75});
+  }
   return { files, details };
 }

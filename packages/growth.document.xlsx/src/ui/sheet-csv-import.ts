@@ -166,7 +166,7 @@ function showImport(view: SheetWorkbench, bytes: Uint8Array, filename: string, s
   const review = element('p','worksheet-csv-review');
   review.setAttribute('aria-live','polite');
   const overwrite = input(local(['覆盖目标中的已有值','Overwrite existing destination values']),'','checkbox');
-  const permission = field(overwrite.getAttribute('aria-label')!,overwrite);
+  const permission = field(overwrite.getAttribute('aria-label')??'',overwrite);
   permission.hidden = true;
   const preview = element('div','worksheet-csv-table');
   const actions = element('footer','pdf-signing-actions');

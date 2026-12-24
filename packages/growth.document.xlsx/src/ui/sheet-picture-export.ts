@@ -12,7 +12,7 @@ const decode=(source:string)=>decodeBase64(source);
 function imageBytes(canvas:HTMLCanvasElement,mime='image/png'){
   const url=canvas.toDataURL(mime,0.95);
   if(!url.startsWith('data:'+mime+';'))throw Error('Cannot encode image');
-  return decode(url.split(',')[1]!);
+  return decode(itemAt(url.split(','),1));
 }
 function bitmap(data:Uint8ClampedArray,w:number,h:number){
   const stride=Math.ceil(w*3/4)*4,bytes=new Uint8Array(54+stride*h);
@@ -36,7 +36,8 @@ export async function encodeSheetPicture(source:SheetPicture,format:Format|'orig
   try{
     if(w*h>24_000_000)throw Error('Maximum image size 24 MP');
     const canvas=element('canvas');canvas.width=w;canvas.height=h;
-    const ctx=canvas.getContext('2d')!;
+    const ctx=canvas.getContext('2d');
+    if (!ctx) throw new Error('Image export requires a 2D canvas');
     if(format==='jpg'||format==='bmp'){ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h)}
     ctx.drawImage(img,0,0);
     if(format==='png'||format==='jpg')return imageBytes(canvas,format==='png'?'image/png':'image/jpeg');
@@ -154,7 +155,7 @@ export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection
       for(const detail of skipped)notes.append(element('div','',detail));
       body.append(notes);
     }
-    body.append(list,field(format.ariaLabel!,format),field(original.placeholder,original),field(prefix.placeholder,prefix),
+    body.append(list,field(format.ariaLabel??'',format),field(original.placeholder,original),field(prefix.placeholder,prefix),
       field(first.placeholder,first),field(step.placeholder,step),summary);
     body.oninput=()=>{status.textContent='';refresh()};body.onchange=refresh;
     dialog.append(element('h3','',captions[index]),body,status,footer);

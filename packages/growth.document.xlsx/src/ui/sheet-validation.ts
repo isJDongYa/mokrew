@@ -291,11 +291,12 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
     if(type.value==='time'){min=t('开始时间','Start time');max=t('结束时间','End time')}
     if(!isPair())min=type.value==='date'?t('日期','Date'):type.value==='time'?t('时间','Time'):t('数值','Value');
     for(const [entry,name] of [[first,min],[second,max]] as const){
-      entry.field.firstElementChild!.textContent=name;entry.node.setAttribute('aria-label',name);
+      if(entry.field.firstElementChild)entry.field.firstElementChild.textContent=name;entry.node.setAttribute('aria-label',name);
     }
     entries.toolbar.inert=entries.panel.inert=fromRange.node.checked;
     reference.node.disabled=!fromRange.node.checked;
-    reference.field.querySelector('button')!.disabled=reference.node.disabled;
+    const picker=reference.field.querySelector('button');
+      if(picker)picker.disabled=reference.node.disabled;
     status.textContent='';
   }
   for(const node of [manual.node,fromRange.node,showPrompt.node,showError.node,type,operator,errorStyle])node.addEventListener('change',refresh);
@@ -376,7 +377,7 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
         if(isPair()&&Number(formula1)>Number(formula2))
           return fail(t('最大值必须大于或等于最小值。','The maximum must be greater than or equal to the minimum.'));
       }
-      const command:Fields=removing?{kind:'sheet.deleteDataValidation',sheetId,validationId:rule!.id}:{
+      const command:Fields=removing&&rule?{kind:'sheet.deleteDataValidation',sheetId,validationId:rule.id}:{
         kind:'sheet.setDataValidation',sheetId,...(rule && {validationId:rule.id}),
         // Author edited quoted choices through the base alternate-content
         // form. Leave imported extension rules in place on range-only edits.

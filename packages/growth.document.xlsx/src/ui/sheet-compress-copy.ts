@@ -44,9 +44,9 @@ export function sheetCompressCopy(tools:OfficeTools,read:Read):MenuAction{
       const id=++ticket;
       const current=()=>dialog.open&&id===ticket;
       apply.disabled=true;plan=undefined;details.replaceChildren();
-      preset.parentElement!.hidden=mode.value!=='quality';
-      for(const ctrl of [quality,scale])ctrl.parentElement!.hidden=mode.value!=='custom';
-      limit.parentElement!.hidden=mode.value!=='size';
+      if(preset.parentElement)preset.parentElement.hidden=mode.value!=='quality';
+      for(const ctrl of [quality,scale])if(ctrl.parentElement)ctrl.parentElement.hidden=mode.value!=='custom';
+      if(limit.parentElement)limit.parentElement.hidden=mode.value!=='size';
       status.textContent=t('正在计算副本体积…','Estimating size…');
       const data=await read({view,inspect:true});
       if(!current())return;
@@ -97,7 +97,7 @@ export function sheetCompressCopy(tools:OfficeTools,read:Read):MenuAction{
       void refresh().catch((e: unknown)=>{if(id===ticket)status.textContent=String(e)});
     };
     for(const control of [mode,preset,limit,quality,scale])control.oninput=update;
-    body.append(info,...[mode,preset,limit,quality,scale].map(ctrl=>field(ctrl.ariaLabel!,ctrl)),details,status,
+    body.append(info,...[mode,preset,limit,quality,scale].map(ctrl=>field(ctrl.ariaLabel??'',ctrl)),details,status,
       element('div','muted',t('按品质或体积缩小静态 PNG、JPEG 图片。无损打包保留原图。仅保存新副本。','Quality and size may reduce PNG and JPEG resolution. Lossless keeps originals. Saves a new copy.')));
     footer.append(button(t('取消','Cancel'),()=>dialog.close()),button(t('重新预览','Preview again'),update),apply);
     dialog.append(element('h3','',label),body,footer);

@@ -112,7 +112,7 @@ export function axisMenu(tools:OfficeTools,selected:()=>SheetSelection|undefined
         }
       }
       modal(insert?t('插入','Insert'):t('删除','Delete'),body,()=>{
-        if(action==='row'||action==='column')return insert?insertAt(action,false,amounts.get(action)!.valueAsNumber):remove(action);
+        if(action==='row'||action==='column')return insert?insertAt(action,false,amounts.get(action)?.valueAsNumber??1):remove(action);
         return command(insert?'insertCells':'deleteCells',{range,direction:action});
       });
     }

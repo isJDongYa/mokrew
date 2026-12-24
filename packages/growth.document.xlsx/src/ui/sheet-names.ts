@@ -241,8 +241,8 @@ export function createNamesFromLabels(app:Workbench,anchor:HTMLElement,selection
   panel.onsubmit=event=>{
     event.preventDefault();
     if (accept.disabled) return;
-    const [top,left,bottom,right]=sides.map(c=>Number(!c.disabled&&c.checked));
-    const r1=start.row+top!,r2=end.row-bottom!,c1=start.column+left!,c2=end.column-right!;
+    const [top=0,left=0,bottom=0,right=0]=sides.map(c=>Number(!c.disabled&&c.checked));
+    const r1=start.row+top,r2=end.row-bottom,c1=start.column+left,c2=end.column-right;
     if (r1>r2 || c1>c2 || !(top||left||bottom||right)) {
       status.textContent=local('请保留标题和数据区域。','Select labels and keep at least one data cell.');
       return;

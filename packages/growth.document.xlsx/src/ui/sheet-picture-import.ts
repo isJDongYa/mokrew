@@ -58,7 +58,7 @@ async function matchedFiles(read:Read,sheet:string,files:OfficeFile[],options:Im
       }
       const j=itemAt(matches, 0);
       if(!targets.has(j))targets.set(j,[]);
-      targets.get(j)!.push(i);
+      targets.get(j)?.push(i);
     }
     for(const [j,matches] of targets){
       if(matches.length===1)indices.set(itemAt(matches, 0),j);
@@ -343,12 +343,12 @@ function pictureAction(view:SheetWorkbench,selected:()=>SheetSelection|undefined
       };
     }else{
       const scope=select(t('输出范围','Scope'),[['range',t('选中的区域','Selected range')],['sheet',t('当前工作表','Current worksheet')]]);
-      add(scope.ariaLabel!,scope);
+      add(scope.ariaLabel??'',scope);
       const source=location(t('选区','Range'),pictureRangeLabel(selection.range));
-      const format=select(t('输出格式','Format'),[['png','PNG'],['jpeg','JPEG']]);add(format.ariaLabel!,format);
-      const scale=select(t('输出品质','Resolution'),[['2',t('标清（2 倍）','Standard (2×)')],['1',t('原始尺寸','Original size')]]);add(scale.ariaLabel!,scale);
+      const format=select(t('输出格式','Format'),[['png','PNG'],['jpeg','JPEG']]);add(format.ariaLabel??'',format);
+      const scale=select(t('输出品质','Resolution'),[['2',t('标清（2 倍）','Standard (2×)')],['1',t('原始尺寸','Original size')]]);add(scale.ariaLabel??'',scale);
       const color=select(t('输出颜色','Color'),[['color',t('彩色','Color')],['grey',t('灰度','Grayscale')],['mono',t('黑白','Black and white')]]);
-      add(color.ariaLabel!,color);
+      add(color.ariaLabel??'',color);
       const watermark=input(t('自定义水印（留空为无水印）','Watermark (blank for none)'));add(watermark.placeholder,watermark);
       draw=async token=>{
         source.row.hidden=scope.value==='sheet';

@@ -134,7 +134,8 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
       checked.onchange=()=>{
         if (!choices)return;
         const id=String(item.index);
-        const axis=(Object.keys(choices) as Axis[]).find(key=>choices![key].value===id);
+        const active=choices;
+        const axis=(Object.keys(choices) as Axis[]).find(key=>active[key].value===id);
         if(axis)assign(axis,'');
         else assign(!choices.row.value?'row':!choices.value.value?'value':!choices.column.value?'column':'filter',id);
       };
@@ -246,10 +247,10 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
     const original=String(settings.style?.name??'PivotStyleLight16');
     if(!styleNames.includes(original))styleNames.unshift(original);
     const style=option(t('透视表样式','Pivot style'),styleNames.map(name=>[name,name]),original);
-    const flags=[
+    const flags=([
       ['showRowHeaders',t('行标题','Row headers')],['showColumnHeaders',t('列标题','Column headers')],
       ['showRowStripes',t('镶边行','Banded rows')],['showColumnStripes',t('镶边列','Banded columns')],
-    ].map(([key,name])=>({key:key!,node:toggle(name!,settings.style?.[key!])}));
+    ] as const).map(([key,name])=>({key:key,node:toggle(name,settings.style?.[key])}));
     const members=(node:HTMLSelectElement,index:string,all:boolean,initial:number|null)=>{
       if (node.dataset.field===index)return;
       node.dataset.field=index;
@@ -304,7 +305,8 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
   function updateGrouping() {
     if(!value||!grouping||!choices)return;
     const axes=[choices.row.value,choices.column.value].filter(Boolean).map(Number);
-    const selectedDate=axes.find(index=>value!.dateFields.includes(index));
+    const dates=value.dateFields;
+    const selectedDate=axes.find(index=>dates.includes(index));
     grouping.disabled=selectedDate===undefined;
     if(selectedDate!==activeDate||selectedDate===undefined)
       grouping.value=selectedDate!==undefined&&value.grouping?.field===selectedDate?value.grouping.unit:'';

@@ -85,7 +85,7 @@ export function openSheetFormulaSteps(app:Workbench,anchor:HTMLElement,selection
     else original.textContent=source;
     result.textContent=step.result;
     content.dataset.depth=String(step.depth);
-    while (stack.length && stack.at(-1)!<=position) stack.pop();
+    while (stack.length && itemAt(stack,stack.length-1)<=position) stack.pop();
     enter.disabled=!position || itemAt(steps, position-1).depth<=step.depth;
     leave.disabled=!stack.length && !steps.some((item,index)=>index>position && item.depth<step.depth);
     previous.disabled=position===0;

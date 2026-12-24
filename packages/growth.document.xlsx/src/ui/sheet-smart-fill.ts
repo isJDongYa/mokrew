@@ -56,7 +56,7 @@ export function openSheetSmartFill(app: Workbench, host: HTMLElement, source: So
       preview = data;
       status.textContent = data.status === 'ready'
         ? String(data.examples) + ' ' + label(['个示例','examples']) + ' · ' + data.proposals.length + ' ' + label(['个建议值','suggestions'])
-        : label(statusMessages[data.status] ?? statusMessages.pattern!);
+        : label(statusMessages[data.status] ?? statusMessages.pattern??['无法填充','Cannot fill']);
       status.dataset.smartFillStatus = data.status;
       status.dataset.smartFillCount = String(data.proposals.length);
       results.replaceChildren(...data.proposals.map(proposal=>{

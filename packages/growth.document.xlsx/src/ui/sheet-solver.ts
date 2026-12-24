@@ -138,7 +138,7 @@ export function openSheetSolver(app:Workbench,anchor:HTMLElement,selection:Sheet
       if (request.signal.aborted || !panel.isConnected) return;
       message.dataset.solverStatus=next.status;
       if (next.status!=='optimal') {
-        message.textContent=label(statuses[next.status] ?? statuses.unverified!);
+        message.textContent=label(statuses[next.status] ?? statuses.unverified??['未验证','Unverified']);
         return;
       }
       plan=next;

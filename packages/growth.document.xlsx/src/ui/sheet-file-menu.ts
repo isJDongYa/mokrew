@@ -105,7 +105,7 @@ export function showSheetFiles(app: Workbench, tab: Tab, anchor: HTMLElement, ac
     element('h3', '', local('最近文档', 'Recent documents')));
   const recent = element('div', 'sheet-file-recent');
   for (const path of recentFiles(app, tab)) {
-    const name = path.split(/[\\/]/u).at(-1)!;
+    const name = path.split(/[\\/]/u).at(-1)??path;
     const entry = command(app, { label: name, run: () => app.act(() => app.openPath(path, tab.workspaceId, undefined, tab)) });
     entry.title = path;
     const copy = element('span');

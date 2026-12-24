@@ -18,8 +18,10 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const table=records(sheet.pivotReports).find(report=>{
     const b=sheetRange(stringValue(report.reference));
     return b&&target.row>=b.start.row&&target.row<=b.end.row&&target.column>=b.start.column&&target.column<=b.end.column;
-  })!;
-  const b=sheetRange(stringValue(table.reference))!;
+  });
+  if (!table) throw new Error('No worksheet pivot report selected');
+  const b=sheetRange(stringValue(table.reference));
+  if (!b) throw new Error('Invalid pivot report range');
   const loc=object(table.location),p=object(table.presentation),style=object(p.style);
   const row=b.start.row+Number(loc.firstDataRow),col=b.start.column+Number(loc.firstDataColumn);
   const labels=target.column<col&&target.row>=row;
@@ -168,7 +170,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const address=(value:string,defaultSheet:unknown)=>{
     const match=/^(?:(?:'((?:[^']|'')+)'|([^!]+))!)?(\$?[A-Z]+\$?[0-9]+(?::\$?[A-Z]+\$?[0-9]+)?)$/iu.exec(value.trim());
     if(!match)throw new Error(label('请填写工作表区域。','Enter a worksheet range.'));
-    return {sheetName:match[1]?.replaceAll("''","'")??match[2]??stringValue(defaultSheet),ref:match[3]!.replaceAll('$','').toUpperCase()};
+    return {sheetName:match[1]?.replaceAll("''","'")??match[2]??stringValue(defaultSheet),ref:itemAt(match,3).replaceAll('$','').toUpperCase()};
   };
   const picker=(control:HTMLInputElement,single=false)=>{
     const wrapper=element('div','sheet-sparkline-source');
@@ -178,7 +180,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const dataGroup=tools.group(['透视表数据','PivotTable data'],connect,splitTool(one,more),
     tools.form(['更改数据源','Change data source'],'database',[{...text('reference','源区域','Source range',qualified(source.sheetName,source.reference)),
       decorateInput:picker}],source.reference?v=>{
-        const input=address(v.reference!,source.sheetName);
+        const input=address(v.reference??'',source.sheetName);
         if(input.sheetName.toLowerCase()!==stringValue(source.sheetName).toLowerCase())
           throw new Error(label('请在源工作表中选择完整区域。','Select a range in the source worksheet.'));
         return refresh({sourceRange:input.ref,isolate:true});
@@ -197,7 +199,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
         const name='Sheet'+index;
         return {kind:'document.batch',commands:[{kind:'workbook.addSheet',name},edit({destinationSheet:name,destination:'A3'})]};
       }
-      const {ref,sheetName}=address(v.destination!,sheet.name);
+      const {ref,sheetName}=address(v.destination??'',sheet.name);
       const owner=sheets.find(s=>stringValue(s.name).toLowerCase()===sheetName.toLowerCase());
       if(!owner||ref.includes(':'))throw new Error(label('请选择工作表及目标首格。','Choose a worksheet and one destination cell.'));
       return owner.id===sheet.id?revise({},{destination:ref}):edit({destinationSheet:owner.name,destination:ref});

@@ -67,7 +67,7 @@ function openFillDialog(tools:OfficeTools,apply:Apply,title:string,operation?:Op
   let direction:Direction='above';
   if (operation) {
     entry.inputMode='decimal';
-    form.append(field(verb!,entry));
+    form.append(field(verb??'',entry));
   } else {
     dialog.classList.add('sheet-fill-blanks');
     const controls=element('fieldset');

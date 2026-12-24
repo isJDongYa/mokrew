@@ -80,7 +80,7 @@ export function openTabMenu(options:TabTools,anchor:HTMLElement,item?:Sheet,name
     to.append(new Option(t('移至最后','Move to end'),String(order.length)));to.size=Math.min(8,order.length+1);
     to.value=String(position);
     const copy=input(t('建立副本','Create a copy'),'','checkbox');
-    const row=element('label','office-flatten-option');row.append(copy,element('span','',copy.ariaLabel!));form.append(row);
+    const row=element('label','office-flatten-option');row.append(copy,element('span','',copy.ariaLabel??''));form.append(row);
     const advice=element('div','sheet-number-status');
     advice.setAttribute('role','status');form.append(advice);
     const refresh=()=>{
@@ -141,7 +141,7 @@ export function openTabMenu(options:TabTools,anchor:HTMLElement,item?:Sheet,name
     create,deletion,...(onRibbon?[copy,relocate]:[relocate,copy]),
     {label:app.tr('rename'),icon:'pencil',separated:true,run:()=>app.form(anchor,[{id:'name',label:app.tr('name'),value:name,selectText:true}],
       values=>commands?.rename(id,values.name??''))},
-    {label:lock.ariaLabel!,icon:'lock',disabled:lock.disabled,run:()=>lock.click()},
+    {label:lock.ariaLabel??'',icon:'lock',disabled:lock.disabled,run:()=>lock.click()},
     {label:t('工作表标签颜色','Sheet tab color'),icon:'palette',run:chooseColor},
     {label:t('标签字号','Tab font size'),icon:'type',run:()=>{},
       children:[100,150,200,300].map(percent=>({label:percent+'%',checked:tabSize()===12*percent/100,run:()=>setTabSize(12*percent/100)}))},

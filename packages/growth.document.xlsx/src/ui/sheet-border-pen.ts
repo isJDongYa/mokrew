@@ -29,7 +29,7 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
     const hit=(e:PointerEvent):Hit|undefined=>{
       const cell=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('td[data-cell]');
       if(!cell||!root.contains(cell))return;
-      const addr=sheetAddress(cell.dataset.cell!);
+      const addr=sheetAddress(cell.dataset.cell??'');
       if(!addr)return;
       const box=cell.getBoundingClientRect();
       const dist={left:e.clientX-box.left,right:box.right-e.clientX,top:e.clientY-box.top,bottom:box.bottom-e.clientY};
@@ -126,7 +126,7 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
     {label:tools.label(['线条颜色','Line color']),disabled:locked,run:()=>{},children:[
       ...colors, {label:tools.label(['其他颜色…','More colors…']),run:()=>tools.app.form(new DOMRect(innerWidth/2-150,120,0,0),[
         {id:'color',type:'color',label:tools.label(['笔色','Pen color']),value:pen.color},
-      ],v=>{pen.color=v.color!;arm('frame')})},
+      ],v=>{if(v.color)pen.color=v.color;arm('frame')})},
     ]},
     {label:tools.label(['线条样式','Line style']),disabled:locked,run:()=>{},children:borderStyles.slice(1).map(([style,caption])=>({
       label:tools.label(caption),leadingSample:()=>borderLineSample(style),checked:pen.style===style,

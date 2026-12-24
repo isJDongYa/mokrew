@@ -90,7 +90,7 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
     const multi=button(local('使用多重合并计算区域','Multiple consolidation ranges'),()=>{
       if(busy)return;
       app.popups.close();
-      setup.consolidate!(fallback);
+      setup.consolidate?.(fallback);
     },'table-2','flat-button');
     panel.append(multi);
   }
@@ -165,7 +165,7 @@ export function openSheetPivot(app:Workbench,anchor:HTMLElement,sourceSheetId:st
       if(!plan.collisions.length && !plan.blockers.length) {
         const create={kind:'sheet.createPivotTable',...selectors};
         const commands:Params[]=selectors.sheetId===newTarget?[{kind:'workbook.addSheet',name:addedName,position:0},create]:[create];
-        const end=sheetAddress(plan.destination.split(':').at(-1)!);
+        const end=sheetAddress(plan.destination.split(':').at(-1)??'');
         const start=sheetAddress(selectors.destination);
         if(chart && start && end) {
           const title=chartTitle.control.value.trim() || plan.name;

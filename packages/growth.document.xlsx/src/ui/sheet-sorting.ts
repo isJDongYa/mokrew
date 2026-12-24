@@ -128,7 +128,8 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
     if(selected+delta<0||selected+delta>=levels.length)return;
     const [level]=levels.splice(selected,1);
     selected+=delta;
-    levels.splice(selected,0,level!);
+    if(!level)return;
+    levels.splice(selected,0,level);
     draw(true);
   }
   function highlight(i:number){
@@ -225,7 +226,8 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
           level.order='ascending';
           level.list=level.list||' ';
           rebuild();
-          const custom=order.querySelector('input')!;
+          const custom=order.querySelector('input');
+          if (!custom) throw new Error('Missing worksheet sort input');
           custom.focus();custom.select();
         }else{level.list='';level.order=direction.value;rebuild()}
       };

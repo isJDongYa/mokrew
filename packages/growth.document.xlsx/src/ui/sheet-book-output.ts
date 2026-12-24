@@ -30,7 +30,7 @@ export function outputPlan(mode:Mode,active:Selection[],start:number,prefix:stri
   for(const row of active){
     const key=mode==='split'?row.book.id+'/'+String(row.sheet.id):mode==='regroup'?sourceName(row).toLowerCase():'';
     if(!groups.has(key))groups.set(key,[]);
-    groups.get(key)!.push(row);
+    groups.get(key)?.push(row);
   }
   return [...groups.values()].map(rows=>{
     const file=prefix+(['split','regroup'].includes(mode)?sourceName(itemAt(rows, 0)):'')+'.xlsx';
@@ -259,7 +259,7 @@ export function bookOutputMenu(tools:OfficeTools,services:Services){
     const change=()=>{
       const multiple=['split','regroup'].includes(mode.value);
       prefix.value=mode.value==='split'?stem(source.name)+'-':multiple?'':t('合并结果','Combined');
-      fileField.firstElementChild!.textContent=multiple?t('文件名前缀','File prefix'):prefix.placeholder;
+      if(fileField.firstElementChild)fileField.firstElementChild.textContent=multiple?t('文件名前缀','File prefix'):prefix.placeholder;
       books.hidden=mode.value==='split';reset();
     };
     const show=button(t('预览结果','Preview'),()=>{
@@ -276,7 +276,7 @@ export function bookOutputMenu(tools:OfficeTools,services:Services){
       try{previewJobs(panel,sample,jobs,dir,t)}catch(error){panel.status.textContent=outputError(error)}
     }));
     add(source);mode.onchange=change;include.onchange=reset;first.oninput=reset;prefix.oninput=reset;
-    panel.body.append(field(mode.ariaLabel!,mode),field(include.placeholder,include),list,books,rowField,fileField,
+    panel.body.append(field(mode.ariaLabel??'',mode),field(include.placeholder,include),list,books,rowField,fileField,
       show,sample,field(target.placeholder,target),choose);
     change();panel.open();
   }})),...worksheetActions(tools,services,anchor,t)];

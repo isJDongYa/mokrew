@@ -131,12 +131,13 @@ export function borderDiagram(local:Local,selection:SheetSelection,line:HTMLSele
   for (const side of sides) initial.set(side,selection.mixedStyles?.includes('border')?'mixed':read(selection.style??{},side));
   const refresh=()=>{
     for (const control of box.querySelectorAll<HTMLButtonElement>('button[data-edge]')) {
-      const side=control.dataset.edge!;
+      const side=control.dataset.edge;
+      if(!side)continue;
       const value=drafts.get(side);
       const rule=value?asRule(value):initial.get(side);
       control.style.setProperty('--rule',rule==='mixed'?'2px dashed #90949c':rule||'1px dotted var(--line)');
       control.setAttribute('aria-pressed',rule==='mixed'?'mixed':String(Boolean(rule)));
-      control.dataset.hint=local(labels[side]!)+(rule==='mixed'?local(['（混合）',' (mixed)']):'');
+      control.dataset.hint=local(labels[side]??[side,side])+(rule==='mixed'?local(['（混合）',' (mixed)']):'');
     }
   };
   // Inspect shared edges only on the border page. Always overlay the user's strokes on the snapshot.
@@ -184,7 +185,7 @@ export function borderDiagram(local:Local,selection:SheetSelection,line:HTMLSele
       refresh();
     };
     for (const parent of [diagram,keys]){
-      const control=button(local(labels[side]!),toggle);
+      const control=button(local(labels[side]??[side,side]),toggle);
       control.dataset.edge=side;
       parent.append(control);
     }

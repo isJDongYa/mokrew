@@ -190,7 +190,7 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
     const showNames=(titles:unknown[])=>columns.forEach((entry,i)=>{
       const letter=sheetColumn(area.start.column+i);
       const name=labels.box.checked&&stringValue(titles[i])||t('列 ','Column ')+letter;
-      entry.row.lastElementChild!.textContent=name;
+      if(entry.row.lastElementChild)entry.row.lastElementChild.textContent=name;
       entry.box.setAttribute('aria-label',name);
     });
     async function refresh(){

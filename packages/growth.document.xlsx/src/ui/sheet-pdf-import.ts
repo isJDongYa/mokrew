@@ -96,6 +96,7 @@ export function sheetPdfImport(view:SheetWorkbench):MenuAction {
     ensureLocal();
     const target=localData.current();
     if(!target)return;
+    const initialTarget=target;
     const dialog=element('dialog','sheet-settings sheet-pdf-import');
     dialog.setAttribute('aria-label',label);dialog.style.inlineSize='min(740px,94vw)';
     const form=element('div','sheet-local-body sheet-range-fields'),footer=element('div','sheet-settings-actions');
@@ -175,7 +176,7 @@ export function sheetPdfImport(view:SheetWorkbench):MenuAction {
       try{
         const result=await previewPdfTables(preview,source,range.value,total,t);
         if(signal.aborted||token!==generation)return;
-        const {content}=await preview(target!.id,{view:'sheet-organization'});
+        const {content}=await preview(initialTarget.id,{view:'sheet-organization'});
         if(signal.aborted||token!==generation)return;
         output=result;output.tables.forEach(show);
         caption.value=outputName(records(content.sheets),t('PDF 表格','PDF tables'));
@@ -197,9 +198,9 @@ export function sheetPdfImport(view:SheetWorkbench):MenuAction {
           const url=URL.createObjectURL(blob),link=element('a');
           link.href=url;link.download=output.filename;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),30000);
         }else{
-          const {document:book,content}=await preview(target!.id,{view:'sheet-organization'});
+          const {document:book,content}=await preview(initialTarget.id,{view:'sheet-organization'});
           const state=localData.current();
-          if(!state||state.id!==target!.id||state.revision!==target!.revision||book.revision!==state.revision)
+          if(!state||state.id!==initialTarget.id||state.revision!==initialTarget.revision||book.revision!==state.revision)
             throw new Error(t('工作簿已更改，请重新打开转换窗口','Workbook changed. Reopen the converter.'));
           const commands=pdfTableCommands(output.tables.filter((_,i)=>selected.has(i)),caption.value,content,t);
           await tools.dispatch({kind:'document.batch',commands});

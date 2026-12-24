@@ -29,7 +29,7 @@ type Host={
 type SourceItem=ImportItem & {path:string;sheet:string};
 type Input={name:string;spec:QuerySource;path:string};
 const books=['xlsx','xlsm','xltx','xltm'],texts=['csv','tsv','txt'];
-const leaf=(path:string)=>path.split(/[\\/]/u).at(-1)!;
+const leaf=(path:string)=>path.split(/[\\/]/u).at(-1)??path;
 const title=(s:Fields)=>stringValue(s.name);
 const equals=(a:QueryMatrix,b:QueryMatrix)=>JSON.stringify(a)===JSON.stringify(b);
 const activeTab=(b:Book,name:string)=>b.sheets.find(s=>s.name===name);
@@ -123,9 +123,10 @@ export function localQueries(host:Host){
 
   async function acquire(spec:QuerySource,path:string):Promise<QueryMatrix>{
     if(spec.kind==='range'){
-      const own=current(),sheet=activeTab(own,spec.sheet!);
+      if(!spec.sheet || !spec.range) throw new Error(t('工作表来源无效。','Invalid sheet source.'));
+      const own=current(),sheet=activeTab(own,spec.sheet);
       if(!sheet)throw Error(t('来源工作表已更名或移除。','Source sheet was renamed or removed.'));
-      return sourceRows((await grid(own,sheet,spec.range!)).matrix,spec);
+      return sourceRows((await grid(own,sheet,spec.range)).matrix,spec);
     }
     if(!path)throw Error(t('请先选择本地来源，原数据未变。','Choose a local source. Existing data retained.'));
     if(spec.kind==='folder'){

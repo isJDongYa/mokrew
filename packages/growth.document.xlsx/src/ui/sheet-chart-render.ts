@@ -354,7 +354,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
       context.lineTo(x,plot.dropLines?bottom:Math.max(...values));context.stroke();
     }
     if(plot.upDownBars&&values.length>=2){
-      const a=itemAt(values, 0),b=values.at(-1)!,w=Math.min(48,step/(1+Number(plot.barGap??150)/100));
+      const a=itemAt(values, 0),b=itemAt(values,values.length-1),w=Math.min(48,step/(1+Number(plot.barGap??150)/100));
       context.fillStyle=b<a?'#f4fafb':'#62819c';context.fillRect(x-w/2,a,w,b-a);context.strokeRect(x-w/2,a,w,b-a);
     }
     for(let r=0;r<tableRows;r++){
@@ -397,7 +397,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
         chartPoint(hits,item.index,index,item.labels[index],x-5,y-5,10,10);
       }
       for (const points of segments) {
-        const first = itemAt(points, 0), last = points.at(-1)!;
+        const first = itemAt(points, 0), last = itemAt(points,points.length-1);
         if (mode.includes('area')) {
           context.save();
           context.globalAlpha = .35;

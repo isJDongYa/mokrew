@@ -18,7 +18,7 @@ export function windowTools(view:SheetWorkbench){
   const sync=windowAction(tools.action(['同步滚动','Synchronous scrolling'],'arrow-down-up',()=>act('sync')), 'sync');
   const reset=windowAction(tools.action(['重设位置','Reset window position'],'move',()=>act('reset')), 'reset');
   return [
-    tools.action(['新建窗口','New window'],'app-window',()=>tools.app.act(view.openSheetWindow!),{disabled}),
+    tools.action(['新建窗口','New window'],'app-window',()=>view.openSheetWindow && tools.app.act(view.openSheetWindow),{disabled}),
     tools.menu(['重排窗口','Arrange windows'],'panels-top-left',[
       ...([['horizontal','水平平铺','Tile horizontally'],['vertical','垂直平铺','Tile vertically'],['cascade','层叠','Cascade']] as const).map(
         ([mode,zh,en])=>({label:t(zh,en),run:()=>act(mode),disabled}))]),

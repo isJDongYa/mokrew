@@ -7,7 +7,7 @@ import type { Fields } from '@mokrew/contracts/field-values';
 import { printHeading, type PrintRuns } from './sheet-print-view.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-export const worksheetPaperSizes = [9, 8, 11, 13, 1, 5, 3].map(id => sheetPaperSizes.find(row => row[0] === id)!);
+export const worksheetPaperSizes = [9, 8, 11, 13, 1, 5, 3].flatMap(id => sheetPaperSizes.filter(row => row[0] === id));
 export const lastMarginsKey='mokrew:xlsx:last-margins';
 export function saveMargins(values:Fields) {
   try {localStorage.setItem(lastMarginsKey,JSON.stringify(values))} catch { /* Optional preference */ }
@@ -103,14 +103,14 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
   }
   for(const item of [portrait,landscape]){
     item.setAttribute('role','radio');
-    item.append(element('span','',item.ariaLabel!));
+    item.append(element('span','',item.ariaLabel??''));
     item.onkeydown=event=>{
       if(['ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(event.key)){
         event.preventDefault();const next=item===portrait?landscape:portrait;next.focus();next.click();
       }
     };
   }
-  orientation.parentElement!.hidden=true;
+  if(orientation.parentElement)orientation.parentElement.hidden=true;
   direction.append(portrait,landscape);
   page.prepend(direction);
   const fit=choice(page,t('缩放方式','Scaling'),[['scale',t('调整为','Scale to')],['fit',t('适应页数','Fit to')]],sheet.fitToPage?'fit':'scale');
@@ -134,17 +134,22 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     // Match the two-decimal display without resaving a rounded inch value on every OK.
     const displayed=Math.round((inches*2.54+Number.EPSILON)*100)/100;
     const control=number(margin,name+' (cm)',displayed.toFixed(2),0,100,'any');
-    control.parentElement!.style.gridArea=key;
+    if(control.parentElement)control.parentElement.style.gridArea=key;
     return {key,control,value:()=>control.valueAsNumber===displayed?inches:control.valueAsNumber/2.54};
   });
   const horizontal=check(margin,t('水平居中','Center horizontally'),opts.horizontalCentered);
   const vertical=check(margin,t('垂直居中','Center vertically'),opts.verticalCentered);
-  horizontal.parentElement!.style.gridArea='horizontal';
-  vertical.parentElement!.style.gridArea='vertical';
+  if(horizontal.parentElement)horizontal.parentElement.style.gridArea='horizontal';
+  if(vertical.parentElement)vertical.parentElement.style.gridArea='vertical';
   const first=check(header,t('首页不同','Different first page'),bands.differentFirst);
   const even=check(header,t('奇偶页不同','Different odd and even pages'),bands.differentOddEven);
   const band=choice(header,t('预览页','Preview page'),[['odd',t('常规页','Odd')],['even',t('偶数页','Even')],['first',t('首页','First')]],'odd');
   const fields:Record<string,HTMLTextAreaElement>={};
+  const headerField=(key:string)=>{
+    const input=fields[key];
+    if(!input)throw new Error('Unknown worksheet header or footer '+key);
+    return input;
+  };
   for(const id of ['odd','even','first']) for(const [key,name] of [['Header',t('页眉','Header')],['Footer',t('页脚','Footer')]] as const) {
     const control=element('textarea');
     control.rows=2;
@@ -162,24 +167,27 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     ],'custom');
     templates.dataset.bandPreset=suffix;
     const custom=button(t('自定义','Custom ')+label,()=>{
-      const target=fields[band.value+suffix]!;
+      const target=headerField(band.value+suffix);
       target.focus();target.select();
     });
     actions.append(custom);
     templates.oninput=event=>event.stopPropagation();
     templates.onchange=()=>{
       if(templates.value==='custom'){custom.click();return}
-      fields[band.value+suffix]!.value=templates.value;
+      headerField(band.value+suffix).value=templates.value;
       showHeadings();
     };
-    header.insertBefore(actions,fields['odd'+suffix]!.parentElement);
-    for(const variant of ['odd','even','first'])actions.after(fields[variant+suffix]!.parentElement!);
+    header.insertBefore(actions,headerField('odd'+suffix).parentElement);
+    for(const variant of ['odd','even','first']){
+      const row=headerField(variant+suffix).parentElement;
+      if(row)actions.after(row);
+    }
   }
   header.append(element('small','',t('&P 页码　&N 总页数　&A 表名　&G 保留原图','&P page   &N pages   &A sheet   &G existing picture')));
   const badge=element('small','sheet-setup-page-number');
   header.append(badge);
   function bandText(key:string) {
-    const value=fields[key]!.value,original=stringValue(object(bands[key]).raw);
+    const value=headerField(key).value,original=stringValue(object(bands[key]).raw);
     // A textarea normalizes CR and CRLF on assignment. Preserve the original
     // field verbatim unless the user actually changed its displayed text.
     if(value===original.replace(/\r\n?/gu,'\n'))return original;
@@ -299,9 +307,9 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     content.style.alignItems=vertical.checked?'center':'start';
     for(const option of Array.from(band.options))option.disabled=option.value==='first'?!first.checked:option.value==='even'&&!even.checked;
     if(band.selectedOptions[0]?.disabled)band.value='odd';
-    for(const [key,item] of Object.entries(fields))item.parentElement!.hidden=!key.startsWith(band.value);
+    for(const [key,item] of Object.entries(fields))if(item.parentElement)item.parentElement.hidden=!key.startsWith(band.value);
     for(const preset of header.querySelectorAll<HTMLSelectElement>('[data-band-preset]')){
-      const raw=fields[band.value+preset.dataset.bandPreset]!.value;
+      const raw=headerField(band.value+preset.dataset.bandPreset).value;
       preset.value=[...preset.options].some(o=>o.value===raw)?raw:'custom';
     }
     showHeadings();
@@ -315,7 +323,7 @@ export function openSheetPageSetup(app:Workbench, sheet:Fields, sheets:Fields[],
     const footer=repeatBottom.value.trim();
     const validRows=(v:string)=>{
       const match=/^\$?(\d+):\$?(\d+)$/u.exec(v);
-      return match && +match[1]!>0 && +match[1]!<=+match[2]! && +match[2]!<=1048576;
+      return match && Number(match[1])>0 && Number(match[1])<=Number(match[2]) && Number(match[2])<=1048576;
     };
     const bad=(footer&&!validRows(footer))||(row&&!validRows(row))||(col&&!/^\$?[A-Z]+:\$?[A-Z]+$/u.test(col))||areas.some(v=>!sheetRange(v));
     if (bad) {visit(output);error.textContent=t('请检查区域、标题行和标题列的方向及地址。','Check print area, row and column references.');return}

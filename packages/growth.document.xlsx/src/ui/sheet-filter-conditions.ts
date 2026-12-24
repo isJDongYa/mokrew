@@ -98,7 +98,7 @@ function comparison(options:Options,mode:string) {
     if(!key||type!=='date')return key;
     if(/^\d{4}-\d\d-\d\d/u.test(key))return key.slice(0,10);
     try{
-      const date=xlsxSerialToDateTime(Number(key),model.dateSystem!);
+      const date=xlsxSerialToDateTime(Number(key),model.dateSystem??'1900');
       if(date.kind==='timeOnly')return key;
       return [String(date.year).padStart(4,'0'),String(date.month).padStart(2,'0'),String(date.day).padStart(2,'0')].join('-');
     }catch{return key}

@@ -56,7 +56,10 @@ export function defaultFields(left:LookupTable,right:LookupTable) {
     if(to!==undefined){matches.push({from,to});names.delete(name)}
   });
   // The editor assigns common leading headings to the compound key and the final one to the output.
-  if(matches.length>1)return {outputs:[matches.pop()!],keys:matches};
+  if(matches.length>1){
+    const last=matches.pop();
+    if(last!==undefined)return {outputs:[last],keys:matches};
+  }
   const first=matches[0]??{from:0,to:0};
   const last=(table:LookupTable,k:number)=>itemAt(table.rows, 0).length-1===k?k-1:itemAt(table.rows, 0).length-1;
   return {keys:[first],outputs:[{from:last(left,first.from),to:last(right,first.to)}]};

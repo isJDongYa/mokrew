@@ -74,15 +74,15 @@ export function objectPaint(tools:OfficeTools,run:Fields,outline:boolean,disable
     const style=element('select');
     const type=outline?l('虚线','Dash'):l('填充类型','Fill type');
     style.setAttribute('aria-label',type);
-    const entries=outline?[['solid','实线'],['dash','虚线'],['dot','点线'],['lgDash','长划线'],['dashDot','点划线']]:
+    const entries:readonly [string,string][]=outline?[['solid','实线'],['dash','虚线'],['dot','点线'],['lgDash','长划线'],['dashDot','点划线']]:
       [['solid','纯色'],['gradient','渐变'],['pattern','图案'],['image','图片'],['tile','纹理']];
-    for(const [v,name] of entries)style.append(new Option(l(name!,v!),v));
+    for(const [v,name] of entries)style.append(new Option(l(name,v),v));
     if(outline)style.value=stringValue(run.outlineDash)||'solid';
     const angle=input(l('角度','Angle'),'90','number');
     angle.min='0';angle.max='359';
     const pattern=element('select');
-    for(const [v,cn] of [['ltDnDiag','下斜线'],['ltUpDiag','上斜线'],['diagCross','斜网格'],['smGrid','小网格'],['pct50','半色调'],['wave','波纹']])
-      pattern.append(new Option(l(cn!,v!),v));
+    for(const [v,cn] of [['ltDnDiag','下斜线'],['ltUpDiag','上斜线'],['diagCross','斜网格'],['smGrid','小网格'],['pct50','半色调'],['wave','波纹']] as const)
+      pattern.append(new Option(l(cn,v),v));
     const gradient=field(angle.placeholder,angle),secondary=field(end.placeholder,end),hatch=field(l('图案','Pattern'),pattern);
     const sample=element('div','sheet-letter-sample',stringValue(run.text).slice(0,24)||'Abc');
     const finish=(v:Fields)=>{tools.app.popups.close();edit(v)};

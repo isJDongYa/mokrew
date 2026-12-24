@@ -101,12 +101,13 @@ export function sourceRows(raw:QueryMatrix,q:QuerySource){
 // the regular files returned by the user's current local directory selection.
 export async function folderRows(q:QuerySource,load:(file:string,sheet:string)=>Promise<QueryMatrix>){
   const result:QueryMatrix=[];
+  if(!q.files?.length)return result;
   if(q.sample){
-    const sample=itemAt(q.files!, 0);
+    const sample=itemAt(q.files, 0);
     return sourceRows(await load(sample.file,sample.sheet),q);
   }
-  if(q.listFiles)return [['名称','扩展名'],...q.files!.map(f=>[f.file,f.file.split('.').at(-1)!])];
-  for(const {file,sheet} of q.files!){
+  if(q.listFiles)return [['名称','扩展名'],...q.files.map(f=>[f.file,f.file.split('.').at(-1)??f.file])];
+  for(const {file,sheet} of q.files){
     try{
       const [names,...values]=sourceRows(await load(file,sheet),q);
       if(!names||!values.length)throw Error('缺少数据。');
@@ -160,6 +161,7 @@ export function connectionRows(source:string,settings:TextOptions,start:number){
   // Normalize only separators outside quoted values. Keep escaped quotes
   // and newlines so the CSV reader can validate the original fields.
   const [delimiter]=settings.delimiters;
+  if(delimiter===undefined)throw new Error('Invalid delimiter or quote rule');
   let value='',quoted=false,last=false;
   for(let i=0;i<text.length;i++){
     const c=text.charAt(i);
@@ -172,7 +174,7 @@ export function connectionRows(source:string,settings:TextOptions,start:number){
     else if(!last||!settings.collapse)value+=delimiter;
     last=separator;
   }
-  return readDelimited(value,delimiter!,settings.quote);
+  return readDelimited(value,delimiter,settings.quote);
 }
 export function connectionMatrix(raw:string[][],settings:TextOptions){
   const selected=(raw[0]??[]).map((_,i)=>i).filter(i=>settings.types[i]!=='skip');
