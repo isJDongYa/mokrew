@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { authorOcrSample, ocrSampleName } from './support/ocr-sample.mjs';
 import { engine, fixtures, out, parse, sample, sha, verifier } from './support/runtime.mjs';
 import { canvas, environmentBonds, raster } from './support/raster.mjs';
 
@@ -14,9 +15,8 @@ const {createPdfCleanCopy,pdfCleanCopyOptions}=await engine('editing/pdfCleanCop
 const {readPdfAstContentStream}=await engine('document/pdfDocumentAst');
 const {createPdfPreviewDocumentSourceFromAst}=await engine('pdfEngine');
 
-function open(name){
-  const source=sample(name);
-  return {name,source,ast:parse(source)};
+function open(name, source = sample(name)){
+  return {name,source,ast:parse(source),original:sha(sample(name)),input:sha(source)};
 }
 
 function reopen(snapshot,name,result){
@@ -27,12 +27,13 @@ function reopen(snapshot,name,result){
     const reopened=session.ast();
     assert.equal(reopened.model.xref.revisions.length,1);
     assert.equal(reopened.pages.length,snapshot.ast.pages.length);
-    assert.equal(sha(sample(snapshot.name)),sha(snapshot.source));
+    assert.equal(sha(sample(snapshot.name)),snapshot.original);
+    assert.equal(sha(snapshot.source),snapshot.input);
   }finally{session.close()}
 }
 
-function redact(source,name,indices,textOnly){
-  const snapshot=open(source);
+function redact(source,name,indices,textOnly,bytes){
+  const snapshot=open(source,bytes);
   const {marks}=pdfTextRedactionOptions(snapshot.ast.model);
   const request={markIds:indices?indices.map(index=>marks[index].id):marks.map(mark=>mark.id)};
   const result=textOnly?createPdfTextRedactedCopy(snapshot.ast,request,environmentBonds):
@@ -60,7 +61,9 @@ async function paintVersion(file,ast,stem){
 
 test('PDF-E520 PDF-R416 PDF-V021/022/023/024 PDF-E226/227/228/229/230 inspect pending and saved redactions and retained attachments',async()=>{
   const text=redact('pdf-26-native-removal-and-revisions.pdf','selected-text.pdf',[0,1],true);
-  const ocr=redact('pdf-27-rotated-text-and-native-ocr-redaction.pdf','selected-ocr.pdf',[0,1,2,3],true);
+  const ocrSource = authorOcrSample(sample(ocrSampleName));
+  writeFileSync(join(out,'source-ocr.pdf'),ocrSource);
+  const ocr=redact(ocrSampleName,'selected-ocr.pdf',[0,1,2,3],true,ocrSource);
   const vector=redact('pdf-28-native-path-difference.pdf','selected-paths.pdf',[0,1,3,4],false);
   const curved=redact('pdf-28-native-path-difference.pdf','curved-paths.pdf',[5,6,7,8,9],false);
   const bitmaps=redact('pdf-29-shared-image-and-soft-mask.pdf','selected-shared-images.pdf',undefined,false);

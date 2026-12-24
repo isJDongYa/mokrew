@@ -11,7 +11,7 @@ import pymupdf
 
 fixtures, output = (Path(arg) for arg in sys.argv[1:3])
 review = fixtures / 'pdf-26-native-removal-and-revisions.pdf'
-ocr = fixtures / 'pdf-27-rotated-text-and-native-ocr-redaction.pdf'
+ocr = output / 'source-ocr.pdf'
 paths = fixtures / 'pdf-28-native-path-difference.pdf'
 photo = fixtures / 'pdf-29-shared-image-and-soft-mask.pdf'
 packed = fixtures / 'comparison-29-shared-form-jpeg-and-packed-samples.pdf'
