@@ -65,7 +65,8 @@
           "rmSync",
           "statSync",
           "unlinkSync",
-          "atomicWrite"
+          "atomicWrite",
+          "watch"
         ]
       }
     },
@@ -84,6 +85,7 @@
   ],
   "dependencies": [],
   "optionalDependencies": [],
+  "tools": ["growth_apply", "growth_status"],
   "actions": [
     "growth.invoke", "growth.list", "growth.inspect", "growth.scan", "growth.install", "growth.enable", "growth.disable", "growth.uninstall"
   ],

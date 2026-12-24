@@ -64,6 +64,7 @@ const bridge: DesktopBridge<DesktopTab> = {
   openLocalFiles: notify('mokrew/open-local-files'),
   prepareFileWindow: notify('mokrew/file-window-prepare'),
   fileWindowReady: notify('mokrew/file-window-ready'),
+  restartGrowth: notify('mokrew/growth-restart'),
   onLocalFiles: handler => { listen('mokrew/local-files-pending', () => handler()); },
   nextLocalFile: request('mokrew/next-local-file', optionalText),
   completeLocalFile: notify('mokrew/complete-local-file'),

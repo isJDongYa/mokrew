@@ -234,6 +234,37 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
   let presentationWindow: { owner: BrowserWindow; frameName: string; displayId: number; expires: number } | undefined;
   const terminalWindows = new Map<string, { child: BrowserWindow; owner: BrowserWindow }>();
   const fileReady = new Map<BrowserWindow, boolean>();
+  let promptingRestart = false;
+  ipcMain.handle('mokrew/growth-restart', async (event, revision: unknown, english: unknown) => {
+    if (authorize(event) !== primary || !connection.local || !fileReady.get(primary)
+      || !finite(revision) || !Number.isSafeInteger(revision) || typeof english !== 'boolean') {
+      throw new Error('只能在本机主窗口确认扩展重启');
+    }
+    if (closing || finished || promptingRestart || headless) return;
+    promptingRestart = true;
+    try {
+      if (!connection.prepareGrowthRestart) {
+        await dialog.showMessageBox(primary, { type: 'info', message: english ? 'Changes saved' : '扩展变更已保存',
+          detail: english ? 'Restart the runtime from the client that started it. Your session will resume then.'
+            : '此运行端由其他入口启动。请从原入口重启运行端，之后会话将继续。' });
+        return;
+      }
+      const plan = await connection.prepareGrowthRestart(revision);
+      const answer = await dialog.showMessageBox(primary, {
+        type: 'question', defaultId: 0, cancelId: 0, noLink: true,
+        buttons: english ? ['Later', 'Restart now'] : ['稍后重启', '立即重启'],
+        message: english ? 'Restart Mokrew to apply extension changes?' : '重启 Mokrew 使扩展变更生效？',
+        detail: plan.ids.join(', ') + '\n\n' + (english
+          ? 'Mokrew will save your workbench and resume pending verification. Running terminal processes may stop and other clients will disconnect. Choose Later to keep working and apply changes on the next runtime start.'
+          : '将保存工作台，重启后继续验证。正在执行的终端命令可能中断，其他客户端会断开连接。选择「稍后重启」将保留当前状态，变更在下次启动运行端时生效。'),
+      });
+      if (answer.response !== 1 || closing || finished || !fileReady.get(primary)) return;
+      await shutdown(false, async () => {
+        if (!fileReady.get(primary)) throw new Error('运行端已切换，已取消重启');
+        await plan.stop();
+      });
+    } finally { promptingRestart = false }
+  });
   let closingFiles: Promise<void> | undefined;
   const fileReceiver = () => fileReady.get(primary) ? primary : localFileWindow;
   const closeLocalFiles = async () => {
@@ -732,15 +763,15 @@ if (app.requestSingleInstanceLock({ files: launchFiles })) {
   app.quit();
 }
 
-async function shutdown(system = false): Promise<void> {
+async function shutdown(system = false, restart?: () => Promise<void>): Promise<void> {
   if (closing || finished) return;
   closing = true;
   const owner=BrowserWindow.getFocusedWindow();
   const wordChildren=[...(officeWindows?.children??[])].filter(([,frame])=>frame.kind==='word').map(([w])=>w);
-  const targets=new Set([owner,...wordChildren,...(wordChildren.length?[window]:[])]);
+  const targets=new Set([owner,...wordChildren,...(wordChildren.length || restart ? [window,localFileWindow] : [])]);
   if (!system && !headless) for(const target of targets) {
     if(!target||target.isDestroyed()||target!==window&&target!==localFileWindow&&!wordChildren.includes(target))continue;
-    if(!target.isVisible()&&!wordChildren.length)continue;
+    if(!target.isVisible()&&!wordChildren.length&&!restart)continue;
     try {
       if(!target.isFocused())reveal(target);
       const proceed: unknown = await target.webContents.executeJavaScript('window.confirmMokrewWordExit?.()');
@@ -750,6 +781,24 @@ async function shutdown(system = false): Promise<void> {
       process.stderr.write(errorText(error)+'\n');
       return;
     }
+  }
+  if (restart) {
+    try {
+      // Restart is optional. Never use the best-effort quit timeout for a requested restart.
+      const windows = [window, localFileWindow, ...(officeWindows?.children.keys() ?? [])];
+      await Promise.all(windows.map(async target => {
+        if (!target || target.isDestroyed()) return;
+        await target.webContents.executeJavaScript('window.flushMokrewWorkbench(true)').then(() => {});
+      }));
+      await restart();
+      app.relaunch();
+      finished = true;
+      app.quit();
+    } catch (error) {
+      closing = false;
+      throw error;
+    }
+    return;
   }
   if (!system && !headless && window && !window.isDestroyed() && await runtime?.exitAffectsOthers()) {
     const answer = await dialog.showMessageBox(window, { type: 'question', buttons: ['取消', '停止运行端并退出'],

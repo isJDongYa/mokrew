@@ -29,6 +29,7 @@ const toolLabels: Record<string, Label> = {
   session_create: 'createPeerSession', session_send: 'sendToSession', session_tree: 'readSessionTree',
   session_read_turns: 'readSessionTurns', session_wait: 'waitForSession', session_stop: 'stopSession',
   ask_user: 'askUser',
+  growth_apply: 'toolGrowthApply', growth_status: 'toolGrowthStatus',
   subtask_create: 'delegateTask', subtask_list: 'listSubtasks', subtask_read_turns: 'readSubtaskTurns',
   subtask_send: 'sendToSubtask', subtask_wait: 'waitForSubtask', subtask_stop: 'stopSubtask',
   skill_list: 'toolSkillList', skill_read: 'readSkill', skill_create: 'toolSkillCreate', skill_edit: 'toolSkillEdit', skill_delete: 'toolSkillDelete',
@@ -106,6 +107,9 @@ export function executionLabel(state: {
 
 export function turnActivity(turn: Turn, stream: Snapshot['streams'][string] | undefined, tr: Translate): string {
   const step = turn.steps.findLast(step => step.kind === 'assistant');
+  if (turn.status === 'waiting' && step?.tools.some(call => call.name === 'growth_apply' && call.result?.summary?.growthRestart)) {
+    return tr('growthWaitingRestart');
+  }
   const current = step?.tools.find(call => call.state === 'running' || call.state === 'permission')
     ?? step?.tools.find(call => call.state === 'pending');
   const thinking = stream?.turnId === turn.id && !!stream.reasoning && !stream.text && stream.reasoningDurationMs === undefined;

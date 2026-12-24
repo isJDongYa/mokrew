@@ -69,6 +69,9 @@ const snapshotFields = {
     })),
   }),
   extensions: shape({
+    revision: finite,
+    restart: optional(shape({ key: text, ids: strings })),
+    updates: optional(list(shape({ id: text, path: text, evidence: text, development: flag, update: optional(text), error: optional(text) }))),
     errors: strings,
     entries: list(shape({
       id: text, version: text, actions: optional(strings), evidence: text,
@@ -128,6 +131,7 @@ const snapshotFields = {
   templates: list(isTemplateSummary),
   effects: list(shape({sessionId: text, turnId: text, callId: text, tool: text, input: isObject, result: optional(isToolResult)})),
   approvals: list(isApprovalRule),
+  resumedGrowthSession: optional(text),
   streams: valuesOf(shape({
     turnId: text, text: text, reasoning: optional(text), reasoningDurationMs: optional(finite),
     media: optional(shape({

@@ -5,7 +5,7 @@ import { file, net, processSand } from '@mokrew/contracts/environment-traits';
 import type { Wiring } from '@mokrew/growth';
 import type { ExtensionContext } from '@mokrew/growth/module';
 export function start(wiring: Wiring, context: ExtensionContext) {
-  const owner = new Extensions(context, wiring.use(toolPublisher), wiring.use(file), wiring.use(processSand),
+  const owner = new Extensions(context, wiring.use(toolPublisher), wiring.use({ ...file, operations: [...file.operations, 'watch'] }), wiring.use(processSand),
     wiring.use(managedPrograms), wiring.use(net), wiring.import);
   return Object.assign(owner, operationsFor(owner, extensionOperations));
 }
