@@ -97,7 +97,7 @@ export function openInPlaceSubtotal(app:Workbench,sheetId:string,range:string,
     group.select.disabled=operation.select.disabled=replace.control.disabled=pages.control.disabled=disabled;
     const appending=settings?.hasSubtotals===true&&!replace.control.checked;
     below.control.disabled=disabled||appending;
-    if(appending)below.control.checked=settings!.summaryBelow;
+    if(appending && settings)below.control.checked=settings.summaryBelow;
     choices.inert=disabled;
   }
   function fail(error:unknown) {

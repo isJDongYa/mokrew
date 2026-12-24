@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {cellImageMime,cellImageRelationship} from '../compatibility/displayImages.js';
 import { crc32 } from 'node:zlib';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -66,17 +67,17 @@ function gif(bytes:Buffer) {
     !bytes.readUInt16LE(6)||!bytes.readUInt16LE(8))return false;
   const palette=(flags:number)=>flags&128?3*(2<<(flags&7)):0;
   let frame=false;
-  for(let i=13+palette(bytes[10]!);i<bytes.length;){
+  for(let i=13+palette(itemAt(bytes, 10));i<bytes.length;){
     const tag=bytes[i++];
     if(tag===0x3b)return frame;
     if(tag===0x21)i++;
     else if(tag===0x2c){
       if(i+10>bytes.length||!bytes.readUInt16LE(i+4)||!bytes.readUInt16LE(i+6))return false;
-      i+=10+palette(bytes[i+8]!);
+      i+=10+palette(itemAt(bytes, i+8));
       if(!bytes[i])return false;
       frame=true;
     }else return false;
-    while(bytes[i])i+=1+bytes[i]!;
+    while(bytes[i])i+=1+itemAt(bytes, i);
     i++;
   }
   return false;
@@ -146,7 +147,7 @@ export function inspectXlsxMedia(entries:Entries,graph:Model,profile:{documentRe
     const role=officeRole(rel.type);
     if(role||rel.type===packageThumbnail)outgoing.add(sourcePart);
     if(rel.targetMode!=='Internal')continue;
-    const path=rel.resolvedTarget.split(/[?#]/u)[0]!;
+    const path=itemAt(rel.resolvedTarget.split(/[?#]/u), 0);
     uses.set(path,(uses.get(path)??0)+1);
     // The extension catalogues are not SpreadsheetML drawings. Their image
     // consumers have their own parser and remain distinct in the AST.
@@ -160,7 +161,7 @@ export function inspectXlsxMedia(entries:Entries,graph:Model,profile:{documentRe
     if(!role)continue;
     const owner=sourcePart?owners.get(sourcePart)??'part':'package';
     const external=rel.targetMode==='External';
-    const partPath=external?undefined:rel.resolvedTarget.split(/[?#]/u)[0]!;
+    const partPath=external?undefined:itemAt(rel.resolvedTarget.split(/[?#]/u), 0);
     const contentType=partPath?ooxmlContentTypeForPart(graph.contentTypes,partPath)?.toLowerCase():undefined;
     const item:Item={role,owner,sourcePart,relationshipId:rel.id,external,
       ...(partPath?{partPath,contentType,uses:uses.get(partPath)}:{})};

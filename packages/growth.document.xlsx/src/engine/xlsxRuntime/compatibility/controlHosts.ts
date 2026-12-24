@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -44,7 +45,7 @@ export function visibleVmlControls(entries:ReadonlyMap<string,Uint8Array>,part:s
     seen.add(id);
     const clients=children(shape).filter(c=>c.name.localName==='ClientData');
     if(clients.length!==1)continue;
-    const client=clients[0]!,uri=client.name.namespaceUri;
+    const client=itemAt(clients, 0),uri=client.name.namespaceUri;
     if(uri!==EXCEL_VML_NAMESPACE&&uri!==ns.excel2006Main)continue;
     const kind=attr(client,'ObjectType');
     if(!kind||first(client,uri,'FmlaMacro'))continue;
@@ -65,7 +66,7 @@ export function listWindow(options:{page?:unknown;val?:unknown},client?:Element)
     if(!client||attr(client,'ObjectType')?.toLowerCase()!=='list')return;
     const nodes=children(client,client.name.namespaceUri,name);
     if(nodes.length!==1||children(nodes[0]).length)return;
-    const raw=nodes[0]!.children.map(v=>'value' in v ? v.value : '').join('').trim();
+    const raw=itemAt(nodes, 0).children.map(v=>'value' in v ? v.value : '').join('').trim();
     if(/^\+?\d+$/u.test(raw)&&Number(raw)<=30000)return Number(raw);
   };
   const page=Number(options.page??legacy('Page'));
@@ -97,7 +98,7 @@ function sameEdge(axis:Axis,a:number,x:number,b:number,y:number):boolean {
 function hostPoints(host:VisibleHost,a:NonNullable<Form['anchor']>,twips:boolean) {
   const anchors=children(host.client,host.client.name.namespaceUri,'Anchor');
   if(anchors.length!==1 || children(anchors[0]).length)return;
-  const raw=anchors[0]!.children.map(n=>'value' in n ? n.value : '').join('').split(',').map(t=>t.trim());
+  const raw=itemAt(anchors, 0).children.map(n=>'value' in n ? n.value : '').join('').split(',').map(t=>t.trim());
   const point=(n:number)=>twips?Math.floor(n/12700):n/12700;
   const expected=[a.from,a.to].flatMap(p=>[p.column,point(p.columnOffset),p.row,point(p.rowOffset)]);
   if(raw.length!==8 || !raw.every((v,i)=>/^\d+$/u.test(v)&&Number(v)===expected[i]))return;

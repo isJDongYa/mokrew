@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { webBindingUri, x15Namespace } from './worksheetWebExtensions.js';
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
@@ -27,7 +28,7 @@ export function visitFormulaElements(parent:{children:OoxmlXmlNode[];name?:Name;
     const node=child;
     const {namespaceUri,localName}=node.name;
     if(extension&&namespaceUri===x15Namespace&&localName==='webExtensions'&&
-      sheetNamespaces.has(parent.name!.namespaceUri)&&parent.attributes?.find(a=>!a.name.namespaceUri&&a.name.localName==='uri')?.value?.toUpperCase()===webBindingUri){
+      parent.name&&sheetNamespaces.has(parent.name.namespaceUri)&&parent.attributes?.find(a=>!a.name.namespaceUri&&a.name.localName==='uri')?.value?.toUpperCase()===webBindingUri){
       for(const binding of node.children)if(binding.kind==='element'&&binding.name.namespaceUri===x15Namespace&&
         binding.name.localName==='webExtension')for(const field of binding.children)
         if(field.kind==='element'&&field.name.namespaceUri===xm&&field.name.localName==='f')visit(field);
@@ -69,7 +70,7 @@ export function rewriteFormulaHost(element:Element | undefined, rewrite:(formula
       const original=nodes.map(n=>n.value).join('');
       const next=rewrite(original);
       if (next!==original) {
-        const head=nodes[0]!;
+        const head=itemAt(nodes, 0);
         if (head.kind==='cdata' && next.includes(']]>')) head.kind='text';
         head.value=next;
         for (const rest of nodes.slice(1)) rest.value='';

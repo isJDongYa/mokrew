@@ -28,8 +28,11 @@ function sourceSlots(text: string, part: string): Slot[] {
       else elements.add(element);
     },
   });
-  const slots = [...elements].map(element => ({ ...locations.get(element)!,
-    key: 'element:' + serializeOoxmlXml({ kind: 'document', children: [element as OoxmlXmlNode] }) }));
+  const slots = [...elements].map(element => {
+    const range=locations.get(element);
+    if(!range)throw new Error('Unknown XLSX compatibility source location');
+    return { ...range,
+    key: 'element:' + serializeOoxmlXml({ kind: 'document', children: [element as OoxmlXmlNode] }) }; });
   for (const [attribute, owner] of opaqueAttributes) {
     const range = attributeLocations.get(attribute);
     if (!range) continue;
@@ -58,7 +61,8 @@ export function retainWorkbookCompatibilityLexicals(original: ReadonlyMap<string
   return (next: Map<string, Uint8Array>) => {
     for (const part of next.keys()) {
       if(!part.endsWith('.xml'))continue;
-      const bytes=next.get(part)!;
+      const bytes=next.get(part);
+      if (!bytes) throw new Error('Missing XLSX compatibility part');
       const authored = original.get(part);
       if (!authored || Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).equals(authored)) continue;
       if (!Buffer.from(authored.buffer,authored.byteOffset,authored.byteLength).includes(compatibility)
@@ -72,7 +76,7 @@ export function retainWorkbookCompatibilityLexicals(original: ReadonlyMap<string
       const output = decodeOoxmlXmlSource(bytes);
       if (!output.includes(compatibility) || !marker.test(output)) continue;
       const occurrences = new Map<string, number>();
-      const patched = [];
+      const patched: string[] = [];
       let offset = 0;
       for (const { start, end, key } of sourceSlots(output, part)) {
         const occurrence = occurrences.get(key) ?? 0;

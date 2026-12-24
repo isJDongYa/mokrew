@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxMetadataModel, XlsxPackageInspection, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlXmlElement, XlsxConformance, XlsxNamespaceProfile } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree, readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -85,7 +86,7 @@ function reachableParts(entries: OoxmlArchiveEntries, model: OoxmlPackageModel, 
             if (type.startsWith(opposite+'/')&&!isCustomDataRelationship(type)) fail('relationship namespace conflicts with workbook: '+type);
             if (link.diagnostic) fail(link.diagnostic);
             if (link.targetMode!=='Internal') continue;
-            const path = link.resolvedTarget.split('#',1)[0]!;
+            const path = itemAt(link.resolvedTarget.split('#',1), 0);
             if (!entries.has(path)) {
                 fail('missing target '+path);
                 continue;
@@ -144,7 +145,7 @@ function checkDrawingReferences(entries: OoxmlArchiveEntries, graph: OoxmlPackag
     for (const {partPath} of parts.sheets) {
         const links = sets.get(partPath) ?? [];
         const tree = processMarkupCompatibility(inspectXlsxPartTree(entries,partPath),SUPPORTED_XLSX_NAMESPACES);
-        for (const element of childOoxmlElements(childOoxmlElements(tree)[0]!,profile.spreadsheetml)) {
+        for (const element of childOoxmlElements(itemAt(childOoxmlElements(tree), 0),profile.spreadsheetml)) {
             const kind = element.name.localName;
             if (kind!=='drawing' && kind!=='drawingHF') continue;
             const id = getOoxmlAttribute(element,profile.relationshipAttributes,'id');
@@ -242,7 +243,7 @@ export function convertXlsxConformance(entries: Map<string, Uint8Array>, target:
         }
         try {
             const tree = readXlsxPartTree(entries,path);
-            const root = childOoxmlElements(tree)[0]!;
+            const root = itemAt(childOoxmlElements(tree), 0);
             if (part.custom) {
                 if (rename.has(root.name.namespaceUri) || ooxmlSchemaProfile(target).paths.has(root.name.namespaceUri)) {
                     throw new Error('customXml uses a reserved Office vocabulary and cannot be rewritten');
@@ -307,7 +308,7 @@ export function convertXlsxConformance(entries: Map<string, Uint8Array>, target:
     // Re-resolve the transformed graph (date formatting may have created a
     // stylesheet). Check the edited trees before the transaction can publish.
     // Package serialization belongs to the compiler.
-    let converted, result;
+    let converted: OoxmlPackageModel, result: XlsxPackageInspection;
     try {
         converted = readXlsxPackageGraph(entries);
         result = inspectXlsxPackage(entries,converted);

@@ -8,7 +8,7 @@ import type {XlsxReadAst} from '../ast/agentView.js';
 export function chartSourceRange(book:Pick<XlsxReadAst['workbook'],'sheets'|'definedNames'>,owner:string,source:string){
   const direct=sheetRange(source);
   if(direct||!book.definedNames.length)return direct;
-  let node;
+  let node: ReturnType<typeof parseXlsxFormula>;
   try{node=parseXlsxFormula(source.trim().replace(/^=/u,''))}catch{return}
   if(node.kind!=='name'||node.workbook!==undefined||node.sheetEnd!==undefined)return;
   const qualifier=node.sheet?.toLowerCase();

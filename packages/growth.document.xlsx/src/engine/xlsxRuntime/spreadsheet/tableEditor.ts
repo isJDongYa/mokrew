@@ -1,3 +1,5 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WorksheetTable } from './table.js';
 import { isList } from './array.js';
 import type {
@@ -82,9 +84,10 @@ export function addLocalQuery(entries: Map<string, Uint8Array>, input: LocalQuer
         return {kind:'document',children:[root]};
     };
     const child = (parent: OoxmlXmlElement | undefined,key: string,attrs:Record<string,string|number|boolean|undefined>={}) => {
-        const node=ooxmlElement(ooxmlName(parent!.name.prefix,key,ns),Object.entries(attrs).map(
+        if (!parent) throw new Error('Missing XLSX query parent');
+        const node=ooxmlElement(ooxmlName(parent.name.prefix,key,ns),Object.entries(attrs).map(
             ([name,value])=>({name:ooxmlName('',name,''),value:String(value)})));
-        parent!.children.push(node);
+        parent.children.push(node);
         return node;
     };
     const recipe = (node: OoxmlXmlElement | undefined) => {
@@ -106,7 +109,7 @@ export function addLocalQuery(entries: Map<string, Uint8Array>, input: LocalQuer
     if(input.connectionId!==undefined){
         const selected=existing.find(node=>Number(getOoxmlAttribute(node,'','id'))===input.connectionId);
         if(!binding||!selected||!localQueryNode(selected)||getOoxmlAttribute(localQueryNode(selected),'','spec')!==input.spec
-            ||['1','true'].includes(getOoxmlAttribute(selected,'','deleted')!))
+            ||['1','true'].includes(getOoxmlAttribute(selected,'','deleted')??''))
             throw Error('找不到可复用的本地查询连接。');
         requireUnusedConnection(entries,graph,inspectXlsxPackage(entries),input.connectionId);
         id=input.connectionId;
@@ -137,10 +140,12 @@ export function addLocalQuery(entries: Map<string, Uint8Array>, input: LocalQuer
             applyPatternFormats:1,applyAlignmentFormats:0,applyWidthHeightFormats:0});
         const host=query.children[0];
         const fields=child(child(host,'queryTableRefresh',{preserveSortFilterLayout:0,nextId:columns.length+1}),'queryTableFields',{count:columns.length});
-        const nodes=childOoxmlElements(firstOoxmlElement(table,ns,'tableColumns')!,ns,'tableColumn');
+        const tableColumns=firstOoxmlElement(table,ns,'tableColumns');
+        if (!tableColumns) throw new Error('Missing XLSX tableColumns');
+        const nodes=childOoxmlElements(tableColumns,ns,'tableColumn');
         columns.forEach(({name},i)=>{
-            setOoxmlAttribute(nodes[i]!,ooxmlName('','uniqueName',''),String(i+1));
-            setOoxmlAttribute(nodes[i]!,ooxmlName('','queryTableFieldId',''),String(i+1));
+            setOoxmlAttribute(itemAt(nodes, i),ooxmlName('','uniqueName',''),String(i+1));
+            setOoxmlAttribute(itemAt(nodes, i),ooxmlName('','queryTableFieldId',''),String(i+1));
             child(fields,'queryTableField',{id:i+1,tableColumnId:i+1,name});
         });
         recipe(host);
@@ -204,7 +209,7 @@ export function applyXlsxAddTableEdit(entries: Map<string, Uint8Array>, edit: Ta
     const numericId = Math.max(0, ...allTables.map(({ numericId }) => numericId)) + 1;
     const tablePart = allocateTablePart(entries, context.inspection.parts.workbook);
     const relationshipId = allocateRelationshipId(context.relationships);
-    let queryName;
+    let queryName: string | undefined;
     if(edit.localQuery!==undefined){
         const taken=new Set(context.workbook.definedNames.filter(n=>n.scope.kind==='workbook'||n.scope.sheetId===edit.sheetId)
             .map(n=>n.name.toLowerCase()));
@@ -214,7 +219,7 @@ export function applyXlsxAddTableEdit(entries: Map<string, Uint8Array>, edit: Ta
     }
     const tableTree = tableDocument(context, { ...edit, name:tableName, columns, ...rowSettings }, range, numericId);
     editTableAlternative(tableTree.children[0],edit);
-    identifyXlsxTable(entries, tableTree.children[0]!);
+    identifyXlsxTable(entries, tableTree.children[0]);
     if (edit.localQuery!==undefined) addLocalQuery(entries,edit.localQuery,{tablePart,tableTree,columns,queryName});
     else writeXlsxPartTree(entries, tablePart, tableTree);
     updateOoxmlContentTypes(entries, { overrides: { [tablePart]: TABLE_CONTENT_TYPE } }, xlsxPartDrafts(entries));
@@ -255,16 +260,18 @@ function releaseLocalQuery(entries: Map<string, Uint8Array>,context: TableContex
         r.targetMode==='Internal'&&r.resolvedTarget.split(/[?#]/u)[0]===target));
     const outgoing=links(table.partPath);
     if(release.confirmed!==true||table.range!==release.range||table.connectionId!==connectionId
-        ||outgoing.length!==1||outgoing[0]!.type!==role+'/queryTable'||outgoing[0]!.resolvedTarget!==part
+        ||outgoing.length!==1||itemAt(outgoing, 0).type!==role+'/queryTable'||itemAt(outgoing, 0).resolvedTarget!==part
         ||links(part).length||incoming(part).length!==1||incoming(table.partPath).length!==1
         ||table.columns.some((column)=>column.xmlColumn||column.calculatedColumnFormula))
         throw Error('查询输出有关联部件或已更改，无法移除。');
     const query=firstOoxmlElement(readXlsxPartTree(entries,part),ns,'queryTable');
     const connections=links(inspection.parts.workbook).filter(r=>r.type===role+'/connections'&&r.targetMode==='Internal');
     if(connections.length!==1)throw Error('查询连接关系已变更。');
-    const path=connections[0]!.resolvedTarget;
+    const path=itemAt(connections, 0).resolvedTarget;
     const tree=readXlsxPartTree(entries,path);
-    const records=childOoxmlElements(firstOoxmlElement(tree,ns,'connections')!,ns,'connection');
+    const connectionRoot=firstOoxmlElement(tree,ns,'connections');
+    if (!connectionRoot) throw new Error('Missing XLSX connectionRoot');
+    const records=childOoxmlElements(connectionRoot,ns,'connection');
     const connection=records.find(c=>Number(getOoxmlAttribute(c,'','id'))===connectionId);
     const recipe=connection&&localQueryNode(connection);
     const current=recipe&&getOoxmlAttribute(recipe,'','spec');
@@ -276,7 +283,8 @@ function releaseLocalQuery(entries: Map<string, Uint8Array>,context: TableContex
     });
     if(current!==spec){
         validateLocalQueryUpdate(current,spec);
-        setOoxmlAttribute(recipe!,ooxmlName('','spec',''),spec);
+        if (!recipe) throw new Error('Missing XLSX query recipe');
+        setOoxmlAttribute(recipe,ooxmlName('','spec',''),spec);
         writeXlsxPartTree(entries,path,tree);
     }
 }
@@ -292,7 +300,8 @@ function updateTablePivotSources(entries: Map<string, Uint8Array>, context: Tabl
             source.reference || source.sheetName && source.sheetName !== sheet.name) continue;
         const document = readXlsxPartTree(entries,cache.partPath);
         const root = firstOoxmlElement(document,ns,'pivotCacheDefinition');
-        const owner = firstOoxmlElement(root!,ns,'cacheSource');
+        if (!root) throw new Error('Missing XLSX pivot root');
+        const owner = firstOoxmlElement(root,ns,'cacheSource');
         const node = owner && firstOoxmlElement(owner,ns,'worksheetSource');
         if (!node || getOoxmlAttribute(node,profile.documentRelationships,'id') !== undefined ||
             getOoxmlAttribute(owner,'','connectionId') !== undefined) continue;
@@ -325,7 +334,8 @@ export function applyXlsxDeleteTableEdit(entries: Map<string, Uint8Array>, edit:
         throw new Error('Cannot delete a table with XML bindings or dependent relationships');
     const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredWorksheetRoot(document, context);
-    const container = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'tableParts')!;
+    const container = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'tableParts');
+    if (!container) throw new Error('Missing XLSX table parts');
     const element = childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'tablePart')
         .find((candidate) => getOoxmlAttribute(candidate, context.inspection.profile.relationshipAttributes, 'id') === table.relationshipId);
     if (!element)
@@ -375,7 +385,7 @@ export function applyXlsxUpdateTableEdit(entries: Map<string, Uint8Array>, edit:
     const columns = edit.columns === undefined
         ? table.columns.map((column) => ({ ...column }))
         : normalizeTableColumns(edit.columns, retained);
-    if (!Array.isArray(columns) || columns.length !== width)
+    if (!isList(columns) || columns.length !== width)
         throw new Error(`XLSX table columns must contain exactly ${width} names`);
     if (new Set(columns.map(({ name: column }) => column.toLocaleLowerCase('und'))).size !== columns.length)
         throw new Error('XLSX table column names must be unique');
@@ -397,7 +407,7 @@ export function applyXlsxUpdateTableEdit(entries: Map<string, Uint8Array>, edit:
         throw new Error('Cannot remove a bound XML or query table column by resizing the table');
     if (edit.autoFilter!==false && table.filter?.columns.some((item)=>removed(item.columnId)))
         throw new Error('Cannot remove an active filter column by resizing the table');
-    if (shift && retained.some((old,i: number)=>old && old.name!==columns[i]!.name))
+    if (shift && retained.some((old,i: number)=>old && old.name!==itemAt(columns, i).name))
         throw new Error('调整表格范围时不能同时更改保留列的名称。');
     if (name !== table.name) updateTablePivotSources(entries,context,table,name);
     const renamed = !shift && rewriteTableNames(entries,context.workbook,context.sheet,table,name,columns);
@@ -512,7 +522,7 @@ function updateTableColumns(root: OoxmlXmlElement, namespaceUri: string, columns
             node.name=ooxmlName(root.name.prefix,'tableColumn',namespaceUri);
             return node;
         });
-        const insertion=container.children.indexOf(existing[0]!);
+        const insertion=container.children.indexOf(itemAt(existing, 0));
         const prior=new Set(existing);
         container.children=container.children.filter(child=>child.kind!=='element'||!prior.has(child));
         container.children.splice(insertion,0,...result);
@@ -520,13 +530,13 @@ function updateTableColumns(root: OoxmlXmlElement, namespaceUri: string, columns
         return;
     }
     for (let index = 0; index < Math.min(existing.length, columns.length); index += 1)
-        updateTableColumn(existing[index], namespaceUri, columns[index]!);
+        updateTableColumn(existing[index], namespaceUri, itemAt(columns, index));
     for (let index = existing.length - 1; index >= columns.length; index -= 1)
-        container.children.splice(container.children.indexOf(existing[index]!), 1);
+        container.children.splice(container.children.indexOf(itemAt(existing, index)), 1);
     let nextId = Math.max(0, ...usedIds) + 1;
     for (let index = existing.length; index < columns.length; index += 1) {
         while (usedIds.has(nextId)) nextId += 1;
-        const element = serializeTableColumn(namespaceUri, columns[index]!, nextId);
+        const element = serializeTableColumn(namespaceUri, itemAt(columns, index), nextId);
         element.name = ooxmlName(root.name.prefix, 'tableColumn', namespaceUri);
         const lastColumn = childOoxmlElements(container, namespaceUri, 'tableColumn').at(-1);
         const insertion = lastColumn ? container.children.indexOf(lastColumn) + 1 : 0;
@@ -537,11 +547,12 @@ function updateTableColumns(root: OoxmlXmlElement, namespaceUri: string, columns
     setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(columns.length));
 }
 function updateTableColumn(element: OoxmlXmlElement | undefined, namespaceUri: string, column: ColumnEdit) {
-    setOoxmlAttribute(element!, ooxmlName('', 'name', ''), column.name);
-    setOoxmlAttribute(element!, ooxmlName('', 'totalsRowFunction', ''), column.totalsRowFunction);
-    setOoxmlAttribute(element!, ooxmlName('', 'totalsRowLabel', ''), column.totalsRowLabel);
-    updateTableFormula(element!, namespaceUri, 'calculatedColumnFormula', column.calculatedColumnFormula);
-    updateTableFormula(element!, namespaceUri, 'totalsRowFormula', column.totalsRowFormula);
+    if (!element) throw new Error('Missing XLSX table column');
+    setOoxmlAttribute(element, ooxmlName('', 'name', ''), column.name);
+    setOoxmlAttribute(element, ooxmlName('', 'totalsRowFunction', ''), column.totalsRowFunction);
+    setOoxmlAttribute(element, ooxmlName('', 'totalsRowLabel', ''), column.totalsRowLabel);
+    updateTableFormula(element, namespaceUri, 'calculatedColumnFormula', column.calculatedColumnFormula);
+    updateTableFormula(element, namespaceUri, 'totalsRowFormula', column.totalsRowFormula);
 }
 function updateTableFormula(column: OoxmlXmlElement, namespaceUri: string, localName: string, formula: Formula | undefined) {
     let element = firstOoxmlElement(column, namespaceUri, localName);
@@ -626,7 +637,7 @@ function normalizeTableColumns(values: readonly unknown[], current: readonly (Co
 }
 function normalizeTableColumn(value: unknown, current: Column | undefined):ColumnEdit {
     const column = typeof value === 'string' ? { name: value } : value;
-    if (!column || typeof column !== 'object' || Array.isArray(column))
+    if (!column || typeof column !== 'object' || isList(column))
         throw new TypeError('XLSX table column must be a name or column object');
     const name='name' in column ? column.name : undefined;
     validateColumnName(name);
@@ -667,7 +678,7 @@ function normalizedTableFormula(column: object, current: Column | undefined, fie
     const array = formula && typeof formula==='object' && 'array' in formula ? formula.array : undefined;
     if (formula === null)
         return undefined;
-    if (!formula || typeof formula !== 'object' || Array.isArray(formula)
+    if (!formula || typeof formula !== 'object' || isList(formula)
         || !('text' in formula) || typeof formula.text !== 'string'
         || (array !== undefined && typeof array !== 'boolean'))
         throw new TypeError(`XLSX table column ${field} must be a formula object or null`);
@@ -677,7 +688,7 @@ function normalizedTableFormula(column: object, current: Column | undefined, fie
 function validateTableStyleEdit(style: TableStyle | null | undefined) {
     if (style === undefined || style === null)
         return;
-    if (!style || typeof style !== 'object' || Array.isArray(style))
+    if (!style || typeof style !== 'object' || isList(style))
         throw new TypeError('XLSX table style must be an object or null');
     if (style.name !== undefined && style.name !== null
         && (typeof style.name !== 'string' || !style.name || style.name.length > 255))
@@ -740,9 +751,9 @@ function ensureWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, local
     const existing = firstOoxmlElement(root, namespaceUri, localName);
     if (existing) return existing;
     const element = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
-    const order = xlsxWorksheetChildOrder(localName);
+    const order = requireWorksheetChildOrder(localName);
     const insertion = root.children.findIndex((node) => node.kind === 'element' && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(insertion < 0 ? root.children.length : insertion, 0, element);
     return element;
 }

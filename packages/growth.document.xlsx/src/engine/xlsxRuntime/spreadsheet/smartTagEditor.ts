@@ -1,3 +1,5 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
   XlsxCellSmartTagEdit, XlsxCellSmartTagsEdit, XlsxSetSmartTagRegistryEdit,
@@ -106,7 +108,7 @@ function normalizeRegistry(registry: XlsxSmartTagRegistryEdit | null): XlsxSmart
     if (!registry || typeof registry !== 'object' || !isList(registry.types)) {
         throw new TypeError('XLSX smart tag registry types must be an array');
     }
-    let properties;
+    let properties: Readonly<{ embed: boolean; show: XlsxSmartTagShow; }> | undefined;
     if (registry.properties !== undefined) {
         if (!registry.properties || typeof registry.properties !== 'object') {
             throw new TypeError('XLSX smart tag registry properties must be an object');
@@ -143,7 +145,7 @@ function normalizeCellTags(cells: readonly XlsxCellSmartTagsEdit[] | null, typeC
         if (references.has(reference))
             throw new TypeError(`Duplicate XLSX cell smart tag reference: ${reference}`);
         references.add(reference);
-        if (!Array.isArray(cell.tags) || cell.tags.length === 0) {
+        if (!isList(cell.tags) || cell.tags.length === 0) {
             throw new TypeError(`XLSX cell smart tags ${reference} must contain a non-empty tags array`);
         }
         const tags = cell.tags.map((tag: XlsxCellSmartTagEdit, tagIndex: number) => {
@@ -198,10 +200,10 @@ function validateText(value: string, label: string): void {
 }
 function requiredRoot(document: ReturnType<typeof parseOoxmlXml>, namespaceUri: string, localName: 'workbook' | 'worksheet', partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0]!;
+    return itemAt(roots, 0);
 }
 function insertWorkbookChild(root: OoxmlXmlElement, element: OoxmlXmlElement, desired: number): void {
     const order = new Map([
@@ -217,9 +219,9 @@ function insertWorkbookChild(root: OoxmlXmlElement, element: OoxmlXmlElement, de
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }
 function insertWorksheetChild(root: OoxmlXmlElement, element: OoxmlXmlElement): void {
-    const desired = xlsxWorksheetChildOrder('smartTags');
+    const desired = requireWorksheetChildOrder('smartTags');
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === root.name.namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }

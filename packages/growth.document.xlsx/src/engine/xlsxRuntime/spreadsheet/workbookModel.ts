@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxWorkbookSheetModel, XlsxPackageInspection, XlsxPasswordVerifier, XlsxSheetKind } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlDocument, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -132,7 +133,7 @@ function parseWorkbookSecurity(root: OoxmlXmlElement, namespaceUri: string) {
 function parsePasswordVerifier(element: OoxmlXmlElement | undefined, prefix: '' | 'workbook' | 'revisions', legacyAttribute: 'reservationPassword' | 'workbookPassword' | 'revisionsPassword') {
     if (!element)
         return undefined;
-    const attributeName = (suffix: string) => prefix ? `${prefix}${suffix[0]!.toUpperCase()}${suffix.slice(1)}` : suffix;
+    const attributeName = (suffix: string) => prefix ? `${prefix}${suffix.charAt(0).toUpperCase()}${suffix.slice(1)}` : suffix;
     // P4 §15.8.2 inherits the hexBinary whitespace rules.
     const legacyHash = getOoxmlAttribute(element, undefined, legacyAttribute);
     const algorithm = getOoxmlAttribute(element, undefined, attributeName('algorithmName'));
@@ -274,17 +275,18 @@ function validateWorkbookSecurityEdit(edit: WorkbookSecurityEdit) {
     }
 }
 export function validateXlsxPasswordVerifier(verifier: XlsxPasswordVerifier | undefined, label: string) {
-    if (verifier!.kind === 'legacy') {
-        if (!/^[0-9A-F]{4}$/iu.test(verifier!.hash))
+    if (!verifier) throw new Error('Missing XLSX '+label+' password verifier');
+    if (verifier.kind === 'legacy') {
+        if (!/^[0-9A-F]{4}$/iu.test(verifier.hash))
             throw new TypeError(`XLSX ${label} legacy hash is invalid`);
         return;
     }
-    if (verifier!.kind !== 'modern' || !validStateText(verifier!.algorithm) || !verifier!.algorithm.trim())
+    if (verifier.kind !== 'modern' || !validStateText(verifier.algorithm) || !verifier.algorithm.trim())
         throw new TypeError(`XLSX ${label} algorithm is invalid`);
-    if (!isCanonicalBase64(verifier!.hash) || !isCanonicalBase64(verifier!.salt)) {
+    if (!isCanonicalBase64(verifier.hash) || !isCanonicalBase64(verifier.salt)) {
         throw new TypeError(`XLSX ${label} hash and salt must be canonical base64`);
     }
-    if (!Number.isSafeInteger(verifier!.spinCount) || verifier!.spinCount <= 0 || verifier!.spinCount > 10_000_000) {
+    if (!Number.isSafeInteger(verifier.spinCount) || verifier.spinCount <= 0 || verifier.spinCount > 10_000_000) {
         throw new TypeError(`XLSX ${label} spin count is invalid`);
     }
 }
@@ -292,7 +294,7 @@ function isCanonicalBase64(value: string) {
     return typeof value === 'string' && value.length > 0 && Buffer.from(value, 'base64').toString('base64') === value;
 }
 function setPasswordVerifier(element: OoxmlXmlElement, prefix: '' | 'workbook' | 'revisions', legacyAttribute: 'reservationPassword' | 'workbookPassword' | 'revisionsPassword', verifier: XlsxPasswordVerifier | null) {
-    const attributeName = (suffix: string) => prefix ? `${prefix}${suffix[0]!.toUpperCase()}${suffix.slice(1)}` : suffix;
+    const attributeName = (suffix: string) => prefix ? `${prefix}${suffix.charAt(0).toUpperCase()}${suffix.slice(1)}` : suffix;
     for (const name of [legacyAttribute, attributeName('algorithmName'), attributeName('hashValue'), attributeName('saltValue'), attributeName('spinCount')]) {
         setOoxmlAttribute(element, ooxmlName('', name, ''), undefined);
     }
@@ -325,17 +327,20 @@ function parseCalculationChain(readXmlPart: (path: string) => OoxmlXmlDocument, 
     }
     const elements = root.children.filter(node => node.kind === 'element');
     const ns = inspection.profile.spreadsheetml;
-    if (elements.at(-1)?.name.localName === 'extLst' && elements.at(-1)!.name.namespaceUri === ns)
+    if (elements.at(-1)?.name.localName === 'extLst' && elements.at(-1)?.name.namespaceUri === ns)
         elements.pop();
     if (!elements.length || elements.some(({name}) => name.namespaceUri !== ns || name.localName !== 'c'))
         throw new Error('XLSX calculation chain requires one or more cells followed by at most one extLst');
-    const listed = new Set<string | undefined>(elements.map(element => getOoxmlAttribute(element, undefined, 'r')?.toUpperCase()));
+    const listed = new Set(elements.flatMap(element => {
+        const ref=getOoxmlAttribute(element,undefined,'r');
+        return ref ? [ref.toUpperCase()] : [];
+    }));
     const formulas = new Map(sheets.filter(sheet => sheet.kind === 'worksheet')
-        .map(sheet => [sheet.sheetId, {sheet, ...calculationFormulaCells(readXmlPart(sheet.partPath), ns, listed as Set<string>)}]));
+        .map(sheet => [sheet.sheetId, {sheet, ...calculationFormulaCells(readXmlPart(sheet.partPath), ns, listed)}]));
     const arrays = fixedArrayChains();
     let currentSheetId: number | undefined, childChain = false;
     let previousArray: Parameters<typeof arrays.declare>[0] | undefined;
-    const identities = new Set();
+    const identities = new Set<string>();
     const cells = elements.map((element, index) => {
         const explicitSheetId = optionalSignedInteger(element, 'i');
         if (explicitSheetId !== undefined)
@@ -343,7 +348,7 @@ function parseCalculationChain(readXmlPart: (path: string) => OoxmlXmlDocument, 
         if (currentSheetId === undefined)
             throw new Error('XLSX calculation chain first cell must specify a sheet id');
         const {sheet, cells: sheetCells, cached} = formulas.get(currentSheetId) ?? {};
-        if (!sheet || sheet.kind !== 'worksheet') {
+        if (!sheet || !sheetCells || !cached || sheet.kind !== 'worksheet') {
             throw new Error(`XLSX calculation chain sheet was not found or is not a worksheet: ${currentSheetId}`);
         }
         const reference = getOoxmlAttribute(element, undefined, 'r');
@@ -364,8 +369,8 @@ function parseCalculationChain(readXmlPart: (path: string) => OoxmlXmlDocument, 
         const newThread = calculationFlag(element, 't', false);
         const member = {identity, sheetId:sheet.id, cell:address, declaredChild, childChain, declaredArray, newDependencyLevel, newThread};
         const repeated = identities.has(identity);
-        const resultOwner = arrays.consume(member, !!reference, cached!.has(address) && !repeated, elements.length-index);
-        let formula = resultOwner ?? sheetCells!.get(address);
+        const resultOwner = arrays.consume(member, !!reference, cached.has(address) && !repeated, elements.length-index);
+        let formula = resultOwner ?? sheetCells.get(address);
         if (!resultOwner && repeated) {
             if (!reference || !previousArray || !isArrayChainChild(previousArray, member))
                 throw new Error(`Duplicate XLSX calculation chain cell: ${identity}`);
@@ -375,7 +380,7 @@ function parseCalculationChain(readXmlPart: (path: string) => OoxmlXmlDocument, 
         if (!formula)
             throw new Error(`XLSX calculation chain cell does not contain a formula: ${identity}`);
         identities.add(identity);
-        sheetCells!.delete(address);
+        sheetCells.delete(address);
         previousArray = reference && declaredArray
             ? {identity, sheetId:sheet.id, cell:address, formula, declaredChild, newThread, newDependencyLevel} : undefined;
         if (previousArray) arrays.declare(previousArray, elements.length-index-1);
@@ -394,7 +399,7 @@ function parseCalculationChain(readXmlPart: (path: string) => OoxmlXmlDocument, 
     });
     // A stale chain is optional. Keep its source intact and report missing
     // formulas until an explicit rebuild or an edit invalidates the chain.
-    const omissions = [];
+    const omissions: Readonly<{ sheetId: string; count: number; first: string | undefined; }>[] = [];
     for (const {sheet, cells} of formulas.values()) {
         if (cells.size) omissions.push(Object.freeze({sheetId:sheet.id, count:cells.size, first:cells.keys().next().value}));
     }
@@ -403,7 +408,7 @@ function parseCalculationChain(readXmlPart: (path: string) => OoxmlXmlDocument, 
 function calculationFormulaCells(document: OoxmlXmlDocument, namespace: string, listed: Set<string> | undefined) {
     const source = processMarkupCompatibility(document, SUPPORTED_XLSX_NAMESPACES);
     const root = source.children.find(node => node.kind === 'element');
-    const data = firstOoxmlElement(root!, namespace, 'sheetData');
+    const data = root && firstOoxmlElement(root, namespace, 'sheetData');
     const formulas = new Map<string, NonNullable<Parameters<typeof isArrayChainChild>[0]>['formula']>(), cached = new Set<string>();
     if (data) for (const row of resolveXlsxRows(data, namespace)) {
         for (const {element,address} of resolveXlsxCells(row.element, row.index, namespace)) {
@@ -414,7 +419,7 @@ function calculationFormulaCells(document: OoxmlXmlDocument, namespace: string, 
                     fixed:getOoxmlAttribute(element, undefined, 'cm') === undefined &&
                         formula.children.some(node => node.kind === 'text' && node.value.trim()),
                     cached:!!firstOoxmlElement(element, namespace, 'v')} : {type});
-            } else if (listed!.has(address) && getOoxmlAttribute(element, undefined, 'cm') === undefined &&
+            } else if (listed?.has(address) && getOoxmlAttribute(element, undefined, 'cm') === undefined &&
                 firstOoxmlElement(element, namespace, 'v')) cached.add(address);
         }
     }
@@ -434,7 +439,7 @@ function validateCalculationCellReference(value: string) {
     if (!match)
         throw new Error(`XLSX calculation chain cell reference is invalid: ${value || '<empty>'}`);
     let column = 0;
-    for (const character of match[1]!.toUpperCase())
+    for (const character of itemAt(match,1).toUpperCase())
         column = column * 26 + character.charCodeAt(0) - 64;
     const row = Number(match[2]);
     if (column < 1 || column > 16_384 || row < 1 || row > 1_048_576) {
@@ -820,7 +825,7 @@ function workbookState(root: OoxmlXmlElement, namespace: string) {
         // The prose in §18.2.11 says false, but both Strict and Transitional
         // CT_FileRecoveryPr schemas default autoRecover to true. Preserve the
         // difference between an authored flag and a schema default.
-        const explicit = [];
+        const explicit: string[] = [];
         const flags: Record<string, boolean> = {};
         for (const key of recoveryFields) {
             const raw = getOoxmlAttribute(element, '', key)?.trim();
@@ -883,7 +888,7 @@ function applyFunctionGroups(root: OoxmlXmlElement, namespace: string, edit: Fun
         if (existing) root.children.splice(root.children.indexOf(existing), 1);
         return;
     }
-    if (!edit || typeof edit !== 'object' || Array.isArray(edit)) throw new TypeError('Invalid XLSX functionGroups');
+    if (!edit || typeof edit !== 'object' || isList(edit)) throw new TypeError('Invalid XLSX functionGroups');
     validateOptionalUnsignedInteger('builtInGroupCount', edit.builtInGroupCount, 0xFFFF_FFFF);
     const groups = ensureWorkbookChild(root, namespace, 'functionGroups');
     setOptionalAttribute(groups, 'builtInGroupCount', edit.builtInGroupCount);
@@ -920,7 +925,7 @@ function validateWorkbookPropertiesEdit(edit: WorkbookPropertiesEdit) {
     validateOptionalString('workbook code name', edit.codeName);
     validateOptionalUnsignedInteger('default theme version', edit.defaultThemeVersion, 0xFFFF_FFFF);
     if (edit.fileVersion == null) return;
-    if (typeof edit.fileVersion !== 'object' || Array.isArray(edit.fileVersion))
+    if (typeof edit.fileVersion !== 'object' || isList(edit.fileVersion))
         throw new TypeError('Invalid XLSX fileVersion');
     for (const [field, value] of Object.entries(edit.fileVersion)) {
         if (!['applicationName','build','codeName','lastEdited','lowestEdited'].includes(field))

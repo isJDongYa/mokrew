@@ -141,9 +141,10 @@ function enumAttribute<const T extends string>(element: OoxmlXmlElement, name: s
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return defaultValue;
-    if (!values.includes(raw as T))
+    const value = values.find(item => item === raw);
+    if (value === undefined)
         throw new Error(`XLSX smart tag ${name} is invalid: ${raw}`);
-    return raw as T;
+    return value;
 }
 function assertNoElementOrTextChildren(element: OoxmlXmlElement, label: string): void {
     if (childOoxmlElements(element).length > 0 || element.children.some((child) => (child.kind === 'text' || child.kind === 'cdata') && child.value.trim().length > 0)) {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxWorksheetCellModel, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
@@ -191,11 +192,11 @@ export function applyXlsxStructuredTableCommand(entries: Map<string, Uint8Array>
             update({columns});
             const result = totalsFunctions.get(name);
             writes.push({cell:address(original.end.row,original.start.column+index),content:blank,...(result
-                ? {formula:formula('SUBTOTAL('+result+','+table.name+'['+escapeColumn(columns[index]!.name)+'])')} : {})});
+                ? {formula:formula('SUBTOTAL('+result+','+table.name+'['+escapeColumn(itemAt(columns, index).name)+'])')} : {})});
         } else if (edit.action === 'rename-column') {
             const index = Number(edit.column);
             assertColumn(table,index);
-            const oldName=table.columns[index]!.name;
+            const oldName=itemAt(table.columns, index).name;
             const nextName=String(edit.name ?? '').trim();
             if (oldName===nextName) return;
             const columns = table.columns.map((item,current: number) => current===index ? {...item,name:nextName} : item);
@@ -206,9 +207,10 @@ export function applyXlsxStructuredTableCommand(entries: Map<string, Uint8Array>
             const context=createXlsxReferenceContext(workbook,sheets);
             rewriteWorkbookTables(entries,workbook,sheet,table,original,(sourceSheet,cell)=> (node: Extract<import('./formulaLanguage.js').FormulaExpression,{kind:'structured'}>) => {
                 const item=sheets.find(value=>value.sheet.id===sourceSheet.id);
-                const bounds=resolveXlsxReference(node,item!,cell,context);
-                if (!Array.isArray(bounds) || bounds.length!==1) throw new Error('无法展开结构化引用 '+node.raw);
-                const {left,right,top,bottom}=bounds[0]!;
+                if (!item) throw new Error('Missing XLSX table source worksheet');
+                const bounds=resolveXlsxReference(node,item,cell,context);
+                if (!isList(bounds) || bounds.length!==1) throw new Error('无法展开结构化引用 '+node.raw);
+                const {left,right,top,bottom}=itemAt(bounds, 0);
                 const absolute=(row: number,column: number)=>address(row,column).replace(/^(\D+)(\d+)$/u,'$$$1$$$2');
                 const a=absolute(top,left);
                 const b=absolute(bottom,right);
@@ -243,10 +245,10 @@ export function applyXlsxStructuredTableCommand(entries: Map<string, Uint8Array>
         if (!old || old.kind==='normal') return false;
         // A column formula overwrites every data row, including filtered rows.
         // Check the resolved shared range even when its members have gaps.
-        if (old.kind!=='shared' || !calculatedBody) return true;
+        if (old.kind!=='shared' || !calculatedBody || !old.range) return true;
         const {column,first,last}=calculatedBody;
-        return old.range!.start.column!==column || old.range!.end.column!==column
-            || old.range!.start.row<first || old.range!.end.row>last;
+        return old.range.start.column!==column || old.range.end.column!==column
+            || old.range.start.row<first || old.range.end.row>last;
     })) throw new Error('表格操作与已有公式组或单元格元数据冲突。');
     if (writes.length) applyXlsxNativeReportCellWrites(entries,{sheetId:sheet.id,writes});
     invalidateXlsxCalculationChain(entries);

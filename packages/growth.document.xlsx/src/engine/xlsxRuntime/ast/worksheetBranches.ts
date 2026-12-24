@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {isDeepStrictEqual} from 'node:util';
 import {processMarkupCompatibility} from '@mokrew/document/opc/ooxml/mce';
 import {OOXML_NAMESPACE as ns,SUPPORTED_XLSX_NAMESPACES} from '@mokrew/document/opc/ooxml/namespaces';
@@ -27,7 +28,7 @@ const cache=new WeakMap<XlsxXmlPart,Selection|null>();
 // Read only worksheet-level grids from the immutable source AST. Never
 // descend into drawings, extLst or arbitrary vendor payloads looking for grids.
 function selection(part:XlsxXmlPart):Selection|null {
-  const root:Element=(part.tree.children as Element[]).find((n:Element)=>n.kind==='element')!;
+  const root=part.tree.children.find(n=>n.kind==='element');
   if(!root || root.name.localName!=='worksheet')return null;
   const data=(e:Element)=>e.name.localName==='sheetData' && e.name.namespaceUri===root.name.namespaceUri;
   const children=elements(root);
@@ -40,7 +41,8 @@ function selection(part:XlsxXmlPart):Selection|null {
     onAlternate:(pick:Pick,node:Element)=>choices.set(node,pick),
     onElement:(source:Element,view:Element)=>{if(data(source))grids.set(view,source);},
   });
-  const view:Element=(projected.children as Element[]).find((n:Element)=>n.kind==='element')!;
+  const view=projected.children.find(n=>n.kind==='element');
+  if(!view) return unsafe;
   const selectedGrid=elements(view).find(data);
   const source=selectedGrid && grids.get(selectedGrid);
   if(!source){
@@ -67,8 +69,8 @@ function selection(part:XlsxXmlPart):Selection|null {
             (mc(member,'Choice')&&!a.name.namespaceUri&&a.name.localName==='Requires')))return false;
         const payload=elements(member);
         if(i===branch)return payload.length===1 && payload[0]===source;
-        return payload.length===0 || (payload.length===1 && data(payload[0]!) && !elements(payload[0]!).length &&
-          whitespace(payload[0]!) && payload[0]!.attributes.every(xmlns));
+        return payload.length===0 || (payload.length===1 && data(itemAt(payload, 0)) && !elements(itemAt(payload, 0)).length &&
+          whitespace(itemAt(payload, 0)) && itemAt(payload, 0).attributes.every(xmlns));
       });
     const unsafeObjects=members.flatMap(member=>elements(member)
       .filter(node=>!data(node)&&mayContainAddress(node)).map(e=>e.name.qualifiedName));
@@ -105,11 +107,12 @@ type Origin={branch:number|'fallback'|null;active:boolean;cells:string[];incompl
 function origins(part:XlsxXmlPart,match:Selection,cells:ArrayLike<{reference:string}>):Origin[] {
   const limit=32;
   const active:Origin={branch:match.selected,active:true,cells:[],incomplete:cells.length>limit};
-  for(let i=0;i<Math.min(limit,cells.length);i++)active.cells.push(cells[i]!.reference);
+  for(let i=0;i<Math.min(limit,cells.length);i++)active.cells.push(itemAt(cells, i).reference);
   const result=[active];
   if(match.container<0)return result;
-  const root:Element=(part.tree.children as Element[]).find((n:Element)=>n.kind==='element')!;
-  const wrapper=elements(root)[match.container]!;
+  const root=part.tree.children.find(n=>n.kind==='element');
+  if (!root) throw new Error('Missing XLSX worksheet root');
+  const wrapper=itemAt(elements(root), match.container);
   const namespace=root.name.namespaceUri;
   for(const [index,member] of elements(wrapper).entries()){
     if(index===match.branch)continue;
@@ -163,7 +166,8 @@ const wrappedCells=new WeakMap<XlsxXmlPart,WrappedCell[]>();
 function wrappedValues(part:XlsxXmlPart) {
   const prior=wrappedCells.get(part);
   if(prior)return prior;
-  const root:Element=(part.tree.children as Element[]).find((e:Element)=>e.kind==='element')!;
+  const root=part.tree.children.find(n=>n.kind==='element');
+  if (!root) throw new Error('Missing XLSX worksheet root');
   const ns=root.name.namespaceUri;
   const grid=activeGrid(root,ns);
   const cells:WrappedCell[]=[];
@@ -217,14 +221,14 @@ export function assertGridBranchEdit(ast:BranchBook,input:GridInput) {
   if(write){
     const cells=affected.filter(hit=>hit.nestedValue);
     if(!cells.length)return;
-    const start=parseXlsxCellReference((input.startCell??input.cell)!);
+    const start=parseXlsxCellReference(input.startCell??input.cell??'');
     const height=input.values?.length??1,width=input.values?.[0]?.length??1;
     hits=cells.filter(({row,column})=>row>=start.row&&row<start.row+height&&
       column>=start.column&&column<start.column+width);
     if(!hits.length)return;
   }
   const coordinates=hits.slice(0,32).map(cell=>formatXlsxCellReference(cell));
-  const location=coordinates.length ? ws!.name+'!'+coordinates.join('、')+' ' : '';
+  const location=coordinates.length ? ws.name+'!'+coordinates.join('、')+' ' : '';
   throw Object.assign(new Error(location+'工作表包含嵌套或多组兼容数据，无法安全地改写此区域。'),
     {code:'XLSX_NESTED_GRID_BRANCH',path:part.path,coordinates});
 }
@@ -235,12 +239,13 @@ export function assertGridBranchEdit(ast:BranchBook,input:GridInput) {
 type Difference={cell:string;branch:number|'fallback';reason:'different'|'active-only'|'alternative-only'};
 export function branchSummary(part:XlsxXmlPart|undefined) {
   if(!part)return;
-  let match;
+  let match: Selection | null | undefined;
   try { match=locate(part) } catch { return }
   if(!match || match.container<0)return;
   const {container,branch,selected,requires,safe,unavailable,mirrors,competing,choices}=match;
-  const root:Element=(part.tree.children as Element[]).find((n:Element)=>n.kind==='element')!;
-  const members=elements(elements(root)[container]!);
+  const root=part.tree.children.find(n=>n.kind==='element');
+  if (!root) throw new Error('Missing XLSX worksheet root');
+  const members=elements(itemAt(elements(root), container));
   const differences:Difference[]=[];
   const maps=members.map((member,i)=>{
     const cells=new Map<string,Element>();
@@ -254,7 +259,7 @@ export function branchSummary(part:XlsxXmlPart|undefined) {
           rows++;
           for(const cell of resolveXlsxCells(row.element,row.index,root.name.namespaceUri)){
             if(cells.has(cell.address))complete=false;
-            cells.set(cell.address,cell.element as Element);
+            cells.set(cell.address,cell.element);
           }
         }
       }catch{complete=false}
@@ -308,7 +313,7 @@ function onlyRebasedFormulas(before:Element,peer:Element,grid:Element) {
     available.set(key,(available.get(key)??0)+1);
   }
   for(const [i,item] of replacement.entries()){
-    const prior=source[i]!;
+    const prior=itemAt(source, i);
     if(isDeepStrictEqual(item,prior))continue;
     const key=JSON.stringify(item),count=available.get(key)??0;
     if(!count||[...item.children,...prior.children].some(n=>n.kind!=='text'))return false;
@@ -324,23 +329,24 @@ export function synchronizeGridBranch(part:XlsxXmlPart, draft:()=>XlsxXmlTree):X
   const path=part.path;
   const sourceRoot=(part.tree.children as Element[]).find((n:Element)=>n.kind==='element');
   if(sourceRoot?.name.localName!=='worksheet'||!elements(sourceRoot).some(e=>mc(e,'AlternateContent')))return;
-  let baseline;
+  let baseline: Selection | null | undefined;
   try{ baseline=locate(part) }catch{ return }
   if(!baseline?.mirrors?.length || baseline.competing)return;
   const tree=draft();
-  const root:Element=(tree.children as Element[]).find((n:Element)=>n.kind==='element')!;
+  const root=tree.children.find(n=>n.kind==='element');
+  if (!root) throw new Error('Missing XLSX worksheet root');
   const grid=activeGrid(root,root.name.namespaceUri,false)?.originalData;
   const wrapper=grid && elements(root).find(e=>mc(e,'AlternateContent')&&elements(e).some(m=>elements(m).includes(grid)));
   const fail=()=>Object.assign(new Error('工作表分支关系已改变，无法无损同步。'),{code:'XLSX_GRID_CONFLICT',path});
   if(!grid||!wrapper)throw fail();
   const members=elements(wrapper);
-  if(!members[baseline.branch]||!elements(members[baseline.branch]!).includes(grid))throw fail();
-  const source=elements(sourceRoot)[baseline.container]!;
+  if(!members[baseline.branch]||!elements(itemAt(members, baseline.branch)).includes(grid))throw fail();
+  const source=itemAt(elements(sourceRoot), baseline.container);
   let changed=false;
   const data=(e:Element)=>e.name.localName==='sheetData'&&e.name.namespaceUri===root.name.namespaceUri;
   for(const index of baseline.mirrors){
     const member=members[index];
-    const before=elements(elements(source)[index]!).find(data);
+    const before=elements(itemAt(elements(source), index)).find(data);
     const peer=member&&elements(member).find(data);
     if(!member || !peer)throw fail();
     if(isDeepStrictEqual(peer,grid))continue;

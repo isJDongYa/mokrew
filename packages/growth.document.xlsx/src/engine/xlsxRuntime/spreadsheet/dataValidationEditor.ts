@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OpenWorksheet, WorksheetContext, XlsxDataValidationCollectionEdit, XlsxDataValidationCollectionModel,
   XlsxDataValidationModel, XlsxDataValidationSource, XlsxDeleteDataValidationEdit,
@@ -64,7 +65,7 @@ export function applyXlsxSetDataValidationEdit(entries: Map<string, Uint8Array>,
     if (edit.validationId !== undefined && !existing) {
         throw new Error(`XLSX data validation was not found: ${edit.validationId}`);
     }
-    edit = validationTarget(context.model, edit, existing) as XlsxSetDataValidationEdit;
+    edit = validationTarget(context.model, edit, existing);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
     retainXlsxValidationIdentities(worksheet.root, context.spreadsheetNamespace, context.model.dataValidations);
     const replace = existing?.source === edit.source;
@@ -194,10 +195,10 @@ function resolveContext(entries: Map<string, Uint8Array>, sheetId: string): Work
 function openWorksheet(entries: Map<string, Uint8Array>, partPath: string, namespaceUri: string): OpenWorksheet {
     const document = readXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== 'worksheet') {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
-    return { document, root: roots[0]! };
+    return { document, root: itemAt(roots, 0) };
 }
 function createValidationElement(root: OoxmlXmlElement, container: OoxmlXmlElement, spreadsheetNamespace: string, edit: XlsxSetDataValidationEdit, uid: string | undefined): OoxmlXmlElement {
     const namespaceUri = edit.source === 'base' ? spreadsheetNamespace : XLSX_DATA_VALIDATION_X14_NAMESPACE;
@@ -253,7 +254,7 @@ function quotedListAlternate(prefix: string, namespaceUri: string, listText: str
     const mc = OOXML_NAMESPACE.markupCompatibility;
     const mcPrefix = prefix === 'mc' ? 'compat' : 'mc';
     const listPrefix = prefix === 'x12ac' ? 'quoted' : 'x12ac';
-    const legacy = '"' + xlsxQuotedItems(listText)!.join(',').replaceAll('"', '""') + '"';
+    const legacy = '"' + (xlsxQuotedItems(listText)??[]).join(',').replaceAll('"', '""') + '"';
     return ooxmlElement(ooxmlName(mcPrefix, 'AlternateContent', mc), [
         { name: ooxmlName('xmlns', mcPrefix, OOXML_NAMESPACE.xmlns), value: mc },
         { name: ooxmlName('xmlns', listPrefix, OOXML_NAMESPACE.xmlns), value: XLSX_DATA_VALIDATION_LIST_NAMESPACE },
@@ -283,7 +284,8 @@ function removeValidationElement(root: OoxmlXmlElement, spreadsheetNamespace: st
     setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(childOoxmlElements(container, container.name.namespaceUri, 'dataValidation').length));
 }
 function validationElement(container: OoxmlXmlElement | undefined, index: number, uid?: string) {
-    const elements = childOoxmlElements(container!, container!.name.namespaceUri, 'dataValidation');
+    if (!container) throw new Error('XLSX data validation element is missing');
+    const elements = childOoxmlElements(container, container.name.namespaceUri, 'dataValidation');
     const target = uid === undefined ? elements[index]
         : elements.find(element => getOoxmlAttribute(element, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, 'uid')?.toUpperCase() === uid);
     if (!target) throw new Error('XLSX data validation element is missing');

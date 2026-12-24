@@ -11,7 +11,7 @@ import type {PathListing} from '@mokrew/contracts/paths';
 import type {WorkbookDataSourceRecord} from '@mokrew/contracts/spreadsheet-package';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import {gridValue,localPanel,selectField} from './sheet-local-panels.js';
@@ -45,12 +45,12 @@ function preview(matrix:Matrix){
   return table;
 }
 function joinRows(matrices:Matrix[],byKey:boolean){
-  const base=matrices[0]!;
+  const base=itemAt(matrices, 0);
   if(!byKey){
-    const labels=[...new Set(matrices.flatMap(m=>m[0]!.map(String)))];
+    const labels=[...new Set(matrices.flatMap(m=>itemAt(m, 0).map(String)))];
     const rows:Matrix=[labels];
     for(const m of matrices){
-      const names=m[0]!.map(String);
+      const names=itemAt(m, 0).map(String);
       if(names.some(k=>!k||k==='null')||new Set(names).size!==names.length)throw Error('合并时首行应为不重复的字段名。');
       const indexes=labels.map(n=>names.indexOf(n));
       for(const row of m.slice(1))rows.push(indexes.map(i=>row[i]??null));
@@ -66,8 +66,8 @@ function joinRows(matrices:Matrix[],byKey:boolean){
       if(other.has(key))throw Error('匹配列包含重复值，请先去重。');
       other.set(key,row.slice(1));
     }
-    result[0]!.push(...m[0]!.slice(1));
-    for(const row of result.slice(1))row.push(...(other.get(row[0]??null)??Array(m[0]!.length-1).fill(null)));
+    itemAt(result, 0).push(...itemAt(m, 0).slice(1));
+    for(const row of result.slice(1))row.push(...(other.get(row[0]??null)??Array<null>(itemAt(m, 0).length-1).fill(null)));
   }
   return result;
 }
@@ -80,7 +80,11 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     if(!cur||state.id!==cur.id||state.revision!==cur.revision)throw Error(t('工作簿已更改，请重新预览。','Workbook changed. Preview again.'));
   };
   const read=async(id:string,fields:Fields)=>app.api('document.preview',{...scope,id,...fields}).then(readPreview);
-  const current=()=>({...context.current()!,sheets});
+  const current=()=>{
+    const target=context.current();
+    if (!target) throw new Error('No workbook is open');
+    return {...target,sheets};
+  };
   async function book(path:string){
     const state=await app.api('document.open',{...scope,path,editor:context.current()?.shared===true}).then(readOpened);
     const result=await read(state.id,{view:'workbench'});
@@ -103,7 +107,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     if(!b||b.sheet)throw Error(t('请检查区域。','Check the range.'));
     const width=b.end.column-b.start.column+1,height=b.end.row-b.start.row+1;
     if(width>128||width*height>50000)throw Error('请选择不超过 128 列、50000 个单元格的区域。');
-    const matrix:Matrix=Array.from({length:height},()=>Array(width).fill(null));
+    const matrix:Matrix=Array.from({length:height},()=>Array<null>(width).fill(null));
     for(let start=b.start.row;start<=b.end.row;start+=64){
       const response=await read(source.id,{view:'grid',sheet:sheet.id,rowStart:start,rowCount:Math.min(64,b.end.row-start+1),
         columnStart:b.start.column,columnCount:width});
@@ -120,8 +124,8 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     if(!items.length)throw Error(t('没有可用的本地数据。','No available local data.'));
     const source=current();
     const which=selectField(t('数据来源','Source'),items.map((v,i)=>[String(i),v.name]));
-    const area=input(t('读取范围','Range'),items[0]!.range);
-    const name=input(t('新工作表名称','New worksheet'),reserveWorksheetName(items[0]!.name,titles(),'Sheet','query'));
+    const area=input(t('读取范围','Range'),itemAt(items, 0).range);
+    const name=input(t('新工作表名称','New worksheet'),reserveWorksheetName(itemAt(items, 0).name,titles(),'Sheet','query'));
     const sample=element('div');
     let data:Matrix|undefined,seq=0;
     const p=localPanel(tools,anchor,caption,t('输出到新工作表','Load to new sheet'),async()=>{
@@ -132,7 +136,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       data=undefined;p.action.disabled=true;sample.replaceChildren();
       const request=++seq;
       try{
-        const matrix=await items[which.selectedIndex]!.load(area.value);
+        const matrix=await itemAt(items, which.selectedIndex).load(area.value);
         if(seq!==request)return;
         if(!matrix.length||!matrix[0]?.length)throw Error('没有可输出的数据。');
         data=matrix;sample.append(preview(matrix));p.status.textContent=matrix.length+' × '+matrix[0].length+' · '+t('只载入值','Values only');
@@ -140,13 +144,13 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       }catch(e){if(seq===request)p.status.textContent=String(e)}
     };
     which.onchange=()=>{
-      const item=items[which.selectedIndex]!;
+      const item=itemAt(items, which.selectedIndex);
       area.value=item.range;area.disabled=!item.range;name.value=reserveWorksheetName(item.name,titles(),'Sheet','query');void render();
     };
     area.oninput=()=>{seq++;p.action.disabled=true;sample.replaceChildren()};
     area.onchange=()=>void render();
     area.disabled=!area.value;
-    p.body.append(field(which.ariaLabel!,which),field(area.placeholder,area),field(name.placeholder,name),sample);
+    p.body.append(field(which.ariaLabel??'',which),field(area.placeholder,area),field(name.placeholder,name),sample);
     p.open();void render();
   }
   async function sourceRecords(){
@@ -184,7 +188,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     const change=(row:WorkbookDataSourceRecord,replace:boolean)=>{
       p.close();
       pick(t('选择本地来源','Choose local source'),tableExt,false,async paths=>{
-        const path=paths[0]!,data=await file(path,tableExt);
+        const path=itemAt(paths, 0),data=await file(path,tableExt);
         if(replace)await tools.dispatch({kind:'workbook.replaceLinkedWorkbook',part:row.part,path,base64:data.base64});
         context.authorized.set(row.part,path);
         if(anchor.isConnected)await sources(anchor,mode);
@@ -213,7 +217,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
         set.disabled=address.disabled=!target||!!object(target.protection).sheet;
         const open=button(t('预览查询结果','Preview query results'),()=>{
           if(!target)return;
-          p.close();showData(anchor,row.title,[{name:row.title,range:row.reference!,load:async range=>(await grid(current(),target,range)).matrix}]);
+          p.close();showData(anchor,row.title,[{name:row.title,range:row.reference??'',load:async range=>(await grid(current(),target,range)).matrix}]);
         });
         const bind=button(row.localSpec?t('更改源','Change source'):t('选择本地文本源','Select local text source'),()=>{
           p.close();
@@ -270,7 +274,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
   };
 
   const split=()=>tools.action(['按工作表拆分','Split by worksheet'],'files',anchor=>{
-    outputs(anchor)[0]!.run();
+    itemAt(outputs(anchor), 0).run();
   },{disabled:!sheets.length});
   const merge=()=>tools.action(['合并工作簿','Combine workbooks'],'combine',anchor=>{
     const source=current();
@@ -295,7 +299,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       guard(source);
       if(!plan.length)throw Error(t('请先预览。','Preview first.'));
       const ops=plan;
-      await tools.dispatch(ops.length===1?ops[0]!:{kind:'document.batch',commands:ops});
+      await tools.dispatch(ops.length===1?itemAt(ops, 0):{kind:'document.batch',commands:ops});
       p.close();
     });
     function reset(){generation++;plan=[];sample.replaceChildren();p.action.disabled=true;
@@ -327,26 +331,27 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
           const value=(await grid(b,sheet,used(sheet))).matrix;
           const first=value.findIndex(row=>row.filter(v=>v!==null&&v!=='').length>=2);
           if(first<0)throw Error('找不到多列标题，请选择有数据的工作表。');
-          const filled=value[first]!.map((v,i)=>v===null||v===''?-1:i).filter(i=>i>=0);
+          const filled=itemAt(value, first).map((v,i)=>v===null||v===''?-1:i).filter(i=>i>=0);
           const matrix=value.slice(first).map(row=>filled.map(i=>row[i]??null)).filter(row=>row.some(v=>v!==null&&v!==''));
           if(!groups.has(group))groups.set(group,[]);
-          groups.get(group)!.push(matrix);
+          groups.get(group)?.push(matrix);
         }
         if(request!==generation)return;
       }
       for(const [group,values] of groups){
         if(values.length<2)continue;
         const merged=joinRows(values,mode.value==='match');
-        const label=reserveWorksheetName(name.value+(group?'-'+title(active.find(i=>title(i.sheet).toLowerCase()===group)!.sheet):''),uniqueNames,'Sheet','query');
+        const first=group && active.find(i=>title(i.sheet).toLowerCase()===group);
+        const label=reserveWorksheetName(name.value+(first?'-'+title(first.sheet):''),uniqueNames,'Sheet','query');
         commands.push({kind:'workbook.importDelimitedSheet',name:label,values:merged});
-        sample.append(element('strong','',label+' · '+merged.length+' × '+merged[0]!.length),preview(merged));
+        sample.append(element('strong','',label+' · '+merged.length+' × '+itemAt(merged, 0).length),preview(merged));
       }
       if(!commands.length)throw Error(t('请选择可合并的工作表。','Choose sheets to combine.'));
       if(mode.value==='all')sample.append(element('div','',commands.map(c=>c.name).join(' · ')));
       plan=commands;p.action.disabled=false;
     }));
     add(source);mode.onchange=reset;name.oninput=reset;reset();
-    p.body.append(field(mode.ariaLabel!,mode),list,files,field(name.placeholder,name),prepare,sample);p.open();
+    p.body.append(field(mode.ariaLabel??'',mode),list,files,field(name.placeholder,name),prepare,sample);p.open();
   },{disabled:locked});
   const outputs=bookOutputMenu(tools,{
     current,active:()=>selected()?.sheet,
@@ -358,7 +363,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     add:next=>pick(t('选择工作簿','Choose workbooks'),tableExt,true,async paths=>next(await Promise.all(paths.map(book)))),
     folder:next=>folder(t('选择目录','Choose folder'),async dir=>next(dir)),
     native:async(sheets,path)=>{
-      const args={...scope,id:sheets[0]!.sourceId,revision:sheets[0]!.sourceRevision,sheets};
+      const args={...scope,id:itemAt(sheets, 0).sourceId,revision:itemAt(sheets, 0).sourceRevision,sheets};
       if(path===undefined)await app.api('document.preview',{...args,view:'worksheet-output'});
       else await app.api('document.save',{...args,path,copy:'xlsx-worksheets'});
     },
@@ -366,7 +371,7 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       const target = await book(await createDocumentFile(app, { path }, scope.workspace));
       const id=target.id;
       let revision=(await app.api('document.mode',{...scope,id,edit:true}).then(readRevision)).revision;
-      return {id,first:stringValue(target.sheets[0]!.id),
+      return {id,first:stringValue(itemAt(target.sheets, 0).id),
         send:async commands=>{
           const command=commands.length===1?commands[0]:{kind:'document.batch',commands};
           revision=(await app.api('document.command',{...scope,id,revision,editOnApply:true,command}).then(readRevision)).revision;

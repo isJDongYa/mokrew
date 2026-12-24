@@ -1,7 +1,7 @@
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 const palettes=[
   ['黑色','Black','303640','E9EBEF'],['海蓝','Ocean','125A7C','E4F2FA'],['橙色','Orange','C24A12','FDE7D6'],
@@ -57,7 +57,7 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
       delete draft.refresh;
     };
     const head=element('header','office-side-title');
-    head.append(element('strong','',panel.ariaLabel!),button(t('关闭','Close'),close,'x'));
+    head.append(element('strong','',panel.ariaLabel??''),button(t('关闭','Close'),close,'x'));
     const body=element('div','sheet-beautify-body');
     const range=input(t('美化范围','Format range'),origin.range);
     const live=button(t('使用当前选区','Use selection'),()=>{const active=selected();if(active)void load(active)},'scan');
@@ -71,7 +71,7 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
     const colors=element('div','sheet-beautify-colors');
     const styles=element('div','sheet-beautify-styles');
     const stripe=input(t('隔行底纹','Banded rows'),'','checkbox');
-    stripe.checked=templates[draft.style]![3];
+    stripe.checked=itemAt(templates, draft.style)[3];
     const preview=element('table','sheet-beautify-preview');
     preview.setAttribute('aria-label',t('样式预览','Style preview'));
     const status=element('output','sheet-beautify-status');
@@ -97,8 +97,8 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
       return view.localData.current()?.revision;
     }
     function previewStyle(){
-      const [,,accent,pale]=palettes[draft.palette]!;
-      const header=templates[draft.style]![2];
+      const [,,accent,pale]=itemAt(palettes, draft.palette);
+      const header=itemAt(templates, draft.style)[2];
       panel.style.setProperty('--beauty-accent','#'+accent);
       panel.style.setProperty('--beauty-pale','#'+pale);
       for(const item of colors.querySelectorAll('button'))item.setAttribute('aria-pressed',String(Number(item.dataset.color)===draft.palette));
@@ -156,8 +156,8 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
       }catch(error){if(serial===request)status.textContent=error instanceof Error?error.message:String(error)}
     }
     function presentation(b:Area){
-      const [,,accent,pale]=palettes[draft.palette]!;
-      const header=templates[draft.style]![2];
+      const [,,accent,pale]=itemAt(palettes, draft.palette);
+      const header=itemAt(templates, draft.style)[2];
       const rgb=(hex:string)=>({kind:'rgb',rgb:'FF'+hex});
       const style=(row:number,last:number,hex:string,font?:string)=>({kind:'sheet.setRangeStyle',sheetId,
         range:sheetColumn(b.start.column)+row+':'+sheetColumn(b.end.column)+last,style:{
@@ -168,7 +168,7 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
       if(stripe.checked)for(let r=b.start.row+1;r<=b.end.row;r+=2)commands.push(style(r,r,pale));
       const size=spacing[layout];
       if(size){
-        const available=workspace!.querySelector<HTMLElement>('.worksheet-scroll')?.clientWidth||640;
+        const available=workspace?.querySelector<HTMLElement>('.worksheet-scroll')?.clientWidth||640;
         const width=size[3]||Math.max(3,Math.min(100,Math.floor(((available-50)/(b.end.column-b.start.column+1)-5)/7)));
         commands.push({kind:'sheet.setColumnProperties',sheetId,min:b.start.column,max:b.end.column,width,bestFit:false});
         for(let row=b.start.row;row<=b.end.row;row++)commands.push({kind:'sheet.setRowProperties',sheetId,row,height:size[2]});
@@ -199,7 +199,7 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
     }
     for(const [i,[zh,en]] of palettes.entries()){
       const chip=button(t(zh,en),()=>{draft.palette=i;previewStyle()});
-      chip.title=chip.ariaLabel!;chip.style.backgroundColor='#'+palettes[i]![2];chip.dataset.color=String(i);
+      chip.title=chip.ariaLabel??'';chip.style.backgroundColor='#'+itemAt(palettes, i)[2];chip.dataset.color=String(i);
       colors.append(chip);
     }
     for(const [i,[zh,en]] of spacing.entries()){
@@ -210,7 +210,7 @@ export function beautifySheet(view:SheetWorkbench,sheet:Fields,selected:()=>Shee
     for(const [i,[zh,en,header,banded]] of templates.entries()){
       const choose=()=>{draft.style=i;stripe.checked=banded;previewStyle()};
       const tile=button(t('应用','Apply')+' · '+t(zh,en),()=>{choose();void write()});
-      tile.title=tile.ariaLabel!;tile.dataset.style=String(i);tile.dataset.header=String(header);tile.toggleAttribute('data-striped',banded);
+      tile.title=tile.ariaLabel??'';tile.dataset.style=String(i);tile.dataset.header=String(header);tile.toggleAttribute('data-striped',banded);
       const sample=element('table');sample.setAttribute('aria-hidden','true');
       for(let r=0;r<4;r++){const row=sample.insertRow();for(let c=0;c<4;c++)row.insertCell().append(element('i'))}
       tile.replaceChildren(sample);

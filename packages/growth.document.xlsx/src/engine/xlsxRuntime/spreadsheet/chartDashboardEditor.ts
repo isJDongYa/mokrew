@@ -35,7 +35,7 @@ export function applyXlsxChartDashboardEdit(entries: Map<string, Uint8Array>, ed
   if (!read(categoriesFormula)) throw new Error('The source category column is empty');
   const metrics = Array.from({ length: width - 1 }, (_, index) => start.column + index + 1).flatMap(column => {
     const valuesFormula = reference(column);
-    const values = read(valuesFormula) as (string | number | undefined)[] | undefined;
+    const values = read(valuesFormula);
     if (!values?.some(value => typeof value === 'number')) return [];
     const titleFormula = sourceSheet + address(start.row, column);
     const title = String(read(titleFormula)?.[0] ?? '').replace(/\s+/gu, ' ').trim().slice(0, 255).toWellFormed();
@@ -45,7 +45,8 @@ export function applyXlsxChartDashboardEdit(entries: Map<string, Uint8Array>, ed
 
   const title = name.trim();
   applyXlsxWorkbookStructureEdit(entries, { kind: 'addSheet', name: title });
-  const destination = (parseXlsxWorkbookModel(entries).sheets as readonly WorksheetIdentity[]).find(item => item.name === title)!;
+  const destination = (parseXlsxWorkbookModel(entries).sheets as readonly WorksheetIdentity[]).find(item => item.name === title);
+  if (!destination) throw new Error('Missing XLSX chart dashboard worksheet');
   const prefix = sourceSheet + address(start.row, start.column);
   const sourceDescription = prefix + ':' + address(end.row, end.column);
   applyXlsxWorksheetEdit(entries, { kind: 'setRange', sheet: destination.id, startCell: 'B1', values: [[title], [null], [sourceDescription]] }, undefined);

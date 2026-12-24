@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { sheetConditionalIcon } from './sheet-conditional-icons.js';
 import { sheetCellAlignment, sheetCellPresentation, sheetCellTextStyle as textStyle, sheetTextFamily, sheetTextFont, sheetTextLayout, sheetTextPadding } from '@mokrew/xlsx-shared/text-layout';
 import type { SheetRichText, SheetTextLayout, SheetTextMeasure, SheetTextStyle } from '@mokrew/xlsx-shared/text-layout';
@@ -190,8 +191,8 @@ export function paintConditionalVisual(content: HTMLElement, visual: Conditional
 // Diagonal headers use ordinary SpreadsheetML rich text, a line break and a down border.
 // Keep the leading indentation in a separate run for readers without split-label layout.
 export function diagonalHeaderLabels(runs:readonly {text:string}[]|undefined) {
-  if (!runs || runs.length!==4 || !/^ +$/u.test(runs[0]!.text) || runs[2]!.text!=='\n') return;
-  const row=runs[1]!.text, column=runs[3]!.text;
+  if (!runs || runs.length!==4 || !/^ +$/u.test(itemAt(runs, 0).text) || itemAt(runs, 2).text!=='\n') return;
+  const row=itemAt(runs, 1).text, column=itemAt(runs, 3).text;
   if (row && column && !/[\r\n]/u.test(row+column)) return {row,column};
 }
 

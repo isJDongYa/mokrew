@@ -24,7 +24,7 @@ export function sheetHighlight(app:Workbench, color:()=>string, toggle:()=>void,
   function open(){
     const panel=element('div','menu worksheet-highlight-menu');
     panel.setAttribute('role','dialog');
-    panel.setAttribute('aria-label',arrow.getAttribute('aria-label')!);
+    panel.setAttribute('aria-label',arrow.getAttribute('aria-label')??'');
     const palette=element('div','worksheet-highlight-colors');
     function swatch(hex:string, title?:string) {
       const item=button(title??hex,()=>{

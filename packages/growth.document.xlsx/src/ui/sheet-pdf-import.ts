@@ -3,7 +3,7 @@ import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 
@@ -28,18 +28,18 @@ function tableModel(sheet:Fields,t:Label):Table {
   if(!Number.isSafeInteger(height)||!Number.isSafeInteger(width)||height<=0||width<=0||height*width>50000)
     throw new Error(t('表区大小无效','Invalid table dimensions'));
   const data=records(sheet.data),headings=data.filter(c=>c.bold);
-  const values:Scalar[][]=Array.from({length:height},()=>Array(width).fill(null));
+  const values:Scalar[][]=Array.from({length:height},()=>Array<null>(width).fill(null));
   for(const c of data){
     const row=Number(c.row)-1,column=Number(c.column)-1;
     if(!Number.isInteger(row)||!Number.isInteger(column)||row<0||row>=height||column<0||column>=width)
       throw new Error(t('表区单元格越界','Cell outside table'));
     const v=c.value;
-    values[row]![column]=typeof v==='string'||typeof v==='number'||typeof v==='boolean'?v:null;
+    itemAt(values, row)[column]=typeof v==='string'||typeof v==='number'||typeof v==='boolean'?v:null;
   }
   let skip=0;
   const bold=new Set(headings.map(h=>h.row+'-'+h.column));
-  while(skip+1<height&&values[skip]!.every((v,i)=>v==null||bold.has((skip+1)+'-'+(i+1))))skip++;
-  if(!skip&&height>1&&values[0]!.every(v=>v==null||typeof v==='string'))skip=1;
+  while(skip+1<height&&itemAt(values, skip).every((v,i)=>v==null||bold.has((skip+1)+'-'+(i+1))))skip++;
+  if(!skip&&height>1&&itemAt(values, 0).every(v=>v==null||typeof v==='string'))skip=1;
   const types=Array.from({length:width},(_,i)=>{
     const dataRows=values.slice(skip).map(row=>row[i]).filter(v=>v!=null&&v!=='');
     const kinds=new Set(dataRows.map(v=>typeof v));
@@ -96,6 +96,7 @@ export function sheetPdfImport(view:SheetWorkbench):MenuAction {
     ensureLocal();
     const target=localData.current();
     if(!target)return;
+    const initialTarget=target;
     const dialog=element('dialog','sheet-settings sheet-pdf-import');
     dialog.setAttribute('aria-label',label);dialog.style.inlineSize='min(740px,94vw)';
     const form=element('div','sheet-local-body sheet-range-fields'),footer=element('div','sheet-settings-actions');
@@ -175,7 +176,7 @@ export function sheetPdfImport(view:SheetWorkbench):MenuAction {
       try{
         const result=await previewPdfTables(preview,source,range.value,total,t);
         if(signal.aborted||token!==generation)return;
-        const {content}=await preview(target!.id,{view:'sheet-organization'});
+        const {content}=await preview(initialTarget.id,{view:'sheet-organization'});
         if(signal.aborted||token!==generation)return;
         output=result;output.tables.forEach(show);
         caption.value=outputName(records(content.sheets),t('PDF 表格','PDF tables'));
@@ -197,9 +198,9 @@ export function sheetPdfImport(view:SheetWorkbench):MenuAction {
           const url=URL.createObjectURL(blob),link=element('a');
           link.href=url;link.download=output.filename;link.click();window.setTimeout(()=>URL.revokeObjectURL(url),30000);
         }else{
-          const {document:book,content}=await preview(target!.id,{view:'sheet-organization'});
+          const {document:book,content}=await preview(initialTarget.id,{view:'sheet-organization'});
           const state=localData.current();
-          if(!state||state.id!==target!.id||state.revision!==target!.revision||book.revision!==state.revision)
+          if(!state||state.id!==initialTarget.id||state.revision!==initialTarget.revision||book.revision!==state.revision)
             throw new Error(t('工作簿已更改，请重新打开转换窗口','Workbook changed. Reopen the converter.'));
           const commands=pdfTableCommands(output.tables.filter((_,i)=>selected.has(i)),caption.value,content,t);
           await tools.dispatch({kind:'document.batch',commands});

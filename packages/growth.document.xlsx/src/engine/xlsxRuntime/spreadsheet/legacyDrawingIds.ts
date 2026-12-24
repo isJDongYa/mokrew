@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import { isDeepStrictEqual } from 'node:util';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -10,7 +11,7 @@ import { selectedXlsxVmlShapes } from './legacyDrawingValidation.js';
 import type { XmlElement } from './xmlMappedFields.js';
 
 type Entries = Map<string, Uint8Array>;
-const attr=(node:XmlElement,key:string,uri='')=>getOoxmlAttribute(node,uri,key) as string|undefined;
+const attr=(node:XmlElement,key:string,uri='')=>getOoxmlAttribute(node,uri,key);
 const set=(node:XmlElement,key:string,value:string)=>setOoxmlAttribute(node,ooxmlName('',key,''),value);
 const vmlId=(number:number)=>'_x0000_s'+number;
 const numberOf=(spid?:string)=>Number(/^_x0000_s([1-9]\d*)$/u.exec(spid??'')?.[1]);
@@ -36,7 +37,7 @@ function layout(v:string,o:string,data:string) {
 export function isGeneratedIdMap(node:XmlElement) {
     if(node.kind!=='element'||node.name.namespaceUri!==office||node.name.localName!=='shapelayout')return false;
     const map=firstOoxmlElement(node,office,'idmap');
-    const data=map&&declared(map as XmlElement).join(',');
+    const data=map&&declared(map).join(',');
     return !!data&&isDeepStrictEqual(node,layout('v','o',data));
 }
 export function scopedPrefix(root:XmlElement, namespace:string, wanted:string) {
@@ -50,7 +51,7 @@ export function scopedPrefix(root:XmlElement, namespace:string, wanted:string) {
 function writeMap(root:XmlElement,groups:Set<number>,copy:boolean) {
     const data=[...groups].join(',');
     const layouts=childOoxmlElements(root,office,'shapelayout');
-    const maps=(layouts as XmlElement[]).flatMap((item:XmlElement)=>childOoxmlElements(item,office,'idmap'));
+    const maps=(layouts).flatMap((item:XmlElement)=>childOoxmlElements(item,office,'idmap'));
     if(layouts.length>1||maps.length>1)throw Error('绘图编号映射不明确，无法添加对象。');
     if(maps.length) {
         const current=attr(maps[0] as XmlElement,'data')??'';
@@ -62,7 +63,7 @@ function writeMap(root:XmlElement,groups:Set<number>,copy:boolean) {
         return;
     }
     const fresh=layout(scopedPrefix(root,vml,'v'),scopedPrefix(root,office,'o'),data);
-    if(layouts.length)layouts[0]!.children.unshift(fresh.children[0]!);
+    if(layouts.length)itemAt(layouts, 0).children.unshift(itemAt(fresh.children, 0));
     else root.children.unshift(fresh);
 }
 
@@ -76,8 +77,8 @@ export function legacyIds(entries:Entries,sheetPart:string,part:string,root:XmlE
         if(here)used.add(id);
         else other.add(key);
     };
-    const scan=(tree:unknown,here:boolean)=>{
-        visitOoxmlElements(tree as OoxmlElementSource,(item:XmlElement)=>{
+    const scan=(tree:OoxmlElementSource,here:boolean)=>{
+        visitOoxmlElements(tree,(item:XmlElement)=>{
             const {namespaceUri:uri,localName:name}=item.name;
             if(uri===office&&name==='idmap') {
                 for(const block of declared(item))(here?local:other).add(block);
@@ -103,7 +104,7 @@ export function legacyIds(entries:Entries,sheetPart:string,part:string,root:XmlE
     scan(root,true);
     const sheet=readXlsxPartTree(entries,sheetPart);
     for(const name of ['control','oleObject'])for(const node of findOoxmlElements(sheet,ns.spreadsheetml,name))
-        reserve(Number(attr(node as XmlElement,'shapeId')),true);
+        reserve(Number(attr(node,'shapeId')),true);
     if(copy) {
         for(const group of local)other.add(group);
         local.clear();
@@ -149,28 +150,29 @@ export function assignCopiedLegacyIds(entries:Entries,sheetPart:string,cloned:Re
             throw Error('无法确认复制的绘图部件。');
         return link.resolvedTarget;
     };
-    const part=target(legacy as XmlElement,vmlRole),doc=readXlsxPartTree(entries,part);
+    const part=target(legacy,vmlRole),doc=readXlsxPartTree(entries,part);
     const shapes=firstOoxmlElement(doc,'','xml');
-    const records=controlSources(root).records as XmlElement[];
+    if (!shapes) throw new Error('Missing XLSX legacy drawing root');
+    const records=controlSources(root).records;
     const controls=new Map(records.map(record=>[Number(attr(record,'shapeId')),record]));
     if(controls.size!==records.length)throw Error('复制的工作表中有重复的控件编号。');
     const drawing=firstOoxmlElement(root,profile,'drawing');
-    const drawingPart=drawing&&target(drawing as XmlElement,drawingRole);
+    const drawingPart=drawing&&target(drawing,drawingRole);
     const drawingTree=drawingPart&&readXlsxPartTree(entries,drawingPart);
-    const props:XmlElement[]=(drawingTree?findOoxmlElements(drawingTree,ns.spreadsheetDrawing,'cNvPr'):[]) as XmlElement[];
+    const props:XmlElement[]=(drawingTree?findOoxmlElements(drawingTree,ns.spreadsheetDrawing,'cNvPr'):[]);
     const byId=new Map<number,XmlElement|undefined>();
     for(const item of props) {
         const id=Number(attr(item,'id'));
         byId.set(id,byId.has(id)?undefined:item);
     }
-    const next=legacyIds(entries,sheetPart,part,shapes as XmlElement,true);
+    const next=legacyIds(entries,sheetPart,part,shapes,true);
     const changed=new Map<number,number>();
     let any=false;
-    for(const shape of selectedXlsxVmlShapes(shapes!) as XmlElement[]) {
+    for(const shape of selectedXlsxVmlShapes(shapes)) {
         const client=firstOoxmlElement(shape,excel,'ClientData');
         const number=numberOf(getXlsxVmlShapeId(shape));
         if(!client||!cluster(number))continue;
-        const kind=attr(client as XmlElement,'ObjectType')?.toLowerCase();
+        const kind=attr(client,'ObjectType')?.toLowerCase();
         const note=kind==='note';
         const record=controls.get(number);
         if(!note&&(!record||!kind||!passiveTypes.has(kind)))continue;
@@ -181,7 +183,7 @@ export function assignCopiedLegacyIds(entries:Entries,sheetPart:string,cloned:Re
             const form=firstOoxmlElement(settings,propertyNamespace,'formControlPr');
             const host=byId.get(number);
             const compat=host?findOoxmlElements(host,ns.drawing2010,'compatExt'):[];
-            if(!form||attr(form as XmlElement,'objectType')?.toLowerCase()!==kind||!host||
+            if(!form||attr(form,'objectType')?.toLowerCase()!==kind||!host||
                 compat.length!==1||attr(compat[0] as XmlElement,'spid')!==vmlId(number))
                 throw Error('控件的工作表、图形和绘图编号不一致，无法安全复制。');
             set(record,'shapeId',String(id));
@@ -195,12 +197,12 @@ export function assignCopiedLegacyIds(entries:Entries,sheetPart:string,cloned:Re
     }
     if(!any)return;
     writeXlsxPartTree(entries,part,doc);
-    if(changed.size) {
-        for(const key of ['stCxn','endCxn'])for(const ref of findOoxmlElements(drawingTree as ReturnType<typeof readXlsxPartTree>,ns.drawingml,key)) {
-            const value=changed.get(Number(attr(ref as XmlElement,'id')));
-            if(value)set(ref as XmlElement,'id',String(value));
+    if(changed.size && drawingTree && drawingPart) {
+        for(const key of ['stCxn','endCxn'])for(const ref of findOoxmlElements(drawingTree,ns.drawingml,key)) {
+            const value=changed.get(Number(attr(ref,'id')));
+            if(value)set(ref,'id',String(value));
         }
-        writeXlsxPartTree(entries,drawingPart!,drawingTree as Parameters<typeof writeXlsxPartTree>[2]);
+        writeXlsxPartTree(entries,drawingPart,drawingTree);
         writeXlsxPartTree(entries,sheetPart,sheet);
     }
 }

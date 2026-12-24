@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -107,7 +108,7 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
   let settings={caseSensitive:saved.caseSensitive===true,sortMethod:stringValue(saved.sortMethod)||'none'};
   const more=button(t('选项','Options'),()=>sortPreferences(t,settings,value=>{settings=value}));
   const add=textButton(t('添加条件','Add Level'),()=>insert(fresh()),'plus');
-  const copy=textButton(t('复制条件','Copy Level'),()=>insert({...levels[selected]!}),'copy');
+  const copy=textButton(t('复制条件','Copy Level'),()=>insert({...itemAt(levels, selected)}),'copy');
   const remove=textButton(t('删除条件','Delete Level'),()=>{
     levels.splice(selected,1);
     if(!levels.length)levels.push(fresh());
@@ -127,7 +128,8 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
     if(selected+delta<0||selected+delta>=levels.length)return;
     const [level]=levels.splice(selected,1);
     selected+=delta;
-    levels.splice(selected,0,level!);
+    if(!level)return;
+    levels.splice(selected,0,level);
     draw(true);
   }
   function highlight(i:number){
@@ -150,7 +152,7 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
     source.disabled=true;
     pending.then(values=>{
       if(!source.isConnected)return;
-      const choices=Array.isArray(values[field])?(values[field] as string[]).slice():[];
+      const choices=isList(values[field])?(values[field] as string[]).slice():[];
       if(level.source&&!choices.includes(level.source))choices.unshift(level.source);
       if(!choices.length){
         source.add(new Option(t('无可用项目','No available items'),''));
@@ -161,7 +163,7 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
         if(field!=='icons')option.style.backgroundColor=choice;
         source.add(option);
       }
-      level.source=source.value=level.source||choices[0]!;
+      level.source=source.value=level.source||itemAt(choices, 0);
       source.disabled=false;
       const swatch=()=>{
         level.source=source.value;
@@ -169,7 +171,7 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
       };
       source.onchange=swatch;
       swatch();
-    }).catch(reason=>{
+    }).catch((reason: unknown)=>{
       cache.delete(id);
       if(source.isConnected)error.textContent=String(reason);
     });
@@ -224,7 +226,8 @@ export function openSheetSort(app:Workbench,options:DialogSort) {
           level.order='ascending';
           level.list=level.list||' ';
           rebuild();
-          const custom=order.querySelector('input')!;
+          const custom=order.querySelector('input');
+          if (!custom) throw new Error('Missing worksheet sort input');
           custom.focus();custom.select();
         }else{level.list='';level.order=direction.value;rebuild()}
       };

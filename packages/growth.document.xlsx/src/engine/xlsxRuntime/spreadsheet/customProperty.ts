@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxWorksheetCustomPropertyModel, XlsxWorksheetCustomPropertyParseContext } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
@@ -53,7 +54,8 @@ export function parseXlsxWorksheetCustomProperties(entries: OoxmlArchiveEntries,
         const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, partPath);
         if (!contentType)
             throw new Error(`XLSX custom property content type is missing: ${partPath}`);
-        const bytes = entries.get(partPath)!;
+        const bytes = entries.get(partPath);
+        if (!bytes) throw new Error('Missing XLSX custom property part');
         if (bytes.byteLength > MAX_WORKSHEET_CUSTOM_PROPERTY_BYTES) {
             throw new RangeError(`XLSX custom property ${name} exceeds ${MAX_WORKSHEET_CUSTOM_PROPERTY_BYTES} bytes`);
         }
@@ -68,7 +70,7 @@ export function parseXlsxWorksheetCustomProperties(entries: OoxmlArchiveEntries,
             sha256: sha256Hex(bytes),
             // P1 §12.3.5 permits arbitrary data. Classify by the declared
             // media type only; the application payload is never evaluated.
-            storage: /(?:\/|\+)xml$/iu.test(contentType.split(';', 1)[0]!.trim()) ? 'opaque-xml' : 'opaque-binary',
+            storage: /(?:\/|\+)xml$/iu.test(itemAt(contentType.split(';', 1), 0).trim()) ? 'opaque-xml' : 'opaque-binary',
             execution: 'inert-never-execute',
         });
     });

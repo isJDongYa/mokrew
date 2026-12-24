@@ -1,9 +1,10 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 
 export const isSheetRecord = (value: unknown): value is Fields =>
-  value !== null && typeof value === 'object' && !Array.isArray(value);
+  value !== null && typeof value === 'object' && !isList(value);
 
-export const isSheetList = (value: unknown): value is unknown[] => Array.isArray(value);
+export const isSheetList = (value: unknown): value is unknown[] => isList(value);
 export const isStringList = (value: unknown): value is string[] =>
   isSheetList(value) && value.every(item => typeof item === 'string');
 export const isNumberList = (value: unknown): value is number[] =>

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {parseXlsxCellRangeReference,parseXlsxCellReference} from '../spreadsheet/cellReference.js';
 
 // The long-identifier rule appends a non-numeric suffix before
@@ -9,9 +10,9 @@ export function duplicateExpression(expression:unknown) {
   const match=pattern.exec(expression);
   if(!match)return;
   try{
-    const area=parseXlsxCellRangeReference(match[1]!.replaceAll('$',''));
-    parseXlsxCellReference(match[2]!);
-    return {area,anchor:match[2]!.toUpperCase()};
+    const area=parseXlsxCellRangeReference(itemAt(match,1).replaceAll('$',''));
+    parseXlsxCellReference(itemAt(match,2));
+    return {area,anchor:itemAt(match,2).toUpperCase()};
   }catch{return}
 }
 

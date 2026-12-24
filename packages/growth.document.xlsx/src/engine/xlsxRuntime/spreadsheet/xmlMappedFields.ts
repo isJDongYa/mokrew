@@ -1,3 +1,5 @@
+import { xlsxInlineText } from './richText.js';
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, inspectXlsxPartTree } from '../opc/partTrees.js';
 import { decodeOoxmlXmlSource, parseOoxmlXml, serializeOoxmlXml, getOoxmlAttribute, childOoxmlElements,
@@ -18,7 +20,7 @@ type Binding = { name: string; part: string; sheet: string; sheetId: string; typ
 type XmlMap = { id: string; name: string; part: string; schemaId: string; rootName: string; namespace: string;
   bindings: Binding[]; error?: string; schema?: XmlElement; namespaces: Map<string,string> };
 type Value = string | number | boolean | null;
-type LocalCell = { reference: string; content?: { kind: string; value?: unknown; index?: number; iso?: string }; formula?: unknown };
+type LocalCell = { reference: string; content?: import('./calculationTypes.js').CellContent; formula?: unknown };
 type Workbook = { worksheets: ReadonlyMap<string,{name: string; partPath: string; cells: readonly LocalCell[]}>;
   sharedStrings: readonly { text?: string }[] };
 const xsdNamespace = 'http://www.w3.org/2001/XMLSchema';
@@ -28,9 +30,9 @@ const qNamePattern = '(?:'+localNamePattern+':)?'+localNamePattern;
 const qName = new RegExp('^'+qNamePattern+'$','u');
 const where = new RegExp('\\[\\s*@\\s*('+qNamePattern+')\\s*=\\s*([\'"])(.*?)\\2\\s*\\]$','u');
 
-const attr = (node: XmlElement | undefined, name: string) => getOoxmlAttribute(node,'',name) as string | undefined;
+const attr = (node: XmlElement | undefined, name: string) => getOoxmlAttribute(node,'',name);
 const children = (node: XmlElement | undefined, ns?: string, local?: string): XmlElement[] =>
-  node ? childOoxmlElements(node,ns,local) as XmlElement[] : [];
+  node ? childOoxmlElements(node,ns,local) : [];
 const first = (node: XmlElement | undefined, ns: string, local: string) => children(node,ns,local)[0];
 const documentRoot = (source: ReturnType<typeof parseOoxmlXml>): XmlElement | undefined =>
   (source.children as XmlElement[]).find((node: XmlElement) => node.kind === 'element');
@@ -53,7 +55,7 @@ function mapNamespaces(mapInfo: XmlElement): Map<string,string> {
     if (item.name.prefix === 'xmlns') declarations.set(item.name.localName,item.value);
   }
   const selection = attr(mapInfo,'SelectionNamespaces') ?? '';
-  for (const match of selection.matchAll(/xmlns:([^\s=]+)\s*=\s*(['"])(.*?)\2/gu)) declarations.set(match[1]!,match[3]!);
+  for (const match of selection.matchAll(/xmlns:([^\s=]+)\s*=\s*(['"])(.*?)\2/gu)) declarations.set(itemAt(match,1),itemAt(match,3));
   return declarations;
 }
 
@@ -71,7 +73,7 @@ function parsePath(xpath: string, namespaces: Map<string,string>): PathPart[] {
   const match = where.exec(xpath);
   const bare = match ? xpath.slice(0,match.index) : xpath;
   const keys = bare.startsWith('/') ? bare.slice(1).split('/') : [];
-  if (!keys.length || keys.length > 32 || keys[0]!.startsWith('@')) throw new Error('The XML binding must use an absolute path');
+  if (!keys.length || keys.length > 32 || itemAt(keys, 0).startsWith('@')) throw new Error('The XML binding must use an absolute path');
   return keys.map((key,index) => {
     const last = index === keys.length-1;
     if (key.startsWith('@')) {
@@ -79,7 +81,7 @@ function parsePath(xpath: string, namespaces: Map<string,string>): PathPart[] {
       return { name:pathName(key.slice(1),namespaces), attribute:true };
     }
     const name = pathName(key,namespaces);
-    return last && match ? { name,filter:{name:pathName(match[1]!,namespaces),value:match[3]!} } : { name };
+    return last && match ? { name,filter:{name:pathName(itemAt(match,1),namespaces),value:itemAt(match,3)} } : { name };
   });
 }
 
@@ -101,7 +103,7 @@ function checkMappedAttribute(map: XmlMap, model: XmlElement | undefined, name: 
 
 function repeatStep(map: XmlMap, path: PathPart[]) {
   const roots = children(map.schema,xsdNamespace,'element');
-  let definition = roots.find(node => attr(node,'name') === path[0]!.name.localName);
+  let definition = roots.find(node => attr(node,'name') === itemAt(path, 0).name.localName);
   const complex = (node: XmlElement | undefined) => {
     const type = attr(node,'type')?.split(':').at(-1);
     return first(node,xsdNamespace,'complexType') ??
@@ -109,7 +111,7 @@ function repeatStep(map: XmlMap, path: PathPart[]) {
   };
   let repeating: number | undefined;
   for (let index=1; index<path.length; index++) {
-    const key = path[index]!;
+    const key = itemAt(path, index);
     const model = complex(definition);
     if (key.attribute) {
       checkMappedAttribute(map,model,key.name);
@@ -171,7 +173,7 @@ function readMaps(contents: XmlElement | undefined, part: string) {
 
 function resolveMapField(map: XmlMap, xpath: string) {
   const path = parsePath(xpath,map.namespaces);
-  if (path[0]!.name.localName !== map.rootName.split(':').at(-1) || path[0]!.name.namespaceUri !== map.namespace)
+  if (itemAt(path, 0).name.localName !== map.rootName.split(':').at(-1) || itemAt(path, 0).name.namespaceUri !== map.namespace)
     throw new Error('Binding root does not match the XML map');
   return {path,repeat:repeatStep(map,path)};
 }
@@ -232,9 +234,9 @@ export function inspectXmlMapBindings(entries:Entries,model:MapGraph,inspection:
 }
 function discover(entries:Entries,sheets:Iterable<readonly [string,{name:string;partPath:string}]>,
   model:MapGraph=readXlsxPackageGraph(entries),{parts,profile}:MapInspection=inspectXlsxPackage(entries,model)):XmlMap[] {
-  const ns = profile.spreadsheetml as string;
+  const ns = profile.spreadsheetml;
   const links = (owner: string, role: string): string[] =>
-    ((model.relationshipSets.find(set=>set.sourcePart===owner)?.relationships ?? []) as readonly XmlLink[])
+    ((model.relationshipSets.find(set=>set.sourcePart===owner)?.relationships ?? []))
       .filter(link=>link.type===profile.documentRelationships+'/'+role&&link.targetMode==='Internal'&&entries.has(link.resolvedTarget))
       .map(link=>link.resolvedTarget);
   const read = (part: string) => documentRoot(processMarkupCompatibility(
@@ -298,7 +300,7 @@ function atMostOne(items: XmlElement[], xpath: string) {
 
 function parentFor(root: XmlElement, path: PathPart[], until: number, xpath: string) {
   let node: XmlElement | undefined = root;
-  for (let index=1; node && index<until; index++) node = atMostOne(matchElements(node,path[index]!),xpath);
+  for (let index=1; node && index<until; index++) node = atMostOne(matchElements(node,itemAt(path, index)),xpath);
   return node;
 }
 
@@ -306,7 +308,7 @@ function valueAt(parent: XmlElement, path: PathPart[], xpath: string) {
   let element: XmlElement | undefined = parent;
   for (const step of path) {
     if (!element) return undefined;
-    if (step.attribute) return getOoxmlAttribute(element,step.name.namespaceUri,step.name.localName) as string | undefined;
+    if (step.attribute) return getOoxmlAttribute(element,step.name.namespaceUri,step.name.localName);
     element = atMostOne(matchElements(element,step),xpath);
   }
   if (!element) return undefined;
@@ -346,8 +348,9 @@ function typedValue(raw: string | undefined,type: string,xpath: string): Value {
 }
 
 function fieldTableCells(binding: Binding) {
-  const start=sheetAddress(binding.first)!;
-  const end=sheetAddress(binding.last)!;
+  const start=sheetAddress(binding.first);
+  const end=sheetAddress(binding.last);
+  if (!start || !end) throw new Error('Invalid XLSX XML binding range');
   if (end.row-start.row+1>maxMappedCells) throw new Error('The XML mapping exceeds the '+maxMappedCells+'-cell per action limit');
   return Array.from({length:end.row-start.row+1},(_,index)=>sheetColumn(start.column)+(start.row+index));
 }
@@ -359,12 +362,14 @@ function prepareImport(map: XmlMap, encoded: unknown) {
   const changes: {kind:string;sheet:string;cell:string;value:Value}[] = [];
   const visited = new Set<string>();
   for (const binding of map.bindings) {
-    const path = binding.path!;
+    const path = binding.path;
+    if (!path?.length) throw new Error('Missing XLSX XML path');
     let values: (string|undefined)[] = [];
     if (binding.repeat===undefined) values = [valueAt(root,path.slice(1),binding.xpath)];
     else {
+      const offset=binding.repeat;
       const parent = parentFor(root,path,binding.repeat,binding.xpath);
-      if (parent) values = matchElements(parent,path[binding.repeat]!).map(element=>valueAt(element,path.slice(binding.repeat!+1),binding.xpath));
+      if (parent) values = matchElements(parent,itemAt(path, offset)).map(element=>valueAt(element,path.slice(offset+1),binding.xpath));
     }
     const cells = fieldTableCells(binding);
     if (values.length>cells.length) throw new Error('The XML data does not fit the authored table range: '+binding.first+':'+binding.last);
@@ -385,18 +390,19 @@ function lexicalValue(cell: LocalCell | undefined, workbook: Workbook, binding: 
     if (cell?.formula) throw new Error('The mapped formula does not have a cached result: '+cell.reference);
     return undefined;
   }
-  if (content.kind==='error') throw new Error('The mapped cell contains an error: '+cell!.reference);
-  if (content.kind==='sharedString') return workbook.sharedStrings[content.index!]?.text;
-  if (content.kind==='inlineString') return (content.value as {text:string}).text;
+  if (content.kind==='error') throw new Error('The mapped cell contains an error: '+cell.reference);
+  if (content.kind==='sharedString' && content.index!==undefined) return workbook.sharedStrings[content.index]?.text;
+  if (content.kind==='inlineString') return xlsxInlineText(content.value);
   if (content.kind==='date') return content.iso;
-  const raw = content.value;
+  const raw = 'value' in content ? content.value : undefined;
   if (typeof raw!=='boolean'&&typeof raw!=='number'&&typeof raw!=='string') return undefined;
   return String(typedValue(String(raw),binding.type,binding.xpath));
 }
 
 function makeExport(map: XmlMap, workbook: Workbook) {
-  const origin = map.bindings[0]!.path![0]!.name;
-  const root = ooxmlElement(origin) as XmlElement;
+  const origin = map.bindings[0]?.path?.[0]?.name;
+  if (!origin) throw new Error('Missing XLSX XML map origin');
+  const root = ooxmlElement(origin);
   const doc = { kind:'document', declaration:{version:'1.0',encoding:'UTF-8'}, children:[root] };
   const declare = (name: XmlName) => {
     if (name.prefix && name.prefix!=='xml') setOoxmlAttribute(root,ooxmlName('xmlns',name.prefix,OOXML_NAMESPACE.xmlns),name.namespaceUri);
@@ -421,12 +427,12 @@ function makeExport(map: XmlMap, workbook: Workbook) {
       repeatNodes.set(parent,items);
       known = items.get(key);
       if (known) return known;
-      known = ooxmlElement(step.name) as XmlElement;
+      known = ooxmlElement(step.name);
       items.set(key,known);
     } else {
       known = matchElements(parent,step)[0];
       if (known) return known;
-      known = ooxmlElement(step.name) as XmlElement;
+      known = ooxmlElement(step.name);
     }
     declare(step.name);
     if (step.filter) {
@@ -439,7 +445,8 @@ function makeExport(map: XmlMap, workbook: Workbook) {
   const written = new WeakMap<XmlElement,Set<string>>();
   let touched = 0;
   for (const binding of map.bindings) {
-    const path = binding.path!;
+    const path = binding.path;
+    if (!path?.length) throw new Error('Missing XLSX XML path');
     const worksheet = workbook.worksheets.get(binding.sheetId);
     for (const [row,cell] of fieldTableCells(binding).entries()) {
       if (++touched>maxMappedCells) throw new Error('The XML mapping exceeds the '+maxMappedCells+'-cell per action limit');
@@ -454,7 +461,7 @@ function makeExport(map: XmlMap, workbook: Workbook) {
           setOoxmlAttribute(node,step.name,value);
         } else node = branch(node,step,binding.repeat===index+1?row:undefined);
       }
-      if (!path.at(-1)!.attribute) {
+      if (!path.at(-1)?.attribute) {
         if (children(node).length) throw new Error('Mapped XML element must contain simple content: '+binding.xpath);
         const locations = written.get(node) ?? new Set<string>();
         if (locations.size) throw new Error('Mapped XML path reaches the same element twice: '+binding.xpath);
@@ -476,7 +483,8 @@ function makeExport(map: XmlMap, workbook: Workbook) {
 }
 
 function standaloneSchema(map: XmlMap) {
-  const schema = cloneOoxmlNode(map.schema!);
+  if (!map.schema) throw new Error('Missing XLSX XML map schema');
+  const schema = cloneOoxmlNode(map.schema);
   const external = new Set(['include','import','redefine','override']);
   const inspect = (node: XmlElement): void => {
     if (node.name.namespaceUri===xsdNamespace && external.has(node.name.localName))
@@ -504,7 +512,8 @@ export async function readXlsxXmlMap(entries: Entries, workbook: Workbook, reque
   const { validateEmbeddedXmlSchema } = await import('@mokrew/document/opc/ooxml/schemaValidation');
   if (request.action==='import') {
     const planned = prepareImport(selected,request.base64);
-    validateEmbeddedXmlSchema(schema,decodeOoxmlXmlSource(Buffer.from(request.base64 as string,'base64')));
+    if(typeof request.base64!=='string') throw new TypeError('Expected base64 XML data');
+    validateEmbeddedXmlSchema(schema,decodeOoxmlXmlSource(Buffer.from(request.base64,'base64')));
     return planned;
   }
   if (request.action==='export') {

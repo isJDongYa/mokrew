@@ -39,7 +39,8 @@ export function recalculateXlsxWorkbook(entries: Map<string, Uint8Array>, option
             throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
         const active = usesAlternateGrid(root) ? activeGrid(root, inspection.profile.spreadsheetml, false) : undefined;
         const sheetData = active?.data ?? firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
-        for (const row of resolveXlsxRows(sheetData!, inspection.profile.spreadsheetml)) {
+        if (!sheetData) throw new Error('XLSX worksheet sheetData is missing');
+        for (const row of resolveXlsxRows(sheetData, inspection.profile.spreadsheetml)) {
           for (const {element:cell, address:reference} of resolveXlsxCells(row.element, row.index, inspection.profile.spreadsheetml)) {
             if (!firstOoxmlElement(cell, inspection.profile.spreadsheetml, 'f'))
                 continue;
@@ -94,14 +95,16 @@ function writeFormulaCache(view: OoxmlXmlElement, namespaceUri: string, result: 
     const cache = cacheEncoding(result);
     setOoxmlAttribute(cell, ooxmlName('', 't', ''), cache.type);
     if (existingInline) {
-        const parent = physicalParent(cell, existingInline)!;
+        const parent = physicalParent(cell, existingInline);
+        if (!parent) throw new Error('XLSX cell child has no XML parent');
         parent.children.splice(parent.children.indexOf(existingInline), 1);
     }
     if (existingValue) {
         if (existingValue.children.some((child) => child.kind === 'element'))
             throw new Error('Cannot overwrite structured XLSX formula cache content');
         if (cache.value === undefined) {
-            const parent = physicalParent(cell, existingValue)!;
+            const parent = physicalParent(cell, existingValue);
+            if (!parent) throw new Error('XLSX cell child has no XML parent');
             parent.children.splice(parent.children.indexOf(existingValue), 1);
             return;
         }
@@ -113,7 +116,8 @@ function writeFormulaCache(view: OoxmlXmlElement, namespaceUri: string, result: 
     }
     if (cache.value === undefined) return;
     const formula = sourceChild(view, namespaceUri, 'f', active);
-    const owner = formula ? physicalParent(cell, formula)! : cell;
+    const owner = formula ? physicalParent(cell, formula) : cell;
+    if (!owner) throw new Error('XLSX cell child has no XML parent');
     const prefix = cell.name.prefix;
     const valueElement = ooxmlElement(ooxmlName(prefix, 'v', namespaceUri), [], [
         { kind: 'text', value: cache.value },
@@ -140,7 +144,8 @@ export function writeXlsxFormulaCaches(entries: Map<string, Uint8Array>,
     let omittedSpill = false;
     const errors = prepareFieldErrorCaches(entries,inspection,edits.flatMap(edit=>edit.fieldError?[edit.fieldError]:[]));
     function writeResult(view: OoxmlXmlElement,update: CacheWrite,active?: ProjectedGrid) {
-        if (update.fieldError) errors!.bind(active?.original(view) ?? view,update.fieldError);
+        if (update.fieldError && !errors) throw new Error('XLSX field error binding is missing');
+        if (errors && update.fieldError) errors.bind(active?.original(view) ?? view,update.fieldError);
         const result:FormulaValue = update.fieldError ? {kind:'error',code:'#VALUE!'} : update.result;
         writeFormulaCache(view,namespace,result,update.arrayFollower,active);
     }
@@ -150,8 +155,9 @@ export function writeXlsxFormulaCaches(entries: Map<string, Uint8Array>,
         if (!sheet) continue;
         const document = readXlsxPartTree(entries, sheet.partPath);
         const root = document.children.find(node => node.kind === 'element');
+        if (!root) throw new Error('Missing XLSX worksheet root');
         const active = usesAlternateGrid(root) ? activeGrid(root, namespace, false) : undefined;
-        const sheetData = active?.originalData ?? firstOoxmlElement(root!, namespace, 'sheetData');
+        const sheetData = active?.originalData ?? firstOoxmlElement(root, namespace, 'sheetData');
         if (!sheetData) throw new Error('XLSX worksheet sheetData is missing');
         const results = new Map(updates.map(edit => [edit.reference, edit]));
         let removed=false;
@@ -165,7 +171,8 @@ export function writeXlsxFormulaCaches(entries: Map<string, Uint8Array>,
                 if (update.restoreDynamic && formula) {
                     if (getOoxmlAttribute(cell, undefined, 'cm') !== undefined)
                         throw new Error('Cannot replace existing cell metadata on a recovered dynamic array');
-                    setOoxmlAttribute(cell, ooxmlName('', 'cm', ''), String(restored!.cellMetadataIndex));
+                    if (!restored) throw new Error('Missing XLSX dynamic array metadata');
+                    setOoxmlAttribute(cell, ooxmlName('', 'cm', ''), String(restored.cellMetadataIndex));
                     if (update.metadataOnly) {
                         results.delete(reference);
                         continue;
@@ -176,7 +183,8 @@ export function writeXlsxFormulaCaches(entries: Map<string, Uint8Array>,
                     omittedSpill ||= requiresSpillRecalculation(update.result);
                     writeResult(view,update,active);
                     if (update.retireFollower && !formula && xlsxCellHasNoSemanticContent(cell)) {
-                        const parent = active ? physicalParent(active.original(row.element) ?? row.element,cell)! : row.element;
+                        const parent = active ? physicalParent(active.original(row.element) ?? row.element,cell) : row.element;
+                        if (!parent) throw new Error('XLSX cell child has no XML parent');
                         const next = rowCells[index+1];
                         // Positionless cells derive their column from the preceding
                         // physical cell. Pin that address before dropping its neighbor.

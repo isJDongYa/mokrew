@@ -1,3 +1,5 @@
+import { xlsxInlineText } from '../spreadsheet/richText.js';
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAxes, sheetColumn, sheetLimits, sheetRange, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { cellOffset, rowOffset } from './gridIndex.js';
@@ -16,7 +18,7 @@ type FillSheet = {
   opaqueSource?:boolean; format?:SheetLayout; columnRanges?:SheetLayout['columns'];
   rows:readonly {index:number;hidden?:boolean;height?:number}[];
   cells:readonly (Address & {reference:string; formula?:{text?:string;kind:string}; formulaMembership?:unknown;
-    metadata?:unknown; content?:{kind:string;value?:unknown;iso?:string;index?:number;code?:string}})[];
+    metadata?:unknown; content?: import('../spreadsheet/calculationTypes.js').CellContent})[];
   cellPresentations?:ReadonlyMap<string,{effectiveStyleIndex:number;resolvedStyle?:{numberFormat?:{code?:string}}}>;
 };
 type FillWorkbook = {
@@ -47,8 +49,8 @@ function fillAxis(first:number, last:number, start:number, end:number, visible:(
     if (i<start) before++;
     else if (i<=end) seeds.push(i);
   }
-  const ordinal = (index:number) => positions.get(index)! - before;
-  return {seeds,ordinal,at:(index:number)=>seeds[(ordinal(index)%seeds.length+seeds.length)%seeds.length]!};
+  const ordinal = (index:number) => (positions.get(index)??index) - before;
+  return {seeds,ordinal,at:(index:number)=>itemAt(seeds, (ordinal(index)%seeds.length+seeds.length)%seeds.length)};
 }
 
 function dateValue(seed: number, dateSystem: '1900'|'1904', step: number, unit: unknown): number {
@@ -81,7 +83,7 @@ function dateValue(seed: number, dateSystem: '1900'|'1904', step: number, unit: 
   const month = months-year*12+1;
   const leap = year%4===0 && (year%100!==0 || year%400===0) || year===1900 && dateSystem==='1900';
   const monthDays = [31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
-  return xlsxDateTimeToSerial({year,month,day:Math.min(date.day,monthDays[month-1]!)},dateSystem) + seed%1;
+  return xlsxDateTimeToSerial({year,month,day:Math.min(date.day,itemAt(monthDays, month-1))},dateSystem) + seed%1;
 }
 
 function cellAt(rows: Rows, point: Address): Cell | undefined {
@@ -110,9 +112,9 @@ function sequence(seeds: (Cell | undefined)[]): ((index: number) => number | str
   const raw = seeds.map(cell => cell?.textKind === 'number' ? Number(cell.rawValue) : cell?.rawValue);
   if (raw.every(value => typeof value === 'number' && Number.isFinite(value))) {
     const values = raw as number[];
-    const first = values[0]!;
+    const first = itemAt(values, 0);
     if (values.length === 1 && seeds[0]?.temporal?.kind === 'time') return;
-    const step = values.length > 1 ? values[1]!-first : 1;
+    const step = values.length > 1 ? itemAt(values, 1)-first : 1;
     if (values.every((value,index) => Math.abs(value-(first+index*step)) <= 1e-10*Math.max(1,Math.abs(value)))) {
       return index => Number((first+step*index).toPrecision(15));
     }
@@ -121,12 +123,12 @@ function sequence(seeds: (Cell | undefined)[]): ((index: number) => number | str
     const matches = raw.map(value => /^(.*?)(\d+)$/u.exec(String(value)));
     const first = matches[0];
     if (!first || matches.some(match => !match || match[1] !== first[1])) return;
-    const values = matches.map(match => Number(match![2]));
-    const initial = values[0]!;
-    const step = values.length > 1 ? values[1]!-initial : 1;
+    const values = matches.map(match => Number(match?.[2]));
+    const initial = itemAt(values, 0);
+    const step = values.length > 1 ? itemAt(values, 1)-initial : 1;
     if (values.every((value,index) => Number.isSafeInteger(value) && value === initial+index*step)) return index => {
       const value = initial+index*step;
-      return first[1]! + (value < 0 ? '-' : '') + String(Math.abs(value)).padStart(first[2]!.length,'0');
+      return itemAt(first,1) + (value < 0 ? '-' : '') + String(Math.abs(value)).padStart(itemAt(first,2).length,'0');
     };
   }
 }
@@ -241,7 +243,7 @@ function seriesFill(rows:Rows,sheet:string,target:Range,dateSystem:'1900'|'1904'
     const indices:number[]=[];
     for(let i=target.start[along];i<=target.end[along];i++)if(visible(i))indices.push(i);
     if(!indices.length)continue;
-    const seedAt=indices[0]!;
+    const seedAt=itemAt(indices, 0);
     const seed=cellAt(rows,point(seedAt));
     if(automatic){
       const cells:(Cell|undefined)[]=[];
@@ -251,8 +253,8 @@ function seriesFill(rows:Rows,sheet:string,target:Range,dateSystem:'1900'|'1904'
         cells.push(c);
       }
       if(!cells.length||cells.length===indices.length)continue;
-      const line={...target,start:point(seedAt),end:point(indices.at(-1)!)};
-      const source={...line,end:point(indices[cells.length-1]!)};
+      const line={...target,start:point(seedAt),end:point(itemAt(indices,indices.length-1))};
+      const source={...line,end:point(itemAt(indices, cells.length-1))};
       const fill=planGestureFill(rows,sheet,source,line,visibleRow,visibleColumn,true,'all');
       for(const command of fill){
         push(command);
@@ -392,15 +394,15 @@ export function planXlsxAstFill(ast:FillWorkbook, request:DocumentFields) {
     const row:Row={index,cells:[]};
     const start={row:index,column:Math.max(1,area.start.column-1)};
     for (let i=cellOffset(sheet.cells,start);i<sheet.cells.length;i++) {
-      const cell=sheet.cells[i]!;
+      const cell=itemAt(sheet.cells, i);
       if (cell.row!==index || cell.column>area.end.column+1) break;
       const content=cell.content;
       const override=overrides.findLast(edit=>covers(edit.range,cell));
       const code=override?.format.source ?? sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.numberFormat?.code;
       const date=content?.kind==='date' && content.iso;
       const rawValue=content?.kind==='sharedString' ? ast.sharedStrings?.[content.index ?? -1]?.text :
-        content?.kind==='inlineString' ? (content.value as {text:string}).text :
-        content?.kind==='error' ? content.code : date ? xlsxIsoDateSerial(date,dateSystem) : content?.value;
+        content?.kind==='inlineString' ? xlsxInlineText(content.value) :
+        content?.kind==='error' ? content.code : date ? xlsxIsoDateSerial(date,dateSystem) : content && 'value' in content ? content.value : undefined;
       const textKind=date ? 'number' : ['inlineString','formulaString','sharedString'].includes(content?.kind ?? '') ? 'text' : content?.kind;
       const temporal=content?.kind==='number' && code ? xlsxCellDisplayPresentation(content,code,dateSystem).temporal : undefined;
       row.cells.push({row:index,column:cell.column,rawValue,textKind,temporal,

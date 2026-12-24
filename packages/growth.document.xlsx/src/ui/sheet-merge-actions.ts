@@ -86,8 +86,8 @@ export function askMerge(app:Workbench,key:MergeCase,detail:string,normal:string
   let other=key==='column'||key==='columns';
   function choose(value:boolean){
     other=value;
-    a!.setAttribute('aria-pressed',String(!value));
-    b!.setAttribute('aria-pressed',String(value));
+    a?.setAttribute('aria-pressed',String(!value));
+    b?.setAttribute('aria-pressed',String(value));
   }
   choose(other);
   const actions=element('div','actions');

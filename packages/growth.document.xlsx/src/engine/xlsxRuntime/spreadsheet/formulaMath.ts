@@ -16,7 +16,9 @@ const unary = new Map<string, (value: number) => number>([
   ['FISHER', Math.atanh], ['FISHERINV', Math.tanh],
 ]);
 type MathValue = number | '#DIV/0!' | '#VALUE!' | '#NUM!';
-type Operation = { min: number; max: number; run: (first: number, second: number) => MathValue };
+type Operation =
+  | { min: 1; max: 2; run: (first: number, second?: number) => MathValue }
+  | { min: 2; max: 2; run: (first: number, second: number) => MathValue };
 const binary = new Map<string, Operation>([
   ['ATAN2', { min: 2, max: 2, run: (x, y) => x === 0 && y === 0 ? '#DIV/0!' : Math.atan2(y, x) }],
   ['POWER', { min: 2, max: 2, run: (base, exponent) => base === 0 && exponent < 0 ? '#DIV/0!' : base ** exponent }],
@@ -53,7 +55,9 @@ export function evaluateXlsxMath(name: string, values: (number | undefined)[]): 
   const pair = binary.get(name);
   if (!pair) return;
   if (first === undefined || values.length < pair.min || values.length > pair.max || values.includes(undefined)) return '#VALUE!';
-  const result = pair.run(first, values[1]!);
+  const second = values[1];
+  const result = pair.min === 1 ? pair.run(first, second) :
+    second === undefined ? '#VALUE!' : pair.run(first, second);
   return typeof result === 'number' ? finite(result) : result;
 }
 
@@ -129,11 +133,11 @@ function gcd(left: number, right: number): number {
 }
 
 function commonFactor(name: string, values: (number | undefined)[]): MathValue {
-  if (!values.length || values.some(value => value === undefined)) return '#VALUE!';
+  if (!values.length || !values.every(value => value !== undefined)) return '#VALUE!';
   let result = name === 'GCD' ? 0 : 1;
   for (const item of values) {
-    const value = Math.trunc(item!);
-    if (item! < 0 || value >= 2 ** 53) return '#NUM!';
+    const value = Math.trunc(item);
+    if (item < 0 || value >= 2 ** 53) return '#NUM!';
     result = name === 'GCD' ? gcd(result, value) : !value || !result ? 0 : result / gcd(result, value) * value;
     if (result >= 2 ** 53) return '#NUM!';
   }

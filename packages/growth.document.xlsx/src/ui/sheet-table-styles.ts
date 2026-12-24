@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -9,7 +10,7 @@ const entries=families.flatMap(([family,count])=>Array.from({length:count},(_,i)
 const neutral='#292929';
 
 function tableTiles(style:Fields,colors:string[]){
-  const color=(i:number)=>i===0?neutral:colors[i-1]!;
+  const color=(i:number)=>i===0?neutral:itemAt(colors, i-1);
   const swatch=(entry:typeof entries[number],press:(name:string)=>void)=>{
     const {family,variant,accent,name}=entry;
     const item=button(name,()=>press(name),undefined,'sheet-table-sample');
@@ -124,7 +125,7 @@ export function tableStyleTools(tools:OfficeTools, style:Fields, colors:string[]
       });
       items.splice(4,0,clear(select));
       grid.replaceChildren(...items);
-      const first=sorted.find(entry=>entry===current&&entry.accent===i)??sorted[0]!;
+      const first=sorted.find(entry=>entry===current&&entry.accent===i)??itemAt(sorted, 0);
       void show(first.name);
     };
     const extras=element('div','sheet-table-more');

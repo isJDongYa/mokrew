@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxSequenceOfReferences } from './cellReference.js';
 import type { XmlElement as Element } from './xmlMappedFields.js';
@@ -11,8 +12,8 @@ const known=new Map([
   ['dataValidations','{CCE6A557-97BC-4B89-ADB6-D9C93CAAB3DF}'],
   ['sparklineGroups','{05C60535-1F16-4FD2-B633-F4F36F0B64E0}'],
 ]);
-const children=(e:Element|undefined,ns?:string,key?:string)=>e?childOoxmlElements(e,ns,key) as Element[]:[];
-const attr=(e:Element,key:string)=>getOoxmlAttribute(e,'',key) as string|undefined;
+const children=(e:Element|undefined,ns?:string,key?:string)=>e?childOoxmlElements(e,ns,key):[];
+const attr=(e:Element,key:string)=>getOoxmlAttribute(e,'',key);
 const text=(e:Element)=>e.children.map(c=>c.kind==='text'||c.kind==='cdata'?c.value:'').join('').trim();
 function invalid(message:string):never{throw new Error('XLSX worksheet extension: '+message)}
 function flag(e:Element,key:string){
@@ -29,10 +30,10 @@ function marker(rule:Element,ns:string){
   const extensions=children(children(rule,ns,'extLst')[0],ns,'ext')
     .filter(e=>attr(e,'uri')?.toUpperCase()===refUri||children(e,x14,'id').length);
   if(!extensions.length)return;
-  const ext=extensions[0]!,ids=children(ext,x14,'id');
+  const ext=itemAt(extensions, 0),ids=children(ext,x14,'id');
   if(extensions.length!==1||attr(ext,'uri')?.toUpperCase()!==refUri||ids.length!==1||children(ids[0]).length)
     return invalid('expected one x14:id on a cfRule extension');
-  return guid(text(ids[0]!));
+  return guid(text(itemAt(ids, 0)));
 }
 function reference(node:Element){
   const kind=node.name.localName;
@@ -97,14 +98,14 @@ export function ruleExtensionDetails(root:Element,payload:Element,uri:string|und
       if(scopes.length>1)invalid('duplicate conditional formatting sqref');
       const scope=scopes[0]?parseXlsxSequenceOfReferences(text(scopes[0])):undefined;
       const entries=children(group,x14,'cfRule');
-      if(entries.length&&scopes.length&&group.children.indexOf(scopes[0]!)<group.children.indexOf(entries.at(-1)!))
+      if(entries.length&&scopes.length&&group.children.indexOf(itemAt(scopes, 0))<group.children.indexOf(itemAt(entries,entries.length-1)))
         invalid('conditional formatting sqref precedes cfRule');
       for(const rule of entries){
         const id=attr(rule,'id'),type=attr(rule,'type'),value=attr(rule,'priority');
         const priority=value===undefined?undefined:Number(value);
         if(id!==undefined)guid(id);
         if(priority!==undefined){
-          if(!/^\+?\d+$/u.test(value!.trim())||priority<1||priority>2147483647||priorities.has(priority))
+          if(!/^\+?\d+$/u.test((value??'').trim())||priority<1||priority>2147483647||priorities.has(priority))
             invalid('invalid or duplicate conditional formatting priority '+value);
           priorities.add(priority);
         }

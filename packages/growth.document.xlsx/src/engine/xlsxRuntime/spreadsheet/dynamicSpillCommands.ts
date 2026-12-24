@@ -103,7 +103,7 @@ export function prepareXlsxSpillCommand<T extends SpillCommand>(ast: Spreadsheet
         // A stored scalar can have the same expression as a new spill.
         // Reconfirming it must not adopt adjacent cells.
         if (formula.kind === 'normal' && !(prior?.kind === 'normal' && prior.text === text)) {
-            let tree;
+            let tree: ReturnType<typeof parseXlsxFormula> | undefined;
             try {
                 tree = parseXlsxFormula(text);
             } catch { /* The formula editor reports the original syntax error. */ }

@@ -73,7 +73,7 @@ type Arity = {minimumArguments:number;maximumArguments:number};
 const signatures = new Map<string,Readonly<Arity>>();
 for (const line of definitions.trim().split('\n')) {
   const [range,...names] = line.split(' ');
-  const [first,last] = range!.split(':');
+  const [first,last] = (range??'').split(':');
   const limits = Object.freeze({minimumArguments:Number(first),maximumArguments:Number(last ?? first)});
   for (const name of names) {
     if (signatures.has(name)) throw new Error('Duplicate XLSX signature '+name);

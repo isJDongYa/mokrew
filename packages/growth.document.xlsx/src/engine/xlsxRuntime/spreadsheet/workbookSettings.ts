@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { attr, children, structure, text, type Element } from './linkedExtension.js';
 import type { SourceFeature } from './sourceExtensionHost.js';
@@ -34,7 +35,8 @@ export function workbookSettings(workbook: Element): SourceFeature[] {
   const pending = [workbook];
   const fail = (): never => {throw new Error('invalid workbook settings extension host')};
   while (pending.length) {
-    const parent = pending.pop()!;
+    const parent = pending.pop();
+    if (!parent) break;
     for (const node of children(parent)) {
       if (reserved(node)) fail();
       if (node.name.namespaceUri !== main) continue;
@@ -52,9 +54,9 @@ export function workbookSettings(workbook: Element): SourceFeature[] {
         if (!declaration || listCount !== 1 || seen.has(declaration.uri) || parent !== workbook || ext.name.namespaceUri !== main ||
             ext.name.localName !== 'ext' || payload.length !== 1 || text(ext).trim() ||
             ext.attributes.some(({name}) => name.namespaceUri !== ns.xmlns && (name.namespaceUri || name.localName !== 'uri')) ||
-            reserved(payload[0]!) !== declaration) return fail();
+            reserved(itemAt(payload, 0)) !== declaration) return fail();
         seen.add(declaration.uri);
-        const value = payload[0]!;
+        const value = itemAt(payload, 0);
         const common = {element: declaration.key, namespaceUri: declaration.namespace, uri: declaration.uri};
         if (declaration.namespace === compatibilityVersion) {
           structure(value, ['warnBelowVersion', 'setVersion'], []);

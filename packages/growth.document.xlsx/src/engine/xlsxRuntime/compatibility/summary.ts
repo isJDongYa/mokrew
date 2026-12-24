@@ -1,3 +1,5 @@
+import { xlsxInlineText } from '../spreadsheet/richText.js';
+import { itemAt } from '@mokrew/contracts/field-values';
 import {formulaProfile} from './profiles.js';
 import {worksheetBranchRisk} from '../ast/worksheetBranches.js';
 import type {XlsxPackageSource} from '../ast/packageSource.js';
@@ -7,7 +9,7 @@ import {formulaText} from '../spreadsheet/formulaCalculation.js';
 
 type FormulaCell={reference:string;row:number;column:number;formula?:{kind:string;text:string;role?:string};formulaMembership?:unknown;
   metadata?:{richValue?:{type?:string;localImage?:{partPath:string;contentType:string;alt?:string}}};
-  content?:{kind:string;code?:string;value?:unknown;index?:number}};
+  content?: import('../spreadsheet/calculationTypes.js').CellContent};
 type Workbook={source?:XlsxPackageSource;workbook:PivotWorkbook;
   sharedStrings:readonly {text?:string}[];worksheets:ReadonlyMap<string,{partPath?:string;cells:readonly FormulaCell[];opaqueSource?:unknown;
     reviewConversations?:readonly {reference?:string;messages:readonly {personId?:string}[]}[];
@@ -18,7 +20,10 @@ export function compatibilityPage(ast:Workbook,query:Query,signal?:AbortSignal){
   const {scope,offset=0,limit=32,scanLimit=16384,sheetId,...other}=query;
   if(Object.keys(other).length||![offset,limit,scanLimit].every(Number.isSafeInteger)||offset<0||limit<1||limit>100||
     scanLimit<1||scanLimit>16384||sheetId!==undefined&&!ast.worksheets.has(sheetId))throw new TypeError('Invalid XLSX compatibility query');
-  const items=[];
+  const items: Array<NonNullable<ReturnType<typeof worksheetBranchRisk>>
+    | (ReturnType<typeof pivotRisks> extends Generator<infer T> ? T : never)
+    | {sheetId:string;cell:string;kind?:string;source?:string;messages?:number;
+      issues:readonly {risk:string;name?:string;severity?:string;reason?:string}[];unparsed?:boolean}>=[];
   let scanned=0,start=0,incomplete=false;
   for(const [id,sheet] of ast.worksheets){
     if(sheetId!==undefined&&sheetId!==id)continue;
@@ -27,7 +32,7 @@ export function compatibilityPage(ast:Workbook,query:Query,signal?:AbortSignal){
       if((scanned&255)===0)signal?.throwIfAborted();
       if(scanned>=scanLimit||items.length>=limit)
         return {scope,profile:formulaProfile,offset,items,scanned,incomplete,nextOffset:start+i,truncated:true,continuation:'cell-index'};
-      const cell=sheet.cells[i]!;
+      const cell=itemAt(sheet.cells, i);
       scanned++;
       const f=cell.formula;
       const rich=cell.metadata?.richValue;
@@ -38,8 +43,8 @@ export function compatibilityPage(ast:Workbook,query:Query,signal?:AbortSignal){
       }
       if(!f){
         const content=cell.content;
-        const text=content?.kind==='sharedString'?ast.sharedStrings[content.index!]?.text:
-          (content?.value as {text?:string}|undefined)?.text;
+        const text=content?.kind==='sharedString'&&content.index!==undefined?ast.sharedStrings[content.index]?.text:
+          content?.kind==='inlineString'? xlsxInlineText(content.value) : undefined;
         if(typeof text==='string'&&/^=(?:_xlfn\.)?RANK\.(?:AVG|EQ)\(/iu.test(text))
           items.push({sheetId:id,cell:cell.reference,issues:[{name:'RANK',risk:'formula-like-text',severity:'critical'}]});
         continue;
@@ -59,7 +64,7 @@ export function compatibilityPage(ast:Workbook,query:Query,signal?:AbortSignal){
       signal?.throwIfAborted();
       if(scanned>=scanLimit||items.length>=limit)
         return {scope,profile:formulaProfile,offset,items,scanned,incomplete,nextOffset:start+i,truncated:true,continuation:'cell-index'};
-      const thread=threads[i]!;
+      const thread=itemAt(threads, i);
       scanned++;
       items.push({sheetId:id,cell:thread.reference??'',kind:'threadedComment',messages:thread.messages.length,
         issues:[{risk:'thread-loss',reason:'threaded-comments'}]});

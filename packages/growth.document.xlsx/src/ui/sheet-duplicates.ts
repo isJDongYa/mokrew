@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isSheetList } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import {sheetColumn, sheetRange} from '@mokrew/document/sheet-layout';
@@ -43,7 +44,7 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
   async function dispatch(selection:SheetSelection,book:Fields,commands:Fields[]) {
     await read({view:'sheet-organization',expected:book.expected});
     if(!matches(selection))throw new Error(t('选区已变化，请重新打开。','Selection changed. Please reopen.'));
-    if(commands.length)await tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+    if(commands.length)await tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});
   }
   function dialog(title:string,box:HTMLElement,height:number,cleanup?:()=>void) {
     box.setAttribute('role','dialog');
@@ -189,7 +190,7 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
     const showNames=(titles:unknown[])=>columns.forEach((entry,i)=>{
       const letter=sheetColumn(area.start.column+i);
       const name=labels.box.checked&&stringValue(titles[i])||t('列 ','Column ')+letter;
-      entry.row.lastElementChild!.textContent=name;
+      if(entry.row.lastElementChild)entry.row.lastElementChild.textContent=name;
       entry.box.setAttribute('aria-label',name);
     });
     async function refresh(){
@@ -207,7 +208,7 @@ export function sheetDuplicates({tools,selected,read,pick,preview,sheets,locked}
       try{
         const result=await read({view:'duplicateRows',...fields});
         if(generation!==version||!panel.isConnected)return;
-        showNames(Array.isArray(result.headers)?result.headers:[]);
+        showNames(isList(result.headers)?result.headers:[]);
         const removed=Number(result.removed),retained=Number(result.retained);
         status.textContent=t('找到 '+removed+' 条重复项，删除后将保留 '+retained+' 条唯一项',
           removed+' duplicates found, '+retained+' unique records will remain.');

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlElementSource, OoxmlXmlElement as Node } from '@mokrew/document/opc/ooxml/index';
 import {posix} from 'node:path';
 import {sheetAxes,sheetDrawingBox,type SheetLayout} from '@mokrew/document/sheet-layout';
@@ -18,7 +19,7 @@ const children=(node:OoxmlElementSource,uri?:string,name?:string)=>childOoxmlEle
 const attr=(node:Node,name:string,uri='')=>getOoxmlAttribute(node,uri,name);
 const assign=(node:Node,name:string,value:string)=>setOoxmlAttribute(node,ooxmlName('',name,''),value);
 function invalid():never{throw new Error('照相机的图形、兼容对象或图片关系不唯一，无法安全更改。')}
-function one<T>(items:T[]):T {return items.length===1?items[0]!:invalid()}
+function one<T>(items:T[]):T {return items.length===1?itemAt(items, 0):invalid()}
 const child=(node:Node,uri:string,name:string)=>one(children(node,uri,name));
 function text(node:Node){
     const item=one(node.children);
@@ -113,7 +114,7 @@ export function moveCameraPair(entries:Entries,pair:Pair,model:Model,anchor:Para
     };
     text(child(pair.client,excel,'Anchor')).value=[...coords(from),...coords(to)].join(',');
     const sizes=new Map([['margin-left',start.x],['margin-top',start.y],['width',width],['height',height]]);
-    const style=(attr(pair.shape,'style')??'').split(';').filter(item=>item&&!sizes.has(item.split(':')[0]!.trim().toLowerCase()));
+    const style=(attr(pair.shape,'style')??'').split(';').filter(item=>item&&!sizes.has(itemAt(item.split(':'), 0).trim().toLowerCase()));
     for(const [name,pixels] of sizes)style.push(name+':'+Number((pixels*.75).toFixed(3))+'pt');
     assign(pair.shape,'style',style.join(';')+';');
     const xfrm=child(child(pair.picture,ns.spreadsheetDrawing,'spPr'),ns.drawingml,'xfrm');
@@ -134,7 +135,8 @@ export function syncCameraReferences(entries:Entries,part:string,document:OoxmlE
         const selected=cameraChoice(root,owner);
         if(!selected)continue;
         const picture=child(selected.anchor,ns.spreadsheetDrawing,'pic');
-        const next=readWorksheetCamera(picture)!;
+        const next=readWorksheetCamera(picture);
+        if (!next) throw new Error('Missing XLSX worksheet camera');
         const id=Number(attr(child(child(picture,ns.spreadsheetDrawing,'nvPicPr'),ns.spreadsheetDrawing,'cNvPr'),'id'));
         const oldRoot=one(children(inspectXlsxPartTree(entries,part),ns.spreadsheetDrawing,'wsDr'));
         const pair=cameraPair(entries,part,oldRoot,id);

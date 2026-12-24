@@ -41,7 +41,7 @@ export function openSheetZoom(label:Label,value:number,apply:(value:number,fit:b
   const toSelection=radio('fit',label('恰好容纳选定区域(F)','Fit selection (F)'));
   const custom=radio('custom',label('自定义(C)','Custom (C)'));
   const line=element('div','sheet-zoom-custom');
-  line.append(custom.closest('label')!,textbox,element('span','','%'));
+  line.append(custom.closest('label')??custom,textbox,element('span','','%'));
   options.append(line);
   const selectText=()=>{custom.checked=true;textbox.focus();textbox.select()};
   const initial=buttons.find(option=>Number(option.value)===value)??custom;

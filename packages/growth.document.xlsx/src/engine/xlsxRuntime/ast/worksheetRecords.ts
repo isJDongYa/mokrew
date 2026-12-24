@@ -1,3 +1,5 @@
+import { itemAt, isObject } from '@mokrew/contracts/field-values';
+import { isList } from '../spreadsheet/array.js';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
@@ -8,7 +10,7 @@ type Projected={outline:{kind?:string};byIndex:ReadonlyMap<number,{cells:Cell[]}
 
 export function planWorksheetRecords(sheets:readonly Sheet[], views:ReadonlyMap<string,Projected>, request:DocumentFields) {
   const compare=request.view==='selection-compare';
-  if (!Array.isArray(request.sources) || request.sources.length<2 || request.sources.length>(compare?2:100))
+  if (!isList(request.sources) || !request.sources.every(isObject) || request.sources.length<2 || request.sources.length>(compare?2:100))
     throw new RangeError('请至少选择两处数据来源。');
   const sources=request.sources.map((entry:DocumentFields)=>{
     const view=views.get(String(entry.sheet));
@@ -25,7 +27,7 @@ export function planWorksheetRecords(sheets:readonly Sheet[], views:ReadonlyMap<
     };
     return {sheet:String(entry.sheet),height,width,address,cells};
   });
-  const first=sources[0]!,second=sources[1]!;
+  const first=itemAt(sources, 0),second=itemAt(sources, 1);
   if (compare) {
     const differences:DocumentFields[]=[];
     const rows=Math.max(first.height,second.height),cols=Math.max(first.width,second.width);
@@ -55,10 +57,10 @@ export function planWorksheetRecords(sheets:readonly Sheet[], views:ReadonlyMap<
     if(titles.some(value=>!value)||new Set(titles).size!==titles.length)throw new RangeError('每列需要一个非空且唯一的标题。');
     return titles;
   });
-  const expected=headers[0]!;
+  const expected=itemAt(headers, 0);
   let destination=1;
   for (const [index,source] of sources.entries()){
-    const titles=headers[index]!;
+    const titles=itemAt(headers, index);
     if (source.width!==first.width || expected.some((title,i)=>title!==titles[i]))
       throw new RangeError('来源 '+(index+1)+' 的标题顺序或列数不匹配。预期 '+expected.join(' | ')+'，实际 '+titles.join(' | '));
     if(source.height<2)throw new RangeError('每张表至少需要一行数据。');

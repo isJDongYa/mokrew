@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { arrangementActions, arrangeDrawings, minimumObjects, canGroup, anchorCommand } from './sheet-drawing-arrange.js';
 import {objectFonts,effectMenu,objectPaint} from './sheet-object-format.js';
@@ -180,7 +181,7 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
 }
 
 function selectedDrawings(sheet:Fields,drawing:Fields) {
-  const ids=Array.isArray(drawing.selectionIds)?drawing.selectionIds:[drawing.id];
+  const ids=isList(drawing.selectionIds)?drawing.selectionIds:[drawing.id];
   const objects=new Map(records(sheet.drawings).map(item=>[item.id,item]));
   return ids.map(id=>objects.get(id)).filter((item):item is Fields=>!!item);
 }
@@ -385,7 +386,7 @@ export function sheetTaskPanes(view:SheetWorkbench,sheet:Fields,grid:()=>HTMLEle
       },()=>edit(d,{hidden:!d.hidden}));
       control.eye.disabled=locked;
       control.label.disabled=!!d.hidden;
-      updates.push(()=>control.update((d.id===drawing?.id||Array.isArray(drawing?.selectionIds)&&drawing.selectionIds.includes(d.id))&&!notes()?.active(),!d.hidden));
+      updates.push(()=>control.update((d.id===drawing?.id||isList(drawing?.selectionIds)&&drawing.selectionIds.includes(d.id))&&!notes()?.active(),!d.hidden));
     }
     const order=element('div','worksheet-task-order',tools.label(['叠放次序','Stacking order']));
     const position=drawings.findIndex(d=>d.id===drawing?.id);

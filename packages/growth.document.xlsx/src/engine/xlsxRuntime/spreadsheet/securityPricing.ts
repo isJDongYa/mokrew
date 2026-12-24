@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { couponSchedule, fromMaturity } from './bondSchedule.js';
 import { xlsxDateTimeToSerial, xlsxSerialToDateTime } from './dateSerial.js';
 import { days360, monthLength, type CivilDate, type DateSystem } from './formulaCalendar.js';
@@ -99,31 +100,34 @@ function couponSecurity(name: string, numbers: (number | undefined)[], system: D
     const oddLast = name.startsWith('ODDL');
     const frequencyIndex = oddFirst ? 7 : oddLast ? 6 : 5;
     if (numbers.length < frequencyIndex + 1 || numbers.length > frequencyIndex + 2 || numbers.slice(0, frequencyIndex + 1).includes(undefined)) return '#VALUE!';
-    const settlement = securityDate(numbers[0]!, system);
-    const maturity = securityDate(numbers[1]!, system);
-    const frequency = Math.trunc(numbers[frequencyIndex]!);
+    const settlement = securityDate(itemAt(numbers, 0), system);
+    const maturity = securityDate(itemAt(numbers, 1), system);
+    const frequency = Math.trunc(itemAt(numbers, frequencyIndex));
     const basis = Math.trunc(numbers[frequencyIndex + 1] ?? 0);
-    const couponRate = numbers[frequencyIndex - 3]!;
-    const quote = numbers[frequencyIndex - 2]!;
-    const redemption = numbers[frequencyIndex - 1]!;
+    const couponRate = itemAt(numbers, frequencyIndex - 3);
+    const quote = itemAt(numbers, frequencyIndex - 2);
+    const redemption = itemAt(numbers, frequencyIndex - 1);
     const yieldRequested = name.endsWith('YIELD');
     if (settlement.serial >= maturity.serial || ![1, 2, 4].includes(frequency) || basis < 0 || basis > 4
         || couponRate < 0 || quote < 0 || yieldRequested && quote === 0 || redemption <= 0) return '#NUM!';
     const coupon = 100 * couponRate / frequency;
     if (oddLast) {
-        const last = securityDate(numbers[2]!, system);
+        const last = securityDate(itemAt(numbers, 2), system);
         if (last.serial >= settlement.serial) return '#NUM!';
         const accrued = coupon * couponFraction(last, settlement, last, frequency, basis, system);
         const firstShare = couponFraction(last, maturity, last, frequency, basis, system);
         const firstTime = couponFraction(settlement, maturity, last, frequency, basis, system);
         return priceOrYield({ coupon, redemption, firstShare, firstTime, accrued, count: 1, simple: true }, quote, frequency, name, observe);
     }
-    const regular = couponSchedule(settlement.serial, maturity.serial, frequency, basis, system)!;
+    const regular = couponSchedule(settlement.serial, maturity.serial, frequency, basis, system);
+    if (!regular) return '#NUM!';
     if (oddFirst) {
-        const issue = securityDate(numbers[2]!, system);
-        const first = securityDate(numbers[3]!, system);
+        const issue = securityDate(itemAt(numbers, 2), system);
+        const first = securityDate(itemAt(numbers, 3), system);
         if (issue.serial >= settlement.serial || settlement.serial >= first.serial || first.serial >= maturity.serial) return '#NUM!';
-        const count = 1 + couponSchedule(first.serial, maturity.serial, frequency, basis, system)!.count;
+        const remaining = couponSchedule(first.serial, maturity.serial, frequency, basis, system);
+        if (!remaining) return '#NUM!';
+        const count = 1 + remaining.count;
         const firstShare = couponFraction(issue, first, first, frequency, basis, system);
         const firstTime = couponFraction(settlement, first, first, frequency, basis, system);
         const accrued = coupon * couponFraction(issue, settlement, first, frequency, basis, system);
@@ -137,12 +141,12 @@ function couponSecurity(name: string, numbers: (number | undefined)[], system: D
 
 function accruedCoupon(numbers: (number | undefined)[], system: DateSystem): Result {
     if (numbers.length < 6 || numbers.length > 8 || [0, 1, 2, 3, 5].some(index => numbers[index] === undefined)) return '#VALUE!';
-    const issue = securityDate(numbers[0]!, system);
-    const first = securityDate(numbers[1]!, system);
-    const settlement = securityDate(numbers[2]!, system);
-    const rate = numbers[3]!;
+    const issue = securityDate(itemAt(numbers, 0), system);
+    const first = securityDate(itemAt(numbers, 1), system);
+    const settlement = securityDate(itemAt(numbers, 2), system);
+    const rate = itemAt(numbers, 3);
     const par = numbers[4] ?? 1000;
-    const frequency = Math.trunc(numbers[5]!);
+    const frequency = Math.trunc(itemAt(numbers, 5));
     const basis = Math.trunc(numbers[6] ?? 0);
     if (issue.serial >= settlement.serial || ![1, 2, 4].includes(frequency) || basis < 0 || basis > 4 || rate <= 0 || par <= 0) return '#NUM!';
     const start = numbers[7] === 0 && settlement.serial > first.serial ? first : issue;
@@ -155,24 +159,24 @@ function annualSecurity(name: string, numbers: (number | undefined)[], system: D
     const required = interestAtMaturity ? 5 : accrual ? 3 : 4;
     const basisIndex = interestAtMaturity ? 5 : 4;
     if (numbers.length < required || numbers.length > basisIndex + 1 || numbers.slice(0, required).includes(undefined)) return '#VALUE!';
-    const start = securityDate(numbers[0]!, system);
-    const end = securityDate(numbers[1]!, system);
+    const start = securityDate(itemAt(numbers, 0), system);
+    const end = securityDate(itemAt(numbers, 1), system);
     const basis = Math.trunc(numbers[basisIndex] ?? 0);
     if (start.serial >= end.serial || basis < 0 || basis > 4) return '#NUM!';
     const year = daysInYear(start, end, basis, system);
     const days = countDays(start, end, basis, system);
     const time = days / year;
     if (interestAtMaturity) {
-        const issue = securityDate(numbers[2]!, system);
-        const rate = numbers[3]!;
-        const quote = numbers[4]!;
+        const issue = securityDate(itemAt(numbers, 2), system);
+        const rate = itemAt(numbers, 3);
+        const quote = itemAt(numbers, 4);
         const yieldRequested = name === 'YIELDMAT';
         if (issue.serial >= start.serial || rate < 0 || quote < 0 || yieldRequested && quote === 0) return '#NUM!';
         const cash = 100 + 100 * rate * countDays(issue, end, basis, system) / year;
         const accrued = 100 * rate * countDays(issue, start, basis, system) / year;
         return yieldRequested ? (cash / (quote + accrued) - 1) / time : cash / (1 + quote * time) - accrued;
     }
-    const first = numbers[2]!;
+    const first = itemAt(numbers, 2);
     const second = numbers[3] ?? 1000;
     if (first <= 0 || second <= 0) return '#NUM!';
     switch (name) {
@@ -192,9 +196,9 @@ function annualSecurity(name: string, numbers: (number | undefined)[], system: D
 
 function treasuryBill(name: string, numbers: (number | undefined)[], system: DateSystem): Result {
     if (numbers.length !== 3 || numbers.includes(undefined)) return '#VALUE!';
-    const settlement = securityDate(numbers[0]!, system);
-    const maturity = securityDate(numbers[1]!, system);
-    const quote = numbers[2]!;
+    const settlement = securityDate(itemAt(numbers, 0), system);
+    const maturity = securityDate(itemAt(numbers, 1), system);
+    const quote = itemAt(numbers, 2);
     const days = maturity.serial - settlement.serial;
     if (days < 0 || days === 0 && name !== 'TBILLEQ' || quote <= 0) return '#NUM!';
     const anniversary = fromMaturity(settlement, -12, system);
@@ -208,20 +212,21 @@ function treasuryBill(name: string, numbers: (number | undefined)[], system: Dat
 }
 
 function depreciation(name: string, values: (number | undefined)[], system: DateSystem): Result {
-    if (values.length < 6 || values.length > 7 || values.slice(0, 6).includes(undefined)) return '#VALUE!';
-    const [cost, purchased, first, salvage, rawPeriod, rate, basisValue = 0] = values as number[];
-    const start = securityDate(purchased!, system);
-    const end = securityDate(first!, system);
-    const period = Math.trunc(rawPeriod!);
+    const [cost, purchased, first, salvage, rawPeriod, rate, basisValue = 0] = values;
+    if (values.length > 7 || cost === undefined || purchased === undefined || first === undefined ||
+        salvage === undefined || rawPeriod === undefined || rate === undefined) return '#VALUE!';
+    const start = securityDate(purchased, system);
+    const end = securityDate(first, system);
+    const period = Math.trunc(rawPeriod);
     const basis = Math.trunc(basisValue);
-    if (cost! < 0 || salvage! < 0 || salvage! > cost! || end.serial < start.serial || rawPeriod! < 0
-        || rate! < 0 || basis < 0 || basis > 4) return '#NUM!';
-    const available = cost! - salvage!;
+    if (cost < 0 || salvage < 0 || salvage > cost || end.serial < start.serial || rawPeriod < 0
+        || rate < 0 || basis < 0 || basis > 4) return '#NUM!';
+    const available = cost - salvage;
     if (!rate || !available) return 0;
     const days = countDays(start, end, basis, system);
     const fraction = days / daysInYear(start, end, basis, system);
     if (name === 'AMORLINC') {
-        const full = cost! * rate;
+        const full = cost * rate;
         const initial = Math.min(full * fraction, available);
         const remaining = Math.max(0, available - initial - full * (period - 1));
         return period === 0 ? initial : Math.min(full, remaining);
@@ -230,14 +235,14 @@ function depreciation(name: string, values: (number | undefined)[], system: Date
     if (life < 1 || life < 3 && !Number.isInteger(life) || life > 4 && life < 5) return '#NUM!';
     const coefficient = life > 6 ? 2.5 : life >= 5 ? 2 : life >= 3 ? 1.5 : 1;
     const accelerated = rate * coefficient;
-    const initial = Math.min(available, Math.round(cost! * accelerated * fraction));
+    const initial = Math.min(available, Math.round(cost * accelerated * fraction));
     if (!period) return initial;
     const last = Math.ceil(life);
     if (period > last || !Number.isFinite(last) || period > 100_000) return 0;
-    let remaining = cost! - initial;
+    let remaining = cost - initial;
     for (let index = 1; index <= period; index++) {
         const rateForPeriod = index === last ? 1 : index === last - 1 ? .5 : accelerated;
-        const amount = Math.max(0, Math.min(Math.round(remaining * rateForPeriod), remaining - salvage!));
+        const amount = Math.max(0, Math.min(Math.round(remaining * rateForPeriod), remaining - salvage));
         if (index === period || !amount) return amount;
         remaining -= amount;
     }

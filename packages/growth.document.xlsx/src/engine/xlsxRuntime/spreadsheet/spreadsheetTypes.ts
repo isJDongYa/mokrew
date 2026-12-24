@@ -2793,7 +2793,7 @@ export type BoundWorkbook = Omit<WorkbookModel, 'sheets'> & {
 };
 type PageIndex = import('../ast/rowPages.js').XlsxRowPages;
 type NormalSheet = import('./worksheetProjection.js').PreviewWorksheet;
-type EmptySheet = import('./worksheetProjection.js').OpaqueSource & {
+export type EmptySheet = import('./worksheetProjection.js').OpaqueSource & {
   readonly views: readonly never[];
   readonly columnRanges: readonly never[];
   readonly mergedRanges: readonly never[];

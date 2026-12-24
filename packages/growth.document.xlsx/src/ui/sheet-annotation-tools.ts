@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { sheetRevision } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
@@ -23,7 +24,7 @@ export async function annotationObjects(sheetId:string,read:Read,t:Label){
   for(;;){
     const result=await read({view:'xlsx-agent-ast',pinAst:true,expected,selector:{scope:'objects',sheetId,offset,limit:100}});
     const page=object(result.xlsx),stamp=sheetRevision(result.astStamp);
-    if(!Array.isArray(page.items)||!stamp)
+    if(!isList(page.items)||!stamp)
       throw new Error(t('无法读取工作表对象','Cannot read worksheet objects'));
     if(page.readOnly||object(page.sheet).readOnly)throw new Error(t('工作表只读','Read-only sheet'));
     expected??=stamp;

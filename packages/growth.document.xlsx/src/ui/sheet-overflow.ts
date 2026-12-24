@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SheetMerge, sheetAxes } from '@mokrew/document/sheet-layout';
 import { sheetTextCanOverflow } from '@mokrew/xlsx-shared/text-layout';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -52,7 +53,7 @@ export function createSheetOverflow(document: Document, cells: Iterable<Cell>, m
       const pen = x + (rtl ? width - leftInCell - layout.boxWidth : leftInCell);
       if (pen >= x && pen + layout.boxWidth <= x + sourceWidth) continue;
       let leftLimit = axes.columns.offset((row[position - 1]?.column ?? 0) + 1);
-      let rightLimit = row[position + 1] ? axes.columns.offset(row[position + 1]!.column) : axes.columns.total;
+      let rightLimit = row[position + 1] ? axes.columns.offset(itemAt(row, position + 1).column) : axes.columns.total;
       for (const merge of inRow) {
         if (merge.endColumn < cell.column) leftLimit = Math.max(leftLimit, axes.columns.offset(merge.endColumn + 1));
         if (merge.startColumn > cell.column) rightLimit = Math.min(rightLimit, axes.columns.offset(merge.startColumn));

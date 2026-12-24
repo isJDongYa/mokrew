@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { attr,children,structure,text,type Element } from './linkedExtension.js';
 import { isPivotAggregation,pivot2023Calculation } from './pivotCalculationSettings.js';
 import { x14 } from './sourceExtensionHost.js';
@@ -50,7 +51,9 @@ export function pivotSubtotalSettings(root:Element) {
   type Visit={owner:Element;reference?:{area:number;index:number;axis?:string}};
   const pending:Visit[]=[{owner:root}];
   while(pending.length){
-    const {owner,reference}=pending.pop()!;
+    const nextItem=pending.pop();
+    if (!nextItem) break;
+    const {owner,reference}=nextItem;
     const host=owner.name.localName;
     const seen=new Set<string>();
     const next:Visit[]=[];
@@ -108,7 +111,7 @@ export function pivotSubtotalSettings(root:Element) {
         }
       }
     }
-    for(let i=next.length-1;i>=0;i--)pending.push(next[i]!);
+    for(let i=next.length-1;i>=0;i--)pending.push(itemAt(next, i));
   }
   return result.length?{subtotalExtensions:Object.freeze(result)}:{};
 }
@@ -122,10 +125,11 @@ function *rows(source:Source,location:object={}) {
     for(const [ordinal,item] of subtotals.entries())yield {...common,ordinal,...item};
   }
 }
-export function *pivotSubtotalRows(catalog:unknown,sheets:Iterable<unknown>) {
-  const data=catalog as {pivotTables?:Source[];pivotCacheDefinitions?:Source[]}|undefined;
+export function *pivotSubtotalRows(data:{pivotTables?:readonly Source[];pivotCacheDefinitions?:readonly Source[]}|undefined,
+  sheets:Iterable<{id:string;views?:readonly Source[]}>) {
+
   for(const part of [...data?.pivotCacheDefinitions??[],...data?.pivotTables??[]])
     yield* rows(part,{partPath:part.partPath,cacheId:part.cacheId});
-  for(const sheet of sheets as Iterable<{id:string;views?:readonly Source[]}>)
+  for(const sheet of sheets)
     for(const [view,entry] of (sheet.views??[]).entries())yield* rows(entry,{sheetId:sheet.id,view});
 }

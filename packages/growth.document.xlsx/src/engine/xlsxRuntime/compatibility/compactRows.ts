@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { cacheItem, type PivotValue, type BoundTable, type Cache, type Literal,
   type Coordinate, type DataSystem } from '../spreadsheet/pivotResultTypes.js';
 
@@ -14,8 +15,8 @@ function compactMembers(bound: BoundTable, cache: Cache, read: Literal, records:
   const fields: number[] = [];
   for (const index of table.rowAxis.fields) {
     if (index === undefined) return;
-    const source = cache.fields[index]!;
-    const field = table.fields[index]!;
+    const source = itemAt(cache.fields, index);
+    const field = itemAt(table.fields, index);
     if (!source.databaseField || source.group || source.formula !== undefined || !field.items?.length
       || field.items.some(item => item.caption !== undefined || !['data', 'default'].includes(item.kind))) return;
     fields.push(index);
@@ -30,9 +31,9 @@ function compactMembers(bound: BoundTable, cache: Cache, read: Literal, records:
       if (typeof label !== 'string' || !label) return;
       let child = node.children.get(label);
       if (!child) {
-        const source = cache.fields[index]!;
-        const items = table.fields[index]!.items!;
-        if (items.filter(item => item.kind === 'data' && item.cacheIndex !== undefined
+        const source = itemAt(cache.fields, index);
+        const items = itemAt(table.fields, index).items;
+        if (!items || items.filter(item => item.kind === 'data' && item.cacheIndex !== undefined
           && source.sharedItems[item.cacheIndex] === label).length !== 1) return;
         child = compactNode();
         node.children.set(label, child);
@@ -59,7 +60,8 @@ function compactMembers(bound: BoundTable, cache: Cache, read: Literal, records:
       depth = i;
     }
     if (depth === -1) return;
-    const parent = stack[depth]!, child = parent.children.get(label)!;
+    const parent = itemAt(stack, depth), child = parent.children.get(label);
+    if (!child) return;
     opened.add(parent);
     child.shown = true;
     stack.length = depth + 1;
@@ -67,7 +69,7 @@ function compactMembers(bound: BoundTable, cache: Cache, read: Literal, records:
     path.length = depth;
     path.push(label);
     result.push({ position: row - start.row - 1,
-      values: new Map(path.map((value, i) => [fields[i]!, [value]])) });
+      values: new Map(path.map((value, i) => [itemAt(fields, i), [value]])) });
   }
   for (const parent of opened) for (const child of parent.children.values()) if (!child.shown) return;
   return result;
@@ -81,7 +83,7 @@ export function verifiedCompactRows(bound: BoundTable, cache: Cache, read: Liter
     ||table.refreshDataOnOpen||table.dataFields.length!==1)return;
   if(!table.cachePartPath||cache.source?.kind!=='worksheet'||cache.source.relationshipId!==undefined
     ||cache.invalid||cache.refreshOnLoad||cache.calculatedItems?.length)return;
-  const measure=table.dataFields[0]!;
+  const measure=itemAt(table.dataFields, 0);
   if(!measure.name||measure.subtotal!=='sum'||measure.showDataAs!=='normal'||!table.fields[measure.field]?.dataField
     ||!cache.fields[measure.field]?.databaseField||cache.fields[measure.field]?.formula!==undefined)return;
   if(new Set(rowAxis.fields).size!==rowAxis.fields.length||rowAxis.fields.some(index=>
@@ -99,7 +101,7 @@ export function verifiedCompactRows(bound: BoundTable, cache: Cache, read: Liter
   let rows=cache.records?.rows;
   if(typeof total!=='number'||!Number.isFinite(total)||!rows?.length||rows.length!==cache.recordCount)return;
   if(table.pageFields?.length){
-    const page = table.pageFields[0]!;
+    const page = itemAt(table.pageFields, 0);
     const index = page.field;
     if (table.pageFields.length !== 1 || index === undefined || page.selected === undefined
       || location.rowPageCount !== 1 || location.columnPageCount !== 1 || start.row < 3) return;

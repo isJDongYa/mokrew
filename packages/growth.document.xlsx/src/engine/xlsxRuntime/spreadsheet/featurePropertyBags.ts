@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -13,7 +14,7 @@ export const uri='{C7286773-470A-42A8-94C5-96B5CB345126}';
 const dxfUri='{0417FA29-78FA-4A13-93AC-8FF0FAFDF519}';
 export const styleNamespaces=new Set([...SUPPORTED_XLSX_NAMESPACES,feature]);
 type Link={id:string;type:string;targetMode:string;resolvedTarget:string};
-type Graph={contentTypes:unknown;relationshipSets:readonly {sourcePart:string;relationships:readonly Link[]}[]};
+type Graph={contentTypes:OoxmlContentTypesModel;relationshipSets:readonly {sourcePart:string;relationships:readonly Link[]}[]};
 type Inspection={parts:{workbook:string;styles?:string};profile:{spreadsheetml:string}};
 export type CellControl={kind:'checkbox';index:number;defaultChecked:boolean|null};
 type Scalar={type:string;value:string|number|boolean};
@@ -78,11 +79,13 @@ export function catalogue(root:Element,links?:readonly Link[]){
     });
     return {index:id,type,extension,properties};
   });
+  function keyed(bag:Bag,key:string,type:string):Property;
+  function keyed(bag:Bag,key:string,type:string,optional:true):Property|undefined;
   function keyed(bag:Bag,key:string,type:string,optional=false) {
     const matches=bag.properties.filter(item=>item.key===key);
     if(!matches.length&&optional)return;
-    if(matches.length!==1||matches[0]!.type!==type)return invalid('invalid '+bag.type+' #'+bag.index+' key '+key);
-    return matches[0]!;
+    if(matches.length!==1||itemAt(matches, 0).type!==type)return invalid('invalid '+bag.type+' #'+bag.index+' key '+key);
+    return itemAt(matches, 0);
   }
   const boxes=new Map<number,boolean|null>(),groups=new Map<number,number>(),complements=new Map<number,number>();
   const mapped=new Map<string,{array:Element;records:Element[];controls:Map<number,CellControl>;ids:number[]}>();
@@ -93,12 +96,12 @@ export function catalogue(root:Element,links?:readonly Link[]){
       boxes.set(bag.index,value===2?null:value===1);
     }
     if(bag.type==='XFControls'){
-      const target=Number(keyed(bag,'CellControl','bagId')!.value);
+      const target=Number(keyed(bag,'CellControl','bagId').value);
       if(!boxes.has(target))invalid('expected Checkbox');
       groups.set(bag.index,target);
     }
     if(bag.type==='XFComplement'){
-      const target=Number(keyed(bag,'XFControls','bagId')!.value);
+      const target=Number(keyed(bag,'XFControls','bagId').value);
       if(!groups.has(target))invalid('expected XFControls');
       complements.set(bag.index,target);
     }
@@ -107,15 +110,19 @@ export function catalogue(root:Element,links?:readonly Link[]){
     if(bag.type!=='XFComplements'&&bag.type!=='DXFComplements')continue;
     if(mapped.has(bag.type))invalid('duplicate '+bag.type);
     const key='MappedFeaturePropertyBags';
-    const items=keyed(bag,key,'a')!.value as Scalar[];
-    if(!items.length)invalid('empty '+bag.type);
-    const array=kids(bags[bag.index],'a').find(node=>attr(node,'k')===key)!;
+    const items=keyed(bag,key,'a').value;
+    if(!Array.isArray(items)||!items.length)invalid('empty '+bag.type);
+    const array=kids(bags[bag.index],'a').find(node=>attr(node,'k')===key);
+    if(!array)invalid('missing '+key);
     const controls=new Map<number,CellControl>();
     const ids=items.map((item,i)=>{
       const id=Number(item.value);
       if(item.type!=='bagId'||!complements.has(id))return invalid('expected XFComplement in '+bag.type);
-      const box=groups.get(complements.get(id)!)!;
-      controls.set(i,Object.freeze({kind:'checkbox',index:i,defaultChecked:boxes.get(box)!}));
+      const group=complements.get(id);
+      const box=group===undefined?undefined:groups.get(group);
+      const defaultChecked=box===undefined?undefined:boxes.get(box);
+      if(defaultChecked===undefined)return invalid('missing Checkbox');
+      controls.set(i,Object.freeze({kind:'checkbox',index:i,defaultChecked}));
       return id;
     });
     mapped.set(bag.type,{array,records:kids(array,'bagId'),controls,ids});
@@ -130,17 +137,17 @@ export function complementReference(row:Element){
   const elements=children(children(row,ns,'extLst')[0],ns,'ext');
   const matches=elements.filter(item=>attr(item,'uri')?.toUpperCase()===expected||kids(item,key).length);
   if(!matches.length)return;
-  const ext=matches[0]!,refs=kids(ext,key);
+  const ext=itemAt(matches, 0),refs=kids(ext,key);
   if(matches.length!==1||attr(ext,'uri')?.toUpperCase()!==expected||refs.length!==1)
     return invalid('wrong or repeated '+key+' extension');
-  return {key:dxf?'DXFComplements':'XFComplements',mapping:index(attr(refs[0]!,'i'),key+'@i')};
+  return {key:dxf?'DXFComplements':'XFComplements',mapping:index(attr(itemAt(refs, 0),'i'),key+'@i')};
 }
 
 
 export function inspectFeaturePropertyBags(entries:ReadonlyMap<string,Uint8Array>,graph:Graph,inspection:Inspection,namespaces:ReadonlySet<string>){
   const links=graph.relationshipSets.flatMap(set=>set.relationships.filter(l=>l.type===relation)
     .map(link=>({owner:set.sourcePart,link})));
-  const registered=[...entries.keys()].filter(path=>ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)?.toLowerCase()===contentType);
+  const registered=[...entries.keys()].filter(path=>ooxmlContentTypeForPart(graph.contentTypes,path)?.toLowerCase()===contentType);
   if(!registered.length&&!links.length&&!namespaces.has(feature))return;
   const path=links[0]?.link.resolvedTarget??registered[0]??inspection.parts.workbook;
   const result:FeatureBags={partPath:path,relationshipId:links[0]?.link.id??'',records:[],formats:[],issues:[]};
@@ -169,7 +176,7 @@ export function inspectFeaturePropertyBags(entries:ReadonlyMap<string,Uint8Array
         const map=mappings.mapped.get(ref.key);
         const control=map?.controls.get(mapping);
         if(!control||!map)return invalid(collection+' #'+styleIndex+' has no '+ref.key+' entry '+mapping);
-        result.formats.push({collection,styleIndex,mapping,bagId:map.ids[mapping]!,defaultChecked:control.defaultChecked});
+        result.formats.push({collection,styleIndex,mapping,bagId:itemAt(map.ids, mapping),defaultChecked:control.defaultChecked});
       }
     }
     if(declarations.length!==result.formats.length)invalid('misplaced style reference');

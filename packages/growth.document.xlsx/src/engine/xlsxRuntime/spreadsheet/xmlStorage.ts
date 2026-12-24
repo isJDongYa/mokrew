@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { ooxmlContentTypeForPart, type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -42,7 +43,7 @@ function drawingContentIds(entries:Entries,part:string,profile:Profile,links:rea
   const result=new Map<string,ReturnType<typeof drawingContentDetails>[]>();
   const valid=new Set(links.filter(link=>link.type===profile.documentRelationships+'/customXml').map(link=>link.id));
   const visit=(parent:XmlElement,anchor=false)=>{
-    for(const node of childOoxmlElements(parent,undefined,undefined) as XmlElement[]) {
+    for(const node of childOoxmlElements(parent,undefined,undefined)) {
       const {namespaceUri,localName}=node.name;
       if(namespaceUri===OOXML_NAMESPACE.markupCompatibility&&['AlternateContent','Choice','Fallback'].includes(localName))
         visit(node,anchor);
@@ -66,7 +67,7 @@ function drawingContentIds(entries:Entries,part:string,profile:Profile,links:rea
       }
     }
   };
-  if(root)visit(root as XmlElement);
+  if(root)visit(root);
   return result;
 }
 
@@ -83,7 +84,7 @@ export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string
   const links=new Map(model.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
   const reachable=new Set([workbook]);
   for (const path of reachable) for(const r of links.get(path)??[]) {
-    if(r.targetMode==='Internal')reachable.add(r.resolvedTarget.split(/[?#]/u)[0]!);
+    if(r.targetMode==='Internal')reachable.add(itemAt(r.resolvedTarget.split(/[?#]/u), 0));
   }
   const items:Store[]=[],issues:Issue[]=[];
   const drawings=new Map<string,ReturnType<typeof drawingContentIds>>(),contents=new Set<string>();
@@ -106,7 +107,7 @@ export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string
     const document=inspectXlsxPartTree(entries,path);
     const element=childOoxmlElements(document,undefined,undefined)[0];
     if(!element)issue(path,r,'Missing XML root');
-    return element as XmlElement;
+    return element;
   };
   for(const {sourcePart,relationships} of model.relationshipSets)for(const link of relationships){
     if(!isStore(link))continue;
@@ -222,12 +223,12 @@ export function validateXlsxXmlStores(entries:Entries,stores:XmlStores|undefined
       // property part must remain unchanged in full and incremental exports.
       tree=structuredClone(tree);
       const ns=trans+'/customXml';
-      const item:XmlElement|undefined=firstOoxmlElement(tree,ns,'datastoreItem') as XmlElement;
+      const item:XmlElement|undefined=firstOoxmlElement(tree,ns,'datastoreItem');
       const id=item?.attributes.find(a=>a.name.namespaceUri===ns && a.name.localName==='itemID');
       if(id)id.value=id.value.toUpperCase();
     }
     return tree;
   }, parts, profile.conformance);
-  if(result.issues.length)throw new Error(result.issues[0]!.part+': '+result.issues[0]!.detail);
+  if(result.issues.length)throw new Error(itemAt(result.issues, 0).part+': '+itemAt(result.issues, 0).detail);
   if(result.checkedParts!==parts.length)throw new Error('Missing XSD for an XLSX shared XML part');
 }

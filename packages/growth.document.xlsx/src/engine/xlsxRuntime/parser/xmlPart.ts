@@ -7,7 +7,7 @@ export function readXlsxXmlPart(path: string, entries: Pick<ReadonlyMap<string, 
   const spans = new WeakMap<object, XlsxSourceSpan>();
   const source = decodeOoxmlXmlSource(bytes);
   const tree = parseOoxmlXml(source, path, { locations: spans });
-  const { declaration } = tree as typeof tree & { declaration?: { encoding?: string } };
+  const { declaration } = tree;
   const encoding = declaration?.encoding?.toUpperCase();
   const utf16 = bytes[0] === 0xff || bytes[0] === 0xfe || bytes[0] === 0 || bytes[1] === 0;
   if (encoding && encoding !== (utf16 ? 'UTF-16' : 'UTF-8')) {

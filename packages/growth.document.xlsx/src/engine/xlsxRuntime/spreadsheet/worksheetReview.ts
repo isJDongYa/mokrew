@@ -240,7 +240,7 @@ export function parseXlsxModernPasswordVerifier(element: OoxmlXmlElement, label:
         return undefined;
     if (present !== 4)
         throw new Error(`XLSX ${label} modern password verifier is incomplete`);
-    if (!/^\d+$/u.test(spinRaw!))
+    if (!/^\d+$/u.test(spinRaw??''))
         throw new Error(`XLSX ${label} spinCount is invalid: ${spinRaw}`);
     const verifier = Object.freeze({
         kind: 'modern',

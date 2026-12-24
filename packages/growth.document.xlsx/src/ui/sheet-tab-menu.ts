@@ -1,6 +1,6 @@
 import type { SheetWorkbench } from './sheet-workbench.js';
 import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, stringValue, solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, stringValue, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import {standardColors} from './sheet-format-pickers.js';
 import {protectionAction} from './sheet-protection.js';
 
@@ -34,7 +34,7 @@ export function openTabMenu(options:TabTools,anchor:HTMLElement,item?:Sheet,name
   const lastVisible=order.filter(s=>s.state!=='hidden'&&s.state!=='veryHidden').length<=1;
   const hidden=order.filter(s=>s.state==='hidden');
   const onRibbon=!anchor.classList.contains('worksheet-tab');
-  const protect=object(order[position]!.protection);
+  const protect=object(itemAt(order, position).protection);
   const lock=protectionAction(view,id,protect,false,protect.sheet===true,anchor);
   const move=(at:number)=>app.act(()=>commands?.move(id,at));
   const duplicate=()=>app.form(anchor,[{id:'name',label:app.tr('name'),value:duplicateName(name),selectText:true}],
@@ -80,7 +80,7 @@ export function openTabMenu(options:TabTools,anchor:HTMLElement,item?:Sheet,name
     to.append(new Option(t('移至最后','Move to end'),String(order.length)));to.size=Math.min(8,order.length+1);
     to.value=String(position);
     const copy=input(t('建立副本','Create a copy'),'','checkbox');
-    const row=element('label','office-flatten-option');row.append(copy,element('span','',copy.ariaLabel!));form.append(row);
+    const row=element('label','office-flatten-option');row.append(copy,element('span','',copy.ariaLabel??''));form.append(row);
     const advice=element('div','sheet-number-status');
     advice.setAttribute('role','status');form.append(advice);
     const refresh=()=>{
@@ -124,7 +124,7 @@ export function openTabMenu(options:TabTools,anchor:HTMLElement,item?:Sheet,name
     const themeColors=object(theme.colors);
     const standard=['FFFFFF','000000','E7E6E6','44546A','4472C4','ED7D31','A5A5A5','FFC000','5B9BD5','70AD47'];
     const keys=['lt1','dk1','lt2','dk2','accent1','accent2','accent3','accent4','accent5','accent6'];
-    row(t('主题色','Theme colors'),keys.map((key,i)=>solidColor(themeColors[key])?.slice(1).toUpperCase()||standard[i]!));
+    row(t('主题色','Theme colors'),keys.map((key,i)=>solidColor(themeColors[key])?.slice(1).toUpperCase()||itemAt(standard, i)));
     row(t('标准色','Standard colors'),standardColors);
     panel.append(button(t('其他颜色…','More colors…'),()=>{
       app.popups.closeAll();
@@ -141,7 +141,7 @@ export function openTabMenu(options:TabTools,anchor:HTMLElement,item?:Sheet,name
     create,deletion,...(onRibbon?[copy,relocate]:[relocate,copy]),
     {label:app.tr('rename'),icon:'pencil',separated:true,run:()=>app.form(anchor,[{id:'name',label:app.tr('name'),value:name,selectText:true}],
       values=>commands?.rename(id,values.name??''))},
-    {label:lock.ariaLabel!,icon:'lock',disabled:lock.disabled,run:()=>lock.click()},
+    {label:lock.ariaLabel??'',icon:'lock',disabled:lock.disabled,run:()=>lock.click()},
     {label:t('工作表标签颜色','Sheet tab color'),icon:'palette',run:chooseColor},
     {label:t('标签字号','Tab font size'),icon:'type',run:()=>{},
       children:[100,150,200,300].map(percent=>({label:percent+'%',checked:tabSize()===12*percent/100,run:()=>setTabSize(12*percent/100)}))},

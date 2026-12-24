@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 // Lossless index for the flat, unstyled subset of SpreadsheetML. Every
 // character is consumed by the grammar. Anything outside it, including an
 // extension, style, protected range or relationship, uses the normal reader.
@@ -22,7 +23,7 @@ const rowOpen = /\s*<row r="([1-9]\d{0,6})"( hidden="1")?>/uy;
 const rowClose = /\s*<\/row>/uy;
 const cell = /\s*<c r="([A-Z]{1,3})([1-9]\d{0,6})"(?: t="(n|b|inlineStr)")?>(?:<f>([^<&]{1,8192})<\/f>)?(?:<v>([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)<\/v>|<is><t(?: xml:space="preserve")?>((?:[^<&\r]|&(?:amp|lt|gt|quot|apos);)*)<\/t><\/is>)<\/c>/uy;
 const decode = (text:string) => text.replace(/&(?:amp|lt|gt|quot|apos);/gu,
-  entity=>({'&lt;':'<','&gt;':'>','&amp;':'&','&quot;':'"','&apos;':"'"})[entity]!);
+  entity=>({'&lt;':'<','&gt;':'>','&amp;':'&','&quot;':'"','&apos;':"'"})[entity]??entity);
 function column(s:string) {
   let value=0;
   for (let at=0;at<s.length;at++) value=value*26+s.charCodeAt(at)-64;
@@ -34,21 +35,21 @@ function column(s:string) {
 export function rowExpression(text:string, row:number) {
   if (!/^(?:[A-Z]{1,3}[1-9]\d*|\d+)(?:[+*-](?:[A-Z]{1,3}[1-9]\d*|\d+))*$/u.test(text)) return false;
   for (const ref of text.matchAll(/([A-Z]{1,3})(\d+)/gu))
-    if (Number(ref[2]) !== row || column(ref[1]!)>16384) return false;
+    if (!ref[1] || Number(ref[2]) !== row || column(ref[1])>16384) return false;
   return true;
 }
 // A single terminal range total or a direct cross-sheet reading can be
 // scheduled after independent row blocks. Other graphs use the full parser.
 export function terminalExpression(text:string,row:number) {
   const sum=/^SUM\(([A-Z]{1,3})([1-9]\d{0,6}):\1([1-9]\d{0,6})\)$/u.exec(text);
-  if(sum && Number(sum[2])<=Number(sum[3]) && Number(sum[3])<row && column(sum[1]!)<=16384)
-    return Object.freeze({kind:'sum' as const,column:column(sum[1]!),top:+sum[2]!,bottom:+sum[3]!});
+  if(sum?.[1] && sum[2] && sum[3] && Number(sum[2])<=Number(sum[3]) && Number(sum[3])<row && column(sum[1])<=16384)
+    return Object.freeze({kind:'sum' as const,column:column(sum[1]),top:+sum[2],bottom:+sum[3]});
   const ref=/^([A-Za-z_][A-Za-z_0-9]{0,30})!([A-Z]{1,3})([1-9]\d{0,6})$/u.exec(text);
-  if(ref && +ref[3]!<=1048576 && column(ref[2]!)<=16384)
-    return Object.freeze({kind:'ref' as const,sheet:ref[1]!,column:column(ref[2]!),top:+ref[3]!,bottom:+ref[3]!});
+  if(ref?.[1] && ref[2] && ref[3] && +ref[3]<=1048576 && column(ref[2])<=16384)
+    return Object.freeze({kind:'ref' as const,sheet:ref[1],column:column(ref[2]),top:+ref[3],bottom:+ref[3]});
 }
 export function translateRow(text:string, row:number) {
-  return text.replace(/([A-Z]+)\d+/gu,(_,letters)=>letters+row);
+  return text.replace(/([A-Z]+)\d+/gu,(_,letters: string)=>letters+row);
 }
 
 export function indexedGrid(bytes?:Uint8Array,signal?:AbortSignal):PlainGridSource | undefined {
@@ -84,12 +85,13 @@ function scanGrid(payload:Buffer,signal?:AbortSignal):PlainGridSource|undefined 
   const tail=finish.exec(suffix);
   if(!tail || tail.index || unsafeXml(suffix))return;
   const positions:number[]=[], numbers:number[]=[], offsets:number[]=[], hidden=new Set<number>();
-  const filter=tail[1] ? Object.freeze({reference:tail[2]!,columnId:Number(tail[3]),
-    values:Object.freeze([...tail[4]!.matchAll(/val="([^"]+)"/gu)].map(m=>m[1]!))}) : undefined;
+  if (tail[1] && (!tail[2] || tail[4]===undefined)) return;
+  const filter=tail[1] && tail[2] && tail[4]!==undefined ? Object.freeze({reference:tail[2],columnId:Number(tail[3]),
+    values:Object.freeze([...tail[4].matchAll(/val="([^"]+)"/gu)].flatMap(m=>m[1]??[]))}) : undefined;
   const limits=filter?.reference.match(/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/u);
-  const filterColumn=limits && column(limits[1]!)+filter!.columnId;
+  const filterColumn=filter && limits?.[1] && column(limits[1])+filter.columnId;
   const selected=new Set(filter?.values);
-  if (filter && (!limits || !filterColumn || filterColumn>column(limits[3]!) ||
+  if (filter && (!limits?.[3] || !filterColumn || filterColumn>column(limits[3]) ||
     Number(limits[2])<1 || Number(limits[4])>1048576 || Number(limits[2])>=Number(limits[4]))) return;
   let terminalRow:number|undefined;
   let first=16385, last=0, count=0, formulas=0;
@@ -124,12 +126,13 @@ function scanGrid(payload:Buffer,signal?:AbortSignal):PlainGridSource|undefined 
       cell.lastIndex=pos;
       const m=cell.exec(text);
       if (!m) break;
-      const c=column(m[1]!);
+      if (!m[1]) return;
+      const c=column(m[1]);
       if (Number(m[2])!==row || c<=prev || c>16384) return;
       if (m[3]==='inlineStr') {
         if (m[4] || m[6]===undefined || (m[6].length>32767 && Buffer.from(m[6],'latin1').toString('utf8').length>32767) || /_x[\dA-F]{4}_/iu.test(m[6])) return;
       } else if (m[3]==='b') {
-        if (m[4] || !['0','1'].includes(m[5]!)) return;
+        if (m[4] || m[5]===undefined || !['0','1'].includes(m[5])) return;
       } else {
         if (m[5]===undefined || !Number.isFinite(parseXlsxNumberLiteral(m[5]))) return;
         if (m[4]) {
@@ -142,8 +145,8 @@ function scanGrid(payload:Buffer,signal?:AbortSignal):PlainGridSource|undefined 
         }
       }
       if(inFilter && c===filterColumn) {
-        if (m[3] && m[3]!=='n') return;
-        included=selected.has(String(parseXlsxNumberLiteral(m[5]!)));
+        if (!m[5] || m[3] && m[3]!=='n') return;
+        included=selected.has(String(parseXlsxNumberLiteral(m[5])));
       }
       count++;
       first=Math.min(first,c);last=Math.max(last,c);
@@ -184,12 +187,12 @@ export class PlainGridSource {
   hidden(row:number){return this.#hidden.has(row);}
   header() { return parseOoxmlXml(this.#header,'worksheet'); }
   get rowCount(){ return this.#numbers.length; }
-  get count(){return this.#offsets[this.rowCount]!;}
-  number(index:number){return this.#numbers[index]!;}
-  offset(index:number){return this.#offsets[index]!;}
+  get count(){return itemAt(this.#offsets, this.rowCount);}
+  number(index:number){return itemAt(this.#numbers, index);}
+  offset(index:number){return itemAt(this.#offsets, index);}
   runLength(from:number,to:number){
     if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||from>to||to>this.rowCount)throw new RangeError('Invalid row span');
-    return this.#positions[to]!-this.#positions[from]!;
+    return itemAt(this.#positions, to)-itemAt(this.#positions, from);
   }
   copyRun(from:number,to:number,target:Buffer,offset:number){
     const size=this.runLength(from,to);
@@ -203,19 +206,21 @@ export class PlainGridSource {
     const text=this.raw(index,index+1);
     rowOpen.lastIndex=0;
     rowOpen.exec(text);
-    const values=[];
+    type GridContent = {kind:'inlineString';value:{kind:'plain';text:string}} | {kind:'boolean';value:boolean}
+      | {kind:'number';value:number;lexical?:string};
+    const values: Array<{row:number;column:number;reference:string;id:string;storageType:string;phonetic:false;content:GridContent;formula?:{kind:'normal';text:string}}>=[];
     let pos=rowOpen.lastIndex;
     while (true) {
       cell.lastIndex=pos;
       const m=cell.exec(text);
       if (!m) break;
       pos=cell.lastIndex;
+      if (!m[1] || (m[3]==='inlineStr' ? m[6]===undefined : m[5]===undefined)) throw new Error('Invalid XLSX paged cell payload');
       const reference=m[1]+String(row);
-      const content: {kind:'inlineString';value:{kind:'plain';text:string}} | {kind:'boolean';value:boolean}
-        | {kind:'number';value:number;lexical?:string}=m[3]==='inlineStr' ? {kind:'inlineString',value:Object.freeze({kind:'plain',text:decodeSpreadsheetText(decode(m[6]!))})}
+      const content: GridContent=m[3]==='inlineStr' ? {kind:'inlineString',value:Object.freeze({kind:'plain',text:decodeSpreadsheetText(decode(m[6]??''))})}
         :m[3]==='b' ? {kind:'boolean', value:m[5]==='1'}
-        :{kind:'number',value:parseXlsxNumberLiteral(m[5]!),lexical:m[5]};
-      values.push(Object.freeze({row,column:column(m[1]!),reference,id:id+':cell:'+reference,
+        :{kind:'number',value:parseXlsxNumberLiteral(m[5]??''),lexical:m[5]};
+      values.push(Object.freeze({row,column:column(m[1]),reference,id:id+':cell:'+reference,
         storageType:m[3]??'n',phonetic:false,content:Object.freeze(content),
         ...(m[4] && {formula:Object.freeze({kind:'normal',text:row===this.number(index)?m[4]:translateRow(m[4],row)})})}));
     }

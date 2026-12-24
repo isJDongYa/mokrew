@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { cursor, element, type Anchor } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -14,7 +15,7 @@ function formatValue(language:string,grouping:Grouping) {
     if(grouping==='none')return plain.format(value);
     if(grouping==='thousands')return grouped.format(value);
     const [whole,fraction]=digits.format(Math.abs(value)).split('.');
-    const parts=whole!.match(/\d{1,4}(?=(?:\d{4})*$)/gu);
+    const parts=(whole??'').match(/\d{1,4}(?=(?:\d{4})*$)/gu);
     if(!parts || parts.length>units.length)return grouped.format(value);
     const text=grouping==='myriads'?parts.join(' '):parts.map((part,i)=>
       part==='0000'&&(!fraction||i!==parts.length-1)?'':part+units[parts.length-1-i]).join('');
@@ -39,7 +40,7 @@ export function sheetSelectionSummary(app:Workbench,container:HTMLElement,storag
   let enabled=new Set(['average','count','sum']);
   try {
     const items:unknown=JSON.parse(localStorage.getItem(storage)??'null');
-    if(Array.isArray(items))enabled=new Set(metrics.map(([id])=>id).filter(id=>items.includes(id)));
+    if(isList(items))enabled=new Set(metrics.map(([id])=>id).filter(id=>items.includes(id)));
   } catch { /* Use fresh preferences for malformed entries. */ }
   let values:Values|undefined,single=false;
   const bar=element('div','worksheet-summary');

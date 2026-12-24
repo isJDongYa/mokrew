@@ -1,3 +1,5 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import { isList } from './array.js';
 import type { XlsxPackageInspection } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
@@ -16,11 +18,11 @@ type ThemeEdit = {kind?:string;name?:string;themeName?:string;effect?:string;
 const COLOR_ROLES = Object.freeze([
     'dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4',
     'accent5', 'accent6', 'hlink', 'folHlink',
-]);
+] as const);
 const THEME_INDEX_ROLES = Object.freeze([
     'lt1', 'dk1', 'lt2', 'dk2', 'accent1', 'accent2', 'accent3', 'accent4',
     'accent5', 'accent6', 'hlink', 'folHlink',
-]);
+] as const);
 // CT_Percentage permits modifiers beyond 100% (e.g. a gradient's lumMod).
 // Clamp each result in colour space, not the incoming multiplier.
 const PERCENTAGE=[-2147483648,2147483647];
@@ -83,7 +85,7 @@ export function resolveXlsxThemeColor(theme: Palette|undefined, index: number, t
         throw new RangeError(`XLSX theme color index is outside 0:${THEME_INDEX_ROLES.length - 1}: ${index}`);
     if (!Number.isFinite(tint) || tint < -1 || tint > 1)
         throw new RangeError(`XLSX color tint is outside -1:1: ${tint}`);
-    const role = THEME_INDEX_ROLES[index]!;
+    const role = itemAt(THEME_INDEX_ROLES, index);
     const color = (theme?.colors ?? DEFAULT_THEME_COLORS)[role];
     if (!color)
         return Object.freeze({ role, rgb: applyTint('FF000000', tint), unresolved: true });
@@ -105,11 +107,11 @@ export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: 
         throw new TypeError('Enter a workbook color scheme name of 1 to 64 characters');
     }
     const colors = command.colors;
-    if (colors !== undefined && (!colors || typeof colors !== 'object' || Array.isArray(colors))) {
+    if (colors !== undefined && (!colors || typeof colors !== 'object' || isList(colors))) {
         throw new TypeError('Workbook theme colors must be keyed by DrawingML color slot');
     }
     const updates = Object.entries(colors ?? {}).map(([role, color]) => {
-        if (!COLOR_ROLES.includes(role) || typeof color !== 'string' || !/^#?[0-9a-f]{6}$/iu.test(color)) {
+        if (!COLOR_ROLES.some(slot => slot === role) || typeof color !== 'string' || !/^#?[0-9a-f]{6}$/iu.test(color)) {
             throw new TypeError(`Invalid workbook theme color: ${role}`);
         }
         return [role, color.slice(-6).toUpperCase()] as const;
@@ -123,29 +125,30 @@ export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: 
     if (root?.name.namespaceUri !== ns || root.name.localName !== 'theme') throw new Error('The workbook theme has no DrawingML root');
     const elements = requiredSingleChild(root, ns, 'themeElements', 'theme');
     const scheme = requiredSingleChild(elements, ns, 'clrScheme', 'themeElements');
-    const current = parseXlsxThemeModel(entries)!;
+    const current = parseXlsxThemeModel(entries);
+    if (!current) throw new Error('XLSX edit requires a theme part');
     let changed = false;
     for (const [role, rgb] of updates) {
         if (current.colors[role]?.rgb === `FF${rgb}`) continue;
-        const slot = requiredSingleChild(scheme, ns, role, 'theme color scheme')!;
-        const existing = childOoxmlElements(slot, ns)[0]!;
+        const slot = requiredSingleChild(scheme, ns, role, 'theme color scheme');
+        const existing = itemAt(childOoxmlElements(slot, ns), 0);
         const replacement = ooxmlElement(ooxmlName(slot.name.prefix, 'srgbClr', ns), [
-            { name: ooxmlName('', 'val', ''), value: rgb! },
+            { name: ooxmlName('', 'val', ''), value: rgb },
         ]);
         slot.children.splice(slot.children.indexOf(existing), 1, replacement);
         changed = true;
     }
     if (command.name !== undefined && command.name.trim() !== current.colorSchemeName) {
-        setOoxmlAttribute(scheme!, ooxmlName('', 'name', ''), command.name.trim());
+        setOoxmlAttribute(scheme, ooxmlName('', 'name', ''), command.name.trim());
         changed = true;
     }
     const label = (value: string) => {
         if (typeof value !== 'string' || !value.trim() || value.length > 64 || /[\x00-\x1f]/u.test(value)) throw new TypeError('Invalid theme typeface or name');
         return value.trim();
     };
-    const attr = (node: OoxmlXmlElement | undefined, name: string, value: string) => {
+    const attr = (node: OoxmlXmlElement, name: string, value: string) => {
         if (getOoxmlAttribute(node, undefined, name) === value) return;
-        setOoxmlAttribute(node!, ooxmlName('', name, ''), value);
+        setOoxmlAttribute(node, ooxmlName('', name, ''), value);
         changed = true;
     };
     if (command.themeName) attr(root, 'name', label(command.themeName));
@@ -157,7 +160,7 @@ export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: 
             attr(requiredSingleChild(font, ns, 'latin', role), 'typeface', label(command.fonts[role]));
             const east = label(command.fonts.eastAsian);
             attr(requiredSingleChild(font, ns, 'ea', role), 'typeface', east);
-            for (const script of childOoxmlElements(font!, ns, 'font')) {
+            for (const script of childOoxmlElements(font, ns, 'font')) {
                 if (getOoxmlAttribute(script, undefined, 'script') === 'Hans') attr(script, 'typeface', east);
             }
         }
@@ -168,7 +171,7 @@ export function applyXlsxThemeColors(entries: Map<string, Uint8Array>, command: 
         const format = requiredSingleChild(elements, ns, 'fmtScheme', 'themeElements');
         attr(format, 'name', effect);
         const styles = requiredSingleChild(format, ns, 'effectStyleLst', 'fmtScheme');
-        for (const style of childOoxmlElements(styles!, ns, 'effectStyle')) {
+        for (const style of childOoxmlElements(styles, ns, 'effectStyle')) {
             const list = optionalSingleChild(style, ns, 'effectLst', 'effectStyle');
             if (!list) continue;
             const node = (name: string, attrs: Record<string,string>, children: OoxmlXmlNode[] = []) => ooxmlElement(ooxmlName(style.name.prefix, name, ns),
@@ -192,9 +195,9 @@ function createThemePart(entries: Map<string, Uint8Array>, inspection: XlsxPacka
     const directory = posix.dirname(workbook);
     const ns = inspection.profile.drawingml;
     let suffix = 1;
-    let path;
+    let path: string;
     do path = posix.join(directory, 'theme', `theme${suffix++}.xml`); while (entries.has(path));
-    const colors = COLOR_ROLES.map(role => `<a:${role}><a:srgbClr val="${DEFAULT_THEME_COLORS[role]!.rgb.slice(-6)}"/></a:${role}>`).join('');
+    const colors = COLOR_ROLES.map(role => `<a:${role}><a:srgbClr val="${DEFAULT_THEME_COLORS[role].rgb.slice(-6)}"/></a:${role}>`).join('');
     const fonts = ['major', 'minor'].map(role => `<a:${role}Font><a:latin typeface="${DEFAULT_THEME_FONTS[role as keyof typeof DEFAULT_THEME_FONTS].latin}"/><a:ea typeface=""/><a:cs typeface=""/></a:${role}Font>`).join('');
     const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
     const lines = [6350, 12700, 19050].map(width => `<a:ln w="${width}">${fill}</a:ln>`).join('');
@@ -223,9 +226,10 @@ export function applyXlsxColorTint(argb: string, tint: number) {
 // matrix nodes local to the parser; the public AST contains only resolved data.
 export function worksheetDrawingTheme(entries: OoxmlArchiveEntries, model: Theme) {
     if (!model) return;
-    const root = readXlsxPartTree(entries, model.partPath).children.find(node=>node.kind==='element')!;
+    const root = readXlsxPartTree(entries, model.partPath).children.find(node=>node.kind==='element');
+    if (!root) throw new Error('Invalid XLSX theme root');
     const ns = root.name.namespaceUri;
-    const elements = firstOoxmlElement(root, ns, 'themeElements')!;
+    const elements = requiredSingleChild(root, ns, 'themeElements', 'theme');
     return {model, matrix:firstOoxmlElement(elements, ns, 'fmtScheme'),
         fontScheme:!!firstOoxmlElement(elements, ns, 'fontScheme')};
 }
@@ -264,11 +268,11 @@ export function drawingThemeColor(parent: OoxmlXmlElement | undefined,theme: Pal
     }
 }
 
-function parseThemeColor(element: OoxmlXmlElement | undefined, namespaceUri: string, role: string) {
-    const children = childOoxmlElements(element!, namespaceUri);
+function parseThemeColor(element: OoxmlXmlElement, namespaceUri: string, role: string) {
+    const children = childOoxmlElements(element, namespaceUri);
     if (children.length !== 1)
         throw new Error(`XLSX theme color ${role} must contain exactly one color declaration`);
-    const color = children[0]!;
+    const color = itemAt(children, 0);
     const value = getOoxmlAttribute(color, undefined, 'val');
     const transforms = parseThemeColorTransforms(color, namespaceUri, role);
     if (color.name.localName === 'srgbClr') {
@@ -307,9 +311,9 @@ function parseThemeColor(element: OoxmlXmlElement | undefined, namespaceUri: str
     throw new Error(`Unsupported XLSX theme color declaration for ${role}: ${color.name.localName}`);
 }
 
-function parseThemeColorTransforms(color: OoxmlXmlElement | undefined, namespaceUri: string, role: string) {
+function parseThemeColorTransforms(color: OoxmlXmlElement, namespaceUri: string, role: string) {
     const transforms: ColorTransform[] = [];
-    for (const element of childOoxmlElements(color!)) {
+    for (const element of childOoxmlElements(color)) {
         if (element.name.namespaceUri !== namespaceUri)
             throw new Error(`Unsupported XLSX theme color transform namespace for ${role}: ${element.name.namespaceUri}`);
         const kind = element.name.localName;
@@ -324,10 +328,10 @@ function parseThemeColorTransforms(color: OoxmlXmlElement | undefined, namespace
             throw new Error(`Unsupported XLSX theme color transform for ${role}: ${kind}`);
         const raw = getOoxmlAttribute(element, undefined, 'val');
         const percent = kind !== 'hue' && kind !== 'hueOff' && /^-?\d+(?:\.\d+)?%$/u.test(raw ?? '');
-        if (!percent && !/^-?\d+$/u.test(raw ?? ''))
+        if (raw === undefined || !percent && !/^-?\d+$/u.test(raw))
             throw new Error(`XLSX theme color transform ${kind} has an invalid value: ${raw ?? '<missing>'}`);
-        const parsed = percent ? Number(raw!.slice(0,-1)) * 1000 : Number(raw);
-        if (!Number.isFinite(parsed) || parsed < range[0]! || parsed > range[1]!)
+        const parsed = percent ? Number(raw.slice(0,-1)) * 1000 : Number(raw);
+        if (!Number.isFinite(parsed) || parsed < itemAt(range, 0) || parsed > itemAt(range, 1))
             throw new RangeError(`XLSX theme color transform ${kind} is outside ${range[0]}:${range[1]}: ${raw}`);
         transforms.push(Object.freeze({ kind, value: parsed }));
     }
@@ -348,31 +352,33 @@ function applyThemeColorTransforms(argb: string, transforms: readonly ColorTrans
     let green = Number.parseInt(argb.slice(4, 6), 16) / 255;
     let blue = Number.parseInt(argb.slice(6, 8), 16) / 255;
     for (const transform of transforms) {
-        const amount = transform.value === undefined ? undefined : transform.value / 100_000;
+        // Value-less transforms (invert, gamma, grayscale, etc.) do not consume a magnitude.
+        const magnitude = transform.value ?? 0;
+        const amount = magnitude / 100_000;
         switch (transform.kind) {
-            case 'alpha': alpha = amount!; break;
-            case 'alphaMod': alpha *= amount!; break;
-            case 'alphaOff': alpha += amount!; break;
-            case 'red': red = amount!; break;
-            case 'redMod': red *= amount!; break;
-            case 'redOff': red += amount!; break;
-            case 'green': green = amount!; break;
-            case 'greenMod': green *= amount!; break;
-            case 'greenOff': green += amount!; break;
-            case 'blue': blue = amount!; break;
-            case 'blueMod': blue *= amount!; break;
-            case 'blueOff': blue += amount!; break;
-            case 'hue': [red, green, blue] = transformHsl(red, green, blue, ([, saturation, lightness]) => [angleToHue(transform.value!), saturation, lightness]); break;
-            case 'hueMod': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue * amount!, saturation, lightness]); break;
-            case 'hueOff': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue + angleToHue(transform.value!), saturation, lightness]); break;
-            case 'sat': [red, green, blue] = transformHsl(red, green, blue, ([hue, , lightness]) => [hue, amount!, lightness]); break;
-            case 'satMod': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue, saturation * amount!, lightness]); break;
-            case 'satOff': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue, saturation + amount!, lightness]); break;
-            case 'lum': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation]) => [hue, saturation, amount!]); break;
-            case 'lumMod': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue, saturation, lightness * amount!]); break;
-            case 'lumOff': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue, saturation, lightness + amount!]); break;
-            case 'shade': red *= amount!; green *= amount!; blue *= amount!; break;
-            case 'tint': red += (1 - red) * amount!; green += (1 - green) * amount!; blue += (1 - blue) * amount!; break;
+            case 'alpha': alpha = amount; break;
+            case 'alphaMod': alpha *= amount; break;
+            case 'alphaOff': alpha += amount; break;
+            case 'red': red = amount; break;
+            case 'redMod': red *= amount; break;
+            case 'redOff': red += amount; break;
+            case 'green': green = amount; break;
+            case 'greenMod': green *= amount; break;
+            case 'greenOff': green += amount; break;
+            case 'blue': blue = amount; break;
+            case 'blueMod': blue *= amount; break;
+            case 'blueOff': blue += amount; break;
+            case 'hue': [red, green, blue] = transformHsl(red, green, blue, ([, saturation, lightness]) => [angleToHue(magnitude), saturation, lightness]); break;
+            case 'hueMod': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue * amount, saturation, lightness]); break;
+            case 'hueOff': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue + angleToHue(magnitude), saturation, lightness]); break;
+            case 'sat': [red, green, blue] = transformHsl(red, green, blue, ([hue, , lightness]) => [hue, amount, lightness]); break;
+            case 'satMod': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue, saturation * amount, lightness]); break;
+            case 'satOff': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue, saturation + amount, lightness]); break;
+            case 'lum': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation]) => [hue, saturation, amount]); break;
+            case 'lumMod': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue, saturation, lightness * amount]); break;
+            case 'lumOff': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue, saturation, lightness + amount]); break;
+            case 'shade': red *= amount; green *= amount; blue *= amount; break;
+            case 'tint': red += (1 - red) * amount; green += (1 - green) * amount; blue += (1 - blue) * amount; break;
             case 'comp': [red, green, blue] = transformHsl(red, green, blue, ([hue, saturation, lightness]) => [hue + 0.5, saturation, lightness]); break;
             case 'inv': red = 1 - red; green = 1 - green; blue = 1 - blue; break;
             case 'gray': red = green = blue = red * 0.299 + green * 0.587 + blue * 0.114; break;
@@ -389,8 +395,8 @@ function applyThemeColorTransforms(argb: string, transforms: readonly ColorTrans
 }
 
 function transformHsl(red: number, green: number, blue: number, transform: (color: [number, number, number]) => [number, number, number]): [number, number, number] {
-    const [hue, saturation, lightness] = transform(rgbToHsl(red, green, blue) as [number, number, number]);
-    return hslToRgb(normalizeHue(hue), clampUnit(saturation), clampUnit(lightness)) as [number, number, number];
+    const [hue, saturation, lightness] = transform(rgbToHsl(red, green, blue));
+    return hslToRgb(normalizeHue(hue), clampUnit(saturation), clampUnit(lightness));
 }
 
 function angleToHue(value: number) {
@@ -413,12 +419,12 @@ function linearToSrgb(value: number) {
     return value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055;
 }
 
-function parseThemeFontCollection(element: OoxmlXmlElement | undefined, namespaceUri: string) {
-    const latin = requiredTypeface(element!, namespaceUri, 'latin');
-    const eastAsian = requiredTypeface(element!, namespaceUri, 'ea');
-    const complexScript = requiredTypeface(element!, namespaceUri, 'cs');
+function parseThemeFontCollection(element: OoxmlXmlElement, namespaceUri: string) {
+    const latin = requiredTypeface(element, namespaceUri, 'latin');
+    const eastAsian = requiredTypeface(element, namespaceUri, 'ea');
+    const complexScript = requiredTypeface(element, namespaceUri, 'cs');
     const scripts: Record<string, string> = {};
-    for (const font of childOoxmlElements(element!, namespaceUri, 'font')) {
+    for (const font of childOoxmlElements(element, namespaceUri, 'font')) {
         const script = getOoxmlAttribute(font, undefined, 'script');
         const typeface = getOoxmlAttribute(font, undefined, 'typeface');
         if (!script || !typeface || scripts[script] !== undefined)
@@ -437,14 +443,14 @@ function requiredTypeface(parent: OoxmlXmlElement, namespaceUri: string, localNa
 }
 
 function requiredSingleChild(parent: OoxmlXmlElement | undefined, namespaceUri: string, localName: string | undefined, label: string) {
-    const children = childOoxmlElements(parent!, namespaceUri, localName);
-    if (children.length !== 1)
+    const children = parent ? childOoxmlElements(parent, namespaceUri, localName) : [];
+    if (children.length !== 1 || !children[0])
         throw new Error(`XLSX ${label} must contain exactly one ${localName}`);
     return children[0];
 }
 
 function optionalSingleChild(parent: OoxmlXmlElement | undefined, namespaceUri: string, localName: string, label: string) {
-    const children = childOoxmlElements(parent!, namespaceUri, localName);
+    const children = parent ? childOoxmlElements(parent, namespaceUri, localName) : [];
     if (children.length > 1)
         throw new Error(`XLSX ${label} contains duplicate ${localName}`);
     return children[0];
@@ -464,12 +470,12 @@ function applyTint(argb: string, tint: number) {
     const green = Number.parseInt(argb.slice(4, 6), 16) / 255;
     const blue = Number.parseInt(argb.slice(6, 8), 16) / 255;
     const [hue, saturation, lightness] = rgbToHsl(red, green, blue);
-    const adjusted = tint < 0 ? lightness! * (1 + tint) : lightness! + (1 - lightness!) * tint;
-    const [r, g, b] = hslToRgb(hue!, saturation!, adjusted).map((value) => Math.round(value * 255));
-    return `${argb.slice(0, 2)}${hex(r)}${hex(g)}${hex(b)}`;
+    const adjusted = tint < 0 ? lightness * (1 + tint) : lightness + (1 - lightness) * tint;
+    const rgb = hslToRgb(hue, saturation, adjusted);
+    return argb.slice(0, 2) + rgb.map(value => hex(Math.round(value * 255))).join('');
 }
 
-function rgbToHsl(red: number, green: number, blue: number) {
+function rgbToHsl(red: number, green: number, blue: number): [number,number,number] {
     const max = Math.max(red, green, blue);
     const min = Math.min(red, green, blue);
     const lightness = (max + min) / 2;
@@ -484,12 +490,12 @@ function rgbToHsl(red: number, green: number, blue: number) {
     return [hue, saturation, lightness];
 }
 
-function hslToRgb(hue: number, saturation: number, lightness: number) {
+function hslToRgb(hue: number, saturation: number, lightness: number): [number,number,number] {
     if (saturation === 0)
         return [lightness, lightness, lightness];
     const q = lightness < 0.5 ? lightness * (1 + saturation) : lightness + saturation - lightness * saturation;
     const p = 2 * lightness - q;
-    return [hue + 1 / 3, hue, hue - 1 / 3].map((value) => {
+    function channel(value: number) {
         const normalized = value < 0 ? value + 1 : value > 1 ? value - 1 : value;
         if (normalized < 1 / 6)
             return p + (q - p) * 6 * normalized;
@@ -498,11 +504,12 @@ function hslToRgb(hue: number, saturation: number, lightness: number) {
         if (normalized < 2 / 3)
             return p + (q - p) * (2 / 3 - normalized) * 6;
         return p;
-    });
+    }
+    return [channel(hue + 1 / 3),channel(hue),channel(hue - 1 / 3)];
 }
 
-function hex(value: number | undefined) {
-    return Math.max(0, Math.min(255, value!)).toString(16).padStart(2, '0').toUpperCase();
+function hex(value: number) {
+    return Math.max(0, Math.min(255, value)).toString(16).padStart(2, '0').toUpperCase();
 }
 
 const PRESET_COLORS = Object.freeze({
@@ -510,7 +517,7 @@ const PRESET_COLORS = Object.freeze({
     blue: 'FF0000FF', yellow: 'FFFFFF00', gray: 'FF808080', grey: 'FF808080',
 });
 
-const DEFAULT_THEME_COLORS:Readonly<Record<string,ThemeColor>> = Object.freeze({
+const DEFAULT_THEME_COLORS = Object.freeze({
     dk1: Object.freeze({ kind: 'rgb', rgb: 'FF000000' }), lt1: Object.freeze({ kind: 'rgb', rgb: 'FFFFFFFF' }),
     dk2: Object.freeze({ kind: 'rgb', rgb: 'FF44546A' }), lt2: Object.freeze({ kind: 'rgb', rgb: 'FFE7E6E6' }),
     accent1: Object.freeze({ kind: 'rgb', rgb: 'FF4472C4' }), accent2: Object.freeze({ kind: 'rgb', rgb: 'FFED7D31' }),

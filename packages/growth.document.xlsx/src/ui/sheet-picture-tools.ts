@@ -3,7 +3,7 @@ import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetAddress,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { pictureBitmap } from '@mokrew/workbench/ui/picture';
 import { pictureBytes,processPicture,type Encoded,type ImageEffect,type PictureMode,
   type Result,type Settings,type Source } from './sheet-picture-processing.js';
@@ -127,10 +127,10 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
     if(!selectedRows().length){
       if(compression&&drawingId){
         status.textContent=t('当前图片不可压缩，请选择其他图片','This picture cannot be compressed. Choose another picture.');
-      }else if(single)rows[0]!.box.checked=true;
+      }else if(single)itemAt(rows, 0).box.checked=true;
       else for(const r of rows)r.box.checked=true;
     }
-    active=selectedRows()[0]??rows[0]!;
+    active=selectedRows()[0]??itemAt(rows, 0);
     const {width:w,height:h}=active.source.bitmap;
     const crop=initial==='crop';
     const turn=initial==='rotate'||initial==='all';
@@ -142,7 +142,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
       const c=input(name,String(value),'number');c.min=String(min);c.max=String(max);c.step=String(step);append(id,name,c);return c;
     };
     const choose=(id:string,name:string,items:string[][],value:string)=>{
-      const c=element('select');for(const [key,label] of items)c.append(new Option(label!,key!));
+      const c=element('select');for(const [key,label] of items)c.append(new Option(label,key));
       c.value=value;append(id,name,c);return c;
     };
     const check=(id:string,name:string,value:boolean)=>{
@@ -152,7 +152,10 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
     const get=(key:string)=>inputs.get(key)?.value??'';
     const checked=(key:string)=>(inputs.get(key) as HTMLInputElement|undefined)?.checked??false;
     const n=(key:string,other=0)=>inputs.has(key)?Number(get(key)):other;
-    const show=(key:string,visible:boolean)=>{inputs.get(key)!.parentElement!.hidden=!visible};
+    const show=(key:string,visible:boolean)=>{
+      const row=inputs.get(key)?.parentElement;
+      if(row) row.hidden=!visible;
+    };
     let byHeight=false;
     if(compression){
       choose('mode',t('压缩方式','Compression'),[['compress',t('普通压缩','Standard')],['quality',t('高品质压缩','High quality')],
@@ -176,15 +179,15 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
         number('scale',t('缩放 (%)','Scale (%)'),100,1,1000);
       }
     }else if(initial==='effect'){
-      choose('preset',t('效果预设','Effect preset'),effects.map((e,i)=>[String(i),e.label]),String(effects.indexOf(effect!)));
+      choose('preset',t('效果预设','Effect preset'),effects.map((e,i)=>[String(i),e.label]),String(effect?effects.indexOf(effect):0));
     }
     controls.oninput=event=>{
-      if(initial==='resize'&&checked('lock')){
-        const bitmap=active!.source.bitmap;
+      if(active&&initial==='resize'&&checked('lock')){
+        const bitmap=active.source.bitmap;
         if(event.target===inputs.get('height')){
-          byHeight=true;inputs.get('width')!.value=String(Math.max(1,Math.round(n('height')*bitmap.width/bitmap.height)));
+          byHeight=true;const control=inputs.get('width');if(control)control.value=String(Math.max(1,Math.round(n('height')*bitmap.width/bitmap.height)));
         }else if(event.target===inputs.get('width')||event.target===inputs.get('lock')){
-          byHeight=false;inputs.get('height')!.value=String(Math.max(1,Math.round(n('width')*bitmap.height/bitmap.width)));
+          byHeight=false;const control=inputs.get('height');if(control)control.value=String(Math.max(1,Math.round(n('width')*bitmap.height/bitmap.width)));
         }
       }
       refresh();
@@ -197,7 +200,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
         preview.width=bitmap.width;preview.height=bitmap.height;
         preview.style.width='min(100%, '+(46*bitmap.width/bitmap.height)+'vh)';
         preview.style.justifySelf='center';
-        preview.getContext('2d')!.drawImage(bitmap,0,0);
+        preview.getContext('2d')?.drawImage(bitmap,0,0);
         details.textContent=row.source.name+' · '+dimensions(row.source.bitmap)+(result?' → '+dimensions(result):'');
       }
       if(result)bitmap.close();
@@ -213,9 +216,9 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
       if(compression){show('amount',limited);show('unit',limited)}
       if(initial==='resize')for(const k of ['width','height','lock','scale'])show(k,(k==='scale')===(get('method')==='ratio'));
       const chosen=selectedRows();
-      if(!chosen.length){preview.getContext('2d')!.clearRect(0,0,preview.width,preview.height);details.textContent='';status.textContent=t('请选择图片','Select pictures');return}
+      if(!chosen.length){preview.getContext('2d')?.clearRect(0,0,preview.width,preview.height);details.textContent='';status.textContent=t('请选择图片','Select pictures');return}
       if(active&&!active.box.checked)active=chosen[0];
-      const invalid=[...inputs.values()].find(c=>!c.parentElement!.hidden&&c instanceof HTMLInputElement&&c.type==='number'&&
+      const invalid=[...inputs.values()].find(c=>!c.parentElement?.hidden&&c instanceof HTMLInputElement&&c.type==='number'&&
         (!c.value||!c.validity.valid));
       if(invalid){status.textContent=invalid.getAttribute('aria-label')+' · '+t('请输入有效值','Enter a valid number');return}
       const before=chosen.reduce((sum,r)=>sum+pictureBytes(r.source),0);
@@ -261,7 +264,10 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
       try{
         await read({view:'sheet-organization',expected});
         if(!dialog.open)return;
-        const results=selectedRows().map(r=>({name:r.source.name,result:r.result!}));
+        const results=selectedRows().map(r=>{
+        if(!r.result)throw new Error(t('图像尚未生成','Image unavailable'));
+        return {name:r.source.name,result:r.result};
+      });
         if(exporting&&save){
           await save(results.map(({name,result:{base64,mime}})=>({name,base64,mime})));
         }else{

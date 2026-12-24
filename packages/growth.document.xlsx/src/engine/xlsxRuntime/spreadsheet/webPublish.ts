@@ -95,9 +95,10 @@ function enumAttribute<const T extends string>(element: OoxmlXmlElement, name: s
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         throw new Error(`XLSX web publish source type is required`);
-    if (!values.includes(raw as T))
+    const value = values.find(item => item === raw);
+    if (value === undefined)
         throw new Error(`XLSX web publish source type is invalid: ${raw}`);
-    return raw as T;
+    return value;
 }
 function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean): boolean {
     const raw = getOoxmlAttribute(element, undefined, name);

@@ -1,3 +1,4 @@
+import { xlsxInlineText } from './richText.js';
 import type { OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { xlsxIsoDateSerial } from './dateSerial.js';
 import { validPropertyDate } from '@mokrew/document/opc/ooxml/properties';
@@ -11,7 +12,7 @@ import { inspectXlsxPackage } from './package.js';
 import type { XlsxWorkbookRevisionHistory } from './revisionHistory.js';
 
 type Stamp={ guid:string; dateTime:string; author:string };
-type Cell={ reference:string; styleIndex?:number; content?:{kind:string;iso?:string;value?:unknown;index?:number;code?:string}; formula?:{text?:string} };
+type Cell={ reference:string; styleIndex?:number; content?: import('./calculationTypes.js').CellContent; formula?:{text?:string} };
 type Sheet={id:string;sheetId:number};
 type Workbook={workbook:{properties:{dateSystem:string};conformance?:string;revisionHistory?:XlsxWorkbookRevisionHistory;sheets:readonly Sheet[]};
   worksheets:ReadonlyMap<string,{cells:readonly Cell[]}>; sharedStrings:readonly {text?:string}[] };
@@ -35,12 +36,12 @@ function cellState(cell:Cell | undefined,book:Workbook):CellState {
   const result=(type:string,value?:string)=>({type,value,formula,style});
   if (content.kind==='sharedString') return result('inlineStr',strings[content.index ?? -1]?.text ?? '');
   if (content.kind==='inlineString') {
-    const value=content.value as {text?:string;runs?:{text?:string}[]} | undefined;
-    return result('inlineStr',value?.text ?? value?.runs?.map(run=>run.text ?? '').join('') ?? '');
+    return result('inlineStr',xlsxInlineText(content.value));
+
   }
   if (content.kind==='number') return result('n',String(content.value));
   if (content.kind==='boolean') return result('b',content.value ? '1' : '0');
-  if (content.kind==='error') return result('e',content.code ?? String(content.value));
+  if (content.kind==='error') return result('e',content.code);
   if (content.kind==='date' && content.iso) return book.workbook.conformance==='strict'
     ? result('d',content.iso) : result('n',String(xlsxIsoDateSerial(content.iso,book.workbook.properties.dateSystem)));
   if (content.kind==='formulaString') return result('str',String(content.value ?? ''));
@@ -95,7 +96,7 @@ export function appendXlsxCompoundRevision(entries:Map<string,Uint8Array>,before
   const node=(name:string,attributes:Record<string,string>={},children:unknown[]=[])=>({kind:'element',
     name:ooxmlName(root.name.prefix,name,ns),attributes:Object.entries(attributes).map(([name,value])=>({name:key(name),value})),children});
   const copyCell=(part:'oc'|'nc',reference:string,cell:CellState)=>{
-    const children=[];
+    const children: ReturnType<typeof node>[]=[];
     if (cell.formula) children.push(node('f',{},[{kind:'text',value:cell.formula}]));
     if (cell.type==='inlineStr' && cell.value!==undefined) {
       const value=node('t',{},[{kind:'text',value:cell.value}]);

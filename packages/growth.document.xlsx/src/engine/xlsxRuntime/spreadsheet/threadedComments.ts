@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -68,7 +69,7 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: {
         reviewOrder(element,['text','mentions','extLst']);
         const text = decodeSpreadsheetText(elementText(firstOoxmlElement(element, XLSX_THREADED_COMMENTS_NAMESPACE, 'text')));
         const list = firstOoxmlElement(element, XLSX_THREADED_COMMENTS_NAMESPACE, 'mentions');
-        const mentions = [];
+        const mentions: Readonly<{ id: string; personId: string; startIndex: number; length: number; }>[] = [];
         if (list) {
             reviewOrder(list,['mention'],'mention');
             for (const mention of childOoxmlElements(list, XLSX_THREADED_COMMENTS_NAMESPACE, 'mention')) {
@@ -91,7 +92,7 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: {
             done: booleanAttribute(element, 'done', false),
             text, ...(list && {mentions: Object.freeze(mentions)}),
             partPath,
-            relationshipId: commentRelationships[0]!.id,
+            relationshipId: itemAt(commentRelationships, 0).id,
         });
     });
     if (!comments.length) throw new Error('XLSX threaded comments part is empty');
@@ -114,13 +115,14 @@ export function parseXlsxThreadedReview(entries: OoxmlArchiveEntries, context: {
     const seen = new Set<string>();
     const conversations = comments.filter(({ parentId }) => !parentId).map(rootComment => {
         const stack = [rootComment];
-        const messages = [];
+        const messages: Array<typeof rootComment> = [];
         while (stack.length) {
-            const item = stack.pop()!;
+            const item = stack.pop();
+            if (!item) break;
             seen.add(item.id.toUpperCase());
             messages.push(item);
             const replies = children.get(item.id.toUpperCase()) ?? [];
-            for (let i = replies.length - 1; i >= 0; i--) stack.push(replies[i]!);
+            for (let i = replies.length - 1; i >= 0; i--) stack.push(itemAt(replies, i));
         }
         return Object.freeze({ id: context.stableSheetId + ':conversation:' + rootComment.id,
             reference: placements.get(rootComment.id.toUpperCase()) ?? rootComment.reference, done: rootComment.done,

@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import { subtotalFunctions } from '../spreadsheet/subtotalFunctions.js';
 
 // Block transfers accept the same single coordinate as the grid selection.
@@ -534,7 +535,7 @@ const envelope=new Set(['kind','commandVersion','requires','preconditions','revi
 const enums=new Set(['mode','operation','paste','pasteMode','direction','type','order','action','chartType','state']);
 function tag(value:unknown,key:string){
   if(value===null)return 'null';
-  if(Array.isArray(value))return value.length===0?'array0':value.length===1?'array1':'arrayN';
+  if(isList(value))return value.length===0?'array0':value.length===1?'array1':'arrayN';
   if(typeof value==='boolean')return String(value);
   if(typeof value==='number'){
     if(!Number.isFinite(value))return 'invalid';
@@ -551,8 +552,8 @@ function tag(value:unknown,key:string){
 }
 
 export function commandProfiles(kind:string){
-  if(!Object.hasOwn(declarations,kind))throw new TypeError('Missing XLSX argument profiles for '+kind);
-  const [routes,...profiles]=declarations[kind]!;
+  if(!declarations[kind]||!Object.hasOwn(declarations,kind))throw new TypeError('Missing XLSX argument profiles for '+kind);
+  const [routes,...profiles]=declarations[kind];
   return {routes:Object.freeze(routes.split(',')),profiles:Object.freeze(profiles)};
 }
 
@@ -560,7 +561,7 @@ export function checkArgumentProfile(command:Record<string,unknown>,fail:(field:
   const kind=String(command.kind);
   if(!Object.hasOwn(declarations,kind))return fail('kind');
   const profile=command.argumentProfile;
-  if(typeof profile!=='string'||!declarations[kind]!.slice(1).includes(profile))return fail('argumentProfile');
+  if(typeof profile!=='string'||!declarations[kind]?.slice(1).includes(profile))return fail('argumentProfile');
   const required=new Set<string>();
   if(profile!=='default')for(const pair of profile.split(',')){
     const [field,expected]=pair.split('=');

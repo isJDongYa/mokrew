@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -83,7 +84,7 @@ export function openSheetPivotDetails(app: Workbench, anchor: HTMLElement, selec
         const range = object(group.range);
         const kind = stringValue(range.kind);
         const bounds = [range.startDate ?? range.start, range.endDate ?? range.end].filter(item => item !== undefined).join(' – ');
-        const items = Array.isArray(group.items) ? group.items.slice(0, 16).join(', ') : '';
+        const items = isList(group.items) ? group.items.slice(0, 16).join(', ') : '';
         property(grouping, stringValue(group.name), [group.baseName, labels[kind] ?? kind,
           bounds, range.interval === undefined ? undefined : '×' + String(range.interval), items].filter(Boolean).join(' · '));
       }

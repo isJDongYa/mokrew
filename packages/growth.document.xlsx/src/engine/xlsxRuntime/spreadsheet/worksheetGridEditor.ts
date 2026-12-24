@@ -95,8 +95,8 @@ export function applyXlsxWorksheetTypedCellEdit(entries: Map<string, Uint8Array>
             && item.formulaMembership.masterCell === edit.cell).map(item => item.reference));
         for (const spillRow of childOoxmlElements(sheetData, namespace, 'row')) {
             for (const follower of childOoxmlElements(spillRow, namespace, 'c')) {
-                const reference = getOoxmlAttribute(follower, undefined, 'r')!;
-                if (!released.has(reference)) continue;
+                const reference = getOoxmlAttribute(follower, undefined, 'r');
+                if (!reference || !released.has(reference)) continue;
                 writeXlsxTypedCellContent(follower, namespace, { kind:'blank' }, undefined, xlsxCalendarSystem(workbook), reference);
                 if (xlsxCellHasNoSemanticContent(follower)) spillRow.children.splice(spillRow.children.indexOf(follower),1);
             }

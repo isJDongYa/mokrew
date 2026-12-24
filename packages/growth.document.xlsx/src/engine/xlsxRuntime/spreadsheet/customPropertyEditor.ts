@@ -1,3 +1,5 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { NormalizedCustomPropertyEdit, PlannedCustomProperty, XlsxSetWorksheetCustomPropertiesEdit } from './spreadsheetTypes.js';
 import type { OoxmlPackageRelationship, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -78,7 +80,7 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries: Map<string, U
         })).filter((mutation) => {
             const existing = byId.get(mutation.id);
             return !existing || existing.type !== mutation.type || existing.targetMode !== mutation.targetMode
-                || existing.resolvedTarget !== planned.find(({ relationshipId }) => relationshipId === mutation.id)!.partPath;
+                || existing.resolvedTarget !== planned.find(({ relationshipId }) => relationshipId === mutation.id)?.partPath;
         }),
         removeIds,
     }, xlsxPartDrafts(entries));
@@ -139,7 +141,10 @@ function planProperties(entries: ReadonlyMap<string, Uint8Array>, edits: readonl
     const usedPartPaths = new Set(entries.keys());
     return Object.freeze(edits.map((edit) => {
         const previous = existingByName.get(edit.name);
-        if (edit.unchanged) return previous!;
+        if (edit.unchanged) {
+            if (!previous) throw new Error('Missing XLSX custom property');
+            return previous;
+        }
         if (previous && previous.contentType === edit.contentType
             && sameBytes(entries.get(previous.partPath), edit.bytes)) {
             return Object.freeze({ ...edit, relationshipId: previous.relationshipId, partPath: previous.partPath });
@@ -187,16 +192,16 @@ function relativeRelationshipTarget(sourcePart: string, targetPart: string): str
 }
 function requiredWorksheetRoot(document: ReturnType<typeof parseOoxmlXml>, namespaceUri: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== 'worksheet') {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
-    return roots[0]!;
+    return itemAt(roots, 0);
 }
 function insertWorksheetChild(root: OoxmlXmlElement, element: OoxmlXmlElement): void {
-    const desired = xlsxWorksheetChildOrder('customProperties');
+    const desired = requireWorksheetChildOrder('customProperties');
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === root.name.namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired);
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }
 function ensureNamespace(root: OoxmlXmlElement, preferred: string, namespaceUri: string): string {

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import type { CalculationSheet, CalendarWorkbook, StringTable, CalculationOptions, FormulaValue } from '../spreadsheet/calculationTypes.js';
 import type { CalculationContext, XlsxDataValidationModel as Rule, XlsxWorksheetModel } from '../spreadsheet/spreadsheetTypes.js';
@@ -24,6 +25,15 @@ type RemovalSheet = ValidationSheet & Partial<Pick<XlsxWorksheetModel,'condition
   reviewConversations?:readonly {reference?:string;messages:readonly {id:string}[]}[];
 };
 type RemovalRequest = {view?:string;sheet?:string;ranges?:readonly string[];scope?:string};
+type RuleEdit = ReturnType<typeof remainingValidation>
+  | {kind:'sheet.deleteDataValidation';sheetId:string;validationId:string}
+  | {kind:'sheet.deleteConditionalFormattingRule';sheetId:string;ruleId:string}
+  | (NonNullable<RemovalSheet['conditionalFormattingRules']>[number] &
+    {kind:'sheet.setConditionalFormattingRule';sheetId:string;ruleId:string;type:string;ranges:string[];formulas:string[]});
+type RemovalEdit = RuleEdit
+  | {kind:'sheet.setCell';sheet:string;cell:string;value:null}
+  | {kind:'sheet.setRange';sheet:string;startCell:string;values:null[][]}
+  | {kind:string;sheetId:string};
 type Calculation = ReturnType<typeof calculateXlsxModel>;
 const unavailable = new Set<string|undefined>(['list-source-unavailable', 'formula-not-calculated', 'constraint-unavailable']);
 
@@ -46,7 +56,7 @@ function remainingValidation(sheetId: string, rule:Rule,origin:XlsxCellReference
     return first === last ? first : first + ':' + last;
   });
   const command = {kind: 'sheet.setDataValidation' as const, sheetId, validationId: rule.id, ranges,
-    ...validationFormulasAt(rule, origin, keep[0]!.start)};
+    ...validationFormulasAt(rule, origin, itemAt(keep, 0).start)};
   const {source,type,allowBlank,showDropDown,showInputMessage,showErrorMessage,errorStyle,operator,
     promptTitle,prompt,errorTitle,error,imeMode,referenceState,listText}=rule;
   return {...command,source,type,allowBlank,showDropDown,showInputMessage,showErrorMessage,errorStyle,operator,
@@ -71,7 +81,7 @@ function resultList(result:FormulaValue, includeBlanks=false) {
 }
 
 function ruleContext(calculation:Calculation,rule:Rule, sheetId: string, cell: string, includeBlanks=false) {
-  const anchor = parseXlsxCellRangeReference(rule.ranges[0]!).start;
+  const anchor = parseXlsxCellRangeReference(itemAt(rule.ranges, 0)).start;
   const { row, column } = parseXlsxCellReference(cell);
   const evaluate = (expression: string) => calculation.evaluateAt(sheetId, cell,
     translateXlsxFormulaA1References(expression, row - anchor.row, column - anchor.column));
@@ -88,9 +98,9 @@ function calculation(ast:Reader, options: CalculationOptions) {
   return calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings, { ...options, references: [] });
 }
 
-function validationVerdict(proposed:ReturnType<typeof scalar>,values:Calculation|undefined,rule:Rule,sheetId: string,cell: string) {
+function validationVerdict(proposed:ReturnType<typeof scalar>,values:Calculation,rule:Rule,sheetId: string,cell: string) {
   return proposed === undefined ? {reason:'invalid-input',valid:false}
-    : evaluateXlsxDataValidation(rule, proposed, ruleContext(values!, rule, sheetId, cell));
+    : evaluateXlsxDataValidation(rule, proposed, ruleContext(values, rule, sheetId, cell));
 }
 
 // Report the current AST value, including advisory rules. Do not simulate a
@@ -108,8 +118,8 @@ export function currentValidationVerdicts(ast:Reader,sheetId: string,cell: strin
 }
 
 export function inspectXlsxDataValidationInputs(ast:Reader, mutations:Iterable<Target>, options: CalculationOptions) {
-  let values;
-  const issues = [];
+  let values: Calculation | undefined;
+  const issues: Array<{cell:string;sheetId:string;ruleId:string;severity:Rule['errorStyle'];title?:string;message?:string;reason:string}> = [];
   for (const { sheet: identifier, cell, originalRules } of mutations) {
     const sheet = ast.workbook.sheets.find(item => item.id === identifier || item.name === identifier);
     if (!sheet) continue;
@@ -132,7 +142,7 @@ export function inspectXlsxDataValidationInputs(ast:Reader, mutations:Iterable<T
 }
 
 export function xlsxTransferValidationTargets(ast:Reader<import('../spreadsheet/spreadsheetTypes.js').BoundWorksheet>,command:Transfer) {
-  if (!['sheet.moveRange','sheet.copyRange','sheet.moveCell','sheet.copyCell'].includes(command.kind!)
+  if (!['sheet.moveRange','sheet.copyRange','sheet.moveCell','sheet.copyCell'].includes(command.kind??'')
       || ['formats','validation','column-widths','comments'].includes(command.paste??'')) return [];
   if (!command.destinationSheetId)return [];
   const sheet = ast.worksheets.get(command.destinationSheetId);
@@ -142,8 +152,10 @@ export function xlsxTransferValidationTargets(ast:Reader<import('../spreadsheet/
     const originalRules = applicable(sheet,cell).filter((rule) => rule.showErrorMessage);
     if (originalRules.length) result.push({ sheet:sheet.id, cell, originalRules });
   };
-  if (command.kind === 'sheet.moveCell' || command.kind === 'sheet.copyCell') check(command.destinationCell!);
-  else {
+  if (command.kind === 'sheet.moveCell' || command.kind === 'sheet.copyCell') {
+    if (!command.destinationCell) throw new Error('Missing target cell');
+    check(command.destinationCell);
+  } else {
     const transfer = xlsxRangeMoveBounds(command);
     const {source,destination,sourceSheetId,axis} = transfer;
     if (axis) {
@@ -168,14 +180,15 @@ export function readXlsxValidationOptions(ast:Reader,request:Query, options: Cal
   if (request.checkCells!==undefined) {
     if (!sheet || !isList(request.checkCells) || request.checkCells.length>4096)
       throw new RangeError('Invalid validation viewport');
-    const invalid=[],unknown=[];
+    const invalid: string[]=[],unknown: string[]=[];
     let values:Calculation|undefined;
     for(const cell of new Set(request.checkCells)) {
       const rules=applicable(sheet,cell);
       if(!rules.length)continue;
       values??=calculation(ast,options);
       const proposed=scalar(values.readAt(sheet.id,cell));
-      const verdicts=rules.map((rule)=>validationVerdict(proposed,values,rule,sheet.id,cell));
+      const context=values;
+      const verdicts=rules.map((rule)=>validationVerdict(proposed,context,rule,sheet.id,cell));
       if(verdicts.some((v)=>!v.valid&&!unavailable.has(v.reason)))invalid.push(cell);
       else if(verdicts.some((v)=>unavailable.has(v.reason)))unknown.push(cell);
     }
@@ -188,12 +201,13 @@ export function readXlsxValidationOptions(ast:Reader,request:Query, options: Cal
     parseXlsxCellReference(request.cell);
     const result=calculation(ast,options).evaluateAt(sheet.id,request.cell,source);
     if (!result || result.kind==='error') return {issue:result?.code??'#REF!'};
-    const values=resultList(result)!;
+    const values=resultList(result);
+    if(!values)return {issue:'#REF!'};
     return {total:values.length,options:values.slice(0,5)};
   }
   if (typeof request.splitValidationId==='string') {
     const rule=applicable(sheet,request.cell).find((item)=>item.id===request.splitValidationId);
-    if (!rule) throw new Error('Validation target has changed');
+    if (!rule || !request.sheet) throw new Error('Validation target has changed');
     const remove=parseXlsxCellRangeReference(request.splitRange??request.cell);
     const areas=rule.ranges.map(parseXlsxCellRangeReference);
     if(!areas.some((area)=>remove.start.row>=area.start.row&&remove.end.row<=area.end.row&&
@@ -202,16 +216,16 @@ export function readXlsxValidationOptions(ast:Reader,request:Query, options: Cal
     const keep=areas.flatMap((area)=>subtractXlsxRectangle(area,remove));
     if (!keep.length) return {};
     return {
-      anchor: validationFormulasAt(rule, areas[0]!.start, remove.start),
-      remaining: remainingValidation(request.sheet!, rule, areas[0]!.start, keep),
+      anchor: validationFormulasAt(rule, itemAt(areas, 0).start, remove.start),
+      remaining: remainingValidation(request.sheet, rule, itemAt(areas, 0).start, keep),
     };
   }
   const rule = applicable(sheet, request.cell).find((rule) => rule.type === 'list' && !rule.showDropDown);
-  if (!rule) return { options: [], total: 0 };
+  if (!rule || !sheet) return { options: [], total: 0 };
   const offset = request.offset!==undefined && Number.isSafeInteger(request.offset) && request.offset >= 0 ? request.offset : 0;
   const count = request.count!==undefined && Number.isSafeInteger(request.count) && request.count > 0 ? Math.min(200, request.count) : 35;
   const values = calculation(ast, options);
-  const choices = validationList(rule, ruleContext(values, rule, sheet!.id, request.cell, request.includeBlanks===true));
+  const choices = validationList(rule, ruleContext(values, rule, sheet.id, request.cell, request.includeBlanks===true));
   if (!choices) return { options: [], total: 0, issue: 'list-source-unavailable' };
   if(request.pickExisting===true){
     const names=new Set<string>();
@@ -226,7 +240,7 @@ function removalAreas(cuts:readonly Rectangle[]) {
   const ref=(point: XlsxCellReference)=>formatXlsxCellReference(point);
   const format=({start,end}:Rectangle)=>ref(start)===ref(end)?ref(start):ref(start)+':'+ref(end);
   const outside=(areas: XlsxCellRangeReference[])=>cuts.reduce<Rectangle[]>((next,cut)=>next.flatMap((area)=>subtractXlsxRectangle(area,cut)),areas);
-  const same=(before: XlsxCellRangeReference[],after:Rectangle[])=>before.length===after.length&&before.every((v,i)=>format(v)===format(after[i]!));
+  const same=(before: XlsxCellRangeReference[],after:Rectangle[])=>before.length===after.length&&before.every((v,i)=>format(v)===format(itemAt(after, i)));
   return {ref,format,outside,same};
 }
 
@@ -234,7 +248,7 @@ export function trimWorksheetRules(sheet: Pick<RemovalSheet,'id'|'dataValidation
   cuts:readonly Rectangle[],scope:string|undefined) {
   const sheetId=sheet.id,all=scope==='all';
   const {format,outside,same}=removalAreas(cuts);
-  const commands=[];
+  const commands: RuleEdit[]=[];
   if(all||scope==='validation'||scope==='duplicatesAllowed'){
     for(const rule of sheet.dataValidations??[]){
       if(scope==='duplicatesAllowed'&&!duplicateValidation(rule))continue;
@@ -242,7 +256,7 @@ export function trimWorksheetRules(sheet: Pick<RemovalSheet,'id'|'dataValidation
       const keep=outside(areas);
       if(same(areas,keep))continue;
       if(!keep.length){commands.push({kind:'sheet.deleteDataValidation' as const,sheetId,validationId:rule.id});continue}
-      commands.push(remainingValidation(sheetId, rule, areas[0]!.start, keep));
+      commands.push(remainingValidation(sheetId, rule, itemAt(areas, 0).start, keep));
     }
   }
   if(all||scope==='styles'||scope==='conditions'||scope==='sheetConditions'||scope==='duplicates'){
@@ -255,7 +269,7 @@ export function trimWorksheetRules(sheet: Pick<RemovalSheet,'id'|'dataValidation
       if(!keep.length)commands.push({kind:'sheet.deleteConditionalFormattingRule' as const,sheetId,ruleId:rule.id});
       else{
         const formulas=(rule.formulas??[]).map((formula)=>translateXlsxFormulaA1References(formula,
-          keep[0]!.start.row-areas[0]!.start.row,keep[0]!.start.column-areas[0]!.start.column));
+          itemAt(keep, 0).start.row-itemAt(areas, 0).start.row,itemAt(keep, 0).start.column-itemAt(areas, 0).start.column));
         if (!rule.type) throw new Error('Cannot split a conditional formatting rule without a type');
         commands.push({kind:'sheet.setConditionalFormattingRule' as const,sheetId,...rule,type:rule.type,ruleId:rule.id,ranges:keep.map(format),formulas});
       }
@@ -274,7 +288,7 @@ export function selectionRemovalPlan(ast:Reader<RemovalSheet>,request:RemovalReq
   const {ref,format,outside,same}=removalAreas(cuts);
   const contains=(cell: string)=>cuts.some((area)=>rangeContains(format(area),parseXlsxCellReference(cell)));
   const scope=request.scope,all=scope==='all';
-  const commands=[];
+  const commands: RemovalEdit[]=[];
   const edit=(kind: string,fields: Record<string, unknown>)=>commands.push({kind:'sheet.'+kind,sheetId,...fields});
   // Freeze or compare original typed results before clearing any precedents.
   const duplicates=scope==='keepFirst'||scope==='keepLast';
@@ -324,8 +338,8 @@ export function selectionRemovalPlan(ast:Reader<RemovalSheet>,request:RemovalReq
     }
   }
   if(all||scope==='notes'){
-    for(const note of sheet.comments??[])if(!xlsxThreadPlaceholderId(note.author?.name??'')&&contains(note.reference??note.ref!))edit('deleteComment',{cell:note.reference??note.ref});
-    for(const thread of sheet.reviewConversations??[])if(thread.reference && contains(thread.reference))edit('deleteThreadedComment',{commentId:thread.messages[0]!.id,deleteReplies:true});
+    for(const note of sheet.comments??[])if(!xlsxThreadPlaceholderId(note.author?.name??'')&&contains(note.reference??note.ref??''))edit('deleteComment',{cell:note.reference??note.ref});
+    for(const thread of sheet.reviewConversations??[])if(thread.reference && contains(thread.reference))edit('deleteThreadedComment',{commentId:itemAt(thread.messages, 0).id,deleteReplies:true});
   }
   commands.push(...trimWorksheetRules(sheet,cuts,scope));
   if(all||scope==='hyperlinks'){

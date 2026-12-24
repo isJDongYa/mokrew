@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { basename, dirname, sep } from 'node:path';
 import { freemem, totalmem, version } from 'node:os';
 import { parseXlsxNumberFormat } from './numberFormat.js';
@@ -46,7 +47,7 @@ const categoryTranslations = [
   'адреса стовпець колір вміст ім`я_файлу формат дужки префікс захист рядок тип довжина',
 ];
 const categoryNames = new Map(categories.map(key => [key, key]));
-for (const row of categoryTranslations) row.split(' ').forEach((label, index) => categoryNames.set(label.normalize(), categories[index]!));
+for (const row of categoryTranslations) row.split(' ').forEach((label, index) => categoryNames.set(label.normalize(), itemAt(categories, index)));
 
 function fileName(path: string | undefined, sheet: string): string {
   return path ? dirname(path) + (dirname(path).endsWith(sep) ? '' : sep) + '[' + basename(path) + ']' + sheet : '';
@@ -91,7 +92,7 @@ function selectedPresentation(code: string) {
 }
 
 function absoluteAddress(row: number, column: number): string {
-  return formatXlsxCellReference({ row, column }).replace(/^([A-Z]+)([0-9]+)$/u, (_, letters, digits) => '$' + letters + '$' + digits);
+  return formatXlsxCellReference({ row, column }).replace(/^([A-Z]+)([0-9]+)$/u, (_, letters: string, digits: string) => '$' + letters + '$' + digits);
 }
 
 export function xlsxCellInformation(category: string, cell: CellDetails): import('./calculationTypes.js').FormulaValue {

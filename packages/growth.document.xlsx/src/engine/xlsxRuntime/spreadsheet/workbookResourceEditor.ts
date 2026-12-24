@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxWorkbookResourceEdit } from './spreadsheetTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
@@ -52,12 +53,13 @@ export function updateLocalQuerySteps(entries: Map<string, Uint8Array>, {part,co
         const tree=readXlsxPartTree(entries,tablePart);
         const host=requiredRoot(tree,ns,'table',tablePart);
         const style=firstOoxmlElement(host,ns,'tableStyleInfo');
-        if(getOoxmlAttribute(style,'','name')==='TableStylePreset3_Accent1'){
-            setOoxmlAttribute(style!,ooxmlName('','name',''),ensureLocalQueryTableStyle(entries,'sorted'));
+        if(style && getOoxmlAttribute(style,'','name')==='TableStylePreset3_Accent1'){
+            setOoxmlAttribute(style,ooxmlName('','name',''),ensureLocalQueryTableStyle(entries,'sorted'));
             writeXlsxPartTree(entries,tablePart,tree);
         }
     }
-    for(const node of [first,second])setOoxmlAttribute(node!,ooxmlName('','spec',''),nextSpec);
+    if (!first || !second) throw new Error('Missing XLSX local query specification');
+    for(const node of [first,second])setOoxmlAttribute(node,ooxmlName('','spec',''),nextSpec);
     writeXlsxPartTree(entries,link.resolvedTarget,connections);
     writeXlsxPartTree(entries,part,table);
 }
@@ -70,7 +72,7 @@ function updateLocalTextConnection(root: OoxmlXmlElement,connection: OoxmlXmlEle
         ||text.length!==1||getOoxmlAttribute(text[0],'','sourceFile')!==''||
         ['dbPr','olapPr','webPr','parameters'].some(key=>firstOoxmlElement(connection,ns,key))||
         ['sourceFile','odcFile','credentials','singleSignOnId'].some(key=>attr(key)!==undefined)||
-        ['deleted','savePassword','refreshOnLoad','background','keepAlive'].some(key=>['1','true'].includes(attr(key)!)))
+        ['deleted','savePassword','refreshOnLoad','background','keepAlive'].some(key=>['1','true'].includes(attr(key)??'')))
         throw new Error('只能编辑未绑定的本地文本连接。');
     const name=edit.name===undefined?attr('name'):edit.name;
     const spec=edit.localSpec===undefined?getOoxmlAttribute(recipe,'','spec'):edit.localSpec;
@@ -89,8 +91,8 @@ function updateLocalTextConnection(root: OoxmlXmlElement,connection: OoxmlXmlEle
         setOoxmlAttribute(recipe,ooxmlName('','title',''),name);
     }
     if(edit.localSpec!==undefined){
-        const properties=localTextProperties(text[0]!.name.prefix,ns,spec);
-        connection.children[connection.children.indexOf(text[0]!)]=properties;
+        const properties=localTextProperties(itemAt(text, 0).name.prefix,ns,spec);
+        connection.children[connection.children.indexOf(itemAt(text, 0))]=properties;
         setOoxmlAttribute(recipe,ooxmlName('','spec',''),spec);
     }
 }
@@ -258,7 +260,7 @@ function editCustomView(entries: Map<string, Uint8Array>, edit: Extract<XlsxWork
             container.children.push(element);
         setOptional(element, 'name', edit.name);
         setOptional(element, 'guid', edit.guid.toUpperCase());
-        setOptional(element, 'activeSheetId', context.model.sheets[edit.activeSheet]!.sheetId);
+        setOptional(element, 'activeSheetId', itemAt(context.model.sheets, edit.activeSheet).sheetId);
         // Leave dimensions captured by the original window alone. Required
         // extents default to the current view, or zero for a headless book.
         if (getOoxmlAttribute(element, undefined, 'windowWidth') === undefined)

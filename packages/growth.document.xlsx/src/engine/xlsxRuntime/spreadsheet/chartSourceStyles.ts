@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart, type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
@@ -23,7 +24,7 @@ function unsigned(value: string | undefined): number | undefined {
   if (value !== undefined && /^\d+$/u.test(value) && Number(value) <= 0xffffffff) return Number(value);
 }
 function direct(element: Element, namespace?: string, name?: string): Element[] {
-  return childOoxmlElements(element, namespace, name) as Element[];
+  return childOoxmlElements(element, namespace, name);
 }
 
 // MS-ODRAWXML 2.2.1 and 2.7.4.1. These are built-in style numbers,
@@ -59,7 +60,7 @@ export function readXlsxChartStyles(entries: import('@mokrew/document/opc/ooxml/
   function resolve(kind: keyof typeof typeByRelation, tag: string) {
     const matches=relationships.filter(rel=>relationPrefixes.some(prefix=>rel.type===prefix+kind));
     if(!matches.length)return;
-    const link=matches[0]!;
+    const link=itemAt(matches, 0);
     if(matches.length===1&&link.targetMode==='Internal'&&link.resolvedTarget){
       const part=link.resolvedTarget;
       const content=ooxmlContentTypeForPart(model.contentTypes,part)?.toLowerCase()===typeByRelation[kind]&&root(entries,part);
@@ -71,7 +72,7 @@ export function readXlsxChartStyles(entries: import('@mokrew/document/opc/ooxml/
   const style = resolve('chartStyle', 'chartStyle'), colors = resolve('chartColorStyle', 'colorStyle');
   if (!style && !colors && !diagnostics.length) return;
   const chartStyle = style && { part: style.part, relationshipId:style.relationshipId, relationshipType:style.relationshipType, id: unsigned(attr(style.content, 'id')), components: direct(style.content, styleNamespace).map(item => {
-    const ref = (name: string) => firstOoxmlElement(item, styleNamespace, name) as Element | undefined;
+    const ref = (name: string) => firstOoxmlElement(item, styleNamespace, name);
     return { name: item.name.localName, fillIndex: unsigned(attr(ref('fillRef'), 'idx')), lineIndex: unsigned(attr(ref('lnRef'), 'idx')),
       fontIndex: attr(ref('fontRef'), 'idx') };
   }) };

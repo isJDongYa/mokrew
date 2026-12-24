@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxAutoFilterModel, XlsxDateGroupItem, XlsxFilterCriteria, XlsxIconSetType, XlsxSortConditionModel,
   XlsxSortStateModel,
@@ -11,7 +12,7 @@ import { decodeSpreadsheetText } from './spreadsheetText.js';
 import { tableHeaderSortKey } from '../compatibility/source.js';
 import { readRichFilter, richSortEntries, richSortFields } from './richFilterSort.js';
 const x14=ns.spreadsheet2010DataValidation;
-const isExtended=(element: OoxmlXmlElement | undefined)=>element!.name.namespaceUri===x14;
+const isExtended=(element: OoxmlXmlElement | undefined)=>element?.name.namespaceUri===x14;
 function extendedFields(element: OoxmlXmlElement,allowed: string[]) {
     if(element.attributes.some(({name})=>name.namespaceUri!==ns.xmlns &&
         (name.namespaceUri || !allowed.includes(name.localName))) ||
@@ -49,7 +50,7 @@ export const XLSX_CALENDAR_TYPES = Object.freeze([
 // Normalize only valid column and row anchors, never arbitrary '$' characters.
 function filterRange(raw: string | undefined) {
     const cell = /^\$?([a-z]+)\$?([1-9]\d*)$/iu;
-    return parseXlsxCellRangeReference(raw!.trim().split(':').map(part => part.replace(cell, '$1$2')).join(':'));
+    return parseXlsxCellRangeReference((raw??'').trim().split(':').map(part => part.replace(cell, '$1$2')).join(':'));
 }
 
 export function parseXlsxAutoFilter(element: OoxmlXmlElement | undefined, namespaceUri: string, stableId: string): XlsxAutoFilterModel | undefined {
@@ -92,9 +93,9 @@ export function parseXlsxAutoFilter(element: OoxmlXmlElement | undefined, namesp
         const criteriaElements = childOoxmlElements(column);
         if (criteriaElements.length > 1)
             throw new Error(`XLSX filterColumn ${columnId} may contain only one criteria choice`);
-        let criteria;
+        let criteria: XlsxFilterCriteria | undefined;
         if (criteriaElements.length === 1) {
-            const criteriaElement = criteriaElements[0]!;
+            const criteriaElement = itemAt(criteriaElements, 0);
             if (isExtended(criteriaElement) && ['customFilters','iconFilter'].includes(criteriaElement.name.localName)) {
                 criteria=parseCriteria(criteriaElement,x14);
             } else if (criteriaElement.name.namespaceUri !== namespaceUri)
@@ -224,7 +225,7 @@ function parseCriteria(element: OoxmlXmlElement, namespaceUri: string): XlsxFilt
 function parseValuesCriteria(element: OoxmlXmlElement, namespaceUri: string): XlsxFilterCriteria {
     const values: (string | undefined)[] = [];
     const dateGroups: XlsxDateGroupItem[] = [];
-    const extendedIndexes=[];
+    const extendedIndexes: number[]=[];
     let datePhase = false;
     for (const child of childOoxmlElements(element)) {
         if (child.name.namespaceUri !== namespaceUri && !(isExtended(child)&&child.name.localName==='filter'))

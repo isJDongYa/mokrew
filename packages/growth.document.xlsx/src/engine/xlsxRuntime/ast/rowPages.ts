@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { NumericSum } from './accumulator.js';
 import { validateSpreadsheetText } from '../spreadsheet/spreadsheetText.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
@@ -18,10 +19,11 @@ const vectors = new WeakSet<object>();
 export const isGridVector = (item:object) => vectors.has(item);
 // Borrow Array methods without allocating or serializing a dense JS array.
 // The index traps below supply the remaining readonly array operations.
+const arrayPrototype=Reflect.getPrototypeOf([]);
 interface GridVector<T> extends ReadonlyArray<T> {}
 class GridVector<T> {
   constructor(length:number) {
-    Reflect.setPrototypeOf(this, Array.prototype);
+    Reflect.setPrototypeOf(this, arrayPrototype);
     Object.defineProperty(this,'length',{value:length});
   }
 }
@@ -31,7 +33,7 @@ function vector<T>(length:number,read:(index:number)=>T) {
   const base=new GridVector<T>(length);
   const arrayKey=(key:PropertyKey):key is keyof GridVector<T> => key in base;
   const result=new Proxy(Object.freeze(base),{
-    get(target,key,receiver) {
+    get(target,key,receiver:GridVector<T>) {
       const at=index(key);
       if(at>=0) return at<length ? read(at) : undefined;
       return arrayKey(key) ? Reflect.get(target,key,receiver) : undefined;
@@ -96,7 +98,7 @@ export class XlsxRowPages {
     this.#shifts=shifts;
     this.modified=!!(edits.size||shifts.length||order||visibility);
     let delta=0,formulas=source.formulas,first=source.first,last=source.last;
-    const diffs=[],extra=[];
+    const diffs: { row: number; delta: number; }[]=[],extra: number[]=[];
     for(const [row,values] of [...edits].sort(([a],[b])=>a-b)) {
       const at=this.physical(row);
       const stored=at>=0?source.offset(at+1)-source.offset(at):0;
@@ -116,7 +118,7 @@ export class XlsxRowPages {
     for(const row of candidates){
       const formulas=this.read(row).filter(cell=>cell.formula);
       for(const cell of formulas){
-        if(!terminalExpression(cell.formula!.text,row))continue;
+        if(!cell.formula || !terminalExpression(cell.formula.text,row))continue;
         if(this.terminal || formulas.length!==1)throw new Error('Paged summaries must be isolated');
         this.terminal=cell;
       }
@@ -137,7 +139,7 @@ export class XlsxRowPages {
         values=this.read(this.number(lastRow));
         to=from+values.length;
       }
-      return values[at-from]!;
+      return itemAt(values, at-from);
     });
     Object.freeze(this);
   }
@@ -152,19 +154,20 @@ export class XlsxRowPages {
   }
   number(at:number) {
     if(!this.#extra.length) return this.logical(at);
-    const idx=lowerBound(this.#extra.length,i=>i+lowerBound(this.source.rowCount,j=>this.logical(j)<this.#extra[i]!)<at);
-    if(idx<this.#extra.length && idx+lowerBound(this.source.rowCount,j=>this.logical(j)<this.#extra[idx]!)===at) return this.#extra[idx]!;
+    const idx=lowerBound(this.#extra.length,i=>i+lowerBound(this.source.rowCount,j=>this.logical(j)<itemAt(this.#extra, i))<at);
+    if(idx<this.#extra.length && idx+lowerBound(this.source.rowCount,j=>this.logical(j)<itemAt(this.#extra, idx))===at) return itemAt(this.#extra, idx);
     return this.logical(at-idx);
   }
   private offset(at:number) {
     if(!this.#delta.length) return this.source.offset(at);
     const row=this.number(at);
-    const extra=lowerBound(this.#extra.length,i=>this.#extra[i]!<row);
-    const i=lowerBound(this.#delta.length,i=>this.#delta[i]!.row<row);
-    return this.source.offset(at-extra)+(i?this.#delta[i-1]!.delta:0);
+    const extra=lowerBound(this.#extra.length,i=>itemAt(this.#extra, i)<row);
+    const i=lowerBound(this.#delta.length,i=>itemAt(this.#delta, i).row<row);
+    return this.source.offset(at-extra)+(i?itemAt(this.#delta, i-1).delta:0);
   }
   rowStatus(row:number) {
-    if(this.#edits.has(row)) return this.#edits.get(row)!.length?'loaded':'empty';
+    const edits=this.#edits.get(row);
+    if(edits) return edits.length?'loaded':'empty';
     if(this.#cache.has(row)) return 'loaded';
     return this.physical(row)<0?'empty':'unloaded';
   }
@@ -174,7 +177,10 @@ export class XlsxRowPages {
     const at=this.physical(row);
     if(at<0) return [];
     const result=this.source.cells(this.#order?.[at]??at,this.id,row);
-    if(this.#cache.size>=256) this.#cache.delete(this.#cache.keys().next().value!);
+    if(this.#cache.size>=256) {
+      const oldest=this.#cache.keys().next();
+      if(!oldest.done)this.#cache.delete(oldest.value);
+    }
     this.#cache.set(row,result);
     return result;
   }
@@ -207,11 +213,12 @@ export class XlsxRowPages {
       }
       for(const [key,total] of this.#totals){
         const [block,bounds]=key.split('/');
-        const rows=changed.get(block!);
+        if(!block||!bounds)continue;
+        const rows=changed.get(block);
         if(rows){
-          const [first,last]=bounds!.split('-').map(Number);
+          const [first,last]=bounds.split('-').map(Number);
           // Updating the formula just after a partial block must not evict its input.
-          if(rows.some(r=>r>=first!&&r<=last!))continue;
+          if(first===undefined||last===undefined||rows.some(r=>r>=first&&r<=last))continue;
         }
         next.#totals.set(key,total);
       }
@@ -249,7 +256,8 @@ export class XlsxRowPages {
     if(this.filter && edited){
       const {start,end}=parseXlsxCellRangeReference(this.filter.reference);
       if(row>start.row && row<=end.row){
-        const input=edited.find(c=>c.column===start.column+this.filter!.columnId)?.content;
+        const filter=this.filter;
+        const input=edited.find(c=>c.column===start.column+filter.columnId)?.content;
         return input?.kind!=='number'||!this.filter.values.includes(String(input.value));
       }
     }
@@ -267,7 +275,7 @@ export class XlsxRowPages {
     const edits=new Map(this.#edits);
     let moved=false;
     for(let i=0;i<order.length;i++){
-      const row=first+i, previous=order[i]!;
+      const row=first+i, previous=itemAt(order, i);
       const at=this.physical(row), prior=this.physical(previous);
       if(at<0 || prior<0 || previous<first || previous>=first+order.length ||
           this.source.offset(at+1)-this.source.offset(at) !== this.source.offset(prior+1)-this.source.offset(prior))

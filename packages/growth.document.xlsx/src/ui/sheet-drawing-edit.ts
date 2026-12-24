@@ -126,7 +126,8 @@ export function installSheetDrawingEditor(app: Workbench, node: HTMLElement, dra
       drag.readout = element('output','worksheet-resize-readout worksheet-drawing-readout');
       overlay.append(drag.outline,drag.readout);
     }
-    const output = drag.readout!;
+    const output = drag.readout;
+    if (!output) return;
     const format = new Intl.NumberFormat(app.language,{maximumFractionDigits:1});
     output.value = drag.turn ? format.format(drag.turn.next)+'°' : drag.handle
       ? format.format(drag.next.width)+' × '+format.format(drag.next.height)+label(' 像素',' px') : options.coordinates(drag.next);
@@ -190,7 +191,7 @@ export function installSheetDrawingEditor(app: Workbench, node: HTMLElement, dra
       event.preventDefault();
       event.stopPropagation();
       const delta = (event.key==='ArrowLeft' ? -1 : 1)*(event.shiftKey ? 15 : 1);
-      app.act(()=>options.rotate!(degrees(rotation+delta)));
+      app.act(()=>options.rotate?.(degrees(rotation+delta)));
     });
     node.append(handle);
   }

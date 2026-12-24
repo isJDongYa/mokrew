@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import {childOoxmlElements,firstOoxmlElement,getOoxmlAttribute,ooxmlElement,ooxmlName,setOoxmlAttribute}
   from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -44,7 +45,7 @@ export function editChartLayout(owner:Element,change:unknown){
     if(layout&&manual)layout.children=layout.children.filter(n=>n!==manual);
     return;
   }
-  if(typeof change!=='object'||Array.isArray(change)||!Object.keys(change).length)
+  if(!isObject(change)||!Object.keys(change).length)
     throw new TypeError('图表手工布局需要坐标、尺寸或定位方式。');
   if(!layout){layout=create('layout');owner.children.unshift(layout)}
   if(!manual){manual=create('manualLayout');layout.children.unshift(manual)}

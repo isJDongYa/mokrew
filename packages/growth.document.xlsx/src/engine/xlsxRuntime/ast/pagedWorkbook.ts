@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SpreadsheetSnapshot } from '../spreadsheet/spreadsheetTypes.js';
 import type { CalculationOptions } from '../spreadsheet/calculationTypes.js';
 import type { XlsxRowPages } from './rowPages.js';
@@ -40,7 +41,7 @@ export function independentPages(ast: SpreadsheetSnapshot) {
 }
 
 export function recalculatePages(ast: SpreadsheetSnapshot,selection: RecalculationSelection,options: RecalculationOptions) {
-  const changedParts=[],changes=[],nodes=[];
+  const changedParts: string[]=[],changes: import('../editor/transaction.js').StructuralChange[]=[],nodes: string[]=[];
   const metrics: Metrics={targetedFormulas:0,evaluatedFormulas:0,parsedFormulas:0,indexedCells:0,reusedBindings:false};
   const changedRows=new Map<string,Set<number>>();
   const targets=selection.references && Map.groupBy(selection.references,([id])=>id);
@@ -48,16 +49,16 @@ export function recalculatePages(ast: SpreadsheetSnapshot,selection: Recalculati
     if (selection.sheetId && selection.sheetId!==id || targets && !targets.has(id)) continue;
     const pages:XlsxRowPages|undefined=sheet.pages;
     if(!pages)throw new Error('Missing XLSX row pages');
-    const rows=targets ? [...new Set(targets.get(id)!.map(([,ref])=>parseXlsxCellReference(ref).row))] : undefined;
+    const rows=targets ? [...new Set((targets.get(id)??[]).map(([,ref])=>parseXlsxCellReference(ref).row))] : undefined;
     if (rows) changedRows.set(id,new Set(rows));
     if(!pages.formulas) continue;
     const size=rows?.length ?? pages.rowCount;
     const patches:Parameters<XlsxRowPages['patch']>[0][number][]=[];
     for(let i=0;i<size;i+=512) {
       options.signal?.throwIfAborted();
-      const cells=[];
+      const cells: Array<ReturnType<XlsxRowPages['read']>[number]>=[];
       for(let j=i;j<Math.min(i+512,size);j++) {
-        const row=rows ? rows[j]! : pages.number(j);
+        const row=rows ? itemAt(rows, j) : pages.number(j);
         if(row!==pages.terminal?.row)cells.push(...pages.read(row));
       }
       if (!cells.some(cell=>cell.formula)) continue;
@@ -97,7 +98,7 @@ export function recalculatePages(ast: SpreadsheetSnapshot,selection: Recalculati
       throw Object.assign(new Error('Unresolved or nested paged reference'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
     if(targets&&!changedRows.get(id)?.has(cell.row)&&
         ![...changedRows.get(source.id)??[]].some(row=>row>=range.top && row<=range.bottom))continue;
-    let value;
+    let value: number;
     if(range.kind==='sum'){
       const result=sourcePage.sum(range.column,range.top,range.bottom,options.signal);
       metrics.indexedCells+=result.scanned;

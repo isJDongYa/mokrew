@@ -2,7 +2,7 @@ import type { SheetSelection } from './sheet-workbench.js';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import {selectField} from './sheet-local-panels.js';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
-import { records, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 export type SheetPicture={name:string;mime:string;base64:string};
@@ -12,7 +12,7 @@ const decode=(source:string)=>decodeBase64(source);
 function imageBytes(canvas:HTMLCanvasElement,mime='image/png'){
   const url=canvas.toDataURL(mime,0.95);
   if(!url.startsWith('data:'+mime+';'))throw Error('Cannot encode image');
-  return decode(url.split(',')[1]!);
+  return decode(itemAt(url.split(','),1));
 }
 function bitmap(data:Uint8ClampedArray,w:number,h:number){
   const stride=Math.ceil(w*3/4)*4,bytes=new Uint8Array(54+stride*h);
@@ -22,7 +22,7 @@ function bitmap(data:Uint8ClampedArray,w:number,h:number){
   d.setUint16(26,1,true);d.setUint16(28,24,true);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const shift=(y*w+x)*4,out=54+(h-1-y)*stride+x*3;
-    bytes[out]=data[shift+2]!;bytes[out+1]=data[shift+1]!;bytes[out+2]=data[shift]!;
+    bytes[out]=itemAt(data, shift+2);bytes[out+1]=itemAt(data, shift+1);bytes[out+2]=itemAt(data, shift);
   }
   return bytes;
 }
@@ -36,7 +36,8 @@ export async function encodeSheetPicture(source:SheetPicture,format:Format|'orig
   try{
     if(w*h>24_000_000)throw Error('Maximum image size 24 MP');
     const canvas=element('canvas');canvas.width=w;canvas.height=h;
-    const ctx=canvas.getContext('2d')!;
+    const ctx=canvas.getContext('2d');
+    if (!ctx) throw new Error('Image export requires a 2D canvas');
     if(format==='jpg'||format==='bmp'){ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h)}
     ctx.drawImage(img,0,0);
     if(format==='png'||format==='jpg')return imageBytes(canvas,format==='png'?'image/png':'image/jpeg');
@@ -79,7 +80,7 @@ export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection
   const open=async(images:SheetPicture[],index=0,skipped:string[]=[])=>{
     const dialog=element('dialog','sheet-settings'),body=element('div','sheet-local-body'),
       list=element('div','sheet-local-body'),status=element('div','muted'),footer=element('div','sheet-settings-actions');
-    dialog.style.inlineSize='min(510px,94vw)';dialog.setAttribute('aria-label',captions[index]!);
+    dialog.style.inlineSize='min(510px,94vw)';dialog.setAttribute('aria-label',itemAt(captions, index));
     list.style.maxHeight='35vh';list.style.overflow='auto';
     const format=selectField(t('导出格式','Format'),[['original',t('原格式','Original')],...['PNG','JPG','BMP'].map(v=>[v.toLowerCase(),v] as [string,string])],index===1?'png':'original');
     const prefix=input(t('名称前缀','File prefix'),t('图片 ','Picture ')),first=input(t('起始序号','Start'),'1','number'),step=input(t('序列间隔','Step'),'1','number');
@@ -105,15 +106,15 @@ export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection
       if(!window.mokrew?.saveSheetPictures){status.textContent=t('请在本机桌面版选择输出目录','Open the desktop app to select a destination');return}
       body.inert=save.disabled=cancel.disabled=true;
       try{
-        const batch=[];
+        const batch: { name: string; bytes: Uint8Array<ArrayBuffer>; }[]=[];
         for(const e of entries.filter(e=>e.box.checked)){
-          batch.push({name:e.name.textContent!,bytes:await encodeSheetPicture(e.image,format.value as Format|'original')});
+          batch.push({name:e.name.textContent,bytes:await encodeSheetPicture(e.image,format.value as Format|'original')});
         }
         const result=await window.mokrew.saveSheetPictures(batch);
         if(!result)return;
         if(result.conflicts.length){status.textContent=t('文件已存在，请改名','Existing files. Rename first.')+' · '+result.conflicts.join(', ');return}
         status.textContent=[result.directory,...result.saved,result.error].filter(Boolean).join('\n');
-        for(const e of entries)if(result.saved.includes(e.name.textContent!))e.box.checked=false;
+        for(const e of entries)if(result.saved.includes(e.name.textContent))e.box.checked=false;
         refresh();
       }catch(error){status.textContent=error instanceof Error?error.message:String(error)}
       finally{body.inert=cancel.disabled=false;refresh()}
@@ -154,7 +155,7 @@ export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection
       for(const detail of skipped)notes.append(element('div','',detail));
       body.append(notes);
     }
-    body.append(list,field(format.ariaLabel!,format),field(original.placeholder,original),field(prefix.placeholder,prefix),
+    body.append(list,field(format.ariaLabel??'',format),field(original.placeholder,original),field(prefix.placeholder,prefix),
       field(first.placeholder,first),field(step.placeholder,step),summary);
     body.oninput=()=>{status.textContent='';refresh()};body.onchange=refresh;
     dialog.append(element('h3','',captions[index]),body,status,footer);

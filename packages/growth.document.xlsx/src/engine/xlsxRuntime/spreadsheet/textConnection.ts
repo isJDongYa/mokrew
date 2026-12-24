@@ -1,3 +1,4 @@
+import { itemAt, isObject } from '@mokrew/contracts/field-values';
 // ECMA-376 P1 §§18.13.10–12 and P4 §15.7.1. The workbook's URI is
 // metadata only. Import is possible only from an explicit byte payload.
 import {createHash} from 'node:crypto';
@@ -58,17 +59,18 @@ function charset(settings:Pick<Settings,'codePage'|'fileType'|'characterSet'>) {
 
 export function setTextEncoding(node:Element|undefined,encoding:unknown,strict:boolean) {
   if (!node) throw new Error('Connection has no textPr');
-  if (!encoding || typeof encoding!=='object' || Array.isArray(encoding) || Object.keys(encoding).length!==1)
-    throw new TypeError('Choose exactly one text encoding');
-  const [key,value]=Object.entries(encoding)[0]!;
+  const entries=isObject(encoding)?Object.entries(encoding):[];
+  const entry=entries[0];
+  if (!entry || entries.length!==1) throw new TypeError('Choose exactly one text encoding');
+  const [key,value]=entry;
   if (!selectorKeys.includes(key)) throw new TypeError('Invalid text encoding selector');
   if (key==='codePage') {
-    if (strict || !Number.isInteger(value) || value<0 || value>0xffff_ffff)
+    if (strict || typeof value!=='number' || !Number.isInteger(value) || value<0 || value>0xffff_ffff)
       throw new RangeError('Invalid or unsupported codePage for this profile');
   } else if (typeof value!=='string' || !value.trim() || key==='fileType'&&!origins.includes(value)) {
     throw new TypeError('Invalid text encoding');
   }
-  if (key==='characterSet') new TextDecoder(value,{fatal:true});
+  else if (key==='characterSet') new TextDecoder(value,{fatal:true});
   for (const k of selectorKeys) setOoxmlAttribute(node,ooxmlName('',k,''),k===key?String(value):undefined);
 }
 
@@ -87,7 +89,7 @@ function rowsOf(input:string,settings:Settings) {
   if (!settings.delimited) {
     const starts=settings.fields.map(item=>item.position);
     if (!starts.length) starts.push(0);
-    if (starts.some((start,i)=>i>0&&start<=starts[i-1]!)) throw new Error('Invalid fixed-width field positions');
+    if (starts.some((start,i)=>i>0&&start<=itemAt(starts, i-1))) throw new Error('Invalid fixed-width field positions');
     let cursor=0;
     while (cursor<text.length) {
       const end=text.indexOf('\n',cursor);
@@ -139,10 +141,10 @@ function general(raw:string,settings:Settings):Scalar {
   if (decimal===thousands || decimal.length!==1 || thousands.length>1) return raw;
   const match=/^([+-]?)(.*?)([eE][+-]?\d+)?$/u.exec(raw.trim());
   if (!match) return raw;
-  const [whole='',fraction,...extra]=match[2]!.split(decimal);
+  const [whole='',fraction,...extra]=(match[2]??'').split(decimal);
   if (extra.length || fraction!==undefined&&!/^\d+$/u.test(fraction)) return raw;
   const groups=thousands?whole.split(thousands):[whole];
-  if (groups.length>1 && (groups[0]!.length>3 || groups.slice(1).some(v=>!/^\d{3}$/u.test(v)))) return raw;
+  if (groups.length>1 && (itemAt(groups, 0).length>3 || groups.slice(1).some(v=>!/^\d{3}$/u.test(v)))) return raw;
   const digits=groups.join('');
   if (!/^(?:0|[1-9]\d*)$/u.test(digits) || digits.length+(fraction?.length??0)>15) return raw;
   const result=Number(match[1]+digits+(fraction?'.'+fraction:'')+(match[3]??''));

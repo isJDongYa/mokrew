@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE as ns, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -26,7 +27,7 @@ export function isExtendedFilterNode(node:Element) {
 export function selectedFilterChild(root:Element,source:Element|undefined):Element|undefined {
   if(!source)return;
   const doc=processMarkupCompatibility({kind:'document',children:[{...root,children:[source]}]},SUPPORTED_XLSX_NAMESPACES);
-  return children(doc.children[0]! as Element)[0];
+  return children(itemAt(doc.children, 0) as Element)[0];
 }
 
 // Inspect only the host paths from MS-XLSX 2.2.4.5, .7, .10 and .12.
@@ -58,12 +59,13 @@ export function inspectFilterAlternates(partPath:string,root:Element,main:string
       if(code==='autoFilter'||code==='sortState')reference=attr(parent,'ref');
       if(code==='filterColumn')columnId=Number(attr(parent,'colId'));
       for(const node of children(parent)){
-        if(!picks.has(node)){
+        const pick=picks.get(node);
+        if(!pick){
           if(active.has(node)&&isExtendedFilterNode(node))problem('x14 '+node.name.localName+' requires AlternateContent');
           if(active.has(node)&&node.name.namespaceUri===main)inspect(node,reference,columnId);
           continue;
         }
-        const pick=picks.get(node)!;
+
         const choices=children(node,mc,'Choice');
         const fallbacks=children(node,mc,'Fallback');
         const choice=typeof pick.selected==='number'?choices[pick.selected]:undefined;
@@ -83,7 +85,7 @@ export function inspectFilterAlternates(partPath:string,root:Element,main:string
         const fallbackName=name==='sortCondition'?'sortCondition':single?'filter':'customFilters';
         const optional=single||name==='customFilters';
         const fallback=fallbacks[0]?children(fallbacks[0]):[];
-        const required=pick.choices[pick.selected]!.requires;
+        const required=itemAt(pick.choices, pick.selected).requires;
         if(!required.some(r=>r.namespace===x14)||payload.length!==1||code!==expected||
             (isList&&children(first,main,'filter').length>0)){
           problem('Invalid x14 '+name+' Choice or host');
@@ -108,12 +110,12 @@ export function inspectFilterAlternates(partPath:string,root:Element,main:string
       else if(node.name.localName==='sortState')parseXlsxSortState(node,main,partPath);
       else for(const c of children(node,main))parse(c);
     }
-    parse(projected.children[0]! as Element);
+    parse(itemAt(projected.children, 0) as Element);
     if(items.length){
       const legacy=new Set<string>(SUPPORTED_XLSX_NAMESPACES);
       legacy.delete(x14);
       const fallback=processMarkupCompatibility(doc as OoxmlXmlDocument,legacy,{opaqueSpreadsheetExtensions:true,ignorePreservation:true});
-      parse(fallback.children[0]! as Element);
+      parse(itemAt(fallback.children, 0) as Element);
     }
   }catch(e){problem(e instanceof Error?e.message:String(e));}
   return {items,issues};

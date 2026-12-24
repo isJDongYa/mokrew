@@ -32,7 +32,7 @@ function localVector(ast:XlsxReadAst,owner:string,formula:string) {
   const range=chartSourceRange(ast.workbook,owner,formula);
   if(!range)return;
   const sheet=range.sheet===undefined?ast.worksheets.get(owner):
-    [...ast.worksheets.values()].find(w=>w.name.toLowerCase()===range!.sheet!.toLowerCase());
+    [...ast.worksheets.values()].find(w=>w.name.toLowerCase()===range.sheet?.toLowerCase());
   if(!sheet||sheet.opaqueSource||sheet.pages)return;
   const {start,end}=range;
   if(start.row!==end.row&&start.column!==end.column)return;
@@ -49,7 +49,7 @@ function localVector(ast:XlsxReadAst,owner:string,formula:string) {
 // An explicit #REF! is different from a source we cannot interpret offline.
 export function chartUnionValues(ast:XlsxReadAst,owner:string,formula:unknown):Value[]|undefined{
   if(typeof formula!=='string'||!(formula.includes(',')||/#REF!/iu.test(formula)))return;
-  let tree;
+  let tree: ReturnType<typeof parseXlsxFormula>;
   try{tree=parseXlsxFormula(formula.trim().replace(/^=/u,''))}catch{return}
   const points:Value[]=[];
   let broken=false,unsupported=false,union=false;

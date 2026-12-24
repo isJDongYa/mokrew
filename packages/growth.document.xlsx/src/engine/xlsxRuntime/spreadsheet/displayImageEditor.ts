@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { posix } from 'node:path';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -44,12 +45,12 @@ function ensureCatalog(entries:Entries, inspection:Inspection):string {
 function exclusive(entries:Entries, inspection:Inspection, sheets:readonly Sheet[], name:string) {
     const namespace = inspection.profile.spreadsheetml;
     const mentions = (node:XmlElement) => node.children.map(n=>n.kind==='element'?'':n.value).join('').includes(name);
-    if ((findOoxmlElements(inspectXlsxPartTree(entries,inspection.parts.workbook),namespace,'definedName') as XmlElement[]).some(mentions)) return false;
+    if ((findOoxmlElements(inspectXlsxPartTree(entries,inspection.parts.workbook),namespace,'definedName')).some(mentions)) return false;
     let count = 0;
     for (const sheet of sheets) {
         if (sheet.kind!=='worksheet') continue;
         const formulas = findOoxmlElements(inspectXlsxPartTree(entries,sheet.partPath),namespace,'f');
-        for (const formula of formulas) if (mentions(formula as XmlElement) && ++count>1) return false;
+        for (const formula of formulas) if (mentions(formula) && ++count>1) return false;
     }
     return count===1;
 }
@@ -85,7 +86,7 @@ function imageSize(bytes:Uint8Array, type:string) {
     if(type==='image/gif' && data.length>=10) return [data.readUInt16LE(6),data.readUInt16LE(8)];
     if(type==='image/jpeg') {
         for (let i=2; i+9<data.length && data[i]===0xff;) {
-            const marker=data[i+1]!;
+            const marker=itemAt(data, i+1);
             if(marker===0xff){i++;continue;}
             if(marker===0xda || marker===0xd9)break;
             const len=data.readUInt16BE(i+2);
@@ -106,7 +107,7 @@ export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspect
     const path = ensureCatalog(entries,inspection);
     const tree = readXlsxPartTree(entries,path);
     const root:XmlElement = childOoxmlElements(tree,cellImageNamespace,'cellImages')[0] as XmlElement;
-    const records:XmlElement[] = childOoxmlElements(root,cellImageNamespace,'cellImage') as XmlElement[];
+    const records:XmlElement[] = childOoxmlElements(root,cellImageNamespace,'cellImage');
     const nodes = records.map(record=>displayImageNodes(record,profile));
     const original = old && records[nodes.findIndex(node=>node.name===old.imageId)];
     if (old && !original) throw new Error('Missing cell image record');
@@ -115,7 +116,8 @@ export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspect
     const embed = blip?.attributes.find(a=>a.name.namespaceUri===profile.relationshipAttributes && a.name.localName==='embed');
     if (!info || !embed) throw new Error('Invalid picture reference');
     const media = storeWorksheetImage(entries,inspection.parts.workbook,edit);
-    const bytes = entries.get(media)!;
+    const bytes = entries.get(media);
+    if (!bytes) throw new Error('Missing XLSX image content');
     const [width,height] = imageSize(bytes,edit.mimeType);
     if (!width || !height) throw new Error('Invalid picture dimensions');
     let name = old?.imageId;
@@ -139,7 +141,7 @@ export function writeDisplayImage(entries:Entries, edit:Edit, inspection:Inspect
     embed.value = linkWorksheetImage(entries,path,media,profile);
     for (const transform of findOoxmlElements(record,profile.drawingml,'xfrm')) {
         const ext = childOoxmlElements(transform,profile.drawingml,'ext')[0];
-        if (ext) { attr(ext as XmlElement,'cx',String(width*9525)); attr(ext as XmlElement,'cy',String(height*9525)); }
+        if (ext) { attr(ext,'cx',String(width*9525)); attr(ext,'cy',String(height*9525)); }
     }
     writeXlsxPartTree(entries,path,tree);
     if (old && reuse) unlinkUnused(entries,root,inspection,old);
@@ -161,7 +163,7 @@ export function clearDisplayImage(entries:Entries, sheetId:string, cell:string, 
     if (exclusive(entries,inspection,sheets,old.imageId)) {
         const tree = readXlsxPartTree(entries,old.catalogPart);
         const root:XmlElement = childOoxmlElements(tree,cellImageNamespace,'cellImages')[0] as XmlElement;
-        const record = (childOoxmlElements(root,cellImageNamespace,'cellImage') as XmlElement[])
+        const record = (childOoxmlElements(root,cellImageNamespace,'cellImage'))
             .find((node:XmlElement)=>displayImageNodes(node,inspection.profile).name===old.imageId);
         if (!record) throw new Error('Missing cell image record');
         root.children.splice(root.children.indexOf(record),1);

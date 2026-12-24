@@ -43,14 +43,15 @@ export function editDrawingVertices(tools:OfficeTools,anchor:HTMLElement,tree:Fi
   };
   tools.app.form(anchor,[{id:'points',label:label('顶点坐标（百分比，每行 x,y）','Vertices in percent, one x,y pair per line'),type:'textarea',value:format()}],
     values=>{
-      const vertices=parse(values.points!);
+      const vertices=parse(values.points??'');
       if(!vertices)throw new Error(label('请提供 2 至 1024 个顶点，坐标须在 0 至 100 之间','Enter 2–1024 vertices with coordinates between 0 and 100'));
       return apply(vertices);
     },label('完成','Done'),form=>{
-      const entry=form.querySelector('textarea')!;
+      const entry=form.querySelector('textarea');
+      if (!entry) throw new Error('Missing XLSX vertices input');
       const pane=element('div','sheet-vertex-editor');
       const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
-      const path=document.createElementNS(svg.namespaceURI!,'polygon');
+      const path=document.createElementNS(svg.namespaceURI,'polygon');
       svg.setAttribute('viewBox','0 0 100 100');svg.setAttribute('preserveAspectRatio','none');svg.append(path);
       path.setAttribute('vector-effect','non-scaling-stroke');
       pane.append(svg);form.prepend(pane);

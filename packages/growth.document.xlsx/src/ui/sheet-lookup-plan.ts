@@ -1,5 +1,5 @@
 import {sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import {readFormulaGrid} from './sheet-formula-plan.js';
 
 type Read=(request:Fields)=>Promise<Fields>;
@@ -12,7 +12,7 @@ export type Mode='replace'|'insert'|'blanks';
 const text=(value:Value)=>value==null?'':String(value);
 const key=(value:Value)=>text(value).trim().toLowerCase();
 export const fieldTitle=(table:LookupTable,index:number)=>{
-  const label=text(table.rows[0]![index]!.value).trim();
+  const label=text(itemAt(itemAt(table.rows, 0), index).value).trim();
   return label||sheetColumn(table.area.start.column+index);
 };
 
@@ -50,15 +50,18 @@ export async function lookupTables(read:Read,source:string,target:string,active:
 export function defaultFields(left:LookupTable,right:LookupTable) {
   const matches:Pair[]=[];
   const names=new Map<string,number>();
-  right.rows[0]!.forEach((c,i)=>{const name=key(c.value);if(name&&!names.has(name))names.set(name,i)});
-  left.rows[0]!.forEach((c,from)=>{
+  itemAt(right.rows, 0).forEach((c,i)=>{const name=key(c.value);if(name&&!names.has(name))names.set(name,i)});
+  itemAt(left.rows, 0).forEach((c,from)=>{
     const name=key(c.value),to=names.get(name);
     if(to!==undefined){matches.push({from,to});names.delete(name)}
   });
   // The editor assigns common leading headings to the compound key and the final one to the output.
-  if(matches.length>1)return {outputs:[matches.pop()!],keys:matches};
+  if(matches.length>1){
+    const last=matches.pop();
+    if(last!==undefined)return {outputs:[last],keys:matches};
+  }
   const first=matches[0]??{from:0,to:0};
-  const last=(table:LookupTable,k:number)=>table.rows[0]!.length-1===k?k-1:table.rows[0]!.length-1;
+  const last=(table:LookupTable,k:number)=>itemAt(table.rows, 0).length-1===k?k-1:itemAt(table.rows, 0).length-1;
   return {keys:[first],outputs:[{from:last(left,first.from),to:last(right,first.to)}]};
 }
 
@@ -67,13 +70,13 @@ export function planEntry(left:LookupTable,right:LookupTable,keys:Pair[],outputs
   const fields=[...keys,...outputs];
   for(const side of ['from','to'] as const){
     const table=side==='from'?left:right;
-    if(fields.some(pair=>!table.rows[0]![pair[side]]))throw new Error(t('请选择字段','Choose columns.'));
+    if(fields.some(pair=>!itemAt(table.rows, 0)[pair[side]]))throw new Error(t('请选择字段','Choose columns.'));
     if(new Set(fields.map(pair=>pair[side])).size!==fields.length)
       throw new Error(t('请为查找和录入选择不同字段','Choose distinct key and output columns.'));
   }
   // Encode a tuple instead of joining with a delimiter that might occur in a key.
   const id=(line:Data['rows'][number],side:'from'|'to')=>{
-    const values=keys.map(pair=>key(line[pair[side]]!.value));
+    const values=keys.map(pair=>key(itemAt(line, pair[side]).value));
     return values.every(Boolean)?JSON.stringify(values):'';
   };
   const index=new Map<string,number[]>();
@@ -117,18 +120,18 @@ export function planEntry(left:LookupTable,right:LookupTable,keys:Pair[],outputs
     if(chosen){
       matched++;
       outputs.forEach(({from,to},j)=>{
-        const dest=line[to]!,src=chosen[from]!;
+        const dest=itemAt(line, to),src=itemAt(chosen, from);
         const used=dest.formula||dest.value!==null&&dest.value!=='';
         if(used&&!insert){
           occupied++;
           if(mode==='blanks')return;
         }
-        put(positions[j]!,row,src.value);
-        values.push(sheetColumn(positions[j]!)+row+' ← '+text(src.value));
+        put(itemAt(positions, j),row,src.value);
+        values.push(sheetColumn(itemAt(positions, j))+row+' ← '+text(src.value));
         written++;
       });
     }
-    return {row,candidates,selected,values,label:keys.map(pair=>text(line[pair.to]!.value)).join(' / ')};
+    return {row,candidates,selected,values,label:keys.map(pair=>text(itemAt(line, pair.to).value)).join(' / ')};
   });
   if(commands.length>1000)throw new Error(t('不连续的录入区域过多，请分批录入','Too many discontinuous entries. Split the selection.'));
   return {commands:written?commands:[],matched,written,unmatched,occupied,duplicates,rows};

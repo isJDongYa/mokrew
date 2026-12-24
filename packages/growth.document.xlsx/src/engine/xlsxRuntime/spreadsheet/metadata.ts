@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   RichFlagMap, XlsxFutureMetadataModel, XlsxMetadataBehaviors, XlsxMetadataBlockModel,
   XlsxMetadataModel, XlsxMetadataTypeModel, XlsxPackageInspection, XlsxResolvedCellMetadataModel,
@@ -155,7 +156,7 @@ export function resolveRichError(content: XlsxCellContentModel|undefined, metada
     if (errorType === 12 && !propagated && typeof typed('field', 'string') !== 'string') return content;
     const target=typed('targetValue','richValueReference');
     if (errorType === 17 && (typeof target!=='object' || target.kind !== 'richValueReference')) return content;
-    let spill;
+    let spill: Readonly<{ rows: number; columns: number; }> | undefined;
     if (errorType === 8 && (!propagated || entries.has('colOffset') || entries.has('rwOffset'))) {
         const columns = typed('colOffset', 'integer'), rows = typed('rwOffset', 'integer');
         if (typeof columns!=='number' || !Number.isInteger(columns) || columns < 0 || columns >= MAX_XLSX_COLUMN
@@ -175,7 +176,8 @@ export function xlsxRichValueIndex(metadata: XlsxMetadataModel, record: Pick<imp
     if (!future) throw new Error('XLSX XLRICHVALUE requires a future metadata binding');
     const block = future.blocks[record.valueIndex];
     if (!block) throw new Error(`XLSX future rich value metadata index is out of range: ${record.valueIndex}`);
-    return block.richValueIndex!;
+    if (block.richValueIndex===undefined) throw new Error('Missing XLSX rich value index');
+    return block.richValueIndex;
 }
 
 export function xlsxWorksheetMetadataIndexBase(entries: OoxmlArchiveEntries, inspection: Pick<XlsxPackageInspection,'profile'|'parts'>) {
@@ -185,7 +187,7 @@ export function xlsxWorksheetMetadataIndexBase(entries: OoxmlArchiveEntries, ins
         const authored = (entries as import('../opc/partTrees.js').PartArchive)[xlsxXmlPartReader]?.(sheet.partPath);
         const xml = authored ? undefined : readArchiveText(entries, sheet.partPath);
         if (xml !== undefined && !/\b(?:cm|vm)\s*=\s*(['"])0+\1/u.test(xml)) continue;
-        const tree = processMarkupCompatibility(authored ?? parseOoxmlXml(xml!, sheet.partPath), SUPPORTED_XLSX_NAMESPACES);
+        const tree = processMarkupCompatibility(authored ?? parseOoxmlXml(xml??'', sheet.partPath), SUPPORTED_XLSX_NAMESPACES);
         const worksheet = tree.children.find(item=>item.kind==='element');
         const data = worksheet && childOoxmlElements(worksheet,spreadsheetml,'sheetData')[0];
         const cells = data ? findOoxmlElements(data,spreadsheetml,'c') : [];
@@ -261,11 +263,11 @@ function parseRichValueMetadataBlock(block: OoxmlXmlElement, namespaceUri: strin
     const list = directSingle(block, namespaceUri, 'extLst');
     const extensions = list ? childOoxmlElements(list, namespaceUri, 'ext').filter(extension =>
         getOoxmlAttribute(extension, undefined, 'uri')?.toLowerCase() === XLSX_RICH_VALUE_METADATA_EXTENSION) : [];
-    const rvb = extensions.length === 1 ? childOoxmlElements(extensions[0]!, XLSX_RICH_VALUE_NAMESPACE, 'rvb') : [];
+    const rvb = extensions.length === 1 ? childOoxmlElements(itemAt(extensions, 0), XLSX_RICH_VALUE_NAMESPACE, 'rvb') : [];
     if (rvb.length !== 1) throw new Error(`XLSX XLRICHVALUE future block ${index} requires one rich value binding`);
-    if (childOoxmlElements(rvb[0]!).length || directText(rvb[0]!).trim())
+    if (childOoxmlElements(itemAt(rvb, 0)).length || directText(itemAt(rvb, 0)).trim())
         throw new Error('XLSX rich value binding must have empty content');
-    return requiredUnsigned(rvb[0]!, 'i', 'rich value binding index');
+    return requiredUnsigned(itemAt(rvb, 0), 'i', 'rich value binding index');
 }
 function parseMetadataBlocks(container: OoxmlXmlElement | undefined, namespaceUri: string, types: readonly XlsxMetadataTypeModel[], label: string, indexBase: number): readonly XlsxMetadataBlockModel[] {
     if (!container)
@@ -539,7 +541,7 @@ function parseSupportingPropertyBags(entries: OoxmlArchiveEntries, partPath: str
             throw new Error(`XLSX supporting property bag ${bagIndex} value count ${valueElements.length} does not match ${structure.keys.length}`);
         }
         const entries = valueElements.map((valueElement, index) => {
-            const key = structure.keys[index]!;
+            const key = itemAt(structure.keys, index);
             return Object.freeze({
                 index,
                 key: key.name,
@@ -577,7 +579,7 @@ function validateSupportingPropertyBagReferences(arrays: readonly XlsxSupporting
 function validateRichValueReferences(values: readonly XlsxRichValueModel[], arrays: readonly XlsxRichArrayModel[], bags: readonly XlsxSupportingPropertyBagModel[]): void {
     // MS-XLSX §2.6.157. Arrays can reference earlier arrays only. Compute each
     // transitive bound once, including for arrays shared by several rich values.
-    const maxReference = [];
+    const maxReference: number[] = [];
     for (const array of arrays) {
         let max = -1;
         for (const { value } of array.values) {
@@ -586,7 +588,7 @@ function validateRichValueReferences(values: readonly XlsxRichValueModel[], arra
                     throw new Error(`XLSX rich array value reference is out of range: ${(value as typeof value & { index: number }).index}`);
                 max = Math.max(max, (value as typeof value & { index: number }).index);
             } else if ((value as typeof value & { kind: string })?.kind === 'richArrayReference') {
-                max = Math.max(max, maxReference[(value as typeof value & { index: number }).index]!);
+                max = Math.max(max, itemAt(maxReference, (value as typeof value & { index: number }).index));
             }
         }
         maxReference.push(max);
@@ -599,7 +601,7 @@ function validateRichValueReferences(values: readonly XlsxRichValueModel[], arra
                 const array = arrays[value.index];
                 if (!array)
                     throw new Error(`XLSX rich array reference is out of range: ${value.index}`);
-                if (maxReference[value.index]! >= richValue.index)
+                if (itemAt(maxReference, value.index) >= richValue.index)
                     throw new Error(`XLSX rich array value reference ${maxReference[value.index]} must precede ${richValue.index}`);
             }
             if (value.kind === 'supportingPropertyBagReference' && !bags[value.index]) {
@@ -673,7 +675,7 @@ function parseRichValues(entries: OoxmlArchiveEntries, partPath: string, structu
             throw new Error(`XLSX rich value ${index} value count ${valueElements.length} does not match ${structure.keys.length}`);
         }
         const richEntries = valueElements.map((valueElement, valueIndex) => {
-            const key = structure.keys[valueIndex]!;
+            const key = itemAt(structure.keys, valueIndex);
             const raw = directText(valueElement);
             const value = parseRichScalar(decodeSpreadsheetText(raw), key.valueType, index);
             return Object.freeze({
@@ -755,7 +757,7 @@ function validateMetadataRecordValues(model: XlsxMetadataModel): void {
     const futureByName = new Map(model.futureMetadata.map((future) => [future.name, future]));
     const richFuture = futureByName.get(XLSX_RICH_VALUE_METADATA_NAME);
     for (const { richValueIndex } of richFuture?.blocks ?? []) {
-        if (!model.richValues?.values[richValueIndex!])
+        if (richValueIndex===undefined || !model.richValues?.values[richValueIndex])
             throw new Error(`XLSX rich value binding index is out of range: ${richValueIndex}`);
     }
     for (const block of [...model.cellMetadata, ...model.valueMetadata]) {
@@ -815,10 +817,10 @@ function parseRoot(entries: OoxmlArchiveEntries, partPath: string, namespaceUri:
     const tree = inspectXlsxPartTree(entries, partPath);
     const document = localName === 'metadata' ? processMarkupCompatibility(tree, SUPPORTED_XLSX_NAMESPACES) : tree;
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0]!;
+    return itemAt(roots, 0);
 }
 function directSingle(parent: OoxmlXmlElement, namespaceUri: string, localName: string): OoxmlXmlElement | undefined {
     const matches = childOoxmlElements(parent, namespaceUri, localName);
@@ -832,9 +834,9 @@ function richValueType(value: string): XlsxRichValueValueType {
         r: 'richValueReference', a: 'richArrayReference', spb: 'supportingPropertyBagReference',
     };
     const result = mapped[value];
-    if (!Object.hasOwn(mapped, value))
+    if (result===undefined || !Object.hasOwn(mapped, value))
         throw new Error(`XLSX rich value type is invalid: ${value}`);
-    return result!;
+    return result;
 }
 function richArrayValueType(value: string): XlsxRichArrayValueType {
     const type = richValueType(value);
@@ -849,9 +851,9 @@ function supportingPropertyBagValueType(value: string): XlsxSupportingPropertyBa
         spb: 'supportingPropertyBagReference', spba: 'supportingPropertyBagArrayReference',
     };
     const result = mapped[value];
-    if (!Object.hasOwn(mapped, value))
+    if (result===undefined || !Object.hasOwn(mapped, value))
         throw new Error(`XLSX supporting property bag value type is invalid: ${value}`);
-    return result!;
+    return result;
 }
 function supportingPropertyBagArrayValueType(value: string): Exclude<XlsxSupportingPropertyBagValueType, 'supportingPropertyBagArrayReference'> {
     const type = supportingPropertyBagValueType(value);

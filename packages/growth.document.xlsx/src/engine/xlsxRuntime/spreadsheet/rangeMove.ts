@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlText } from '@mokrew/document/opc/ooxml/index';
 import { rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -133,7 +134,7 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
   }
   const [sourceSheet, destinationSheet] = sheets;
   if (!sourceSheet || !destinationSheet) throw new Error('找不到剪切或粘贴的工作表。');
-  const order = axis ? sparseXlsxRangeCells(models[0]!,models[1]!,transfer,true)
+  const order = axis ? sparseXlsxRangeCells(itemAt(models, 0),itemAt(models, 1),transfer,true)
     : Array.from({ length: height * width }, (_, index) => ({
       row:source.start.row + Math.floor(index/width),column:source.start.column + index%width,
     }));
@@ -172,18 +173,18 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
       }
       if(found.size!==movedMerges.size)throw new Error('合并区域包含当前无法安全移动的分支。');
     }
-    retainXlsxRuleIdentities(root as Parameters<typeof retainXlsxRuleIdentities>[0], parseXlsxWorksheetModel(entries, sheet.id, undefined));
+    retainXlsxRuleIdentities(root, parseXlsxWorksheetModel(entries, sheet.id, undefined));
     return [{ name,root }];
   });
-  const changedRules = moveXlsxRangeRules(sheetsForRules as Parameters<typeof moveXlsxRangeRules>[0],movement,() => newXlsxObjectIdentity(entries));
+  const changedRules = moveXlsxRangeRules(sheetsForRules,movement,() => newXlsxObjectIdentity(entries));
   for (const part of [workbook.partPath,...parts.keys()]) {
     const { xml } = affected.get(part) ?? open(part);
     const sheetName = parts.get(part);
     const ruleRoot = sheetName && !affected.has(part) && firstOoxmlElement(xml,namespace,'worksheet');
-    let changed = sheetName ? (movedMerges.size>0&&part===sourceSheet.partPath) || changedRules.has(sheetName) || Boolean(ruleRoot && retargetXlsxRuleDependencies(ruleRoot as Parameters<typeof retargetXlsxRuleDependencies>[0],sheetName,movement)) : false;
+    let changed = sheetName ? (movedMerges.size>0&&part===sourceSheet.partPath) || changedRules.has(sheetName) || Boolean(ruleRoot && retargetXlsxRuleDependencies(ruleRoot,sheetName,movement)) : false;
     const previousAt = (address?: string) => {
       if (!sameSheet && sheetName === movement.destinationName && address) {
-        const spot = parseXlsxCellReference(address.split(':',1)[0]!);
+        const spot = parseXlsxCellReference(itemAt(address.split(':',1), 0));
         if (overlaps(destination,{start:spot,end:spot})) return movement.sourceName;
       }
       return sheetName;
@@ -210,12 +211,12 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
       if (sheetName && element.name.localName === 'c') {
         rewrite(firstOoxmlElement(element,namespace,'f'),previousAt(getOoxmlAttribute(element,undefined,'r')));
       } else if (sheetName && element.name.localName==='hyperlink') {
-        rewrite(element as NonNullable<ReturnType<typeof firstOoxmlElement>>,previousAt(getOoxmlAttribute(element,undefined,'ref')));
+        rewrite(element,previousAt(getOoxmlAttribute(element,undefined,'ref')));
       } else if (!sheetName && element.name.localName === 'definedName') {
         const name = getOoxmlAttribute(element, undefined, 'name');
         if (name?.toLowerCase().startsWith('_xlnm.')) return;
         const index = getOoxmlAttribute(element, undefined, 'localSheetId');
-        rewrite(element as NonNullable<ReturnType<typeof firstOoxmlElement>>,index===undefined ? undefined : workbook.sheets[Number(index)]?.name);
+        rewrite(element,index===undefined ? undefined : workbook.sheets[Number(index)]?.name);
       }
     });
     if (changed) writeXlsxPartTree(entries, part, xml);

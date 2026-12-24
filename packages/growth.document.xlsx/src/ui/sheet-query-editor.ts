@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -30,7 +31,7 @@ function select(name:string,choices:Choice[],value?:string){
 function infer(matrix:QueryMatrix,col:number):QueryType|'mixed'{
   let kind:QueryType|undefined;
   for(let i=1;i<matrix.length;i++){
-    const v=matrix[i]![col];
+    const v=itemAt(matrix, i)[col];
     if(v===null||v==='')continue;
     const next=typeof v==='boolean'?'boolean':typeof v==='number'?'number':'text';
     if(kind&&next!==kind)return 'mixed';
@@ -159,7 +160,8 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
       if(type.value==='connection')return {...result,onlyConnection:true};
       if(type.value==='pivot'){
         if(!original&&!selectedPivot)configurePivot();
-        result.pivot=original?queryPivot(matrix):selectedPivot!();
+        if(!original && !selectedPivot)throw new Error('Missing query pivot source');
+        result.pivot=original || !selectedPivot?queryPivot(matrix):selectedPivot();
       }
       if(!choice.value)return result;
       const ref=sheetRange(start.value.trim());
@@ -168,8 +170,9 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
         start.focus();throw Error(t('请输入有效的起始单元格。','Enter a valid starting cell.'));
       }
       if(origin&&choice.value===origin.sheetId){
-        const prior=sheetRange(origin.range)!;
-        const rows=result.pivot?18:matrix.length,cols=result.pivot?3:matrix[0]!.length;
+        const prior=sheetRange(origin.range);
+        if (!prior) throw new Error('Invalid query range');
+        const rows=result.pivot?18:matrix.length,cols=result.pivot?3:itemAt(matrix, 0).length;
         if(ref.start.row<=prior.end.row&&ref.start.column<=prior.end.column&&
           ref.start.row+rows>prior.start.row&&ref.start.column+cols>prior.start.column){
           start.focus();throw Error(t('请选取与原表不重叠的空白区域。','Choose empty cells outside the previous output table.'));
@@ -227,13 +230,13 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
     additions.length?original.length+(additions[config.selectedItem??0]?.index??0):0;
   let busy=false,valid=true,collapsed=false;
   let preview:QueryMatrix=[];
-  const current=()=>items[active]!;
+  const current=()=>itemAt(items, active);
   const columns=()=>preview[0] as string[];
-  const column=()=>columns()[current().selected]!;
+  const column=()=>itemAt(columns(), current().selected);
   const types:Choice[]=[['mixed',t('混合','Mixed')],['text',t('文本','Text')],['number',t('数字','Number')],
     ['integer',t('整数','Whole number')],['boolean',t('逻辑值','Boolean')],['date',t('日期','Date')]];
   const type=select(t('数据类型','Data type'),types);
-  type.options[0]!.disabled=true;
+  itemAt(type.options, 0).disabled=true;
   const control=(name:string,glyph:string,action:()=>void)=>textButton(name,action,glyph);
   const cancel=t('取消','Cancel'),ok=t('确定','OK'),close=t('关闭','Close');
   const closeEditor=()=>{if(!busy){editor.close();editor.remove()}};
@@ -291,8 +294,9 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
         const placement=locations[index];
         const destination=placement?.destination;
         if(destination&&!placement.pivot){
-          const range=sheetRange(destination.startCell)!;
-          if(range.start.row+matrix.length-1>sheetLimits.rows||range.start.column+matrix[0]!.length-1>sheetLimits.columns)
+          const range=sheetRange(destination.startCell);
+          if (!range) throw new Error('Invalid query destination');
+          if(range.start.row+matrix.length-1>sheetLimits.rows||range.start.column+itemAt(matrix, 0).length-1>sheetLimits.columns)
             throw Error(item.name+t(' 的结果超出工作表范围。',' exceeds the worksheet bounds.'));
         }
         return {...base,...placement};
@@ -310,7 +314,7 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
     }finally{busy=false;editor.inert=false}
   }
   const newSheet=button(t('输出到新工作表','Load to new worksheet'),()=>{
-    hideOutput();void output([]).catch(error=>{status.textContent=explain(error)});
+    hideOutput();void output([]).catch((error: unknown)=>{status.textContent=explain(error)});
   });
   outputMenu.append(newSheet,button(t('其他输出方式','Other output options'),()=>{
     hideOutput();
@@ -357,7 +361,7 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
     const matrix=transformQuery(item.matrix,next);
     item.steps=next;item.view=undefined;item.page=0;
     const focus=step.kind==='move'?step.column:'name' in step?step.name:undefined;
-    if(focus)item.selected=Math.max(0,matrix[0]!.indexOf(focus));
+    if(focus)item.selected=Math.max(0,itemAt(matrix, 0).indexOf(focus));
     render(matrix);
   }
   function attempt(step:QueryStep){
@@ -373,7 +377,7 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
     const actions=element('div','sheet-settings-actions');
     const confirm=button(ok,()=>{},undefined,'primary-button');confirm.type='submit';
     actions.append(button(cancel,()=>dialog.close()),confirm);
-    form.append(element('strong','',name),...controls.map(el=>field(el.ariaLabel!,el)),error,actions);
+    form.append(element('strong','',name),...controls.map(el=>field(el.ariaLabel??'',el)),error,actions);
     form.onsubmit=e=>{
       e.preventDefault();
       try{change(step());dialog.close()}
@@ -521,7 +525,7 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
     for(let i=first;i<first+size&&i<=count;i++){
       const tr=rows.insertRow();
       tr.append(element('th','',String(i)));
-      matrix[i]!.forEach((value,j)=>{
+      itemAt(matrix, i).forEach((value,j)=>{
         const td=tr.insertCell();
         td.textContent=td.title=value===null?'null':String(value);
         td.dataset.kind=value===null?'null':typeof value;

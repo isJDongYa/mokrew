@@ -1,3 +1,4 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
 import type { XlsxWorksheetPhoneticPropertiesEdit } from './spreadsheetTypes.js';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -42,10 +43,10 @@ export function applyXlsxWorksheetPhoneticPropertiesEdit(entries: Map<string, Ui
                 : [{ name: ooxmlName('', 'alignment', ''), value: edit.properties.alignment }]),
         ];
         const element = ooxmlElement(ooxmlName(root.name.prefix, 'phoneticPr', inspection.profile.spreadsheetml), attributes);
-        const desiredOrder = xlsxWorksheetChildOrder('phoneticPr');
+        const desiredOrder = requireWorksheetChildOrder('phoneticPr');
         const insertionIndex = root.children.findIndex((node) => node.kind === 'element'
             && node.name.namespaceUri === inspection.profile.spreadsheetml
-            && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder!);
+            && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder);
         root.children.splice(insertionIndex >= 0 ? insertionIndex : root.children.length, 0, element);
     }
     if (!writeXlsxPartTree(entries, sheet.partPath, document))

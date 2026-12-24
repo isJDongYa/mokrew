@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
@@ -24,18 +25,18 @@ export function sheetFindConditions(label:(caption:Caption)=>string,cell:string|
     ['different-column',['列内容差异单元格','Column differences']],['merges',['合并单元格','Merged cells']],
   ] as const;
   const radios=conditions.map(([id,caption],index)=>option(index?choices:pane,id,caption,true));
-  radios[0]!.checked=true;
+  itemAt(radios, 0).checked=true;
   const formulas=[option(data,'constants',['常量','Constants']),option(data,'formulas',['公式','Formulas'])];
   const types=[option(kinds,'number',['数字','Numbers']),option(kinds,'text',['文本','Text']),
     option(kinds,'boolean',['逻辑值','Logical']),option(kinds,'error',['错误','Errors'])];
   const basis=element('small','muted');
   const actions=element('div','sheet-find-actions');
-  const selected=()=>radios.find(r=>r.checked)!.value;
+  const selected=()=>radios.find(r=>r.checked)?.value??'';
   const checked=(list:HTMLInputElement[])=>list.filter(box=>box.checked).map(box=>box.value);
   const locate=button(label(['定位','Go to']),()=>{
     const mode=selected(),values=checked(types),kinds=checked(formulas);
     close();
-    apply(mode==='data'&&kinds.length===1?kinds[0]!:mode,mode==='data'&&values.length<types.length?values:[]);
+    apply(mode==='data'&&kinds.length===1?itemAt(kinds, 0):mode,mode==='data'&&values.length<types.length?values:[]);
   },undefined,'primary-button');
   function sync() {
     const mode=selected();

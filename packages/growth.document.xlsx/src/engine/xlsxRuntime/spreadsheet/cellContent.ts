@@ -60,7 +60,7 @@ export function parseXlsxCellContent(cell: OoxmlXmlElement, namespaceUri: string
         return Object.freeze({
             storageType: rawType,
             content: Object.freeze({ kind: 'inlineString', value: Object.freeze({ kind: 'plain', text: decodeSpreadsheetText(lexical) }) }),
-        }) as ParsedXlsxCellContent;
+        });
     }
     if (rawType === 's' && formula)
         throw new Error('XLSX shared string cell must not contain a formula');
@@ -150,7 +150,7 @@ function isPlainInline(content:Extract<XlsxTypedCellContentEdit,{kind:'inlineStr
     return content.value.kind==='plain';
 }
 export function canonicalXlsxCellContent(content: XlsxTypedCellContentEdit, dateSystem: XlsxDateSystem) {
-    let value;
+    let value: number;
     switch (content.kind) {
         case 'serialDateTime': value = xlsxDateTimeToSerial(content.value, dateSystem); break;
         case 'time': value = xlsxTimeToSerial(content.value); break;
@@ -178,7 +178,7 @@ function originalIsoDate(cell: OoxmlXmlElement, ns: string, serial: number, date
     const node = ext && childOoxmlElements(ext, DATE_NS, 'date')[0];
     const iso = node && getOoxmlAttribute(node, undefined, 'iso');
     if (!isIso8601Date(iso)) return;
-    try { if (xlsxIsoDateSerial(iso!, dateSystem) === serial) return iso; }
+    try { if (iso!==undefined && xlsxIsoDateSerial(iso, dateSystem) === serial) return iso; }
     catch { /* Stale extension from a different date system. */ }
 }
 function writeDateExtension(cell: OoxmlXmlElement, ns: string, iso: string | undefined) {
@@ -231,7 +231,7 @@ export function convertXlsxIsoCell(cell: OoxmlXmlElement, dateSystem: string) {
 }
 
 export function writeXlsxTypedCellContent(cell: OoxmlXmlElement, namespaceUri: string, content: XlsxTypedCellContentEdit, formula: XlsxFormulaEdit | undefined, dateSystem: XlsxDateSystem, cellReference: string): void {
-    if (hasOpaqueValue(cell as Parameters<typeof hasOpaqueValue>[0])) refuseOpaqueValue(cellReference);
+    if (hasOpaqueValue(cell)) refuseOpaqueValue(cellReference);
     const serialDate = content.kind === 'date' && namespaceUri === OOXML_NAMESPACE.spreadsheetml;
     if (serialDate || cell.children.some(node => node.kind === 'element' && node.name.localName === 'extLst'))
         writeDateExtension(cell, namespaceUri, serialDate ? content.iso : undefined);

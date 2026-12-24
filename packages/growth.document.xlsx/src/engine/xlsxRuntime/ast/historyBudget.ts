@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 // Logical bytes retained for undo/redo. The replay V8 size is metered
 // separately by the session. These limits constrain individual sources of
 // retention, not the heap size of the live workbook or shared AST nodes.
@@ -12,7 +13,7 @@ type Change = {
 const zero = (): Charge => ({strings:0,objects:0,calculation:0,resources:0});
 
 export function historyBudget(request:Partial<Charge> = {}) {
-  if (!request || typeof request !== 'object' || Array.isArray(request) ||
+  if (!request || typeof request !== 'object' || isList(request) ||
       Object.keys(request).some(key=>!categories.includes(key as Category)))
     throw new TypeError('Invalid XLSX history budgets');
   const limits=zero(),usage=zero();
@@ -49,7 +50,7 @@ export function historyCharge(command:unknown,change:Change):Charge {
       seen.add(value);
       if (ArrayBuffer.isView(value)||value instanceof ArrayBuffer) {
         charge.resources+=value.byteLength;
-      } else if (Array.isArray(value)) {
+      } else if (isList(value)) {
         charge[field]+=8*(1+value.length);
         for (const child of value) count(child,key,cache);
       } else {

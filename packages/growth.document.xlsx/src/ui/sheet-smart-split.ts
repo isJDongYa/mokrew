@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import {detectSeparator,type SplitSourceRow} from './sheet-split-preview.js';
 type Label=(zh:string,en:string)=>string;
@@ -40,8 +41,8 @@ export function smartSplitControls(t:Label,choice:Choice,update:()=>void,onBreak
     element('span','',t('文本识别符号','Text qualifier')),qualifier);
   delimiter.placeholder=t('最多可输入10个分隔符号','Enter up to 10 separators');
   const category=element('div','sheet-split-section');
-  const kinds=[['han',t('中文','Chinese')],['digit',t('数字','Digits')],['latin',t('英文','English')]]
-    .map(([id,label])=>({id,...choice(label!)}));
+  const kinds=([['han',t('中文','Chinese')],['digit',t('数字','Digits')],['latin',t('英文','English')]] as const)
+    .map(([id,label])=>({id,...choice(label)}));
   category.append(element('span','',t('请选择需要分列的文本类型','Select the character classes to split')),
     ...kinds.map(item=>item.field));
   const keywords=element('div','sheet-split-section');
@@ -82,7 +83,7 @@ export function smartSplitControls(t:Label,choice:Choice,update:()=>void,onBreak
     custom.hidden=!manual;
     buttons.forEach((b,i)=>{
       b.setAttribute('aria-pressed',String(mode===i));
-      sections[i]!.hidden=mode!==i;
+      itemAt(sections, i).hidden=mode!==i;
     });
     if(!initial)update();
   }
@@ -102,7 +103,7 @@ export function smartSplitControls(t:Label,choice:Choice,update:()=>void,onBreak
       if(mode===1)return {smart:{mode:'kind',kinds:kinds.filter(item=>item.control.checked).map(item=>item.id)}};
       if(mode===2)return {smart:{mode:'keyword',keywords:terms.map(v=>v.value).filter(Boolean),keep:keep.control.checked,before:before.control.checked}};
       const selected=Array.from(delimiter.value);
-      for(const b of quick.querySelectorAll<HTMLElement>('[aria-pressed=true]'))selected.push(b.dataset.separator!);
+      for(const b of quick.querySelectorAll<HTMLElement>('[aria-pressed=true]'))if(b.dataset.separator!==undefined)selected.push(b.dataset.separator);
       const delimiters=[...new Set(selected)];
       if(delimiters.length>10)throw new Error(t('最多可输入10个分隔符号','Enter up to 10 separators'));
       return delimiters.length?{delimiters,collapse:collapse.control.checked,qualifier:qualifier.value,allowLineBreaks:true}:{breaks:[]};

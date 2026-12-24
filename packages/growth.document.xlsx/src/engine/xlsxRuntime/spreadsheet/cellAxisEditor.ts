@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlXmlElement, OoxmlXmlText } from '@mokrew/document/opc/ooxml/index';
 import { rebaseReviewScopes } from './worksheetReviewExtensions.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';
@@ -79,7 +80,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     const filter=owner.autoFilter;
     const rich=filter?.columns.some((column:{criteria?:{kind:string}})=>column.criteria?.kind==='rich');
     const sort='sortState' in owner ? owner.sortState : undefined;
-    const areas=[...(rich || filter?.sortState?.richConditions?.length ? [filter!.reference]:[]),
+    const areas=[...(filter && rich || filter?.sortState?.richConditions?.length ? [filter.reference]:[]),
       ...(sort?.richConditions?.length ? [sort.reference]:[])];
     if(areas.some(reference=>!reference || affects(shift,parseXlsxCellRangeReference(reference))))
       throw new Error('XLSX cannot split a rich filter or sort area with a partial shift');
@@ -108,7 +109,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   }
   for (const thread of model.reviewConversations) {
     if (!thread.reference || addressAfter(shift,parseXlsxCellReference(thread.reference))) continue;
-    applyXlsxDeleteThreadedCommentEdit(entries,{sheetId:sheet.id,commentId:thread.messages[0]!.id,deleteReplies:true});
+    applyXlsxDeleteThreadedCommentEdit(entries,{sheetId:sheet.id,commentId:itemAt(thread.messages, 0).id,deleteReplies:true});
     modelChanged = true;
   }
   const remaining = modelChanged ? parseXlsxWorksheetModel(entries,sheet.id,undefined) : model;
@@ -116,9 +117,9 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   const root = firstOoxmlElement(xml,ns,'worksheet');
   const grid = root && selectedSheetData(root, ns);
   if (!grid) throw new Error('工作表缺少单元格网格。');
-  retainXlsxRuleIdentities(root as Parameters<typeof retainXlsxRuleIdentities>[0], remaining);
-  rebaseDeletedRuleOrigins(root as Parameters<typeof rebaseDeletedRuleOrigins>[0],shift);
-  const moving = [];
+  retainXlsxRuleIdentities(root, remaining);
+  rebaseDeletedRuleOrigins(root,shift);
+  const moving: { element: OoxmlXmlElement; row: OoxmlXmlElement; after: Point; }[] = [];
   for (const row of resolveXlsxRows(grid,ns)) {
     if (getOoxmlAttribute(row.element,undefined,'r')===undefined) setOoxmlAttribute(row.element,key('r'),String(row.index));
     for (const cell of resolveXlsxCells(row.element,row.index,ns)) {
@@ -144,13 +145,14 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     grid.children.splice(grid.children.indexOf(element),1);
   }
   updateXlsxWorksheetDimension(root,grid,ns,undefined);
-  shiftXlsxRuleScopes(root as Parameters<typeof shiftXlsxRuleScopes>[0],shift);
-  rebaseReviewScopes(root as Parameters<typeof rebaseReviewScopes>[0],refs=>refs.flatMap(ref=>shiftXlsxScopeRectangles(parseXlsxCellRangeReference(ref),shift).map(address)));
+  shiftXlsxRuleScopes(root,shift);
+  rebaseReviewScopes(root,refs=>refs.flatMap(ref=>shiftXlsxScopeRectangles(parseXlsxCellRangeReference(ref),shift).map(address)));
   for (const group of childOoxmlElements(root,ns,'hyperlinks')) for (const link of childOoxmlElements(group,ns,'hyperlink')) {
     const raw=getOoxmlAttribute(link,undefined,'ref');
-    const shifted=shiftXlsxScopeRectangles(parseXlsxCellRangeReference(raw!),shift);
+    if (!raw) throw new Error('Missing XLSX range reference');
+    const shifted=shiftXlsxScopeRectangles(parseXlsxCellRangeReference(raw),shift);
     if (shifted.length!==1) throw new Error('移位将单个超链接拆成多个区域。');
-    setOoxmlAttribute(link,key('ref'),address(shifted[0]!));
+    setOoxmlAttribute(link,key('ref'),address(itemAt(shifted, 0)));
   }
   writeXlsxPartTree(entries, rootPart, xml);
   remapXlsxNotes(entries,remaining,shift.axis,point=>addressAfter(shift,point),ns);
@@ -192,13 +194,14 @@ export function remapXlsxNotes(entries: Map<string,Uint8Array>, model: ReturnTyp
     const next=locate(position);
     if (!next || next[axis]===position[axis]) continue;
     const coordinate=axis==='row' ? row : column;
-    coordinate!.children=[{kind:'text',value:String(next[axis]-1)}];
+    if (!coordinate) throw new Error('Missing XLSX anchor coordinate');
+    coordinate.children=[{kind:'text',value:String(next[axis]-1)}];
     const anchor=field('Anchor');
     const values=value(anchor)?.split(',').map((part:string)=>Number(part.trim()));
     if (anchor && values?.length===8 && values.every(Number.isSafeInteger)) {
       const delta=next[axis]-position[axis];
       for (const index of axis==='row' ? [2,6] : [0,4]) {
-        values[index]=Math.max(0,Math.min(limit(axis)-1,values[index]!+delta));
+        values[index]=Math.max(0,Math.min(limit(axis)-1,itemAt(values, index)+delta));
       }
       anchor.children=[{kind:'text',value:values.join(', ')}];
     }

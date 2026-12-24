@@ -237,7 +237,7 @@ function applyTransform(ast: SpreadsheetSnapshot,edit: AxisEdit,transform: Trans
   const target=ast.worksheets.get(sheetId);
   if (!target) throw new Error('Missing XLSX worksheet ' + sheetId);
   const worksheets = new Map<string, BoundWorksheet>();
-  const changedNodeIds = [];
+  const changedNodeIds: string[] = [];
   for (const [id,sheet] of ast.worksheets) {
     if(sheet.pages && id!==sheetId && !sheet.pages.formulas && !sheet.dataConsolidate) {
       worksheets.set(id,sheet);

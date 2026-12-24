@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -28,7 +29,7 @@ const group=(items:ImportItem[])=>{
   items.forEach(({file,modified,size},index)=>{
     const name=file.split(/[/\\]/u).at(-1)??file;
     if(!found.has(file))found.set(file,{file,name,indexes:[],extension:name.match(/\.[^.]+$/u)?.[0]??'',modified,size});
-    found.get(file)!.indexes.push(index);
+    found.get(file)?.indexes.push(index);
   });
   return [...found.values()];
 };
@@ -185,8 +186,9 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
   const right=element('div','query-import-preview');
   const choiceFor=(index:number)=>{
     if(step==='merge')return mergeChoice;
-    if(!choices.has(index))choices.set(index,defaults());
-    return choices.get(index)!;
+    const choice=choices.get(index)??defaults();
+    choices.set(index,choice);
+    return choice;
   };
   const active=()=>items[current];
   const activeBook=()=>matched.find(b=>b.file===sample);
@@ -204,7 +206,7 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
   };
   function setSelection(indexes:number[],on:boolean){
     for(const i of indexes)if(on)selected.add(i);else selected.delete(i);
-    if(on && indexes.length===1)current=indexes[0]!;
+    if(on && indexes.length===1)current=itemAt(indexes, 0);
     sources();enable();
     if(on && indexes.length===1)void showPreview();
   }
@@ -228,8 +230,9 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
       const picker=select(t('示例文件','Sample file'),matched.map(b=>[b.file,b.name]),sample,value=>{
         const name=active()?.name;
         sample=value;
-        const book=activeBook()!;
-        focusItem(book.indexes.find(i=>items[i]!.name===name)??book.indexes[0]!);
+        const book=activeBook();
+        if (!book) throw new Error('Missing query workbook');
+        focusItem(book.indexes.find(i=>itemAt(items, i).name===name)??itemAt(book.indexes, 0));
       });
       split.append(label(t('示例文件','Sample file'),picker),element('strong','',t('工作表','Worksheets')),list);
     }
@@ -246,7 +249,7 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
         if(collapsed.has(book.file))continue;
       }
       for(const i of book.indexes){
-        const item=items[i]!,row=element('div','query-import-item');
+        const item=itemAt(items, i),row=element('div','query-import-item');
         if(i===current)row.classList.add('current');
         const choose=checkbox(t('工作表 ','Worksheet ')+(i+1),step==='merge'?i===current:selected.has(i),
           on=>step==='merge'?focusItem(i):setSelection([i],on));
@@ -359,9 +362,9 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
       rules.replaceChildren();
       filters.forEach((filter,i)=>{
         const line=element('div');
-        const fields:Pair[]=[['extension',names[1]!],['name',names[0]!]];
-        if(books.some(b=>b.modified!=null))fields.push(['modified',names[2]!]);
-        if(books.some(b=>b.size!=null))fields.push(['size',names[3]!]);
+        const fields:Pair[]=[['extension',itemAt(names, 1)],['name',itemAt(names, 0)]];
+        if(books.some(b=>b.modified!=null))fields.push(['modified',itemAt(names, 2)]);
+        if(books.some(b=>b.size!=null))fields.push(['size',itemAt(names, 3)]);
         const field=select(t('筛选字段 ','Filter field ')+(i+1),fields,filter.field,value=>{
           filter.field=value;filter.value='';filter.operator=['size','modified'].includes(value)?'equals':'contains';paint();
         });
@@ -405,7 +408,7 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
         current=items.length;
         items.push(...incoming);
         selected.add(current);
-        collapsed.delete(items[current]!.file);
+        collapsed.delete(itemAt(items, current).file);
         books=group(items);
       }
     }catch(e){errorMessage=e}
@@ -445,10 +448,11 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
     sources();void showPreview();
   }
   function matchingIndexes(){
-    const item=active()!,example=activeBook()!;
+    const item=active(),example=activeBook();
+    if (!item||!example) throw new Error('Missing query example');
     const indexes:number[]=[];
     for(const book of matched){
-      let index=book.indexes.find(i=>item.text?items[i]!.text:!items[i]!.text&&items[i]!.name===item.name);
+      let index=book.indexes.find(i=>item.text?itemAt(items, i).text:!itemAt(items, i).text&&itemAt(items, i).name===item.name);
       if(book.file===example.file)index=current;
       if(index===undefined){
         if(skipErrors)continue;
@@ -461,8 +465,10 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
   async function submit(custom=false){
     if(busy||primary.disabled)return;
     if(step==='filter'&&!custom){
-      if(!activeBook())sample=matched[0]!.file;
-      current=activeBook()!.indexes[0]!;
+      if(!activeBook())sample=itemAt(matched, 0).file;
+      const book=activeBook();
+      if (!book)return;
+      current=itemAt(book.indexes,0);
       render('merge');return;
     }
     setBusy(true);error.textContent=t('正在处理…','Preparing…');
@@ -474,7 +480,7 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
         for(const index of step==='merge'?[current]:[...selected].sort((a,b)=>a-b)){
           failing=index;
           const {header,omitted,encoding,delimiter}=choiceFor(index);
-          const rows=await items[index]!.load(encoding,delimiter);
+          const rows=await itemAt(items, index).load(encoding,delimiter);
           const columns=Array.from({length:width(rows)},(_,i)=>i).filter(i=>!omitted.has(i));
           if(!columns.length||header>rows.length)throw Error(t('请检查标题行并选择至少一列。','Check the header and select at least one column.'));
           selections.push({indexes:step==='merge'?matchingIndexes():[index],header,columns,encoding,delimiter,skipErrors,

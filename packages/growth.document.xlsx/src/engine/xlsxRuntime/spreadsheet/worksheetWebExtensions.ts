@@ -13,8 +13,8 @@ const we='http://schemas.microsoft.com/office/webextensions/webextension/2010/11
 const wetp='http://schemas.microsoft.com/office/webextensions/taskpanes/2010/11';
 const webLink='http://schemas.microsoft.com/office/2011/relationships/webextension';
 const webType='application/vnd.ms-office.webextension';
-const children=(node:Element,uri?:string,name?:string)=>childOoxmlElements(node,uri,name) as Element[];
-const attr=(node:Element,key:string)=>getOoxmlAttribute(node,'',key) as string|undefined;
+const children=(node:Element,uri?:string,name?:string)=>childOoxmlElements(node,uri,name);
+const attr=(node:Element,key:string)=>getOoxmlAttribute(node,'',key);
 function invalid(detail:string):never{throw new Error('XLSX webExtensions: '+detail)}
 type Entry={id:string;type:string;targetMode:string;resolvedTarget:string};
 type Context={entries:ReadonlyMap<string,Uint8Array>;inspection:{parts:{sheets:readonly {partPath:string}[]};
@@ -34,13 +34,13 @@ function bindingIndex({entries,inspection}:Context) {
     for(const link of links.get(owner)??[])if(link.type===webLink&&ids.has(link.id)&&internal(link,webType+'+xml'))
       targets.add(link.resolvedTarget);
   }
-  const id=(element:Element)=>getOoxmlAttribute(element,ns.relationshipAttributes,'id') as string|undefined;
+  const id=(element:Element)=>getOoxmlAttribute(element,ns.relationshipAttributes,'id');
   for(const link of links.get('')??[]){
     if(link.type!==webLink+'taskpanes'||!internal(link,webType+'taskpanes+xml'))continue;
     const root=childOoxmlElements(inspectXlsxPartTree(entries,link.resolvedTarget),wetp,'taskpanes')[0];
     if(!root)continue;
     const ids=new Set<string>();
-    for(const pane of children(root as Element,wetp,'taskpane'))for(const ref of children(pane,wetp,'webextensionref')){
+    for(const pane of children(root,wetp,'taskpane'))for(const ref of children(pane,wetp,'webextensionref')){
       const key=id(ref);
       if(key)ids.add(key);
     }
@@ -60,7 +60,7 @@ function bindingIndex({entries,inspection}:Context) {
   for(const partPath of targets){
     const root=childOoxmlElements(inspectXlsxPartTree(entries,partPath),we,'webextension')[0];
     if(!root)continue;
-    for(const list of children(root as Element,we,'bindings'))for(const binding of children(list,we,'binding')){
+    for(const list of children(root,we,'bindings'))for(const binding of children(list,we,'binding')){
       const key=attr(binding,'appref'),bindingId=attr(binding,'id'),bindingType=attr(binding,'type');
       if(key===undefined||bindingId===undefined||bindingType===undefined)continue;
       const records=bindings.get(key)??[];
@@ -74,10 +74,10 @@ function bindingIndex({entries,inspection}:Context) {
 type Formula = ReturnType<typeof parseXlsxFormula>;
 const refCalls=new Set(['CHOOSE','IF','INDEX','INDIRECT','OFFSET']);
 function reference(node:Formula):boolean{
-  if(node.kind==='group')return reference(node.expression!);
-  if(node.kind==='call')return refCalls.has(node.name!);
+  if(node.kind==='group')return reference(node.expression);
+  if(node.kind==='call')return refCalls.has(node.name);
   if(node.kind==='error')return node.code==='#REF!';
-  if(node.kind==='union'||node.kind==='intersection')return reference(node.left!)&&reference(node.right!);
+  if(node.kind==='union'||node.kind==='intersection')return reference(node.left)&&reference(node.right);
   return ['axisRange','range','reference','name','structured'].includes(node.kind);
 }
 function checkFormula(formula:string){

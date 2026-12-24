@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export const rankFunctions = new Set(['RANK', 'RANK.EQ', 'RANK.AVG']);
 export const percentileRankFunctions = new Set(['PERCENTRANK', 'PERCENTRANK.INC', 'PERCENTRANK.EXC']);
 export const orderStatisticFunctions = new Set([
@@ -20,18 +21,18 @@ export function xlsxOrderStatistic(name: string, values: number[], value: number
   const count = values.length;
   if (name === 'LARGE' || name === 'SMALL') {
     const rank = Math.trunc(value);
-    return rank < 1 || rank > count ? '#NUM!' : values[name === 'LARGE' ? count - rank : rank - 1]!;
+    return rank < 1 || rank > count ? '#NUM!' : itemAt(values, name === 'LARGE' ? count - rank : rank - 1);
   }
   const exclusive = name.endsWith('.EXC');
   if (percentileRankFunctions.has(name)) {
     const digits = Math.trunc(option ?? 3);
     if (digits < 1) return '#NUM!';
     const index = values.findIndex(item => item >= value);
-    if (index < 0 || index === 0 && value < values[0]!) return '#N/A';
-    const upper = values[index]!;
+    if (index < 0 || index === 0 && value < itemAt(values, 0)) return '#N/A';
+    const upper = itemAt(values, index);
     let position = index;
     if (upper !== value) {
-      const lower = values[index - 1]!;
+      const lower = itemAt(values, index - 1);
       const span = upper - lower;
       position = index - 1 + (Number.isFinite(span) ? (value - lower) / span : (value / 2 - lower / 2) / (upper / 2 - lower / 2));
     }
@@ -47,5 +48,5 @@ export function xlsxOrderStatistic(name: string, values: number[], value: number
   if (position < 0 || position > count - 1) return '#NUM!';
   const lower = Math.floor(position);
   const fraction = position - lower;
-  return fraction === 0 ? values[lower]! : values[lower]! * (1 - fraction) + values[lower + 1]! * fraction;
+  return fraction === 0 ? itemAt(values, lower) : itemAt(values, lower) * (1 - fraction) + itemAt(values, lower + 1) * fraction;
 }

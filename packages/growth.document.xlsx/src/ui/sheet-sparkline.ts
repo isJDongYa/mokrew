@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { element } from '@mokrew/workbench/ui/elements';
 import { object, stringValue } from '@mokrew/contracts/field-values';
 
@@ -10,10 +11,10 @@ function color(value: unknown, fallback: string) {
 }
 
 export function paintWorksheetSparkline(source: Fields, width: number, height: number): HTMLCanvasElement | undefined {
-  if (!Array.isArray(source.values) || !source.values.length || width < 8 || height < 8) return;
+  if (!isList(source.values) || !source.values.length || width < 8 || height < 8) return;
   const group = object(source.group);
   const type = stringValue(group.type) || 'line';
-  const date = Array.isArray(source.dates) ? source.dates.map(number) : [];
+  const date = isList(source.dates) ? source.dates.map(number) : [];
   const original = source.values.map(item => {
     const value = number(item);
     if (value === null) return group.displayEmptyCellsAs === 'zero' ? 0 : null;

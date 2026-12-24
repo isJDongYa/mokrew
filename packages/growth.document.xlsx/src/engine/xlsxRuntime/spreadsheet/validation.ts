@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxPackageInspection } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlContentTypesModel, OoxmlPackageModel } from '@mokrew/document/opc/ooxml/index';
 import { retainedAttachmentCycles } from '../opc/attachmentCycles.js';
@@ -175,7 +176,7 @@ function validateWorkbookParts(model: OoxmlPackageModel, {parts, profile, conten
         for (const {type, id, resolvedTarget} of relationships) {
             const match = /^(?:http:\/\/purl\.oclc\.org\/ooxml\/officeDocument|http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006)\/relationships\/(.+)$/u.exec(type);
             if (!match) continue;
-            const role = match[1]!;
+            const role = itemAt(match,1);
             if (parts.styles && sourcePart === parts.styles)
                 throw new Error(`XLSX styles must not reference another Office part: ${id}`);
             if (role === 'styles' && sourcePart !== parts.workbook)

@@ -88,7 +88,7 @@ function bindWorkbook(resources: ReadonlyMap<string, Uint8Array>, filePath: stri
     return part.tree;
   };
   const impact = previous && affectedParts(previous.source, readXlsxPackageSource(entries, previous.workbook, xmlParts, previous.source), changedParts);
-  const refreshBook = !previous || impact!.affected.has(previous.workbook.partPath)
+  const refreshBook = !previous || !impact || impact.affected.has(previous.workbook.partPath)
     || changedParts.some((path: string) => /^(?:_rels\/|docProps\/|\[Content_Types\])/u.test(path));
   const workbookModel = refreshBook ? parseXlsxWorkbookModel(entries, { readXmlPart }) : previous.workbook;
   for (const sheet of workbookModel.sheets) {
@@ -99,13 +99,13 @@ function bindWorkbook(resources: ReadonlyMap<string, Uint8Array>, filePath: stri
   }
   const reuse = new Map<string, OfficeSpreadsheetSheet>();
   const parseDiagnostics: ParseDiagnostic[] = [];
-  if (previous && !impact!.global && workbookModel.properties.dateSystem === previous.workbook.properties.dateSystem) {
+  if (previous && impact && !impact.global && workbookModel.properties.dateSystem === previous.workbook.properties.dateSystem) {
     const existing = new Map<string, OfficeSpreadsheetSheet>();
     for (const projected of previous.preview.workbook.sheets) if (reusableSheet(projected)) existing.set(projected.id, projected);
     for (const sheet of workbookModel.sheets) {
       const prior = existing.get(sheet.id);
       const bound = previous.worksheets.get(sheet.id);
-      if (!prior || impact!.affected.has(sheet.partPath) || !bound
+      if (!prior || impact.affected.has(sheet.partPath) || !bound
         || (['name','position','state','partPath','sheetId'] as const).some(field => prior[field] !== sheet[field])) continue;
       reuse.set(sheet.id, prior);
       for (const diagnostic of previous.parseDiagnostics) {
@@ -127,7 +127,7 @@ function bindWorkbook(resources: ReadonlyMap<string, Uint8Array>, filePath: stri
     .map((sheet): [string, BoundWorksheet] => {
       const retained = reuse.has(sheet.id) && previous?.worksheets.get(sheet.id);
       if (retained) return [sheet.id, retained];
-      let worksheet;
+      let worksheet: ReturnType<typeof parseXlsxWorksheetModel> | import('../spreadsheet/spreadsheetTypes.js').EmptySheet;
       try {
         worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadataCatalog, {
           workbook: workbookModel, readXmlPart, inspectMissingArray: !previous,
@@ -235,8 +235,8 @@ function bindWorkbook(resources: ReadonlyMap<string, Uint8Array>, filePath: stri
     }
   }
   bindXlsxControlState({workbook,worksheets,sharedStrings,conditionalStyles},worksheets);
-  let preview;
-  let textResources;
+  let preview: SpreadsheetSnapshot['preview'];
+  let textResources: ReturnType<typeof xlsxTextResources> | undefined;
   try {
     textResources = xlsxTextResources(entries);
     preview = options.preview === false

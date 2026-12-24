@@ -1,3 +1,5 @@
+import { isObject } from '@mokrew/contracts/field-values';
+import { isList } from '../spreadsheet/array.js';
 import { dirname, isAbsolute, posix, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -29,13 +31,14 @@ function portableLink(target:string,before:string,after:string) {
 export function workbookRelocation(ast:WorkbookLinks,before:string|undefined,after:string) {
   const changes=new Map<string,RelativeBinding>();
   if (!before || dirname(before)===dirname(after)) return [];
+  const previous=before;
   function bind(source:string,id?:string,target?:string) {
     if(!target || !id) return;
-    const next=portableLink(target,before!,after);
+    const next=portableLink(target,previous,after);
     if(!next || next===target) return;
     const part=posix.join(posix.dirname(source),'_rels',posix.basename(source)+'.rels');
     const key=JSON.stringify([part,id]);
-    if (changes.has(key) && changes.get(key)!.original!==target) throw new Error('工作簿的链接目标不一致');
+    if (changes.has(key) && changes.get(key)?.original!==target) throw new Error('工作簿的链接目标不一致');
     changes.set(key,Object.freeze({source,part,id,original:target,target:next}));
   }
   for(const sheet of ast.worksheets.values())
@@ -51,7 +54,7 @@ type Edit=Record<string,unknown>;
 export function relocatedCommands(history:readonly Edit[],before:string,after:string):readonly Edit[] {
   let changed=false;
   const mapped=history.map(entry=>{
-    if(entry.kind==='document.batch' && Array.isArray(entry.commands)) {
+    if(entry.kind==='document.batch' && isList(entry.commands) && entry.commands.every(isObject)) {
       const commands=relocatedCommands(entry.commands,before,after);
       if(commands!==entry.commands) {
         changed=true;

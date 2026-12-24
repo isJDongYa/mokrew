@@ -57,7 +57,7 @@ export function parseWordChartContent(pkg: OfficePackage<OoxmlXmlDocument>, part
     let plotArea = firstDescendant(chart, 'plotArea');
     const mask=childElements(firstChild(chart,'extLst'),'ext').find(n=>getOoxmlAttribute(n,'','uri')==='urn:mokrew:xlsx:chart-selection:1');
     const hidden=firstChild(mask,'hidden');
-    let native;
+    let native: ReturnType<typeof importNativeChartFilter> | undefined;
     if(!hidden&&plotArea&&(descendants(plotArea,'ser').some(n=>n.name.namespaceUri===chart2012)||
         descendants(plotArea,'fullRef').some(n=>n.name.namespaceUri===chart2012))){
         plotArea=structuredClone(plotArea);
@@ -66,7 +66,7 @@ export function parseWordChartContent(pkg: OfficePackage<OoxmlXmlDocument>, part
     const sources=childElements(hidden,'source');
     const plots = childElements(plotArea).flatMap((element,index)=>{
         if(!CHART_PLOTS.has(element.name.localName))return [];
-        const source=sources.find(s=>s.name.namespaceUri===hidden!.name.namespaceUri&&Number(getOoxmlAttribute(s,'','plot'))===index
+        const source=sources.find(s=>s.name.namespaceUri===hidden?.name.namespaceUri&&Number(getOoxmlAttribute(s,'','plot'))===index
             &&getOoxmlAttribute(s,'','kind')===element.name.localName);
         const original=childElements(source,'ser');
         return [parseChartPlot(original.length?{...element,children:[
@@ -656,7 +656,7 @@ function firstChild(parent: OoxmlXmlElement | undefined, localName: string) {
 function descendants(parent: OoxmlXmlParent | undefined, localName: string): OoxmlXmlElement[] {
     if (!parent)
         return [];
-    const result = [];
+    const result: OoxmlXmlElement[] = [];
     for (const child of childElements(parent)) {
         if (child.name.localName === localName)
             result.push(child);
@@ -698,7 +698,7 @@ function booleanAttribute(element: OoxmlXmlElement | undefined, name: string): b
     if (!element)
         return undefined;
     const value = valueOf(element, name);
-    return (value === undefined ? undefined : booleanLexical(value))!;
+    return (value === undefined ? undefined : booleanLexical(value));
 }
 function booleanLexical(value: string): boolean {
     return value !== '0' && value !== 'false' && value !== 'off';
@@ -738,7 +738,7 @@ function finiteNumber(value: string | number | undefined): number | undefined {
     if (value === undefined || typeof value==='string' && value.trim() === '')
         return undefined;
     const number = Number(value);
-    return (Number.isFinite(number) ? number : undefined)!;
+    return (Number.isFinite(number) ? number : undefined);
 }
 function isString(value: unknown) {
     return typeof value === 'string';
@@ -752,7 +752,7 @@ function chartColors(element: OoxmlXmlElement | undefined){
     const shape=firstChild(element,'spPr');
     const color=(node: OoxmlXmlElement | undefined)=>{
         const value=valueOf(firstChild(firstChild(node,'solidFill'),'srgbClr'));
-        return /^[a-f0-9]{6}$/iu.test(value!)?'#'+value:undefined;
+        return /^[a-f0-9]{6}$/iu.test(value??'')?'#'+value:undefined;
     };
     return {fillColor:color(shape),lineColor:color(firstChild(shape,'ln')),
       ...(firstChild(firstChild(shape,'effectLst'),'outerShdw')?{shadow:true}:{})};

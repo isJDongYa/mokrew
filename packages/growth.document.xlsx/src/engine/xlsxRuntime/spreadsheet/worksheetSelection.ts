@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 
@@ -13,7 +14,7 @@ type Selection = {
 export function viewCell(value: string): string {
   const match = typeof value === 'string' && /^\$?([A-Za-z]{1,3})\$?([1-9][0-9]*)$/u.exec(value.trim());
   if (!match) throw new TypeError(`Invalid XLSX view cell reference: ${value}`);
-  return formatXlsxCellReference(parseXlsxCellReference(match[1]! + match[2]!));
+  return formatXlsxCellReference(parseXlsxCellReference(itemAt(match,1) + itemAt(match,2)));
 }
 
 export function viewRange(value: string) {
@@ -22,7 +23,7 @@ export function viewRange(value: string) {
 }
 
 export function worksheetSelection(selection: Selection, reading = false) {
-  if (!selection || typeof selection !== 'object' || Array.isArray(selection))
+  if (!selection || typeof selection !== 'object' || isList(selection))
     throw new TypeError('XLSX selection must be an object');
   const {pane = 'topLeft', activeCellId: index = 0, ranges = ['A1']} = selection;
   if (pane!=='topLeft' && pane!=='topRight' && pane!=='bottomLeft' && pane!=='bottomRight')

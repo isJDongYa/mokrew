@@ -18,9 +18,9 @@ const roles=[
   ['quickStyle','qs','diagramQuickStyle','Style','styleDef'],
   ['colors','cs','diagramColors','Colors','colorsDef'],
 ] as const;
-const child=(e:Element|undefined,uri:string,key:string)=>e&&firstOoxmlElement(e,uri,key) as Element|undefined;
-const children=(e:Element|undefined,uri:string,key:string)=>e?childOoxmlElements(e,uri,key) as Element[]:[];
-const attr=(e:Element|undefined,key:string)=>getOoxmlAttribute(e,'',key) as string|undefined;
+const child=(e:Element|undefined,uri:string,key:string)=>e&&firstOoxmlElement(e,uri,key);
+const children=(e:Element|undefined,uri:string,key:string)=>e?childOoxmlElements(e,uri,key):[];
+const attr=(e:Element|undefined,key:string)=>getOoxmlAttribute(e,'',key);
 const links=(s:Source,part:string):readonly Link[]=>s.model.relationshipSets.find((set:{sourcePart:string})=>set.sourcePart===part)?.relationships??[];
 
 // The explicit four r:* references live on the worksheet drawing, even if
@@ -33,7 +33,7 @@ export function resolveDrawingPart(s:Source,id:string|undefined,role:string,type
   const part=rel.resolvedTarget;
   if(!s.entries.has(part)||ooxmlContentTypeForPart(s.model.contentTypes,part)?.toLowerCase()!==type.toLowerCase())
     throw new Error('Invalid drawing part or content type for '+root+' ('+id+')');
-  const node=firstOoxmlElement(inspectXlsxPartTree(s.entries,part),uri,root) as Element|undefined;
+  const node=firstOoxmlElement(inspectXlsxPartTree(s.entries,part),uri,root);
   if(!node)throw new Error('Invalid drawing root or namespace for '+root+' ('+id+')');
   return {part,node,relationshipId:rel.id};
 }
@@ -88,9 +88,9 @@ function assets(s:Source,role:string,path:string,node:Element){
     if((role==='data'||role==='drawing')&&link.type===hyperlink)continue;
     throw new Error('Invalid diagram dependency on '+role);
   }
-  const results=[];
+  const results: { owner: string; kind: string; relationshipId: string; mode: string; part?: string; contentType?: string; }[]=[];
   for(const name of ['blip','hlinkClick','hlinkHover']){
-    for(const item of findOoxmlElements(node,s.art,name) as Element[]){
+    for(const item of findOoxmlElements(node,s.art,name)){
       for(const field of name==='blip'?['embed','link']:['id']){
         const id=getOoxmlAttribute(item,s.relAttr,field);
         if(!id)continue;
@@ -114,7 +114,7 @@ export function readDiagram(s:Source,data:Element){
   const refs=children(data,s.diagram,'relIds');
   if(attr(data,'uri')!==s.diagram||refs.length!==1)throw new Error('Invalid diagram graphicData or relIds');
   const parts:Record<string,string>={},relationships:Record<string,string>={};
-  const resources=[];
+  const resources: { owner: string; kind: string; relationshipId: string; mode: string; part?: string; contentType?: string; }[]=[];
   let model:Element|undefined;
   for(const [role,field,kind,type,root] of roles){
     const id=getOoxmlAttribute(refs[0],s.relAttr,field);
@@ -124,19 +124,20 @@ export function readDiagram(s:Source,data:Element){
     resources.push(...assets(s,role,link.part,link.node));
     if(role==='data')model=link.node;
   }
-  const {points,edges,byId}=validateModel(model!,s.diagram);
+  if (!model) throw new Error('Missing XLSX diagram part');
+  const {points,edges,byId}=validateModel(model,s.diagram);
   // MS-ODRAWXML 2.1.3 and 2.10. dataModelExt/@relId resolves against
   // the host drawing, not the data XML's own image relationships.
   const extension=children(child(model,s.diagram,'extLst'),s.art,'ext')
     .filter(ext=>attr(ext,'uri')===vendor).flatMap(ext=>children(ext,vendor,'dataModelExt'));
-  const shapes=[];
+  const shapes: ({ modelId: string | undefined; geometry: string | undefined; })[]=[];
   if(extension.length){
     if(extension.length!==1)throw new Error('Ambiguous diagram layout hint');
-    const id=attr(extension[0]!,'relId');
+    const id=attr(extension[0],'relId');
     const visual=resolveDrawingPart(s,id,drawingRel,'application/vnd.ms-office.drawingml.diagramDrawing+xml',vendor,'drawing');
     const tree=child(visual.node,vendor,'spTree');
     if(!tree)throw new Error('Missing diagram drawing shape tree');
-    for(const shape of findOoxmlElements(tree,vendor,'sp') as Element[]){
+    for(const shape of findOoxmlElements(tree,vendor,'sp')){
       const modelId=attr(shape,'modelId');
       if(modelId!==undefined&&!byId.has(key(modelId)))throw new Error('Unknown diagram shape modelId');
       shapes.push({modelId,geometry:getOoxmlAttribute(child(child(shape,vendor,'spPr'),s.art,'prstGeom'),'','prst')});

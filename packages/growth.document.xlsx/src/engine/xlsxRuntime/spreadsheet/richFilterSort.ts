@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxDateGroupItem, XlsxFilterOperator, XlsxSortConditionModel, XlsxRichValueScalar } from './spreadsheetTypes.js';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -53,7 +54,7 @@ function keyOf(item:Element) {
   } else for(let i=0;i<points.length;){
     if(points[i++]!=='#')throw new Error('XLSX rich filter key requires a counted segment');
     const start=i;
-    while(i<points.length && /^\d$/u.test(points[i]!))i++;
+    while(i<points.length && /^\d$/u.test(itemAt(points, i)))i++;
     if(i===start || points[i]!=='#')throw new Error('XLSX rich filter key segment length is invalid');
     const size=Number(points.slice(start,i).join(''));
     ++i;
@@ -82,7 +83,7 @@ export function readRichFilter(list:Element,parse:ParseCriteria) {
   const matches=payloads(list,'filterColumn');
   if(!matches.length)return;
   if(matches.length>1)throw new Error('XLSX duplicate rich filterColumn');
-  const root=matches[0]!.item;
+  const root=itemAt(matches, 0).item;
   checkAttributes(root,[]);
   const choices=children(root);
   const branch=choices[0];
@@ -92,9 +93,11 @@ export function readRichFilter(list:Element,parse:ParseCriteria) {
     throw new Error('XLSX rich filterColumn requires a single supported criteria choice');
   const details={kind:'rich' as const,family,extensionUri:uri.filterColumn};
   if(!branch || family==='extLst')return Object.freeze(details);
-  checkAttributes(branch,attributes[family]!);
+  checkAttributes(branch,attributes[family]??[]);
   if(family==='dynamicFilter' || family==='top10') {
-    const {kind,...fields}=parse(branch,ns)!;
+    const parsed=parse(branch,ns);
+    if(!parsed) throw new Error('Invalid XLSX rich '+family);
+    const {kind,...fields}=parsed;
     return Object.freeze({...details,...fields,...keyOf(branch)});
   }
   // CT_CustomRichFilters is a repeated choice. Its extension may come before
@@ -108,7 +111,7 @@ export function readRichFilter(list:Element,parse:ParseCriteria) {
   let dateIndex=0;
   const conditions=items.map((item,i)=>{
     const kind=item.name.localName;
-    checkAttributes(item,attributes[kind]!);
+    checkAttributes(item,attributes[kind]??[]);
     const bound={kind,...keyOf(item)};
     if(kind==='dateGroupItem')return Object.freeze({...bound,...parsed?.dateGroups?.[dateIndex++]});
     const value=text(item,'val',65535);
@@ -170,7 +173,7 @@ function richValue(record:RichRecord|undefined,path:readonly string[]|undefined,
   if(!path)return unresolved;
   let rich=record;
   for(let i=0;i<path.length;i++){
-    const part=path[i]!.toLowerCase();
+    const part=itemAt(path, i).toLowerCase();
     const entry=rich?.entries.find(({key})=>key.toLowerCase()===part);
     if(!entry)return missing;
     const value=entry.value;
@@ -233,7 +236,7 @@ export function richSortAnchors(tree:object) {
   if(!root || (root.name.namespaceUri!==OOXML_NAMESPACE.spreadsheetml &&
       root.name.namespaceUri!==OOXML_NAMESPACE.strictSpreadsheetml))return owned;
   const first=(parent:Element|undefined,label:string):Element|undefined=>
-    (parent && childOoxmlElements(parent,root.name.namespaceUri,label)[0]) as Element;
+    (parent && childOoxmlElements(parent,root.name.namespaceUri,label)[0]);
   const group=first(root,'customSheetViews');
   const views:Element[]=group ? childOoxmlElements(group,root.name.namespaceUri,'customSheetView') : [];
   for(const host of [root,...views]){

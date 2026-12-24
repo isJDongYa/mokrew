@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import {sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -29,7 +30,8 @@ export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()
   const edit=(initial:string,advanced=false)=>{
     const target=selected();
     if(!target)return;
-    const caption=advanced?t('新建格式规则','New formatting rule'):titles[initial]!;
+    const destination=target;
+    const caption=advanced?t('新建格式规则','New formatting rule'):titles[initial]??initial;
     const panel=element('dialog','sheet-settings sheet-local-dialog sheet-rule-dialog');
     panel.setAttribute('aria-label',caption);
     const form=element('form','sheet-local-body'),settings=element('div','sheet-rule-fields');
@@ -57,10 +59,10 @@ export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()
     const formats=select(t('设置为','Format'),paints.map((_,i)=>String(i)),paints.map(([name])=>name));
     const style=element('div','sheet-rule-fields'),custom=element('div','sheet-rule-fields');
     const fill=input(t('填充颜色','Fill color'),'#dcebf6','color'),font=input(t('文字颜色','Font color'),'#194b72','color');
-    custom.append(field(fill.ariaLabel!,fill),field(font.ariaLabel!,font));
+    custom.append(field(fill.ariaLabel??'',fill),field(font.ariaLabel??'',font));
     const sample=element('span','sheet-rule-example','AaBbCc 123');
     const format=()=>{
-      const preset=paints[Number(formats.value)]!;
+      const preset=itemAt(paints, Number(formats.value));
       const [,background,ink]=preset;
       return custom.hidden?{...(background&&{fill:background}),...(ink&&{color:ink})}:{fill:fill.value,color:font.value};
     };
@@ -71,7 +73,7 @@ export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()
       sample.style.color=f.color??'';
     };
     formats.onchange=paint;fill.oninput=font.oninput=paint;paint();
-    style.append(field(formats.ariaLabel!,formats),sample,custom);
+    style.append(field(formats.ariaLabel??'',formats),sample,custom);
     const choose=(input:HTMLInputElement)=>{
       const dock=element('div','sheet-setup-picker sheet-rule-picker');
       const ref=element('input');ref.readOnly=true;ref.value=input.value;
@@ -105,7 +107,7 @@ export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()
       settings.oninput=null;settings.replaceChildren();
       const key=kind.value;
       style.hidden=visualTypes.some(type=>type===key);
-      const threshold=Number.isFinite(Number(target!.value))?target!.value:'';
+      const threshold=Number.isFinite(Number(destination.value))?destination.value:'';
       if(comparisons.includes(key)||key==='expression'){
         const first=reference(key==='expression'?t('公式','Formula'):t('比较值','Comparison value'),key==='expression'?'':threshold);
         const two=key==='between'||key==='notBetween';
@@ -117,9 +119,9 @@ export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()
         make=()=>{
           const needle=text.value;
           if(!needle.trim())throw new Error(t('请输入文本。','Enter text.'));
-          if(needle.startsWith('='))return {type:'expression',formulas:['NOT(ISERROR(SEARCH('+clean(text)+','+target!.cell+')))']};
+          if(needle.startsWith('='))return {type:'expression',formulas:['NOT(ISERROR(SEARCH('+clean(text)+','+destination.cell+')))']};
           const quoted=needle.replaceAll('"','""');
-          return {type:key,operator:key,text:needle,formulas:['NOT(ISERROR(SEARCH("'+quoted+'",'+target!.cell+')))']};
+          return {type:key,operator:key,text:needle,formulas:['NOT(ISERROR(SEARCH("'+quoted+'",'+destination.cell+')))']};
         };
       }else if(key==='timePeriod'){
         const dates=select(t('日期范围','Date period'),['yesterday','today','tomorrow','last7Days','lastWeek','thisWeek','nextWeek','lastMonth','thisMonth','nextMonth'],
@@ -147,7 +149,7 @@ export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()
           settings.append(name);visual=()=>makeIcons(name.value);
         }else{
           const min=input(t('最小值颜色','Minimum color'),'#ff8041','color'),max=input(t('最大值颜色','Maximum color'),'#ffeb9c','color');
-          settings.append(field(min.ariaLabel!,min),field(max.ariaLabel!,max));
+          settings.append(field(min.ariaLabel??'',min),field(max.ariaLabel??'',max));
           visual=()=>makeScale([min.value,max.value]);
         }
         const render=()=>preview.replaceChildren(conditionalSample(visual()));
@@ -156,7 +158,7 @@ export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()
       }
     }
     kind.onchange=refresh;
-    if(advanced)form.append(field(kind.ariaLabel!,kind));
+    if(advanced)form.append(field(kind.ariaLabel??'',kind));
     form.append(settings,style,error,footer);panel.append(element('strong','',caption),form);
     form.onsubmit=event=>{
       event.preventDefault();if(ok.disabled)return;
@@ -175,13 +177,13 @@ export function conditionalMenu(tools:OfficeTools,anchor:HTMLElement,selected:()
     const first=settings.querySelector('input');
     if(first&&first.type==='text'){first.focus();first.select()}
   };
-  const actions=(keys:string[])=>[...keys.map(key=>({label:titles[key]!,run:()=>edit(key)})),
-    {label:t('其他规则…','More rules…'),separated:true,run:()=>edit(keys[0]!,true)}];
+  const actions=(keys:string[])=>[...keys.map(key=>({label:titles[key]??key,run:()=>edit(key)})),
+    {label:t('其他规则…','More rules…'),separated:true,run:()=>edit(itemAt(keys, 0),true)}];
   return [
     {label:t('突出显示单元格规则','Highlight cells rules'),run:()=>{},children:actions(highlight)},
     {label:t('项目选取规则','Top/bottom rules'),run:()=>{},children:actions(ranking)},
-    ...visualTypes.map((type:VisualKind)=>({label:titles[type]!,run:()=>{
-      const target=selected();if(target)conditionalGallery(tools,anchor,type,titles[type]!,
+    ...visualTypes.map((type:VisualKind)=>({label:titles[type]??type,run:()=>{
+      const target=selected();if(target)conditionalGallery(tools,anchor,type,titles[type]??type,
         visual=>submit(target,{type,visual}),()=>edit(type,true));
     }})),
     {label:t('新建规则','New rule'),run:()=>edit('colorScale',true)},

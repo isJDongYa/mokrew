@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
   XlsxSparklineAxisType, XlsxSparklineColor, XlsxSparklineColorRole, XlsxSparklineEmptyCells,
@@ -34,8 +35,8 @@ export function parseXlsxWorksheetSparklines(root: OoxmlXmlElement, stableSheetI
     if (containers.length !== 1 || childOoxmlElements(extensions[0]).length !== 1) {
         throw new Error('XLSX sparkline extension requires exactly one x14:sparklineGroups child');
     }
-    const groupElements = childOoxmlElements(containers[0]!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
-    if (groupElements.length < 1 || childOoxmlElements(containers[0]!).length !== groupElements.length) {
+    const groupElements = childOoxmlElements(itemAt(containers, 0), XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
+    if (groupElements.length < 1 || childOoxmlElements(itemAt(containers, 0)).length !== groupElements.length) {
         throw new Error('XLSX sparklineGroups requires one or more sparklineGroup children');
     }
     const groups: XlsxSparklineGroupModel[] = [];
@@ -80,8 +81,8 @@ export function parseXlsxWorksheetSparklines(root: OoxmlXmlElement, stableSheetI
         const sparklineContainers = childOoxmlElements(element, XLSX_SPARKLINE_NAMESPACE, 'sparklines');
         if (sparklineContainers.length !== 1)
             throw new Error('XLSX sparkline group requires exactly one sparklines child');
-        const sparklineElements = childOoxmlElements(sparklineContainers[0]!, XLSX_SPARKLINE_NAMESPACE, 'sparkline');
-        if (sparklineElements.length < 1 || childOoxmlElements(sparklineContainers[0]!).length !== sparklineElements.length) {
+        const sparklineElements = childOoxmlElements(itemAt(sparklineContainers, 0), XLSX_SPARKLINE_NAMESPACE, 'sparkline');
+        if (sparklineElements.length < 1 || childOoxmlElements(itemAt(sparklineContainers, 0)).length !== sparklineElements.length) {
             throw new Error('XLSX sparklines requires one or more sparkline children');
         }
         const sparklineIds: string[] = [];
@@ -94,11 +95,11 @@ export function parseXlsxWorksheetSparklines(root: OoxmlXmlElement, stableSheetI
             const dataFormula = formulas[0] ? elementText(formulas[0]) : undefined;
             if (dataFormula !== undefined)
                 validateFormula(dataFormula, 'data');
-            const targetCell = parseSingleCellTarget(elementText(sqrefs[0]!));
+            const targetCell = parseSingleCellTarget(elementText(itemAt(sqrefs, 0)));
             if (targets.has(targetCell))
                 throw new Error(`Duplicate XLSX sparkline target cell: ${targetCell}`);
             targets.add(targetCell);
-            const referenceState = parseReferenceState(sqrefs[0]!);
+            const referenceState = parseReferenceState(itemAt(sqrefs, 0));
             const id = `${groupId}:sparkline:${index}`;
             sparklineIds.push(id);
             sparklines.push(Object.freeze({
@@ -268,7 +269,7 @@ function parseSingleCellTarget(raw: string): string {
     const references = parseXlsxSequenceOfReferences(raw);
     if (references.length !== 1)
         throw new Error('XLSX sparkline target sqref must contain exactly one cell');
-    const range = parseXlsxCellRangeReference(references[0]!);
+    const range = parseXlsxCellRangeReference(itemAt(references, 0));
     if (range.startCell !== range.endCell)
         throw new Error('XLSX sparkline target sqref must be a single cell');
     return range.startCell;

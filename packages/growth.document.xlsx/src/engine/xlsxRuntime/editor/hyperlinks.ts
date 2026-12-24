@@ -18,7 +18,7 @@ function planRelationships(ast: SpreadsheetSnapshot, sheet: {partPath: string}, 
   const type = owner.type.replace(/\/worksheet$/u,'/hyperlink');
   let relationships = index.relationships;
   let parts = index.parts;
-  let relationshipId;
+  let relationshipId: string | undefined;
   if (target !== undefined) {
     const local = relationships.filter(r=>r.source===source);
     relationshipId = local.find(r=>r.type===type && r.mode==='External' && r.target===target)?.id;

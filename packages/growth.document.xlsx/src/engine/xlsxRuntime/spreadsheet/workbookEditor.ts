@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WorkbookEditContext, XlsxWorkbookStructureEdit } from './spreadsheetTypes.js';
 import type { OoxmlPackageModel, OoxmlRelationshipMutation, OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
 import { availableWorksheetName } from '@mokrew/xlsx-shared/worksheet-name';
@@ -39,7 +40,7 @@ export function applyXlsxWorkbookStructureEdit(entries: Map<string, Uint8Array>,
         deleteSheet(entries, context, edit);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function applyXlsxWorksheetTransferParts(entries: Map<string, Uint8Array>, source: import("./worksheetTransfer.js").WorksheetTransfer, preferred: string, position: number) {
+export function applyXlsxWorksheetTransferParts(entries: Map<string, Uint8Array>, source: import("./worksheetTransfer.js").WorksheetTransfer, preferred: string, position: number | undefined) {
     const before = workbookEditContext(entries);
     validateXlsxSheetName(preferred);
     const names = new Set<string>(before.model.sheets.map((sheet)=>sheet.name.toLocaleLowerCase('und')));
@@ -174,7 +175,7 @@ function copySheet(entries: Map<string, Uint8Array>, context: WorkbookEditContex
 function assignCopyTableIdentities(entries: Map<string, Uint8Array>, clonedParts: Set<string>, namespace: string) {
     const packageModel = readXlsxPackageGraph(entries);
     const names = new Set();
-    const copied = [];
+    const copied: { part: string; xml: import('@mokrew/document/opc/ooxml/index').OoxmlXmlDocument; root: OoxmlXmlNode; name: string | undefined; displayName: string | undefined; }[] = [];
     let nextId = 0;
     for (const part of entries.keys()) {
         if (ooxmlContentTypeForPart(packageModel.contentTypes, part) !== TABLE_CONTENT_TYPE) continue;
@@ -219,12 +220,12 @@ function rewriteCopiedTableFormula(children: readonly OoxmlXmlNode[], tableNames
     if (!tableNames.size) return;
     for (const child of children) {
         if (child.kind!=='text' && child.kind!=='cdata') continue;
-        let tokens;
+        let tokens: ReturnType<typeof tokenizeXlsxFormula>;
         try { tokens = tokenizeXlsxFormula(child.value) } catch { continue }
         for (let index=tokens.length-2; index>=0; index--) {
-            const token = tokens[index]!;
-            const renamed = token.type==='identifier' && tokens[index+1]!.type==='structured'
-                ? tableNames.get(token.value!.toLocaleLowerCase()) : undefined;
+            const token = itemAt(tokens, index);
+            const renamed = token.type==='identifier' && itemAt(tokens, index+1).type==='structured'
+                ? tableNames.get(token.value.toLocaleLowerCase()) : undefined;
             if (renamed) child.value = child.value.slice(0,token.start)+renamed+child.value.slice(token.end);
         }
     }
@@ -253,7 +254,7 @@ function setSheetState(entries: Map<string, Uint8Array>, context: WorkbookEditCo
         const visible = context.model.sheets.filter((candidate) => candidate.state === 'visible' && candidate.id !== sheet.id);
         if (visible.length === 0)
             throw new Error('XLSX workbook must retain at least one visible sheet');
-        remapActiveViewsAfterHide(context, sheet.position, visible[0]!.position);
+        remapActiveViewsAfterHide(context, sheet.position, itemAt(visible, 0).position);
     }
     for (const container of context.sheetsContainers) {
         const element = requiredSheetElement(container, context, sheet.relationshipId);
@@ -496,7 +497,7 @@ function retainCustomViewTargets(context: WorkbookEditContext, removed?: number,
     if (!context.model.customWorkbookViews.length) return;
     const targets = new Map(context.model.customWorkbookViews.map(view => {
         const index = view.activeSheet === removed && replacement !== undefined ? replacement : view.activeSheet;
-        return [view.guid.toUpperCase(), context.model.sheets[index]!.sheetId];
+        return [view.guid.toUpperCase(), itemAt(context.model.sheets, index).sheetId];
     }));
     bindCustomViewTargets(context.root, targets);
 }
@@ -519,7 +520,7 @@ function bindCustomViewTargets(root: OoxmlXmlElement | undefined, targets: Reado
 // (move then hide). The replacement chosen at hide time belongs to the AST.
 export function writeXlsxCustomViewTargets(entries: Map<string, Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>) {
     const targets = new Map(workbook.customWorkbookViews.map(view =>
-        [view.guid.toUpperCase(), workbook.sheets[view.activeSheet]!.sheetId]));
+        [view.guid.toUpperCase(), itemAt(workbook.sheets, view.activeSheet).sheetId]));
     const document = readXlsxPartTree(entries, workbook.partPath);
     const root = document.children.find(node => node.kind === 'element');
     if (bindCustomViewTargets(root, targets)) writeXlsxPartTree(entries, workbook.partPath, document);

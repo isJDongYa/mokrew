@@ -72,8 +72,8 @@ export function pictureColors(tools:OfficeTools,drawing:Fields,grid:()=>HTMLElem
     ],v=>apply({stroke:v.color,lineWidth:tree.lineWidth??2}))},
     {label:t('粗细','Weight'),run:()=>{},children:[1,2,3,4,6].map(lineWidth=>({
       label:lineWidth+' px',checked:lineWidth===tree.lineWidth,...border({lineWidth})}))},
-    {label:t('线型','Line style'),run:()=>{},children:[['solid','实线','Solid'],['dash','虚线','Dash'],['dot','点线','Dot']].map(([dash,zh,en])=>({
-      label:t(zh!,en!),checked:dash===(tree.dash??'solid'),...border({dash})}))},
+    {label:t('线型','Line style'),run:()=>{},children:([['solid','实线','Solid'],['dash','虚线','Dash'],['dot','点线','Dot']] as const).map(([dash,zh,en])=>({
+      label:t(zh,en),checked:dash===(tree.dash??'solid'),...border({dash})}))},
   ]);
   return tools.group(['图片样式','Picture styles'],tools.menu(['色彩','Color'],'palette',[
     ...([['auto','自动','Automatic'],['grayscale','灰度','Grayscale'],['mono','黑白','Black and white'],['wash','冲蚀','Washout']] as const)

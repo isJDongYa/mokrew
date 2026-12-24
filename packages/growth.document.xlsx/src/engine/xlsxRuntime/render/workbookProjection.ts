@@ -99,7 +99,7 @@ export function readXlsxWorkbookAstPage(ast: SpreadsheetSnapshot, request: PageR
   if (worksheet.opaqueSource) throw Object.assign(new Error('Unable to read worksheet ' + worksheet.partPath),
     {code:'XLSX_OPAQUE_SHEET',partPath:worksheet.partPath});
   const missing = missingArrayProblem(ast);
-  const selected = [];
+  const selected: Array<typeof worksheet.cells[number]> = [];
   for (let at=cellOffset(worksheet.cells,{row:rowStart,column:columnStart}); at<worksheet.cells.length;) {
     if ((at & 255) === 0) request.signal?.throwIfAborted();
     const cell=worksheet.cells[at++];

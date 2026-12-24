@@ -1,5 +1,6 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type PreviewRow = {index:number;cells:import('../spreadsheet/spreadsheetTypes.js').PreviewCell[]};
-import type { XlsxSortStateModel,SpreadsheetDataToolView, SpreadsheetSnapshot, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
+import type { XlsxWorksheetCellModel, FormulaCacheEdit, XlsxSortStateModel,SpreadsheetDataToolView, SpreadsheetSnapshot, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
 import type { RowCompactionEdit } from '../spreadsheet/gridEdits.js';
 import type { XlsxCellRangeReference, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -16,12 +17,12 @@ type Plan = NonNullable<ReturnType<typeof planRowCompaction>>;
 type PendingFormat<F> = {sheetId:string;range:XlsxCellRangeReference;format:F};
 function compactFormats<F>(formats: readonly PendingFormat<F>[], {sheet,range,retained,first}: Plan, last: number) {
   if (!formats.length) return formats;
-  const result=[];
+  const result: PendingFormat<F>[]=[];
   const destination=(row: number)=>{
     let low=0,high=retained.length;
     while (low<high) {
       const mid=(low+high)>>>1;
-      if (retained[mid]!<row) low=mid+1; else high=mid;
+      if (itemAt(retained, mid)<row) low=mid+1; else high=mid;
     }
     return first+low;
   };
@@ -72,7 +73,7 @@ export function planRowCompaction(ast: SpreadsheetDataToolView, command: Duplica
   if (!duplicates.length) return;
   if (sheet.pages) throw Object.assign(new Error('This XLSX edit requires a fully loaded grid'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
   let {range,first,selected,retained}=plan;
-  let resize;
+  let resize: {tablePart:string;previousRange:string;nextRange:string;filterRange:string;tableSort?:ReturnType<typeof compactSortState>;filterSort?:ReturnType<typeof compactSortState>} | undefined;
   if(table){
     const bounds=parseXlsxCellRangeReference(table.range);
     // Never move a header, even if it was included for the comparison.
@@ -81,7 +82,7 @@ export function planRowCompaction(ast: SpreadsheetDataToolView, command: Duplica
     if(first<body){
       // The preview may count the heading as a candidate. It can never
       // serve as the record that wins over data with the same value.
-      if(duplicates.some(group=>group.rows[0]!<body))
+      if(duplicates.some(group=>itemAt(group.rows, 0)<body))
         throw Object.assign(new Error('表头与数据重复，请勾选标题行后重新删除重复项。'),{code:'XLSX_TABLE_DUPLICATES_HEADER'});
       first=body;
       retained=retained.filter(row=>row>=body);
@@ -116,7 +117,7 @@ export function planRowCompaction(ast: SpreadsheetDataToolView, command: Duplica
     // Hyperlinks and notes are independent objects. Leave them attached
     // to unchanged records, or fail the entire edit before writing anything.
     const moves=(row: number)=>row>=first&&row<=range.end.row&&targetOf.get(row)!==row;
-    const affected=duplicates.reduce((row,group)=>Math.min(row,group.rows[1]!),Infinity);
+    const affected=duplicates.reduce((row,group)=>Math.min(row,itemAt(group.rows, 1)),Infinity);
     for(const link of sheet.hyperlinks??[]){
       const {start,end}=parseXlsxCellRangeReference(link.reference);
       if(start.column<=range.end.column&&end.column>=range.start.column&&end.row>=affected&&start.row<=range.end.row)
@@ -154,9 +155,10 @@ export function compactTableRules(ast: SpreadsheetDataToolView,edit: Plan['edit'
   const sheet=ast.worksheets.get(edit.sheetId);
   const table=sheet && !sheet.opaqueSource && sheet.tables.find(t=>t.partPath===edit.tablePart);
   if(!sheet||sheet.opaqueSource||!table)throw new Error('Table not found');
-  const old=parseXlsxCellRangeReference(edit.previousRange!);
+  if (!edit.previousRange || !edit.filterRange) throw new Error('Missing XLSX table filter bounds');
+  const old=parseXlsxCellRangeReference(edit.previousRange);
   const last=old.end.row-table.totalsRowCount;
-  const first=parseXlsxCellRangeReference(edit.filterRange!).end.row+1;
+  const first=parseXlsxCellRangeReference(edit.filterRange).end.row+1;
   const owned=new Set([...sheet.dataValidations,...sheet.conditionalFormattingRules].filter(rule=>
     rule.ranges.length===1&&rule.ranges.every((ref)=>{
       const area=parseXlsxCellRangeReference(ref);
@@ -168,7 +170,7 @@ export function compactTableRules(ast: SpreadsheetDataToolView,edit: Plan['edit'
   const end=formatXlsxCellReference({...old.end,row:last});
   const cuts=[parseXlsxCellRangeReference(start+':'+end)];
   return ['validation','conditions'].flatMap(scope=>trimWorksheetRules(sheet,cuts,scope))
-    .filter(c=>owned.has(c.validationId ?? c.ruleId));
+    .filter(c=>owned.has('validationId' in c ? c.validationId : c.ruleId));
 }
 
 export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: DuplicateRows) {
@@ -195,7 +197,7 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
   const cells=sheet.cells.filter((cell)=>!selected(cell));
   const presentations=new Map(sheet.cellPresentations);
   const references=new Set<string>();
-  const removed=[];
+  const removed: { previous: XlsxWorksheetCellModel; }[]=[];
   const touchedRows=new Set<number>();
   for (const cell of active) {
     touchedRows.add(cell.row);
@@ -207,8 +209,9 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
     cells.push(Object.freeze({
       id:cell.id,reference:cell.reference,row:cell.row,column:cell.column,styleIndex:cell.styleIndex,storageType:'n',phonetic:false,
     }));
-    if (format(cell)) {
-      const {displayValue,temporal,numberFormatEvaluation,...rest}=format(cell)!;
+    const presentation=format(cell);
+        if (presentation) {
+      const {displayValue,temporal,numberFormatEvaluation,...rest}=presentation;
       presentations.set(cell.reference,Object.freeze(rest));
     }
   }
@@ -262,7 +265,7 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
     .concat(table?['xlsx:table:'+table.id]:[]));
   // Cached results compile after structural edits. If a retained formula
   // recomputes to the same result, no later calculation will enqueue it again.
-  const formulaCacheEdits=[];
+  const formulaCacheEdits: FormulaCacheEdit[]=[];
   for (const entry of ast.formulaCacheEdits) {
     if (entry.sheetId!==sheet.id || !references.has(entry.reference)) {
       formulaCacheEdits.push(entry);

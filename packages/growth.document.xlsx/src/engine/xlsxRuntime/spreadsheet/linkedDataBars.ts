@@ -10,6 +10,11 @@ const attr = (element:Node,key:string) => getOoxmlAttribute(element,undefined,ke
 const set = (element:Node,key:string,value?:string) => setOoxmlAttribute(element,ooxmlName('',key,''),value);
 const children = (node:Node,ns:string,key:string) => childOoxmlElements(node,ns,key);
 const child = (node:Node,ns:string,key:string) => firstOoxmlElement(node,ns,key);
+function requiredChild(node:Node,ns:string,key:string) {
+    const element=child(node,ns,key);
+    if (!element) throw new Error('Missing XLSX data bar '+key);
+    return element;
+}
 const remove = (parent:Node,node:Node) => parent.children.splice(parent.children.indexOf(node),1);
 const text = (node:Node) => node.children.map(item=>item.kind==='element'?'':item.value).join('').trim();
 const element = (prefix:string,ns:string,key:string) => ooxmlElement(ooxmlName(prefix,key,ns));
@@ -132,9 +137,9 @@ export function writeLinkedDataBar(binding:Binding,root:Node,base:Node,ranges:re
         } else remove(group,rule);
         destination.children.push(copy);
         group=copy;
-        rule=child(group,x14,'cfRule')!;
-        scope=child(group,xm,'sqref')!;
-        bar=child(rule,x14,'dataBar')!;
+        rule=requiredChild(group,x14,'cfRule');
+        scope=requiredChild(group,xm,'sqref');
+        bar=requiredChild(rule,x14,'dataBar');
     }
     if (copyId) {
         set(rule,'id',copyId);
@@ -147,7 +152,7 @@ export function writeLinkedDataBar(binding:Binding,root:Node,base:Node,ranges:re
     set(bar,'showValue',visual.showValue===false?'0':undefined);
     if(visual.gradient!==previous.gradient)set(bar,'gradient',visual.gradient===false?'0':undefined);
     // MS-XLSX §2.6.30 requires 10/90 in the fallback for an extended 0/100.
-    const fallback=child(base,base.name.namespaceUri,'dataBar')!;
+    const fallback=requiredChild(base,base.name.namespaceUri,'dataBar');
     set(fallback,'minLength',String(min===0 && max===100?10:min));
     set(fallback,'maxLength',String(min===0 && max===100?90:max));
     const nodes=children(bar,x14,'cfvo');
@@ -200,6 +205,6 @@ export function attachDataBar(root:Node,base:Node,ranges:readonly string[],visua
     group.children.push(rule,scope);
     container.children.push(group);
     linkBase(base,id);
-    const list=child(root,root.name.namespaceUri,'extLst')!;
+    const list=requiredChild(root,root.name.namespaceUri,'extLst');
     writeLinkedDataBar({id,root,list,ext,container,group,rule,bar,scope},root,base,ranges,{kind:'dataBar',thresholds:[]},visual);
 }

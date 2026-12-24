@@ -67,7 +67,7 @@ export function bindXlsxWorksheetAttachments<T extends Drawing>(entries:Entries,
         if (!['DVASPECT_CONTENT','DVASPECT_ICON'].includes(dvAspect) ||
             (oleUpdate!==undefined && (!['OLEUPDATE_ALWAYS','OLEUPDATE_ONCALL'].includes(oleUpdate) || link===undefined)))
             problem('XLSX_OLE_DECLARATION','嵌入对象的显示方式或链接更新方式无效。');
-        let anchor,autoLoad,properties;
+        let anchor: ReturnType<typeof parseXlsxObjectAnchor> | undefined,autoLoad: boolean | undefined,properties: Readonly<{ [k: string]: boolean; }> | undefined;
         try {
             autoLoad = xlsxObjectFlag(record,'autoLoad');
             if (objectPr) {

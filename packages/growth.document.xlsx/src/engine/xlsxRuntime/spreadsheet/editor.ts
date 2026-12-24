@@ -1,3 +1,5 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxCellMutation, XlsxCellValue, XlsxDateSystem, XlsxFormulaEdit,
   XlsxTypedCellContentEdit, XlsxWorksheetEdit,
@@ -64,7 +66,7 @@ export function applyXlsxWorksheetEdit(entries: Map<string, Uint8Array>, edit: X
     }
     if (model && sharedFormula) {
         if (active) throw new Error('不能在兼容分支内创建共享公式组。');
-        addXlsxSharedFollowers(sheetData,namespace,model,formatXlsxCellReference(mutations[0]!.reference),sharedFormula);
+        addXlsxSharedFollowers(sheetData,namespace,model,formatXlsxCellReference(itemAt(mutations, 0).reference),sharedFormula);
         changedCoordinates=true;
     }
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, namespace, nativeMetadata);
@@ -110,7 +112,7 @@ function worksheetMutations(edit: XlsxWorksheetEdit | ScalarWrites): readonly Xl
     const start = parseXlsxCellReference(edit.startCell);
     const mutations: XlsxCellMutation[] = [];
     for (let rowOffset = 0; rowOffset < edit.values.length; rowOffset += 1) {
-        const row = edit.values[rowOffset]!;
+        const row = itemAt(edit.values, rowOffset);
         for (let columnOffset = 0; columnOffset < row.length; columnOffset += 1) {
             const value = row[columnOffset];
             validateCellValue(value);
@@ -153,7 +155,7 @@ function mutationValue(content: XlsxTypedCellContentEdit) {
 // Insert at the shallowest boundary between the active neighbours. Only
 // descend into a wrapper if both neighbours are inside that same wrapper.
 function insertActive(parent: OoxmlXmlElement, parents: WeakMap<OoxmlXmlElement, OoxmlXmlElement>, positions: Map<number, OoxmlXmlElement>, index: number, namespace: string, kind: string, address: string) {
-    let before, after, low = -1, high = Infinity;
+    let before: OoxmlXmlElement | undefined, after: OoxmlXmlElement | undefined, low = -1, high = Infinity;
     for (const [key, node] of positions) {
         if (key < index && key > low) { low = key; before = node; }
         if (key > index && key < high) { high = key; after = node; }
@@ -162,8 +164,13 @@ function insertActive(parent: OoxmlXmlElement, parents: WeakMap<OoxmlXmlElement,
     if (after) {
         const ancestors = new Set([parent]);
         for (let node = before; node && node !== parent; node = parents.get(node)) ancestors.add(node);
-        while (!ancestors.has(parents.get(after)!)) after = parents.get(after)!;
-        owner = parents.get(after)!;
+        let ancestor = parents.get(after);
+        while (ancestor && !ancestors.has(ancestor)) {
+            after = ancestor;
+            ancestor = parents.get(after);
+        }
+        if (!ancestor) throw new Error('Detached XLSX grid element');
+        owner = ancestor;
     }
     const position = after ? owner.children.indexOf(after) : owner.children.findIndex(node =>
         node.kind === 'element' && node.name.namespaceUri === namespace && node.name.localName === 'extLst');
@@ -185,14 +192,14 @@ function ensureSheetData(root: OoxmlXmlElement, namespaceUri: string): OoxmlXmlE
         return existing;
     const nested = findOoxmlElements(root, namespaceUri, 'sheetData');
     if (nested.length === 1)
-        return nested[0]!;
+        return itemAt(nested, 0);
     if (nested.length > 1)
         throw new Error('XLSX worksheet has multiple MCE candidate sheetData elements');
     const sheetData = ooxmlElement(ooxmlName(root.name.prefix, 'sheetData', namespaceUri));
-    const desiredOrder = xlsxWorksheetChildOrder('sheetData');
+    const desiredOrder = requireWorksheetChildOrder('sheetData');
     const insertionIndex = root.children.findIndex((child) => child.kind === 'element'
         && child.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(child.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder!);
+        && (xlsxWorksheetChildOrder(child.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder);
     root.children.splice(insertionIndex >= 0 ? insertionIndex : root.children.length, 0, sheetData);
     return sheetData;
 }
@@ -201,11 +208,12 @@ function ensureSheetData(root: OoxmlXmlElement, namespaceUri: string): OoxmlXmlE
 function mergeGridElements<T>(parent: OoxmlXmlElement, namespace: string, tag: string, positions: Map<OoxmlXmlElement, number>, updates: ReadonlyMap<number,T>,
     address: (key:number)=>string, apply:(node:OoxmlXmlElement|undefined,update:T,key:number)=>OoxmlXmlElement|undefined) {
     const pending = [...updates.keys()].sort((a,b) => a-b);
-    const output = [];
+    const output: OoxmlXmlElement['children'][number][] = [];
     let index = 0;
     let previous = 0;
     function emit(key: number, element?: OoxmlXmlElement) {
-        const result = updates.has(key) ? apply(element,updates.get(key)!,key) : element;
+        const update = updates.get(key);
+        const result = update === undefined ? element : apply(element,update,key);
         if (!result) return;
         if (!element || (key !== previous + 1 && getOoxmlAttribute(result,undefined,'r') === undefined))
             setOoxmlAttribute(result,ooxmlName('','r',''),address(key));
@@ -213,7 +221,7 @@ function mergeGridElements<T>(parent: OoxmlXmlElement, namespace: string, tag: s
         output.push(result);
     }
     function insertUntil(end: number) {
-        while (index < pending.length && pending[index]! < end) emit(pending[index++]!);
+        while (index < pending.length && itemAt(pending, index) < end) emit(itemAt(pending, index++));
     }
     for (const child of parent.children) {
         const key = child.kind==='element' ? positions.get(child) : undefined;
@@ -255,11 +263,11 @@ function writeScalarGrid(data: OoxmlXmlElement, namespace: string, mutations: re
 function applyCellMutation(sheetData: OoxmlXmlElement, namespace: string, mutation: XlsxCellMutation, dateSystem: XlsxDateSystem, active: ReturnType<typeof activeGrid>) {
     const reference = formatXlsxCellReference(mutation.reference);
     const { row: index, column } = mutation.reference;
-    let row, existing, cell;
+    let row: OoxmlXmlElement, existing: OoxmlXmlElement | undefined, cell: OoxmlXmlElement;
     if (active) {
         row = active.rows.get(index) ?? insertActive(sheetData, active.parents, active.rows, index, namespace, 'row', String(index));
-        if (!active.columns.has(index)) active.columns.set(index, new Map());
-        const cells = active.columns.get(index)!;
+        const cells = active.columns.get(index) ?? new Map<number,OoxmlXmlElement>();
+        active.columns.set(index, cells);
         existing = cells.get(column);
         if (existing) requireDirectGridContents(existing, namespace);
         cell = existing ?? insertActive(row, active.parents, cells, column, namespace, 'c', reference);
@@ -274,9 +282,9 @@ function applyCellMutation(sheetData: OoxmlXmlElement, namespace: string, mutati
         const parent = active?.parents.get(cell) ?? row;
         parent.children.splice(parent.children.indexOf(cell), 1);
         if (active) {
-            const cells = active.columns.get(index)!;
-            cells.delete(column);
-            if (cells.has(column + 1)) pinImplicit(cells.get(column + 1),
+            const cells = active.columns.get(index);
+            cells?.delete(column);
+            if (cells?.has(column + 1)) pinImplicit(cells.get(column + 1),
                 formatXlsxCellReference({ row: index, column: column + 1 }));
         }
     }

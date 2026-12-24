@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isSheetList, isNumberList } from './sheet-inputs.js';
 
 import { button, element, input, field } from '@mokrew/workbench/ui/elements';
@@ -17,7 +18,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
   const chart=object(drawing.chart);
   const plots=records(chart.plots);
   const series=plots.flatMap(plot=>records(plot.series));
-  const first=series[0]!;
+  const first=itemAt(series, 0);
   const scope=series.find(s=>s.index===drawing.seriesIndex)??first;
   const panel=element('div','menu form-popover sheet-chart-options');
   panel.setAttribute('role','dialog');
@@ -83,7 +84,8 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       field(label('行','Rows'),byRow),field(label('列','Columns'),byCol));
     controls.append(orientation);
     ref.disabled=header.disabled=byRow.disabled=byCol.disabled=!canReshape;
-    source.querySelector('button')!.disabled=!canReshape;
+    const editSource=source.querySelector('button');
+  if(editSource)editSource.disabled=!canReshape;
     const lists=element('div','sheet-chart-lists');
     const x=element('fieldset'),y=element('fieldset');
     x.append(element('legend','',label('图例项（系列）','Series')));
@@ -112,7 +114,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       return {row,option,up,down};
     });
     const showOrder=()=>order.forEach((source,i)=>{
-      const {row,up,down}=entries[source]!;
+      const {row,up,down}=itemAt(entries, source);
       up.disabled=group[i]!==group[i-1];
       down.disabled=group[i]!==group[i+1];
       x.append(row);
@@ -157,7 +159,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       ok.disabled=removed.length===series.length||indices.length>0&&indices.every(n=>mask.includes(n));
       changes=[];
       for(const [i,{name,x,y,hasRanges}] of inputs.entries()){
-        const original=series[i]!;
+        const original=itemAt(series, i);
         const delta:Fields={};
         if(name.value!==stringValue(original.name))delta.seriesName=name.value;
         if(hasRanges){
@@ -170,16 +172,16 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       const sorted=order.some((v,i)=>v!==i);
       if(sorted||series.some((s,i)=>!!s.hidden===seriesFields[i]?.checked)||mask.length!==hidden.length||mask.some(i=>!hidden.includes(i)))
         changes.push({kind:'setChartSelection',series:removed,categories:mask,
-          ...(sorted?{seriesOrder:order.map(i=>series[i]!.index)}:{})});
+          ...(sorted?{seriesOrder:order.map(i=>itemAt(series, i).index)}:{})});
       const preview=mapSeries(item=>{
         const at=indices.filter(i=>!mask.includes(i));
         const values=item.rawValues;
-        return {...item,name:inputs[series.indexOf(item)]!.name.value,hidden:removed.includes(item.index),sourceIndices:at,categories:at.map(i=>categories[i]),
+        return {...item,name:itemAt(inputs, series.indexOf(item)).name.value,hidden:removed.includes(item.index),sourceIndices:at,categories:at.map(i=>categories[i]),
           values:isSheetList(values)?at.map(i=>values[i]):item.values};
       });
       const flat=preview.plots.flatMap(p=>p.series);
       let at=0;
-      render({...preview,plots:preview.plots.map(p=>({...p,series:p.series.map(()=>flat[order[at++]!]!)}))});
+      render({...preview,plots:preview.plots.map(p=>({...p,series:p.series.map(()=>itemAt(flat, itemAt(order, at++)))}))});
     };
     controls.oninput=refresh;
     controls.onchange=refresh;
@@ -200,7 +202,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       ['#374d79','#739ad0','#eb8776','#f1c976'],['#583874','#ab7ab0','#eba970','#77b3a8']];
     sets.forEach((colors,i)=>{
       const swatch=button(i===0?label('重置系列颜色','Reset series colors'):label('配色 ','Palette ')+i,()=>{
-        const color=(item:Fields)=>colors[series.indexOf(item)%colors.length]!;
+        const color=(item:Fields)=>itemAt(colors, series.indexOf(item)%colors.length);
         changes=series.map(item=>({kind:'setChartAppearance',seriesIndex:item.index,...(i===0?{reset:true}:{color:color(item)})}));
         render(mapSeries(item=>({...item,fillColor:i===0?undefined:color(item)})));
       },undefined,'sheet-chart-swatch');
@@ -281,7 +283,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
     const current=plots.find(plot=>records(plot.series).some(s=>s.index===scope.index));
     const supportsAxis=elementKey==='series'&&['bar','line','area'].includes(stringValue(current?.type))&&current?.direction!=='bar';
     const smooth=supportsAxis&&current?.type==='line'?check(label('平滑线','Smoothed line'),scope.smooth===true,options):undefined;
-    const ids=Array.isArray(current?.axisIds)?current.axisIds:[];
+    const ids=isList(current?.axisIds)?current.axisIds:[];
     const secondary=records(chart.axes).some(a=>a.position==='right'&&ids.includes(a.id));
     const axis=element('select');
     if(supportsAxis){
@@ -289,7 +291,7 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
       axis.add(new Option(label('次坐标轴','Secondary axis'),'secondary'));
       axis.value=secondary?'secondary':'primary';
       axis.setAttribute('aria-label',label('系列绘制在','Plot series on'));
-      options.append(field(axis.ariaLabel!,axis));
+      options.append(field(axis.ariaLabel??'',axis));
     }
     for(const item of [fill,line])item.setAttribute('aria-label',item.placeholder);
     paints.append(field(fill.placeholder,fill),field(line.placeholder,line));
@@ -297,11 +299,11 @@ export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'
     const tabs=element('div','actions'),pages=[paints,effects,...(supportsAxis?[options]:[])];
     tabs.setAttribute('role','tablist');
     const select=(i:number)=>pages.forEach((p,n)=>{
-      p.hidden=i!==n;tabs.children[n]!.setAttribute('aria-selected',String(i===n));
+      p.hidden=i!==n;itemAt(tabs.children, n).setAttribute('aria-selected',String(i===n));
     });
     pages.forEach((page,i)=>{
       page.setAttribute('role','tabpanel');
-      const item=button([label('填充与线条','Fill & line'),label('效果','Effects'),label('系列','Series')][i]!,()=>select(i));
+      const item=button(itemAt([label('填充与线条','Fill & line'),label('效果','Effects'),label('系列','Series')], i),()=>select(i));
       item.setAttribute('role','tab');tabs.append(item);
     });
     controls.append(tabs,...pages);select(supportsAxis?2:0);
@@ -408,16 +410,17 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
   const status=element('small','muted');
   const actions=element('div','actions');
   const ok=button(text('插入','Insert'),()=>{
-    if(ok.disabled||!draft)return;
+    const pending=draft;
+    if(ok.disabled||!pending)return;
     app.act(async()=>{
       ok.disabled=true;
-      try{await send(draft!);if(panel.isConnected)app.popups.close()}
+      try{await send(pending);if(panel.isConnected)app.popups.close()}
       finally{ok.disabled=false}
     });
   },undefined,'primary-button');
   ok.disabled=true;
   const fields=element('div','sheet-chart-fields');
-  fields.append(field(type.getAttribute('aria-label')!,type),field(variant.getAttribute('aria-label')!,variant),
+  fields.append(field(type.getAttribute('aria-label')??'',type),field(variant.getAttribute('aria-label')??'',variant),
     field(byRow.placeholder,byRow),field(header.placeholder,header),field(labelColumn.placeholder,labelColumn),
     field(title.placeholder,title),field(target.placeholder,target),summary,sample,status);
   actions.append(button(text('取消','Cancel'),()=>app.popups.close()),ok);
@@ -495,7 +498,7 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
     ok.disabled=!!error;
     const specs=series.map(({name,valuesFormula})=>({name,valuesFormula}));
     draft=!point||error?undefined:{name:title.value||type.selectedOptions[0]?.text,title:title.value,chartType:type.value,...settings,
-      categoriesFormula,valuesFormula:specs[0]!.valuesFormula,seriesName:specs[0]!.name,extraSeries:specs.slice(1),
+      categoriesFormula,valuesFormula:itemAt(specs, 0).valuesFormula,seriesName:itemAt(specs, 0).name,extraSeries:specs.slice(1),
       legend:specs.length>1,anchor:{kind:'oneCell',from:{row:point.row,column:point.column,rowOffset:0,columnOffset:0},width:360,height:220}};
   }
   void read({sheet:selection.sheet,rowStart:start.row,columnStart:start.column,rowCount:lastRow-start.row+1,
@@ -507,7 +510,7 @@ export function openQuickChart(app:Workbench,anchor:HTMLElement,selection:{sheet
     header.checked=!numeric(start.row)&&numeric(start.row+1);
     fields.oninput=update;
     update();
-  }).catch(error=>{status.textContent=String(error)});
+  }).catch((error: unknown)=>{status.textContent=String(error)});
 }
 
 /** Use the same series and cached values for both the preview and the portable PNG. */
@@ -538,7 +541,8 @@ export async function dashboardSnapshot(sheet:string,range:string,type:string,re
   const canvas=element('canvas');
   if(!images.length)throw new Error('No numeric columns');
   canvas.width=480*Math.min(2,images.length);canvas.height=270*Math.ceil(images.length/2);
-  const ctx=canvas.getContext('2d')!;
+  const ctx=canvas.getContext('2d');
+  if (!ctx) throw new Error('Chart rendering requires a 2D canvas');
   ctx.fillStyle='#ffffff';ctx.fillRect(0,0,canvas.width,canvas.height);
   images.forEach((img,i)=>ctx.drawImage(img,(i%2)*480,Math.floor(i/2)*270,480,270));
   return canvas;
@@ -587,7 +591,7 @@ export function changeChartGallery(tools:OfficeTools,anchor:HTMLElement,chart:Fi
   const update=()=>{
     const kind=type.value;
     const valid=kind==='pie'?series.length===1:kind==='combo'?series.length===2:kind==='stock'?series.length===3:
-      kind!=='scatter'||series.every(s=>Array.isArray(s.rawCategories)&&s.rawCategories.some(n=>typeof n==='number')&&s.rawCategories.every(n=>n==null||typeof n==='number'));
+      kind!=='scatter'||series.every(s=>isList(s.rawCategories)&&s.rawCategories.some(n=>typeof n==='number')&&s.rawCategories.every(n=>n==null||typeof n==='number'));
     save.disabled=!valid;
     note.textContent=valid?'':kind==='scatter'?label('散点图需要数值分类。','Scatter requires numeric categories.'):
       label('此类型所需系列数为 ','Required number of series ')+({pie:1,combo:2,stock:3} as Record<string,number>)[kind];

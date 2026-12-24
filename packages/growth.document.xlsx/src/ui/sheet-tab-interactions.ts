@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { worksheetNameIssue } from '@mokrew/xlsx-shared/worksheet-name';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -141,7 +142,7 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
     const target = inside ? tabs.find(({control}) => {
       const box = control.getBoundingClientRect();
       return at >= box.left && at <= box.right;
-    }) ?? (at < tabs[0]!.control.getBoundingClientRect().left ? tabs[0] : tabs.at(-1)) : undefined;
+    }) ?? (at < itemAt(tabs, 0).control.getBoundingClientRect().left ? tabs[0] : tabs.at(-1)) : undefined;
     drag.target = target;
     feedback.hidden = !target;
     if (target) {

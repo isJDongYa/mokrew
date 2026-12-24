@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { parseXlsxObjectAnchor } from '../spreadsheet/objectAnchor.js';
 
 type Anchor = ReturnType<typeof parseXlsxObjectAnchor>;
@@ -32,7 +33,7 @@ export function projectRadioGroups(controls:Control[]) {
       block(radio,'选项按钮的位置不明确，无法确定分组。');
       continue;
     }
-    const enclosing=groups.filter(g=>before(g.anchor!.from,box.from)&&before(box.to,g.anchor!.to));
+    const enclosing=groups.filter(g=>g.anchor && before(g.anchor.from,box.from)&&before(box.to,g.anchor.to));
     const linked=enclosing.filter(g=>g.groupLink);
     const owners=linked.length?linked:enclosing;
     if(owners.length>1) {
@@ -69,7 +70,7 @@ export function projectRadioGroups(controls:Control[]) {
       group.splice(group.indexOf(first[0]),1);
       group.unshift(first[0]);
     }
-    const link=links[0]??group[0]!;
+    const link=links[0]??itemAt(group, 0);
     for(const [index,radio] of group.entries()) {
       radio.radioIndex=index+1;
       radio.radioLinkId=link.id;

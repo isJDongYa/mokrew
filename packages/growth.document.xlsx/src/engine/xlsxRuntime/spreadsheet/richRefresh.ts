@@ -44,7 +44,7 @@ function readIntervals(group: Element, partPath: string, type: string, extension
 }
 
 function readPart(entries: Archive, partPath: string, main: string): Interval[] {
-  const root = childOoxmlElements(inspectXlsxPartTree(entries, partPath), rd, 'rvTypesInfo')[0] as Element | undefined;
+  const root = childOoxmlElements(inspectXlsxPartTree(entries, partPath), rd, 'rvTypesInfo')[0];
   if (!root) return []; // The metadata reader validates the type vocabulary.
   const output: Interval[] = [];
   // §§2.4.92, 2.6.182, 5.20. Bind only the direct extension of a named type.

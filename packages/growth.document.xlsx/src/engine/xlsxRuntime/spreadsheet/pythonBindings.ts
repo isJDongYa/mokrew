@@ -32,7 +32,7 @@ function readPart(entries:Archive,part:Part):RecordPart {
   const root=xmlRoot(entries,part.partPath,uri,'python',uri);
   structure(root,[],['environmentDefinition','pythonScripts','extLst']);
   const env=named(root,'environmentDefinition');
-  let environment;
+  let environment: { id: string; userModified: boolean; } | undefined;
   if(env){
     structure(env,['id'],['initialization','extLst']);
     const id=guid(env,'id'),init=named(env,'initialization');
@@ -55,7 +55,9 @@ function readPart(entries:Archive,part:Part):RecordPart {
     return {index,hasCode:code!==undefined,parameterIndices:[...parameters].sort((a,b)=>a-b)};
   });
   if(!scripts.length)throw new Error('empty pythonScripts');
-  return {...part,sha256:sha256Hex(entries.get(part.partPath)!),scripts,environment,formulas:[]};
+  const bytes=entries.get(part.partPath);
+  if (!bytes)throw new Error('Missing XLSX Python part');
+  return {...part,sha256:sha256Hex(bytes),scripts,environment,formulas:[]};
 }
 
 type Node = ReturnType<typeof parseXlsxFormula>;
@@ -104,7 +106,7 @@ function* sheetFormulas(entries:Archive,sml:string,sheets:readonly Sheet[],candi
     if(!data)continue;
     for(const row of resolveXlsxRows(data,sml)){
       for(const {element,address} of resolveXlsxCells(row.element,row.index,sml)){
-        const formula=children(element as Element,sml,'f')[0];
+        const formula=children(element,sml,'f')[0];
         if(formula&&pythonCandidate(formula))yield {sheet,address,source:text(formula)};
       }
     }

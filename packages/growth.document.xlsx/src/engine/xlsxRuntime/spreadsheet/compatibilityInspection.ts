@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { WorkbookSourceBranch, WorkbookSourceRow, WorkbookSourceSpan, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -30,18 +31,18 @@ function lineColumn(lines: number[], offset: number) {
   let low = 0, high = lines.length;
   while (low + 1 < high) {
     const next = low + Math.floor((high - low) / 2);
-    if (lines[next]! <= offset) low = next;
+    if (itemAt(lines, next) <= offset) low = next;
     else high = next;
   }
-  return { line: low + 1, column: offset - lines[low]! + 1 };
+  return { line: low + 1, column: offset - itemAt(lines, low) + 1 };
 }
 
 function readCompatibility(bytes: Uint8Array, part: string) {
   const text = decodeOoxmlXmlSource(bytes);
-  const lines = [0, ...Array.from(text.matchAll(/\r\n|[\r\n]/gu), match => match.index! + match[0].length)];
+  const lines = [0, ...Array.from(text.matchAll(/\r\n|[\r\n]/gu), match => match.index + match[0].length)];
   const locations = new WeakMap<Element, Range>();
   const attributeLocations = new WeakMap<Attribute, AttributeRange>();
-  const ast = parseOoxmlXml(text, part, { locations, attributeLocations }) as { children: Node[] };
+  const ast = parseOoxmlXml(text, part, { locations, attributeLocations });
   const traces: RecordRow[] = [];
   const preserved = new WeakSet<Attribute>();
   let diagnostic: string | undefined;
@@ -50,7 +51,9 @@ function readCompatibility(bytes: Uint8Array, part: string) {
       const candidate = attributeLocations.get(attribute);
       if (candidate) return { start: candidate.start, end: candidate.valueEnd + 1 };
     }
-    return locations.get(node)!;
+    const source=locations.get(node);
+    if(!source)throw new Error('Unknown XLSX compatibility source location');
+    return source;
   };
   const row = (category: RecordRow['category'], node: Element, attribute?: Attribute): RecordRow => {
     const position = range(node, attribute);
@@ -93,7 +96,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
     }
   }
   try {
-    processMarkupCompatibility(ast as Parameters<typeof processMarkupCompatibility>[0], SUPPORTED_XLSX_NAMESPACES, {
+    processMarkupCompatibility(ast, SUPPORTED_XLSX_NAMESPACES, {
       validateOrder: true, validateDirectives: true,
       onPreserve(_element: Element, attribute?: Attribute) {
         if (attribute) preserved.add(attribute);
@@ -102,7 +105,7 @@ function readCompatibility(bytes: Uint8Array, part: string) {
         for (const directive of node.attributes) {
           if (directive.name.namespaceUri !== compatibility) continue;
           const prefixes = directive.value.split(/[ \t\r\n]+/u)
-            .map(value => value.split(':', 1)[0]!).filter(Boolean);
+            .map(value => itemAt(value.split(':', 1), 0)).filter(Boolean);
           const bindings = [...new Set(prefixes)].map(prefix => ({ prefix, namespace: scope.get(prefix) ?? '' }));
           traces.push({ ...row('scope', node, directive), directive: directive.value, bindings });
         }
@@ -207,7 +210,8 @@ export function workbookCompatibilityInspection() {
     }
     const part = typeof request.part === 'string' ? request.part : listing.workbook;
     if (!listing.parts.includes(part)) throw new Error('请选择当前工作簿内的 XML 部件');
-    const bytes = entries.get(part)!;
+    const bytes = entries.get(part);
+    if (!bytes) throw new Error('Missing XLSX compatibility part');
     if (active?.bytes !== bytes || active.part !== part) active = { bytes, part, source: readCompatibility(bytes, part) };
     const { text, lines, traces, nodes, diagnostic } = active.source;
     if (request.mode === 'attributes') {

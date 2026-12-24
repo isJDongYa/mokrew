@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { XlsxDateSystem, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
@@ -72,10 +73,10 @@ export function evaluateXlsxDataValidation(rule: Partial<Rule>, value: Scalar, c
     if (rule.type === 'custom') {
         if (typeof context.evaluateFormula !== 'function')
             return Object.freeze({ valid: false, reason: 'formula-not-calculated' });
-        const result = context.evaluateFormula((rule.formula1 ?? rule.listText)!, value);
+        const result = context.evaluateFormula(rule.formula1 ?? rule.listText ?? '', value);
         return result === undefined ? verdict(false, 'formula-not-calculated') : verdict(Boolean(result), 'custom-formula-false');
     }
-    let candidate;
+    let candidate: number;
     if (rule.type === 'textLength')
         candidate = String(value).length;
     else {
@@ -127,7 +128,7 @@ export function evaluateXlsxConditionalFormatting(rule: Condition, value: Scalar
             && compareValidation(candidate, first, second, rule.operator ?? 'equal');
     }
     if (rule.type === 'expression') {
-        const result = context.evaluateFormula?.(rule.formulas?.[0]!, value);
+        const result = context.evaluateFormula?.(rule.formulas?.[0] ?? '', value);
         return result === true || typeof result === 'number' && result !== 0;
     }
     if (rule.type === 'aboveAverage')
@@ -142,7 +143,7 @@ export function evaluateXlsxConditionalFormatting(rule: Condition, value: Scalar
         const numbers = values.filter(numeric).sort((left: number, right: number) => left - right);
         if (!numbers.length) return false;
         const count = Math.min(numbers.length, rule.percent ? Math.ceil(numbers.length * rank / 100) : rank);
-        return rule.bottom ? value <= numbers[count - 1]! : value >= numbers[numbers.length - count]!;
+        return rule.bottom ? value <= itemAt(numbers, count - 1) : value >= itemAt(numbers, numbers.length - count);
     }
     return false;
 }
@@ -233,14 +234,15 @@ function formulaScalar(source: string|undefined, context: Context) {
     return Number.isFinite(result) ? result : undefined;
 }
 function compareValidation(value: number, first: number | undefined, second: number | undefined, operator: string) {
-    if (operator === 'between') return value >= first! && value <= second!;
-    if (operator === 'notBetween') return value < first! || value > second!;
+    if (first===undefined) return operator==='notEqual';
+    if (operator === 'between') return second!==undefined && value >= first && value <= second;
+    if (operator === 'notBetween') return value < first || second!==undefined && value > second;
     if (operator === 'equal') return value === first;
     if (operator === 'notEqual') return value !== first;
-    if (operator === 'lessThan') return value < first!;
-    if (operator === 'lessThanOrEqual') return value <= first!;
-    if (operator === 'greaterThan') return value > first!;
-    if (operator === 'greaterThanOrEqual') return value >= first!;
+    if (operator === 'lessThan') return value < first;
+    if (operator === 'lessThanOrEqual') return value <= first;
+    if (operator === 'greaterThan') return value > first;
+    if (operator === 'greaterThanOrEqual') return value >= first;
     return false;
 }
 function verdict(valid: boolean, reason: string): Verdict {

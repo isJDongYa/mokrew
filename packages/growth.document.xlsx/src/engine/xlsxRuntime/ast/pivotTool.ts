@@ -114,7 +114,7 @@ export function captureXlsxPivotSource(ast: SpreadsheetSnapshot,command: PivotRe
       throw new Error('Unsupported cell value in the pivot cache');
     }));
   }
-  let tableName;
+  let tableName: string | undefined;
   if(command.sourceTableId!==undefined){
     const table=source.tables?.find(t=>t.id===command.sourceTableId);
     const area=table&&parseXlsxCellRangeReference(table.range);
@@ -327,7 +327,7 @@ function calculatePivotPlan(ast: SpreadsheetSnapshot,command: PivotRequest,editi
 function placePivot(ast: SpreadsheetSnapshot,source: PivotDataSource['source'],sheet: ToolSheet | undefined,range: XlsxCellRangeReference | undefined,at: XlsxCellReference,report: PivotValue[][],returned: PivotDraft,editing?: PivotEditing){
   const location=ref(at.row,at.column)+':'+ref(at.row+report.length-1,at.column+requirePivot(report[0]).length-1);
   const target=parseXlsxCellRangeReference(location);
-  const blockers=[];
+  const blockers: string[]=[];
   if(sheet&&source.kind!=='external'&&source.id===sheet.id && range && overlap(range,target)) blockers.push('Pivot destination overlaps its source range');
   const tables=pivotContext(ast).catalog?.pivotTables.filter(item=>item.sourcePart===sheet?.partPath&&item.id!==editing?.table.id);
   for(const list of [sheet?.mergedRanges,sheet?.tables,tables]) {
@@ -407,7 +407,7 @@ function tableRecommendations(ast: SpreadsheetSnapshot,request: PivotRequest) {
     add(row,measure,null,'average');
     add(row,fields.find(f=>!f.numeric&&f!==row));
   }
-  const cards=[];
+  const cards: Array<typeof candidates[number] & {values:(string|number|boolean|null)[][];destination:string;columns:number;rowCount:number}>=[];
   for(const spec of candidates){
     if(cards.length>=8)break;
     const plan=calculatePivotPlan(ast,{...request,...spec,name:'',destination:'A3'},undefined,source);

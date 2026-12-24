@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
 export type XlsxXmlTree = ReturnType<typeof parseOoxmlXml>;
@@ -29,7 +30,7 @@ export function createXlsxXmlPartDraft(part: XlsxXmlPart) {
   const source = sources.get(part.tree);
   if (source) {
     const locations = new WeakMap<object, XlsxSourceSpan>();
-    copyLocations(part.tree as XmlNode, tree, source.locations, locations);
+    copyLocations(part.tree, tree, source.locations, locations);
     sources.set(tree, { bytes: source.bytes, locations });
   }
   return { tree, commit: () => changedXlsxXmlPart(part.path, tree) };
@@ -44,8 +45,10 @@ function snapshot(path: string, tree: XlsxXmlTree, modified: boolean): XlsxXmlPa
   return Object.freeze({ path, tree, modified });
 }
 
-function freezeXml(value: object) {
-  for (const child of Object.values(value)) {
+function freezeXml<T extends object>(value: T) {
+  for (const key in value) {
+    if (!Object.hasOwn(value,key)) continue;
+    const child=value[key];
     if (child && typeof child === 'object' && !Object.isFrozen(child)) freezeXml(child);
   }
   Object.freeze(value);
@@ -56,7 +59,8 @@ function copyLocations(before: XmlNode, after: XmlNode, source: WeakMap<object, 
   destination: WeakMap<object, XlsxSourceSpan>) {
   const location = source.get(before);
   if (location) destination.set(after, location);
-  before.children?.forEach((child, index) => copyLocations(child, after.children![index]!, source, destination));
+  const children=after.children;
+  if (children) before.children?.forEach((child,index)=>copyLocations(child,itemAt(children,index),source,destination));
 }
 
 export function readonlyXlsxXmlParts(parts: ReadonlyMap<string, XlsxXmlPart>): ReadonlyMap<string, XlsxXmlPart> {

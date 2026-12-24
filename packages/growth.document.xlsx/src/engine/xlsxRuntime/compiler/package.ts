@@ -38,7 +38,7 @@ export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: Readonl
   // A caller may supply only the opaque resources. Reinsert reconstructed
   // XML in source order without forcing deferred binary members to load.
   const indexed=detached ? cloneOoxmlResources(resources,paths) : resources;
-  const entries = materializeXlsxWorkbookAst(ast, indexed, options) as Map<string, Uint8Array>;
+  const entries = materializeXlsxWorkbookAst(ast, indexed, options);
   if (mode === 'full') {
     for (const part of ast.source.xmlParts.values()) {
       // A semantic edit can already have emitted a different version of the part.
@@ -55,7 +55,7 @@ export function compileXlsxArchive(ast: WorkbookSnapshot, sourceEntries: Readonl
   }
   inspect?.(output);
   const started=archiveMetrics.hasSubscribers ? performance.now() : undefined;
-  const bytes=writeOoxmlArchive(output,{adaptive:true}) as Buffer;
+  const bytes=writeOoxmlArchive(output,{adaptive:true});
   if(started!==undefined)archiveMetrics.publish({ms:performance.now()-started,bytes:bytes.length});
   return bytes;
 }
@@ -84,7 +84,7 @@ function equalBytes(left: Uint8Array | undefined, right: Uint8Array | undefined)
 export function xlsxCompileReport(original: ReadonlyMap<string,Uint8Array>, output: ReadonlyMap<string,Uint8Array>,
   planned:ReadonlySet<string>, mode:'incremental'|'full') {
   const digest = (bytes:Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-  const parts = [];
+  const parts: Array<{path:string;expected:boolean;status:'unchanged'|'created'|'modified'|'removed';bytes:number;before?:string|boolean;after?:string|boolean;reason?:string}> = [];
   let reusedBytes = 0;
   for (const path of [...new Set([...original.keys(), ...output.keys(), ...planned])].sort()) {
     const resource=unchangedOoxmlResource(original,output,path);

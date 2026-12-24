@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import { button, element, icon, input, textButton } from '@mokrew/workbench/ui/elements';
 import { filterConditions } from './sheet-filter-conditions.js';
@@ -33,7 +34,7 @@ export function numericFilterCriteria(lower: string | undefined, upper: string |
       || max !== undefined && !Number.isFinite(Number(max)) || min && max && Number(min) > Number(max)) {
     throw new RangeError('请输入有效的数值区间 / Enter a valid numeric range');
   }
-  const conditions = [];
+  const conditions: { operator: string; value: string; }[] = [];
   if (min) conditions.push({ operator: 'greaterThanOrEqual', value: min });
   if (max) conditions.push({ operator: 'lessThanOrEqual', value: max });
   return { kind: 'custom', and: true, conditions };
@@ -298,7 +299,7 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
       const rows=grouped?dateRows(matching,expanded,label,order.value):
         matching.slice(0,shown+1).map((item):FilterRow=>({items:[item]}));
       list.replaceChildren(...rows.slice(0,shown).map(({items,group,caption:heading}) => {
-        const first=items[0]!;
+        const first=itemAt(items, 0);
         const count=items.reduce((n,item)=>n+item.count,0);
         const checked=items.reduce((n,item)=>n+Number(selected.has(item.key)),0);
         const box=element('input');
@@ -432,7 +433,7 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
       search.disabled = false;
       search.dispatchEvent(new Event('input'));
       if (panel.contains(document.activeElement)) search.focus({preventScroll:true});
-    }).catch(error => {
+    }).catch((error: unknown) => {
       if (!lifetime.signal.aborted) status.textContent = error instanceof Error ? error.message : String(error);
     });
   }, glyph, 'worksheet-filter-button');
@@ -469,7 +470,7 @@ function openMonths(app:Workbench,anchor:HTMLElement,local:(zh:string,en:string)
     return box;
   };
   const apply = button(local('确定','Apply'),()=>app.act(async()=>{
-    const dateGroups = months.flatMap(({year,month},index)=>checked[index]!.checked ? [{year,month,grouping:'month'}] : []);
+    const dateGroups = months.flatMap(({year,month},index)=>itemAt(checked, index).checked ? [{year,month,grouping:'month'}] : []);
     app.popups.close();
     await commit({kind:'values',values:[],dateGroups,blank:blankChoice?.checked===true,calendarType:'gregorian'});
   }),undefined,'primary-button');
@@ -536,10 +537,11 @@ function dateRows(items:readonly WorksheetFilterValue[],expanded:Set<string>,t:(
     else other.push(item);
   }
   function collect(items:WorksheetFilterValue[],depth:number,prefix:string){
-    const grouping=(['year','month','day'] as const)[depth]!;
+    const grouping=itemAt((['year','month','day'] as const), depth);
     const groups=new Map<number,{values:WorksheetFilterValue[];count:number}>();
     for(const item of items){
-      const key=item.date![grouping];
+      if(!item.date)continue;
+      const key=item.date[grouping];
       const part=groups.get(key)??{values:[],count:0};
       part.values.push(item);
       part.count+=item.count;
@@ -548,9 +550,11 @@ function dateRows(items:readonly WorksheetFilterValue[],expanded:Set<string>,t:(
     const sorted=[...groups.entries()].sort(([a,x],[b,y])=>order==='count'?y.count-x.count:
       order==='least'?x.count-y.count:((order==='reverse')!==(depth===0)?-1:1)*(a-b));
     for(const [part,{values}] of sorted){
-      const {year,month,day}=values[0]!.date!;
+      const date=itemAt(values,0).date;
+        if(!date)continue;
+        const {year,month,day}=date;
       const key=prefix+String(part).padStart(depth?2:4,'0');
-      const caption=String(part)+t(['年','月','日'][depth]!,'');
+      const caption=String(part)+t(itemAt(['年','月','日'], depth),'');
       const criterion={grouping,year,...(depth?{month}:{}),...(depth===2?{day}:{})};
       rows.push({items:values,caption,group:{key,depth,criterion}});
       if(depth<2&&expanded.has(key))collect(values,depth+1,key+'-');

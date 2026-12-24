@@ -17,7 +17,7 @@ const DEFAULT_AUDIT_BUDGETS = Object.freeze({
 export function auditXlsxWorkbook(entries: OoxmlArchiveEntries, options: {budgets?: Record<string, number>} = {}) {
     const limits = auditBudgets(options.budgets);
     const packageModel = readXlsxPackageGraph(entries);
-    const workbook = parseXlsxWorkbookModel(entries as Map<string, Uint8Array<ArrayBufferLike>>);
+    const workbook = parseXlsxWorkbookModel(entries);
     const worksheets = workbook.sheets.filter(({ kind }: { kind: string }) => kind === 'worksheet').map(({ id }: { id: string }) => parseXlsxWorksheetModel(entries, id));
     const styles = parseXlsxStylesModel(entries);
     const allCells = worksheets.flatMap(({ cells }) => cells);
@@ -45,7 +45,7 @@ export function auditXlsxWorkbook(entries: OoxmlArchiveEntries, options: {budget
     const externalData = workbook.externalReferences.length + workbook.connections.length
         + workbook.advancedData.queryTables.length + workbook.advancedData.artifacts.length;
     const externalMedia = worksheets.flatMap(({ drawings }) => drawings).filter(({ external }: {external?: boolean}) => external).length;
-    const findings = [];
+    const findings: Readonly<{ id: string; severity: string; count: number; message: string; }>[] = [];
     if (activeContent.length) findings.push(finding('active-content', 'warning', activeContent.length, 'Executable content is preserved but never executed'));
     if (externalData) findings.push(finding('external-data', 'warning', externalData, 'External/query data is preserved but refresh is blocked'));
     if (externalMedia) findings.push(finding('external-media', 'warning', externalMedia, 'External media is not fetched automatically'));

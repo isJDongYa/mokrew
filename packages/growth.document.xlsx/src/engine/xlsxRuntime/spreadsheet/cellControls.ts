@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { posix } from 'node:path';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -24,7 +25,7 @@ type Entries=Map<string,Uint8Array>;
 type Link={id:string;type:string;targetMode:string;resolvedTarget:string};
 type Links={sourcePart:string;relationships: readonly Link[]};
 const attr=(node:XmlElement,name:string)=>getOoxmlAttribute(node,'',name);
-const nodes=(node:XmlElement|undefined,ns:string,local:string):XmlElement[]=>node?childOoxmlElements(node,ns,local) as XmlElement[]:[];
+const nodes=(node:XmlElement|undefined,ns:string,local:string):XmlElement[]=>node?childOoxmlElements(node,ns,local):[];
 const set=(node:XmlElement,name:string,value:number|string)=>setOoxmlAttribute(node,ooxmlName('',name,''),String(value));
 
 function element(prefix:string,local:string,namespace:string,children:XmlElement['children']=[]):XmlElement {
@@ -44,7 +45,7 @@ function source(entries:Input,workbook:string) {
 
 function extensions(xf:XmlElement) {
   const ns=xf.name.namespaceUri;
-  return nodes(firstOoxmlElement(xf,ns,'extLst') as XmlElement,ns,'ext').filter(node=>attr(node,'uri')?.toUpperCase()===uri);
+  return nodes(firstOoxmlElement(xf,ns,'extLst'),ns,'ext').filter(node=>attr(node,'uri')?.toUpperCase()===uri);
 }
 
 export function xlsxCellControlLookup(entries:Input,workbook:string) {
@@ -107,7 +108,7 @@ function ensureCheckbox(entries:Entries,workbook:string,defaultChecked:boolean|n
   else added.push(node('bag',{type:'XFComplements',extRef:'XFComplementsMapperExtRef'},
     [node('a',{k:'MappedFeaturePropertyBags'},[mapping])]));
   const tail=firstOoxmlElement(root,feature,'extLst');
-  root.children.splice(tail?root.children.indexOf(tail as typeof root.children[number]):root.children.length,0,...added);
+  root.children.splice(tail?root.children.indexOf(tail):root.children.length,0,...added);
   if(attr(root,'count')!==undefined) set(root,'count',start+added.length);
   writeXlsxPartTree(entries,part,document);
   return records.length;
@@ -116,17 +117,20 @@ function ensureCheckbox(entries:Entries,workbook:string,defaultChecked:boolean|n
 function checkboxStyle(entries:Entries,base:number,index:number|undefined) {
   if(!inspectXlsxPackage(entries).parts.styles) ensureXlsxCellStyle(entries,{},base);
   const pack=inspectXlsxPackage(entries),part=pack.parts.styles,ns=pack.profile.spreadsheetml;
-  const document=readXlsxPartTree(entries,part!);
+  if (!part) throw new Error('Missing XLSX styles part');
+  const document=readXlsxPartTree(entries,part);
   const root=firstOoxmlElement(document,ns,'styleSheet');
-  const formats=firstOoxmlElement(root!,ns,'cellXfs');
-  const rows=nodes(formats as XmlElement,ns,'xf');
+  if (!root) throw new Error('Missing XLSX styles root');
+  const formats=firstOoxmlElement(root,ns,'cellXfs');
+  if (!formats) throw new Error('Missing XLSX cell formats');
+  const rows=nodes(formats,ns,'xf');
   if(!rows[base]) throw Error('单元格样式不存在。');
   const xf:XmlElement=cloneOoxmlNode(rows[base]);
   const old=extensions(xf);
   let list:XmlElement=firstOoxmlElement(xf,ns,'extLst') as XmlElement;
   if(index===undefined) {
     if(old.length!==1) throw Error('所选单元格没有可删除的复选框。');
-    list.children.splice(list.children.indexOf(old[0]!),1);
+    list.children.splice(list.children.indexOf(itemAt(old, 0)),1);
     if(!childOoxmlElements(list,undefined,undefined).length) xf.children.splice(xf.children.indexOf(list),1);
   } else {
     if(old.length) throw Error('单元格已有其他样式扩展，已保留原设置。');
@@ -146,9 +150,9 @@ function checkboxStyle(entries:Entries,base:number,index:number|undefined) {
   const existing=rows.findIndex(row=>key(row)===wanted);
   if(existing!==-1) return existing;
   if(rows.length>=65_490) throw Error('工作簿单元格样式数量达到上限。');
-  formats!.children.push(xf);
-  set(formats as XmlElement,'count',rows.length+1);
-  writeXlsxPartTree(entries,part!,document);
+  formats.children.push(xf);
+  set(formats,'count',rows.length+1);
+  writeXlsxPartTree(entries,part,document);
   return rows.length;
 }
 

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxMedia } from './mediaResources.js';
 import type { VolatileDependencies } from './volatileDependencies.js';
 import type { LocalCubeDefinition } from './localCubeModel.js';
@@ -42,12 +43,12 @@ function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], as
   const { identity, contentType, profile, parts: layout } = inspectXlsxPackage(entries, model);
   const relationships: WorkbookPackageRelationship[] = [];
   const incoming = new Map<string, number>();
-  for (const set of model.relationshipSets as RelationshipSet[]) {
+  for (const set of model.relationshipSets) {
     const source = set.sourcePart;
     for (const row of set.relationships) {
       let issue: WorkbookPackageRelationship['issue'];
       if (row.targetMode === 'Internal') {
-        const target = row.resolvedTarget.split(/[?#]/u, 1)[0]!;
+        const target = itemAt(row.resolvedTarget.split(/[?#]/u, 1), 0);
         if (!entries.has(target)) issue = 'missing-target';
         else incoming.set(target, (incoming.get(target) ?? 0) + 1);
       } else if (row.diagnostic === 'invalid-external-uri') issue = 'invalid-uri';
@@ -58,8 +59,8 @@ function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], as
   }
   const parts: WorkbookPackagePart[] = [];
   for (const [path, bytes] of entries) {
-    const type = ooxmlContentTypeForPart(model.contentTypes, path) as string | undefined;
-    const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys!.has(opcPartComparisonKey(path))
+    const type = ooxmlContentTypeForPart(model.contentTypes, path);
+    const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys?.has(opcPartComparisonKey(path))
       ? 'Override' : type ? 'Default' : 'missing';
     parts.push({ path, ...(type ? { contentType: type } : {}), bytes: bytes.length, declaration, incoming: incoming.get(path) ?? 0 });
   }
@@ -67,7 +68,7 @@ function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], as
   const overview: WorkbookPackageOverview = { section: 'overview', identity, contentType, family: profile.conformance, workbook: layout.workbook,
     working: false, parts: parts.length, relationships: relationships.length, issues: relationships.filter(item => item.issue).length,
     physical: physical.length, signatures: signatures.length, macros: model.specialParts.macros.map(String), thumbnails: [...new Set((ast.workbook.extensions?.media?.items??[])
-      .filter(item=>item.role==='thumbnail'&&!item.issue&&item.partPath).map(item=>item.partPath!))].sort(), properties: model.properties.core, protection: protectionOf(ast) };
+      .flatMap(item=>item.role==='thumbnail'&&!item.issue&&item.partPath?[item.partPath]:[]))].sort(), properties: model.properties.core, protection: protectionOf(ast) };
   return { overview, parts, relationships, signatures, relationshipSets: model.relationshipSets, layout, profile, resources: ast.workbook.extensions?.activeContent ?? [] };
 }
 
@@ -81,8 +82,12 @@ export function workbookPackageInspection(physical: readonly WorkbookZipEntry[])
     if (section === undefined || section === 'overview') return { ...report.overview, working };
     const offset = typeof request.offset === 'number' && Number.isSafeInteger(request.offset) ? Math.max(0, request.offset) : 0;
     const term = typeof query === 'string' ? query.slice(0, 512).trim().toLowerCase() : '';
-    function page<Item extends object>(items: readonly Item[], match = (item: Item) =>
-      Object.values(item).some(value => String(value).toLowerCase().includes(term))) {
+    function page<Item extends object>(items: readonly Item[], match = (item: Item) => {
+      for (const key in item) {
+        if (Object.hasOwn(item,key) && String(item[key]).toLowerCase().includes(term)) return true;
+      }
+      return false;
+    }) {
       const rows: Item[] = [];
       let total = 0;
       for (const item of items) {

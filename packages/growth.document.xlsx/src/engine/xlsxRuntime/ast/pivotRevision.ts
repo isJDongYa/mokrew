@@ -131,7 +131,7 @@ function locate(ast: SpreadsheetSnapshot,request: PivotRequest,scope?: Scope) {
   const dateFields=findPivotDateFields(source,bounds(cache.source.reference),cache.fields);
   const related=catalog.pivotTables.filter(item=>item.cacheId===cache.cacheId&&(!item.cachePartPath||item.cachePartPath===cache.partPath)
     &&(!scope||scope.pivots.has(item.id)));
-  const reports=[];
+  const reports: Array<{table:PivotTable;destination:import('../spreadsheet/spreadsheetTypes.js').ToolSheet;measure:PivotTable['dataFields'][number];location:NonNullable<PivotTable['location']>}>=[];
   for(const view of related){
     const destination=[...sheets.values()].find(item=>item.partPath===view.sourcePart&&!item.opaqueSource);
     const measure=view.dataFields[0];
@@ -207,7 +207,7 @@ function reviseQueryReport(ast: SpreadsheetSnapshot,command: PivotRequest):Pivot
   if([row,column,value,filter].some(i=>i!==null&&(!Number.isInteger(i)||!fields[i]))||!totals.has(subtotal)||
     filter!==null&&[row,column,value].includes(filter))
     throw Error('请选择有效的本地透视表字段。');
-  if(selected!==null&&(!Array.isArray(selected)||!selected.length||filter===null||
+  if(selected!==null&&(!isList(selected)||!selected.length||filter===null||
     selected.some(i=>!Number.isInteger(i)||i<0||i>=requirePivot(fields[filter]).sharedItems.length)||new Set(selected).size!==selected.length))
     throw Error('请选择有效的报表筛选项。');
   const previous=bounds(info.location.reference);

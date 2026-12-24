@@ -13,7 +13,8 @@ export function integerFunction(name:string,args:(number|undefined)[],input:stri
     let total=0, previous=0;
     for(const ch of [...word].reverse()){
       if(ch==='-')return -total;
-      const n=roman[ch]!;
+      const n=roman[ch];
+      if (n===undefined) return bad;
       total+=n<previous?-n:n;
       previous=n;
     }

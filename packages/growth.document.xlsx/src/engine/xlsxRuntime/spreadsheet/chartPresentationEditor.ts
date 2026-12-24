@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isDeepStrictEqual } from 'node:util';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -18,7 +19,7 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
   const { ns, prefix, root, area } = chart;
   const child = (parent: Element | undefined, local: string) => parent && firstOoxmlElement(parent, ns, local);
   const children = (parent: Element, local?: string) => childOoxmlElements(parent, ns, local);
-  const attr = (element: Element | undefined, name = 'val') => getOoxmlAttribute(element, '', name) as string | undefined;
+  const attr = (element: Element | undefined, name = 'val') => getOoxmlAttribute(element, '', name);
   const value = (element: Element | undefined, name: string) => attr(child(element, name));
   const set = (element: Element, value: string | number) => setOoxmlAttribute(element, ooxmlName('', 'val', ''), String(value));
   const node = (local: string, val?: string | number, parts: Element[] = []): Element => {
@@ -38,7 +39,7 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
     const matches = children(area).filter(plot => supported.has(plot.name.localName)).flatMap(plot =>
       children(plot, 'ser').filter(series => Number(value(series, 'idx')) === edit.seriesIndex).map(series => ({ plot, series })));
     if (matches.length !== 1) throw new Error('XLSX chart edit needs one compatible data series');
-    return matches[0]!;
+    return itemAt(matches, 0);
   }
 
   const axes = children(area).filter(axis => valueAxes.includes(axis.name.localName));
@@ -88,10 +89,10 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
     let target = plot;
     // Rejoin a plot split by this edit only if it still has the same formatting.
     if (compatible.length === 1) {
-      target = compatible[0]!;
+      target = itemAt(compatible, 0);
       const group = children(target, 'ser');
       const next = group.find(item => Number(value(item, 'order')) > Number(value(series, 'order')));
-      const slot = next ? target.children.indexOf(next) : target.children.indexOf(group[group.length - 1]!) + 1;
+      const slot = next ? target.children.indexOf(next) : target.children.indexOf(itemAt(group, group.length - 1)) + 1;
       target.children.splice(slot, 0, series);
       plot.children.splice(plot.children.indexOf(series), 1);
       if (!children(plot, 'ser').length) area.children.splice(area.children.indexOf(plot), 1);
@@ -104,8 +105,9 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
       target = copy;
     }
     const [first, second] = children(target, 'axId');
-    set(first!, categoryId);
-    set(second!, valueId);
+    if (!first || !second) throw new Error('Missing XLSX chart axis identifiers');
+    set(first, categoryId);
+    set(second, valueId);
     if (!edit.secondary) {
       // A second plot or a shared category axis can still own either reference.
       const used = new Set(children(area).flatMap(plot => plot.name.localName.endsWith('Chart')
@@ -180,7 +182,9 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
       if(!matches.length)labels.children.unshift(item);
       if(!edit.showValue&&!edit.showCategory){
         // CT_DLbl chooses either deletion or a complete label property group.
-        item.children=[child(item,'idx')!,node('delete',1),...children(item,'extLst')];
+        const idx=child(item,'idx');
+            if(!idx)throw new Error('Missing XLSX chart series index');
+        item.children=[idx,node('delete',1),...children(item,'extLst')];
         return;
       }
       replace(item,'delete',undefined,[]);
@@ -196,7 +200,7 @@ export function editChartPresentation(chart: ChartContext, edit: Edit): void {
   const { series } = requireSeries(errorPlots);
   const type=edit.errorType??'fixedVal';
   if(!['fixedVal','stdDev','stdErr','percentage'].includes(type))throw new Error('不支持的误差量类型。');
-  if (type!=='stdErr'&&(!Number.isFinite(edit.amount) || edit.amount! < 0)) throw new Error('XLSX error-bar value must be a nonnegative finite number');
+  if (type!=='stdErr'&&(edit.amount===undefined || !Number.isFinite(edit.amount) || edit.amount < 0)) throw new Error('XLSX error-bar value must be a nonnegative finite number');
   if (edit.endCaps !== undefined && typeof edit.endCaps !== 'boolean') throw new Error('Invalid XLSX error-bar end caps');
   const bars = children(series, 'errBars').filter(item => value(item, 'errDir') !== 'x');
   const [current] = bars;

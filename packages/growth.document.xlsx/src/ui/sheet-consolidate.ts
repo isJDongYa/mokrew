@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { readOpened, readRevision, readPreview } from './sheet-action-results.js';
 import { finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { analysisRows, numericFields, isStringList } from './sheet-inputs.js';
@@ -144,7 +145,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
     if(!bounds||bounds.sheet||split>=0&&!prefix)throw Error(t('请输入单元格区域。','Enter a cell range.'));
     const ref=raw.replaceAll('$','').toUpperCase().split(':').map(s=>s.trim()).join(':');
     const parsed=/^\[([^\]]+)\](.+)$/u.exec(prefix);
-    const book=parsed?books.get(parsed[1]!.toLowerCase()):undefined;
+    const book=parsed?books.get(itemAt(parsed,1).toLowerCase()):undefined;
     if(parsed&&!book)throw Error(t('请先浏览并选择来源工作簿。','Browse for the source workbook first.'));
     const name=parsed?.[2]??prefix;
     const sheet=(book?.sheets??sheets).find(s=>name?equal(s.name,name):s.id===sheetId);
@@ -209,7 +210,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
         if(opened.id===scope.id)throw Error(t('本工作簿请直接选取区域。','Select this workbook’s ranges directly.'));
         const result=await app.api(
           'document.preview',{...scope,id:opened.id,view:'workbench'}).then(readWorkbook);
-        const name=path.split(/[\\/]/u).at(-1)!;
+        const name=path.split(/[\\/]/u).at(-1)??path;
         const other=books.get(name.toLowerCase());
         if(other&&other.id!==opened.id)throw Error(t('已选取另一个同名文件。','A different workbook with this name is already selected.'));
         const available=result.content.workbook.sheets;
@@ -220,7 +221,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
         if(!next||context.revision()===undefined)return;
         books.set(next.name.toLowerCase(),next);
         show();
-        const sheet=next.sheets[0]!;
+        const sheet=itemAt(next.sheets, 0);
         showSource({book:next,sheet,range:'A1',display:quote('['+next.name+']'+sheet.name)+'!$A$1'});
         reference.setSelectionRange(reference.value.lastIndexOf('!')+1,reference.value.length);
       },
@@ -231,7 +232,9 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
     const result:Fields[]=[];
     let size=0;
     for(const {sheet,range,book} of references){
-      const {start,end}=sheetRange(range)!;
+      const area=sheetRange(range);
+    if (!area) throw new Error('Invalid consolidation range');
+    const {start,end}=area;
       size+=(end.row-start.row+1)*(end.column-start.column+1);
       if(size>50000)throw Error(t('来源合计不得超过 50000 格。','Select at most 50,000 cells in total.'));
       const source:Fields={sheetId:sheet.id,range};

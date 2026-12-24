@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import { parseXlsxCellReference, formatXlsxCellReference } from './cellReference.js';
 import { xlsxAreaContains } from './formulaAreas.js';
@@ -69,12 +70,13 @@ export function executionOrder(active: readonly string[], graph: Graph, signal?:
     const stack = [visit(root)];
     while (stack.length) {
       if ((work++ & 1023) === 0) signal?.throwIfAborted();
-      const top = stack.at(-1)!;
+      const top = stack.at(-1);
+      if (!top) break;
       if (top.index === top.edges.length) {
         ordered.push(top.key);
         stack.pop();
       } else {
-        const key = top.edges[top.index++]!;
+        const key = itemAt(top.edges, top.index++);
         if (pending.delete(key)) stack.push(visit(key));
       }
     }

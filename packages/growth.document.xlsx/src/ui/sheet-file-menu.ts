@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { toolOwnerKey, toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { button, element, icon, resourceIcon, type Anchor, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -16,7 +17,7 @@ function recentKey(app: Workbench, tab: Tab): string {
 function recentFiles(app: Workbench, tab: Tab): string[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(recentKey(app, tab)) ?? '[]');
-    if (Array.isArray(saved)) return saved.filter((path: unknown): path is string =>
+    if (isList(saved)) return saved.filter((path: unknown): path is string =>
       typeof path === 'string' && canOpenDocument(path, 'xlsx')).slice(0, 20);
   } catch { /* Browsing local files still works without persistent history. */ }
   return [];
@@ -104,7 +105,7 @@ export function showSheetFiles(app: Workbench, tab: Tab, anchor: HTMLElement, ac
     element('h3', '', local('最近文档', 'Recent documents')));
   const recent = element('div', 'sheet-file-recent');
   for (const path of recentFiles(app, tab)) {
-    const name = path.split(/[\\/]/u).at(-1)!;
+    const name = path.split(/[\\/]/u).at(-1)??path;
     const entry = command(app, { label: name, run: () => app.act(() => app.openPath(path, tab.workspaceId, undefined, tab)) });
     entry.title = path;
     const copy = element('span');

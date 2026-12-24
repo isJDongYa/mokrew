@@ -58,7 +58,7 @@ export function openSheetRangeSharing(view:SheetWorkbench,anchor:HTMLElement,sel
   const form=element('form','worksheet-distribution-tools');
   const permissions=element('section','worksheet-share-permissions');
   const check=textButton(local(['查看范围权限','Inspect range access']),()=>form.requestSubmit(),'key-round');
-  form.append(field(chooser.getAttribute('aria-label')!,chooser),field(address.placeholder,address),check);
+  form.append(field(chooser.getAttribute('aria-label')??'',chooser),field(address.placeholder,address),check);
   form.addEventListener('submit',event=>{event.preventDefault();void update()});
   chooser.addEventListener('change',()=>{address.value=chooser.value===selection.sheet?selection.range:'A1';void update()});
   address.addEventListener('input',()=>{download.disabled=true});

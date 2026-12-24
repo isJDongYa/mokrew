@@ -48,7 +48,7 @@ export function worksheetObjectSelection(grid:HTMLElement,source:ObjectSelection
     toolbar.style.left=Math.max(0,Math.min(x,bounds.width-toolbar.offsetWidth))+'px';
     toolbar.style.top=Math.max(0,Math.min(y<0?bottom-bounds.top+9:y,bounds.height-toolbar.offsetHeight))+'px';
   };
-  const ids=()=>selected().map(n=>n.dataset.drawingId!);
+  const ids=()=>selected().flatMap(n=>n.dataset.drawingId?[n.dataset.drawingId]:[]);
   function set(targets:HTMLElement[]){
     const primary=targets[0];
     if(!primary){source.clear();source.focus();return}

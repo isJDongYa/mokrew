@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type PreviewRow = {index:number;cells:import('../spreadsheet/spreadsheetTypes.js').PreviewCell[]};
 import type { RecordAppendEdit } from '../spreadsheet/gridEdits.js';
 import type { RecordTable } from './gridIndex.js';
@@ -36,7 +37,7 @@ export function planXlsxRecordForm(ast: SpreadsheetDataToolView, command: RangeI
   const moving = (cell: XlsxCellReference) => cell.column >= range.start.column && cell.column <= range.end.column
     && cell.row >= row && cell.row <= range.end.row;
   const typed = (cell: ToolCell|undefined) => cell && (cell.formula || cell.content || cell.metadata || cell.phonetic);
-  const blockers = [];
+  const blockers: string[] = [];
   if (expansion > MAX_XLSX_ROW) blockers.push('The range already reaches the last worksheet row');
   else {
     const affected = parseXlsxCellRangeReference(`${destination}:${address(expansion,range.end.column)}`);
@@ -64,7 +65,7 @@ export function planXlsxRecordForm(ast: SpreadsheetDataToolView, command: RangeI
     const previous = cells.get(from);
     const presentation = bodyEnd > range.start.row ? sheet.cellPresentations.get(from) : undefined;
     const code = presentation?.resolvedStyle.numberFormat.code ?? 'General';
-    const tokens = parseXlsxNumberFormat(code).sections[0]!.tokens;
+    const tokens = itemAt(parseXlsxNumberFormat(code).sections, 0).tokens;
     const calendar = tokens.some(token => token.kind === 'dateTime' && ['y','d'].includes(token.symbol));
     const formula = columnModel?.calculatedColumnFormula?.text;
     const type = formula ? 'calculated' : previous?.content?.kind === 'boolean' ? 'logical'
@@ -73,7 +74,7 @@ export function planXlsxRecordForm(ast: SpreadsheetDataToolView, command: RangeI
     return { index, column, header:String(header), type, formula, presentation,
       styleIndex: bodyEnd > range.start.row ? previous?.styleIndex ?? presentation?.effectiveStyleIndex : undefined, calendar };
   });
-  const records = [];
+  const records: ({ row: number; values: (string | number | boolean | null)[]; })[] = [];
   for (let i=range.start.row+1;i<=bodyEnd;i+=1) {
     const values = fields.map(field => {
       const ref = address(i,field.column);
@@ -109,13 +110,14 @@ export function xlsxRecordInputs(form: Form, values: readonly string[]) {
   let offset=0;
   return form.fields.map((field): import('../spreadsheet/gridEdits.js').ReportCell => {
     const cell = address(form.row,field.column);
-    if (field.formula) return {cell,content:{kind:'blank'},formula:{kind:'normal',text:translateXlsxFormulaA1References(
-      field.formula.replace(/^=/u,''),form.row-form.range.start.row-form.table!.headerRowCount,0)}};
+    if (field.formula && form.table) return {cell,content:{kind:'blank'},formula:{kind:'normal',text:translateXlsxFormulaA1References(
+      field.formula.replace(/^=/u,''),form.row-form.range.start.row-form.table.headerRowCount,0)}};
     try {
-      const content = splitContent(values[offset++]!,field.type);
+      const content = splitContent(itemAt(values, offset++),field.type);
       if (field.calendar && content.kind === 'date') {
-        const [year,month,day] = content.iso!.slice(0,10).split('-').map(Number);
-        return {cell,content:{kind:'number',value:xlsxDateTimeToSerial({year:year!,month:month!,day:day!},form.dateSystem)}};
+        const [year,month,day] = content.iso.slice(0,10).split('-').map(Number);
+        if (year===undefined || month===undefined || day===undefined) throw new Error('Invalid XLSX date components');
+        return {cell,content:{kind:'number',value:xlsxDateTimeToSerial({year,month,day},form.dateSystem)}};
       }
       return {cell,content};
     } catch (error) {
@@ -131,7 +133,7 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: Form) {
   const presentations = new Map(sheet.cellPresentations);
   const cells = sheet.cells.filter((cell) => !selected(cell));
   const moved = sheet.cells.filter(moving);
-  const changes = [];
+  const changes: import('../editor/transaction.js').StructuralChange[] = [];
   const references = new Set<string>();
   for (const cell of sheet.cells.filter(selected)) {
     presentations.delete(cell.reference);

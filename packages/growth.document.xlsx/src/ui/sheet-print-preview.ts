@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 import type { PrintedPage } from '@mokrew/contracts/document-engine';
@@ -47,7 +48,7 @@ export async function printWorkbook(session: WorkbookOutput, action: SheetPrintA
     const { kind, scope, range = '', parity } = action;
     const selected = scope === 'selection' ? selection : undefined;
     if (scope === 'selection' && !selected) throw new Error(local(['请先选择区域', 'Select a range first']));
-    const records = [];
+    const records: { start: number; count: number; page: (index: number) => Promise<Fields>; }[] = [];
     let total = 0;
     for (const source of scope === 'workbook' ? visible : [current]) {
       const series = await seriesFor(source, signal, selected);
@@ -58,7 +59,8 @@ export async function printWorkbook(session: WorkbookOutput, action: SheetPrintA
       .filter(page => !parity || page % 2 === (parity === 'odd' ? 1 : 0));
     if (!numbers.length) throw new RangeError(local(['请选择有效的导出页码', 'Choose valid page numbers']));
     for (const n of numbers) {
-      const series = records.find(v => n > v.start && n <= v.start + v.count)!;
+      const series = records.find(v => n > v.start && n <= v.start + v.count);
+      if (!series) throw new Error('Invalid worksheet print page');
       const page = sheetPaper(await series.page(n - series.start));
       const node = await resolveSheetPaper(page, pictureUrl);
       check(signal);
@@ -242,7 +244,7 @@ async function exportSheetSelectionImage(name: string, range: string, page: Prin
     clipped.height = Math.max(1, Math.round(bitmap.height * Math.min(1, page.height / height)));
     clipped.getContext('2d')?.drawImage(bitmap, 0, 0);
     bitmap.close();
-    result = decodeBase64(clipped.toDataURL('image/png').split(',', 2)[1]!);
+    result = decodeBase64(itemAt(clipped.toDataURL('image/png').split(',', 2),1));
   }
   downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '-' + range.replace(/[^A-Z\d]+/giu, '-') + '.png', 'image/png', result);
 }

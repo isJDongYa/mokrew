@@ -144,7 +144,7 @@ export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exc
     submit.disabled=true;
     void apply({kind:'sheet.removeDuplicates',...fields}).then(()=> {
       if(panel.isConnected) app.popups.close(true);
-    }).catch(error=>{
+    }).catch((error: unknown)=>{
       applying=false;
       submit.disabled=!currentQuery;
       status.textContent=error instanceof Error ? error.message : String(error);

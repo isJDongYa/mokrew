@@ -1,3 +1,5 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import { isList } from './array.js';
 import type { FormulaExpression } from './spreadsheetTypes.js';
 import type { XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
@@ -45,7 +47,7 @@ export function resolveXlsxName<S extends ReferenceSheet>(node: { name: string; 
     const definition = local ?? (node.sheet === undefined ? context.names.get(keyForName(undefined, node.name)) : undefined);
     if (!definition) return;
     if (!context.nameExpressions.has(definition.id)) {
-        let expression;
+        let expression: FormulaExpression | undefined;
         try { expression = parseXlsxFormula(definition.formula); } catch { /* The authored definition can be unsupported. */ }
         context.nameExpressions.set(definition.id, expression);
     }
@@ -145,7 +147,7 @@ export function resolveXlsxReference<S extends ReferenceSheet>(node: FormulaExpr
     if (typeof right === 'string' || right?.kind === 'error') return right;
     if (!left || !right) return undefined;
     if (node.kind === 'union') return [...left, ...right];
-    const areas = [];
+    const areas: { sheetId: string; top: number; left: number; bottom: number; right: number; }[] = [];
     for (const a of left) for (const b of right) {
         if (a.sheetId !== b.sheetId) continue;
         const minimum = node.kind === 'range' ? Math.min : Math.max;
@@ -176,15 +178,15 @@ export function collectXlsxReferenceAreas<S extends ReferenceSheet>(ast: Formula
                 if (last < 0) return false;
                 if (node.name === 'LET') {
                     for (let index = 0; index + 1 < last; index += 2) {
-                        const name = node.arguments[index]!;
-                        const value = node.arguments[index+1]!;
+                        const name = itemAt(node.arguments, index);
+                        const value = itemAt(node.arguments, index+1);
                         collect(value,sheet,bindings);
                         if (name.kind === 'name') bindings.add(lexicalXlsxName(name.name));
                     }
                 } else {
                     for (const param of node.arguments.slice(0,last)) if (param.kind === 'name') bindings.add(lexicalXlsxName(param.name));
                 }
-                collect(node.arguments[last]!,sheet,bindings);
+                collect(itemAt(node.arguments, last),sheet,bindings);
                 return false;
             }
             if (node.kind === 'call' && (['OFFSET', 'INDIRECT', 'INFO', 'GETPIVOTDATA'].includes(node.name)
@@ -193,20 +195,20 @@ export function collectXlsxReferenceAreas<S extends ReferenceSheet>(ast: Formula
             // with the criteria rectangle, just as SUMIF does.
             const sumifs = node.kind === 'call' && node.name === 'SUMIFS' && node.arguments.length >= 3;
             if (sumifs || node.kind === 'call' && ['SUMIF', 'AVERAGEIF'].includes(node.name) && node.arguments.length === 3) {
-                const filters = resolveXlsxReference(node.arguments[sumifs ? 1 : 0]!, sheet, cell, context);
-                const results = resolveXlsxReference(node.arguments[sumifs ? 0 : 2]!, sheet, cell, context);
-                if (Array.isArray(filters) && filters.length === 1 && Array.isArray(results) && results.length === 1) {
-                    const aligned = alignXlsxCriteriaArea(results[0]!, filters[0]!);
+                const filters = resolveXlsxReference(itemAt(node.arguments, sumifs ? 1 : 0), sheet, cell, context);
+                const results = resolveXlsxReference(itemAt(node.arguments, sumifs ? 0 : 2), sheet, cell, context);
+                if (isList(filters) && filters.length === 1 && isList(results) && results.length === 1) {
+                    const aligned = alignXlsxCriteriaArea(itemAt(results, 0), itemAt(filters, 0));
                     if (aligned) {
-                        areas.push(filters[0]!, aligned);
+                        areas.push(itemAt(filters, 0), aligned);
                         if (sumifs) for (const arg of node.arguments.slice(2)) collect(arg, sheet, locals);
-                        else collect(node.arguments[1]!, sheet, locals);
+                        else collect(itemAt(node.arguments, 1), sheet, locals);
                         return false;
                     }
                 }
             }
             const references = resolveXlsxReference(node, sheet, cell, context);
-            if (Array.isArray(references)) { areas.push(...references); return false; }
+            if (isList(references)) { areas.push(...references); return false; }
             if (node.kind === 'name') {
                 const scoped = resolveXlsxName(node, sheet, context);
                 if (scoped?.expression && !names.has(scoped.definition.id)) {

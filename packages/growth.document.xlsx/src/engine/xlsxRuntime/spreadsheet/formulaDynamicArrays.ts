@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 export type ScalarLiteral = { kind: 'blank' } | { kind:'error'; code:string } | { kind:'number'; value:number }
   | { kind:'boolean'; value:boolean } | { kind:'text'; value:string };
 import type { FormulaValue as Value } from './calculationTypes.js';
@@ -21,10 +22,10 @@ export function valueRows(value: Value): readonly (readonly Value[])[] {
 
 export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values): Value {
   const count = arities[name];
-  if (!count || args.length < count[0]! || args.length > count[1]!) return api.error('#VALUE!');
-  const first = args[0]!;
+  if (!count || args.length < count[0] || args.length > count[1]) return api.error('#VALUE!');
+  const first = itemAt(args, 0);
   const values = valueRows(first);
-  const optional = (i:number) => args[i] && valueRows(args[i]!)[0]?.[0];
+  const optional = (i:number) => args[i] && valueRows(args[i])[0]?.[0];
   const arg = (i:number, fallback:number) => {
     const value = optional(i);
     return !value || value.kind === 'blank' ? fallback : api.numeric(value);
@@ -35,10 +36,10 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
     const [rows,cols] = dimensions.map(value => value === undefined ? 0 : Math.trunc(value));
     const start = arg(2,1);
     const step = arg(3,1);
-    if (start === undefined || step === undefined || rows! <= 0 || cols! <= 0) return api.error('#VALUE!');
-    if (rows! * cols! > api.maximumCells) return api.error('#SPILL!');
-    return api.array(Array.from({length:rows!}, (_,row) => Array.from({length:cols!}, (_,col) => {
-      const value = start + (row * cols! + col) * step;
+    if (rows === undefined || cols === undefined || start === undefined || step === undefined || rows <= 0 || cols <= 0) return api.error('#VALUE!');
+    if (rows * cols > api.maximumCells) return api.error('#SPILL!');
+    return api.array(Array.from({length:rows}, (_,row) => Array.from({length:cols}, (_,col) => {
+      const value = start + (row * cols + col) * step;
       return Number.isFinite(value) ? api.number(value) : api.error('#NUM!');
     })));
   }
@@ -65,24 +66,24 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
     if (name==='CHOOSEROWS') {
       if(indices.some(i=>!i||Math.abs(i)>rows)) return api.error('#VALUE!');
       if(indices.length*cols>api.maximumCells) return api.error('#SPILL!');
-      return api.array(indices.map(i=>values[i>0 ? i-1 : rows+i]!.slice()));
+      return api.array(indices.map(i=>itemAt(values, i>0 ? i-1 : rows+i).slice()));
     }
     if (indices.some(i=>!i || Math.abs(i)>cols)) return api.error('#VALUE!');
     if (indices.length*rows>api.maximumCells) return api.error('#SPILL!');
-    return api.array(values.map(row=>indices.map(i=>row[i>0 ? i-1 : cols+i]!)));
+    return api.array(values.map(row=>indices.map(i=>itemAt(row, i>0 ? i-1 : cols+i))));
   }
   if (name === 'HSTACK' || name === 'VSTACK') {
     const vertical = name === 'VSTACK';
     const blocks = args.map(valueRows);
-    const widths = blocks.map(block=>block[0]!.length);
+    const widths = blocks.map(block=>itemAt(block, 0).length);
     const heights = blocks.map(block=>block.length);
     const sum = (list:number[])=>list.reduce((n,v)=>n+v,0);
     const width = vertical ? Math.max(...widths) : sum(widths);
     const height = vertical ? sum(heights) : Math.max(...heights);
     if (width*height>api.maximumCells) return api.error('#SPILL!');
     const pad = api.error('#N/A');
-    return api.array(vertical ? blocks.flatMap(block=>block.map(row=>[...row,...Array(width-row.length).fill(pad)]))
-      : Array.from({length:height},(_,i)=>blocks.flatMap((block,j)=>block[i] ?? Array(widths[j]!).fill(pad))));
+    return api.array(vertical ? blocks.flatMap(block=>block.map(row=>[...row,...Array<typeof pad>(width-row.length).fill(pad)]))
+      : Array.from({length:height},(_,i)=>blocks.flatMap((block,j)=>block[i] ?? Array<typeof pad>(itemAt(widths, j)).fill(pad))));
   }
   if (name === 'EXPAND') {
     const height = Math.trunc(arg(1,rows) ?? NaN);
@@ -95,7 +96,8 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   if (name === 'TOCOL' || name === 'TOROW') {
     const ignore = arg(1,0);
     if (ignore === undefined || !Number.isInteger(ignore) || ignore<0 || ignore>3) return api.error('#VALUE!');
-    const list = (optional(2) && api.boolean(optional(2)!) ? transpose(values) : values).flat()
+    const byColumn=optional(2);
+    const list = (byColumn && api.boolean(byColumn) ? transpose(values) : values).flat()
       .filter(item=>!(item.kind==='blank' && (ignore&1) || item.kind==='error' && (ignore&2)));
     if (!list.length) return api.error('#CALC!');
     return api.array(name==='TOCOL' ? list.map(v=>[v]) : [list]);
@@ -116,10 +118,10 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
     let horizontal:boolean|undefined;
     const levels:{keys:Value[]; order:number}[] = [];
     for (let i=1; i<args.length; i+=2) {
-      const keys = valueRows(args[i]!);
+      const keys = valueRows(itemAt(args, i));
       const order = arg(i+1,1);
-      const byColumn = keys.length===1 && keys[0]!.length===cols;
-      if (!byColumn && (keys.length!==rows || keys[0]!.length!==1)
+      const byColumn = keys.length===1 && itemAt(keys, 0).length===cols;
+      if (!byColumn && (keys.length!==rows || itemAt(keys, 0).length!==1)
           || horizontal!==undefined && horizontal!==byColumn || order!==1 && order!==-1) return api.error('#VALUE!');
       horizontal = byColumn;
       levels.push({keys:keys.flat(),order});
@@ -127,15 +129,15 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
     const source = horizontal ? transpose(values) : values;
     const result = source.map((_,i)=>i).sort((a,b)=>{
       for (const level of levels) {
-        const order = compareSort(level.keys[a]!,level.keys[b]!,level.order);
+        const order = compareSort(itemAt(level.keys, a),itemAt(level.keys, b),level.order);
         if (order) return order;
       }
       return a-b;
-    }).map(i=>source[i]!);
+    }).map(i=>itemAt(source, i));
     return api.array(horizontal ? transpose(result) : result);
   }
   if (name === 'FILTER') {
-    const include = valueRows(args[1]!);
+    const include = valueRows(itemAt(args, 1));
     const vertical = include.length === rows && include[0]?.length === 1;
     const horizontal = include.length === 1 && include[0]?.length === cols;
     if (!vertical && !horizontal) return api.error('#VALUE!');
@@ -156,8 +158,8 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
   if (name === 'SORT') {
     const id = arg(1,1);
     const order = arg(2,1);
-    if (!Number.isInteger(id) || id! < 1 || id! > (byColumn ? rows : cols) || (order !== 1 && order !== -1)) return api.error('#VALUE!');
-    return finish(entries.slice().sort((a,b) => compareSort(a[id! - 1]!,b[id! - 1]!,order)));
+    if (id===undefined || !Number.isInteger(id) || id < 1 || id > (byColumn ? rows : cols) || (order !== 1 && order !== -1)) return api.error('#VALUE!');
+    return finish(entries.slice().sort((a,b) => compareSort(itemAt(a, id - 1),itemAt(b, id - 1),order)));
   }
   const uniqueArgument = optional(2);
   if (uniqueArgument?.kind === 'error') return uniqueArgument;
@@ -166,7 +168,7 @@ export function evaluateXlsxDynamicArray(name:string, args:Value[], api:Values):
     ? ['text',item.value.toLocaleLowerCase('und')] : item.kind === 'error' ? ['error',item.code]
       : item.kind === 'blank' ? [item.kind] : [item.kind,item.value]));
   const groups = Map.groupBy(entries,key);
-  const distinct = [...groups.values()].filter(group => !onlyOnce || group.length === 1).map(group => group[0]!);
+  const distinct = [...groups.values()].filter(group => !onlyOnce || group.length === 1).map(group => itemAt(group, 0));
   return distinct.length ? finish(distinct) : api.error('#CALC!');
 }
 
@@ -180,7 +182,7 @@ function booleanMask(value:Value, api:Values) {
 }
 
 function transpose(values:readonly (readonly Value[])[]): Value[][] {
-  return values[0]!.map((_cell,index) => values.map(row => row[index]!));
+  return itemAt(values, 0).map((_cell,index) => values.map(row => itemAt(row, index)));
 }
 
 const sortRank:Record<Value['kind'],number> = { number:0, text:1, boolean:2, error:3, blank:4,

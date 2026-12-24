@@ -1,7 +1,7 @@
 import {borderStyles,borderLineSample} from './sheet-border-styles.js';
 import {sheetAddress,sheetColumn,sheetLimits} from '@mokrew/document/sheet-layout';
 import { element, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { records, solidColor, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, solidColor, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {standardColors} from './sheet-format-pickers.js';
 import {styleRanges,borderPreset} from './sheet-style-actions.js';
@@ -29,11 +29,11 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
     const hit=(e:PointerEvent):Hit|undefined=>{
       const cell=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('td[data-cell]');
       if(!cell||!root.contains(cell))return;
-      const addr=sheetAddress(cell.dataset.cell!);
+      const addr=sheetAddress(cell.dataset.cell??'');
       if(!addr)return;
       const box=cell.getBoundingClientRect();
       const dist={left:e.clientX-box.left,right:box.right-e.clientX,top:e.clientY-box.top,bottom:box.bottom-e.clientY};
-      const side=(Object.keys(dist) as Edge[]).sort((a,b)=>dist[a]-dist[b])[0]!;
+      const side=itemAt((Object.keys(dist) as Edge[]).sort((a,b)=>dist[a]-dist[b]), 0);
       return {...addr,side,box,distance:dist[side]};
     };
     const color=mode==='erase'?'var(--worksheet-paper, white)':pen.color;
@@ -126,7 +126,7 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
     {label:tools.label(['线条颜色','Line color']),disabled:locked,run:()=>{},children:[
       ...colors, {label:tools.label(['其他颜色…','More colors…']),run:()=>tools.app.form(new DOMRect(innerWidth/2-150,120,0,0),[
         {id:'color',type:'color',label:tools.label(['笔色','Pen color']),value:pen.color},
-      ],v=>{pen.color=v.color!;arm('frame')})},
+      ],v=>{if(v.color)pen.color=v.color;arm('frame')})},
     ]},
     {label:tools.label(['线条样式','Line style']),disabled:locked,run:()=>{},children:borderStyles.slice(1).map(([style,caption])=>({
       label:tools.label(caption),leadingSample:()=>borderLineSample(style),checked:pen.style===style,

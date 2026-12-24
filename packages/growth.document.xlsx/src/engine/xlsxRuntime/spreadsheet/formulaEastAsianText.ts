@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 type Operands = ReadonlyArray<string | number | boolean | null | undefined>;
 type Result = { kind: 'text'; value: string } | { kind: 'number'; value: number } | { kind: 'error'; code: '#VALUE!' };
 type ByteCharacter = { character: string; offset: number; width: number };
@@ -16,7 +17,7 @@ for (let code = 0xff61; code <= 0xff9f; code++) {
 function halfWidth(input: string): string {
   return input.replace(/[\u3000\uff01-\uff5e\u3001-\u30ff]/gu, character => {
     if (character === '\u3000') return ' ';
-    const code = character.codePointAt(0)!;
+    const code = character.codePointAt(0) ?? NaN;
     return code >= 0xff01 ? String.fromCharCode(code - 0xfee0) : halfKatakana.get(character) ?? character;
   });
 }
@@ -24,13 +25,13 @@ function halfWidth(input: string): string {
 function fullWidth(input: string): string {
   return input.replace(/[\uff61-\uff9d][\uff9e\uff9f]?|[\uff9e\uff9f]|[ -~]/gu, character => {
     if (character === ' ') return '\u3000';
-    const code = character.codePointAt(0)!;
+    const code = character.codePointAt(0) ?? NaN;
     return code < 0x80 ? String.fromCharCode(code + 0xfee0) : character.normalize('NFKC');
   });
 }
 
 function width(character: string): number {
-  const code = character.codePointAt(0)!;
+  const code = character.codePointAt(0) ?? NaN;
   return code >= 0x1100 && code <= 0x115f || code >= 0x2e80 && code <= 0xa4cf
     || code >= 0xac00 && code <= 0xd7a3 || code >= 0xf900 && code <= 0xfaff
     || code >= 0xfe10 && code <= 0xfe6f || code >= 0xff01 && code <= 0xff60
@@ -84,7 +85,7 @@ function findByte(name: string, operands: Operands, searchPattern: (source: stri
   if (index < 0) return invalid();
   const suffix = characters.slice(index).map(item => item.character).join('');
   const at = name === 'FINDB' ? suffix.indexOf(needle) : searchPattern(needle).exec(suffix)?.index ?? -1;
-  return at < 0 ? invalid() : number(characters[index]!.offset + byteLength(suffix.slice(0, at)) + 1);
+  return at < 0 ? invalid() : number(itemAt(characters, index).offset + byteLength(suffix.slice(0, at)) + 1);
 }
 
 export function evaluateXlsxEastAsianText(name: string, operands: Operands, searchPattern: (source: string) => RegExp): Result {

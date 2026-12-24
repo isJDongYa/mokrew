@@ -1,3 +1,5 @@
+import { isObject } from '@mokrew/contracts/field-values';
+import { isList } from '../spreadsheet/array.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAddress, sheetCellWritable, sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import type { SheetProtectionRanges } from '@mokrew/document/sheet-layout';
@@ -8,8 +10,8 @@ type GridCell = Address & { ref: string; value?: unknown; rawValue?: unknown; fo
   style?: DocumentFields; styleId?: string | number };
 type Row = { index: number; cells: readonly GridCell[] };
 type Text = { kind?: string; text?: string; phoneticRuns?: readonly unknown[] };
-type Cell = { reference: string; formula?: unknown; formulaMembership?: unknown; phonetic?: boolean; metadata?: unknown;
-  content?: { kind: string; index?: number; value?: unknown } };
+type Cell = { reference: string; formula?: {kind:string}; formulaMembership?: unknown; phonetic?: boolean; metadata?: unknown;
+  content?: import('../spreadsheet/calculationTypes.js').CellContent };
 type Worksheet = { cells: readonly Cell[]; opaqueSource?: boolean; protection?: {sheet?:boolean}; protectedRanges?: SheetProtectionRanges;
   cellPresentations?: ReadonlyMap<string, { effectiveStyleIndex: number }> };
 type View = {
@@ -38,7 +40,7 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
   const needle=Array.from(query,char=>{
     if (request.matchWidth===true) return escape(char);
     if (char===' '||char==='　') return '[ 　]';
-    const point=char.codePointAt(0)!;
+    const point=char.codePointAt(0)??0;
     const half=point>=0xff01&&point<=0xff5e?point-0xfee0:point;
     return half>=33&&half<=126?'(?:'+escape(String.fromCharCode(half))+'|'+String.fromCharCode(half+0xfee0)+')':escape(char);
   }).join('');
@@ -48,15 +50,15 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
   if (request.sheet !== undefined && (!start || start.outline.state === 'hidden' || start.outline.state === 'veryHidden')) {
     throw new Error('找不到查找范围内的可见工作表。');
   }
-  const ranges = Array.isArray(request.ranges) ? request.ranges.map(range => typeof range === 'string' ? sheetRange(range) : undefined) : [];
+  const ranges = isList(request.ranges) ? request.ranges.map(range => typeof range === 'string' ? sheetRange(range) : undefined) : [];
   if (ranges.some(range => !range || !start || range.sheet && range.sheet.toLowerCase() !== start.outline.name.toLowerCase())) {
     throw new Error('请输入当前工作表内有效的查找选区。');
   }
-  const within = (address: Address) => !ranges.length || ranges.some(range => addressInRange(address, range!));
-  const format = request.formatSample as { sheet?: string; cell?: string } | undefined;
+  const within = (address: Address) => !ranges.length || ranges.some(range => range && addressInRange(address, range));
+  const format = isObject(request.formatSample) ? request.formatSample : undefined;
   let sampleStyle: number | undefined;
   if (format) {
-    const sample = format.sheet && views.get(format.sheet);
+    const sample = typeof format.sheet==='string' && views.get(format.sheet);
     const address = typeof format.cell === 'string' && sheetAddress(format.cell);
     if (!sample || !address || sample.outline.state === 'hidden' || sample.outline.state === 'veryHidden') {
       throw new Error('请输入有效的格式示例单元格。');
@@ -67,15 +69,16 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
   }
   const matches: Hit[] = [];
   const columns=request.order==='columns';
-  const seek=request.seek as {direction?:number;sheet?:string;ref?:string}|undefined;
+  const seek = isObject(request.seek) ? request.seek : undefined;
   const direction=seek?.direction===-1?-1:1;
   const sheetOrder=new Map([...views.keys()].map((id,index)=>[id,index]));
   const compare=(a:{sheet:string;ref:string},b:{sheet:string;ref:string})=>{
-    const one=sheetAddress(a.ref)!,two=sheetAddress(b.ref)!;
-    return direction*((sheetOrder.get(a.sheet)!-sheetOrder.get(b.sheet)!)||
+    const one=sheetAddress(a.ref),two=sheetAddress(b.ref);
+    if (!one || !two) throw new Error('Invalid worksheet search result reference');
+    return direction*(((sheetOrder.get(a.sheet)??0)-(sheetOrder.get(b.sheet)??0))||
       (columns?one.column-two.column||one.row-two.row:one.row-two.row||one.column-two.column));
   };
-  const origin=seek?.sheet && sheetOrder.has(seek.sheet) && typeof seek.ref==='string' && sheetAddress(seek.ref)?
+  const origin=typeof seek?.sheet==='string' && sheetOrder.has(seek.sheet) && typeof seek.ref==='string' && sheetAddress(seek.ref)?
     {sheet:seek.sheet,ref:seek.ref}:undefined;
   let best:Hit|undefined;
   let edge:Hit|undefined;
@@ -156,14 +159,14 @@ function installReplacement(hit: Hit, source: Cell, cell: GridCell, strings: rea
   const command = { kind: 'sheet.setCell', sheet: hit.sheet, cell: hit.ref };
   const content = source.content;
   if (mode === 'formula') {
-    if ((source.formula as { kind?: string } | undefined)?.kind !== 'normal') { hit.issue = 'unsupported'; return }
+    if (source.formula?.kind !== 'normal') { hit.issue = 'unsupported'; return }
     if (!next.startsWith('=') || !diagnoseXlsxFormula(next.slice(1)).valid) { hit.issue = 'formula-syntax'; return }
-    const cached = typeof content?.value === 'number' || typeof content?.value === 'boolean' ? content.value : '';
+    const cached = content?.kind==='number' || content?.kind==='boolean' ? content.value : '';
     hit.command = { ...command, value: cached, formula: { kind: 'normal', text: next.slice(1) } };
     return;
   }
   if (hit.formula) { hit.issue = 'unsupported'; return }
-  const text = content?.kind === 'inlineString' ? content.value as Text | undefined
+  const text = content?.kind === 'inlineString' ? content.value
     : content?.kind === 'sharedString' && content.index !== undefined ? strings[content.index] : undefined;
   if (text?.kind === 'plain' && !text.phoneticRuns?.length && !source.phonetic) {
     hit.command = { ...command, value: next };

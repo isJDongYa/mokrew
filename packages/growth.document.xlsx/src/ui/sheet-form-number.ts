@@ -52,7 +52,8 @@ export function sheetFormNumbers() {
     try {
       while(edit===run && run.pending.length){
         const owner=run.target;
-        const next=run.pending.shift()!;
+        const next=run.pending.shift();
+        if(next===undefined)break;
         const value=typeof next==='number'?next:next(owner.value);
         if(value===owner.value)continue;
         run.expected=value;

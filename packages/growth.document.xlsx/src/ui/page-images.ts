@@ -1,5 +1,5 @@
 import type { OfficePageImages, OfficePageSource } from '@mokrew/document/ui/office-workbench';
-import { object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { prepareSheetOutput } from './sheet-print-output.js';
 
@@ -9,7 +9,7 @@ export async function renderOfficePageImages({ app, projection, name, read, reso
   const details: string[] = [];
   const visible=records(object(projection.workbook).sheets).filter(s=>s.state!=='hidden'&&s.state!=='veryHidden'&&(!s.kind||s.kind==='worksheet'));
   if(!visible.length)throw new Error(t('没有可打印的工作表。','No printable sheets.'));
-  const pages=await prepareSheetOutput({name,pages:[],scope:'workbook',current:visible[0]!,visible,
+  const pages=await prepareSheetOutput({name,pages:[],scope:'workbook',current:itemAt(visible, 0),visible,
     read:async fields=>{
       const page=await read(fields);
       if(Number(page.count)>64||details.length>=64)throw new Error(t('每份最多导入 64 页。','Import up to 64 pages per file.'));
@@ -19,6 +19,10 @@ export async function renderOfficePageImages({ app, projection, name, read, reso
       details.push(stringValue(sheet?.name)+' '+page.index+'/'+page.count+range+' · '+Math.round(Number(page.scale)*100)+'%');
       return page;
     },resource,t,signal},{scope:'workbook',format:'scan',color:'color',scale:2},signal);
-  for(const page of pages)files.push({base64:page.image!.split(',')[1]!,width:page.width*.75,height:page.height*.75});
+  for(const page of pages){
+    const base64=page.image?.split(',')[1];
+    if (!base64) throw new Error(t('工作表图像生成失败','Could not render the worksheet image'));
+    files.push({base64,width:page.width*.75,height:page.height*.75});
+  }
   return { files, details };
 }

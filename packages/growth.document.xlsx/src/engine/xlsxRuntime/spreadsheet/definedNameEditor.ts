@@ -40,7 +40,8 @@ export function applyXlsxDefinedNameEdit(entries: Map<string, Uint8Array>, edit:
             throw new Error(`目标作用域中已有名称：${edit.newName}`);
         setOoxmlAttribute(existing, ooxmlName('', 'name', ''), edit.newName);
         writeXlsxPartTree(entries, partPath, document);
-        return renameConsumers(entries, model, target!, edit.newName, partPath);
+        if (!target) throw new Error('Missing XLSX defined name');
+        return renameConsumers(entries, model, target, edit.newName, partPath);
     }
     if (edit.kind === 'moveDefinedNameScope') {
         if (!container || !existing) throw new Error(`找不到名称：${edit.name}`);
@@ -119,7 +120,7 @@ function ensureDefinedNames(root: OoxmlXmlElement, namespaceUri: string): OoxmlX
     const desired = order.get('definedNames');
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (order.get(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired!);
+        && (order.get(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > (desired ?? Number.MAX_SAFE_INTEGER));
     root.children.splice(index >= 0 ? index : root.children.length, 0, element);
     return element;
 }
@@ -167,8 +168,9 @@ function renameConsumers(entries: Map<string, Uint8Array>, model: ReturnType<typ
                 if (['displayName','name'].some(key => fold(getOoxmlAttribute(element,undefined,key) ?? '') === fold(newName)))
                     throw new Error('名称与表格名称冲突');
             }
-            const home = localName === 'definedName' && part === workbookPart
-                ? model.sheets[parsedLocalSheetId(element as OoxmlXmlElement)!]?.id : owner;
+            const workbookName = localName === 'definedName' && part === workbookPart;
+                const localId = workbookName ? parsedLocalSheetId(element) : undefined;
+            const home = localId !== undefined ? model.sheets[localId]?.id : workbookName ? undefined : owner;
             changed = rewriteFormulaHost(element, text => {
                 if (!fold(text).includes(old)) return text;
                 return rewriteXlsxFormulaNames(text, (name: string, qualifier, call) => {

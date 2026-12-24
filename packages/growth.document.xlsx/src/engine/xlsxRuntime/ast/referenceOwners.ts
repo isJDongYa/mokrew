@@ -184,7 +184,7 @@ export function* formulaReferenceFindings(ast:ReferenceAst,selected?:string) {
 export function referenceChanges(before:ReferenceAst,after:ReferenceAst) {
   const key=(item:Owner)=>JSON.stringify([item.sheetId,item.partPath,item.kind,item.slot]);
   const original=new Map(Array.from(referenceOwners(before),r=>[key(r),r]));
-  const changes=[];
+  const changes: Array<Omit<Owner,'address'> & {before?:Address;after?:Address;cache?:string}>=[];
   for (const item of referenceOwners(after)) {
     const id=key(item), old=original.get(id);
     original.delete(id);

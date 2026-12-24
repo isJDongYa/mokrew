@@ -23,7 +23,8 @@ function locate(root:Element,key:'table'|'pivotCacheDefinition') {
   // Stop at foreign payloads and shared item arrays, which are not hosts.
   const pending=[root];
   while(pending.length){
-    const parent=pending.pop()!;
+    const parent=pending.pop();
+    if (!parent) break;
     for(const part of children(parent)){
       if(reserved(part))invalid();
       if(part.name.namespaceUri!==ns||!part.children.length||part.name.localName==='sharedItems')continue;

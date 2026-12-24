@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   RawSharedStringPart, SharedStringPartModel, XlsxPackageInspection, XlsxSharedStringCellEdit,
   XlsxSharedStringTableModel,
@@ -74,8 +75,8 @@ export function applyXlsxSharedStringCellEdit(entries: Map<string, Uint8Array>, 
         if (prior?.kind !== 'sharedString') throw new TypeError('XLSX cell must reference a shared string');
         if (raw.directItems.length !== parsed.items.length)
             throw new Error('XLSX cannot safely replace an MCE-wrapped shared string');
-        const original = raw.directItems[prior.index]!;
-        if (xlsxRichStringSemanticKey(parsed.items[prior.index]!) === candidateKey) return Object.freeze([]);
+        const original = itemAt(raw.directItems, prior.index);
+        if (xlsxRichStringSemanticKey(itemAt(parsed.items, prior.index)) === candidateKey) return Object.freeze([]);
         // Preserve the identity of the si, even if the new text is identical
         // to another entry. Only explicit compaction may renumber indices.
         original.children = candidate.children;
@@ -109,7 +110,8 @@ export function compactXlsxSharedStrings(entries: Map<string, Uint8Array>, { cre
         createSharedStringPart(entries, inspection);
         return Object.freeze(diffXlsxPartState(before, entries));
     }
-    const model = parseXlsxSharedStringTable(entries)!;
+    const model = parseXlsxSharedStringTable(entries);
+    if (!model) throw new Error('Missing XLSX shared strings');
     const raw = rawSharedStringPart(entries, partPath, inspection.profile.spreadsheetml);
     if (raw.directItems.length !== model.items.length) {
         throw new Error('XLSX shared string compaction cannot safely rewrite MCE-wrapped string items');
@@ -130,7 +132,7 @@ export function compactXlsxSharedStrings(entries: Map<string, Uint8Array>, { cre
         const newIndex = retainedElements.length;
         keyToNewIndex.set(key, newIndex);
         mapping.set(item.index, newIndex);
-        retainedElements.push(cloneOoxmlNode(raw.directItems[item.index]!));
+        retainedElements.push(cloneOoxmlNode(itemAt(raw.directItems, item.index)));
     }
     rewriteSharedStringCellIndexes(entries, inspection, mapping);
     // CT_Sst permits zero si elements. Keep the workbook's sole shared
@@ -200,14 +202,14 @@ function scanSharedStringReferences(entries: OoxmlArchiveEntries, inspection: Xl
             if (values.length === 0) continue;
             if (values.length !== 1)
                 throw new Error(`XLSX shared string cell must contain exactly one value in ${sheet.name}`);
-            const lexical = textOnly(values[0]!, 'shared string cell value');
+            const lexical = textOnly(itemAt(values, 0), 'shared string cell value');
             if (!/^\d+$/u.test(lexical))
                 throw new Error(`XLSX shared string index is invalid: ${lexical}`);
             const index = Number(lexical);
             if (!Number.isSafeInteger(index) || index < 0 || index >= itemCount) {
                 throw new RangeError(`XLSX shared string index is outside the shared string table: ${lexical}`);
             }
-            counts[index]! += 1;
+            counts[index] = (counts[index] ?? 0) + 1;
             total += 1;
             if (total > MAX_OFFICE_SHARED_STRING_COUNT)
                 throw new RangeError('XLSX shared string reference count exceeds Office limits');
@@ -245,7 +247,8 @@ export function synchronizeSharedStringCounts(entries: Map<string, Uint8Array>, 
     const partPath = inspection.parts.sharedStrings;
     if (!partPath)
         return;
-    const strings = items ?? parseXlsxSharedStringTable(entries)!.items;
+    const strings = items ?? parseXlsxSharedStringTable(entries)?.items;
+    if (!strings) throw new Error('Missing XLSX shared strings');
     const count = strings.reduce((total, item) => total + item.referenceCount, 0);
     const raw = rawSharedStringPart(entries, partPath, inspection.profile.spreadsheetml);
     if (getOoxmlAttribute(raw.root, undefined, 'count') === String(count)

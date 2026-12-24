@@ -99,14 +99,16 @@ export function projectXlsxNumberFormatRows<C extends StyledCell>(
         const edit = ranges.findLast(({ range }) => range.start.row <= row && range.end.row >= row
             && range.start.column <= column && range.end.column >= column);
         if (!edit) return cell;
+        const format=formats.get(edit.format);
+    if (!format) return cell;
         const semantic = byRef.get(cell.ref);
         if (semantic?.content?.kind==='date') {
-            const display=xlsxCellDisplayPresentation(semantic.content,formats.get(edit.format)!,xlsxCalendarSystem(ast.workbook));
+            const display=xlsxCellDisplayPresentation(semantic.content,format,xlsxCalendarSystem(ast.workbook));
             return {...cell,value:display.displayValue,temporal:display.temporal,style:{...cell.style,numberFormat:edit.format.source}};
         }
         const value = xlsxNumberFormatSource(semantic, ast.sharedStrings??[]);
         if (value === undefined || cell.dataType) return { ...cell, style: { ...cell.style, numberFormat: edit.format.source } };
         const base = sheet.cellPresentations.get(cell.ref)?.resolvedStyle;
-        return applyXlsxNumberFormatToPreviewCell(cell, value, formats.get(edit.format)!, xlsxCalendarSystem(ast.workbook), base);
+        return applyXlsxNumberFormatToPreviewCell(cell, value, format, xlsxCalendarSystem(ast.workbook), base);
     }) }));
 }

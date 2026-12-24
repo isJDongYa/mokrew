@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { RecordAppendEdit, RecordTableResize } from './gridEdits.js';
 import type { XlsxSortStateModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -23,7 +24,7 @@ export function appendXlsxNativeRecordGrid(entries: Map<string, Uint8Array>, edi
     .map(({element,index})=>[index,element]));
   const inColumns = (column: number) => column >= edit.startColumn && column <= edit.endColumn;
   const source = new Map([...rows].map(([row,element]) => {
-    const cells = [];
+    const cells: { cell: OoxmlXmlElement; column: number; }[] = [];
     for (const {element:cell,reference} of resolveXlsxCells(element,row,ns)) {
       setOoxmlAttribute(cell,attr('r'),formatXlsxCellReference(reference));
       if (!inColumns(reference.column)) continue;
@@ -68,9 +69,9 @@ export function resizeRecordTable(entries: Map<string, Uint8Array>,edit: RecordT
   if (!edit.tablePart) return;
   const part = readXlsxPartTree(entries, edit.tablePart);
   const table = part.children.find(node => node.kind === 'element');
-  if (getOoxmlAttribute(table,undefined,'ref') !== edit.previousRange) throw new Error('The native table range changed before the records could be updated');
-  setOoxmlAttribute(table!,attr('ref'),edit.nextRange);
-  const children=(parent: OoxmlXmlElement | undefined,name: string)=>childOoxmlElements(parent!).filter(n=>n.name.namespaceUri===ns&&n.name.localName===name);
+  if (!table || getOoxmlAttribute(table,undefined,'ref') !== edit.previousRange) throw new Error('The native table range changed before the records could be updated');
+  setOoxmlAttribute(table,attr('ref'),edit.nextRange);
+  const children=(parent: OoxmlXmlElement,name: string)=>childOoxmlElements(parent).filter(n=>n.name.namespaceUri===ns&&n.name.localName===name);
   const [filter] = children(table,'autoFilter');
   if (filter) setOoxmlAttribute(filter,attr('ref'),edit.filterRange);
   function resizeSort(parent: OoxmlXmlElement | undefined,state: XlsxSortStateModel | undefined) {
@@ -80,7 +81,7 @@ export function resizeRecordTable(entries: Map<string, Uint8Array>,edit: RecordT
     if(!keys||keys.length!==state.conditions.length)
       throw new Error('无法安全缩短含备用内容的表格排序。');
     setOoxmlAttribute(sort,attr('ref'),state.reference);
-    keys.forEach((key,i)=>setOoxmlAttribute(key,attr('ref'),state.conditions[i]!.reference));
+    keys.forEach((key,i)=>setOoxmlAttribute(key,attr('ref'),itemAt(state.conditions, i).reference));
   }
   resizeSort(table,edit.tableSort);
   resizeSort(filter,edit.filterSort);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 const epsilon = 1e-8;
 
 type Bound = { terms: number[]; maximum: number };
@@ -15,7 +16,8 @@ export function solveLinearProblem(problem: LinearProblem): Solution {
   let best: Extract<Solution, { status: 'optimal' }> | undefined;
   const budget = { work: 12_000_000 };
   for (let visited = 0; nodes.length && visited < 256 && budget.work > 0; visited++) {
-    const branch = nodes.pop()!;
+    const branch = nodes.pop();
+    if (!branch) break;
     const relaxation = simplex(normalizedObjective, branch.map(bound => ({ ...bound, terms: normalize(bound.terms) })), budget);
     if (relaxation.status === 'infeasible') continue;
     if (relaxation.status !== 'optimal') {
@@ -23,16 +25,16 @@ export function solveLinearProblem(problem: LinearProblem): Solution {
       return integers.size && relaxation.status === 'unbounded' ? { status: 'limit' } : relaxation;
     }
     if (best && relaxation.score <= best.score + epsilon) continue;
-    const values = relaxation.values.slice(0, width).map((value, index) => nonnegative ? value : value - relaxation.values[index + width]!);
-    const fractional = Array.from(integers).find(index => Math.abs(values[index]! - Math.round(values[index]!)) > epsilon);
+    const values = relaxation.values.slice(0, width).map((value, index) => nonnegative ? value : value - itemAt(relaxation.values, index + width));
+    const fractional = Array.from(integers).find(index => Math.abs(itemAt(values, index) - Math.round(itemAt(values, index))) > epsilon);
     if (fractional === undefined) {
       const precise = values.map((value, index) => integers.has(index) ? Math.round(value) : Math.abs(value) < epsilon ? 0 : value);
       const collision = allDifferent.flatMap(group => {
         const seen = new Map<number,number>();
         for (const index of group) {
-          const other = seen.get(precise[index]!);
+          const other = seen.get(itemAt(precise, index));
           if (other !== undefined) return [[other,index]];
-          seen.set(precise[index]!,index);
+          seen.set(itemAt(precise, index),index);
         }
         return [];
       })[0];
@@ -47,8 +49,8 @@ export function solveLinearProblem(problem: LinearProblem): Solution {
       continue;
     }
     const terms = objective.map((_, index) => index === fractional ? 1 : 0);
-    nodes.push([...branch, { terms: terms.map(value => -value), maximum: -Math.ceil(values[fractional]!) }]);
-    nodes.push([...branch, { terms, maximum: Math.floor(values[fractional]!) }]);
+    nodes.push([...branch, { terms: terms.map(value => -value), maximum: -Math.ceil(itemAt(values, fractional)) }]);
+    nodes.push([...branch, { terms, maximum: Math.floor(itemAt(values, fractional)) }]);
   }
   if (nodes.length) return { status: 'limit' };
   return best ?? { status: 'infeasible' };
@@ -66,26 +68,26 @@ function simplex(objective: number[], bounds: Bound[], budget: { work: number })
   const nonbasic = [...objective.keys(), -1];
   const table = [...bounds.map(bound => [...bound.terms, -1, bound.maximum]),
     [...objective.map(value => -value), 0, 0], [...objective.map(() => 0), 1, 0]];
-  const coefficient = (row: number, column: number): number => table[row]![column]!;
+  const coefficient = (row: number, column: number): number => itemAt(itemAt(table, row), column);
   function pivot(row: number, column: number): boolean {
     budget.work -= table.length * (right + 1);
     if (budget.work < 0) return false;
-    const pivotRow = table[row]!;
-    const inverse = 1 / pivotRow[column]!;
+    const pivotRow = itemAt(table, row);
+    const inverse = 1 / itemAt(pivotRow, column);
     for (let i = 0; i < table.length; i++) {
       if (i === row) continue;
-      const other = table[i]!;
-      const factor = other[column]! * inverse;
+      const other = itemAt(table, i);
+      const factor = itemAt(other, column) * inverse;
       for (let j = 0; j <= right; j++) {
-        if (j !== column) other[j] = other[j]! - pivotRow[j]! * factor;
+        if (j !== column) other[j] = itemAt(other, j) - itemAt(pivotRow, j) * factor;
       }
       other[column] = -factor;
     }
     for (let j = 0; j <= right; j++) {
-      if (j !== column) pivotRow[j] = pivotRow[j]! * inverse;
+      if (j !== column) pivotRow[j] = itemAt(pivotRow, j) * inverse;
     }
     pivotRow[column] = inverse;
-    [basic[row], nonbasic[column]] = [nonbasic[column]!, basic[row]!];
+    [basic[row], nonbasic[column]] = [itemAt(nonbasic, column), itemAt(basic, row)];
     return true;
   }
   function run(phase: number): 'optimal' | 'unbounded' | 'limit' {
@@ -93,7 +95,7 @@ function simplex(objective: number[], bounds: Bound[], budget: { work: number })
       let entering = -1;
       for (let column = 0; column <= artificial; column++) {
         if (phase === scoreRow && nonbasic[column] === -1 || coefficient(phase,column) >= -epsilon) continue;
-        if (entering < 0 || nonbasic[column]! < nonbasic[entering]!) entering = column;
+        if (entering < 0 || itemAt(nonbasic, column) < itemAt(nonbasic, entering)) entering = column;
       }
       if (entering < 0) return 'optimal';
       let leaving = -1;
@@ -101,7 +103,7 @@ function simplex(objective: number[], bounds: Bound[], budget: { work: number })
       for (let row = 0; row < rows; row++) {
         if (coefficient(row,entering) <= epsilon) continue;
         const next = coefficient(row,right) / coefficient(row,entering);
-        if (next < ratio - epsilon || Math.abs(next - ratio) <= epsilon && (leaving < 0 || basic[row]! < basic[leaving]!)) {
+        if (next < ratio - epsilon || Math.abs(next - ratio) <= epsilon && (leaving < 0 || itemAt(basic, row) < itemAt(basic, leaving))) {
           leaving = row;
           ratio = next;
         }
@@ -122,15 +124,15 @@ function simplex(objective: number[], bounds: Bound[], budget: { work: number })
     const row = basic.indexOf(-1);
     if (row >= 0) {
       const choices = nonbasic.map((_, column) => column).filter(column => Math.abs(coefficient(row,column)) > epsilon);
-      choices.sort((a, b) => nonbasic[a]! - nonbasic[b]!);
-      if (choices.length && !pivot(row, choices[0]!)) return { status: 'limit' };
+      choices.sort((a, b) => itemAt(nonbasic, a) - itemAt(nonbasic, b));
+      if (choices.length && !pivot(row, itemAt(choices, 0))) return { status: 'limit' };
     }
   }
   const status = run(scoreRow);
   if (status !== 'optimal') return { status };
   const values = objective.map(() => 0);
   for (let row = 0; row < rows; row++) {
-    const key = basic[row]!;
+    const key = itemAt(basic, row);
     if (key >= 0 && key < columns) values[key] = coefficient(row,right);
   }
   return { status, values, score: coefficient(scoreRow,right) };

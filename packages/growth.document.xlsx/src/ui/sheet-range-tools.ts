@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { openAdvancedFilter } from './sheet-advanced-filter.js';
 import type { RangePicker } from './sheet-page-setup.js';
@@ -43,7 +44,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
       throw new Error(label('选区已更改，请重试','Selection changed. Try again.'));
   };
   const batch=async(commands:Fields[])=>{
-    if(commands.length)await tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+    if(commands.length)await tools.dispatch(commands.length===1?itemAt(commands, 0):{kind:'document.batch',commands});
   };
   const source=async(sheet:string,range:string)=>{
     const data=object((await read({view:'foreign-clipboard',sheet,range})).content);
@@ -135,7 +136,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
       const plan=await read({view:'selection-edit',sheet:selection.sheet,ranges,operation});
       verify(selection);
       const commands=records(plan.commands);
-      if(commands.length!==1||Array.isArray(plan.skipped)&&plan.skipped.length)return preview(operation);
+      if(commands.length!==1||isList(plan.skipped)&&plan.skipped.length)return preview(operation);
       await batch(commands);
     });
     const [round,script,formula,literal,value]=textTools('convert');
@@ -143,9 +144,9 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
       {label:label('数字转为文本型数字','Number to numeric text'),icon:'type',disabled,run:()=>convert('to-text')},
       {label:label('文本型数字转为数字','Numeric text to number'),icon:'hash',disabled,run:()=>convert('to-number')},
       {label:label('文本转超链接','Convert text to hyperlinks'),icon:'link',disabled,run:toLinks},
-      value!,formula!,literal!,round!,
+      ...[value,formula,literal,round].filter(item=>item!==undefined),
       branch('转英文大小写','Change letter case',textTools('changeCase')),
-      branch('转换中英文符号','Convert punctuation',textTools('punctuation').reverse()),script!,
+      branch('转换中英文符号','Convert punctuation',textTools('punctuation').reverse()),...(script?[script]:[]),
     ];
   }
 
@@ -173,7 +174,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     };
     const option=(control:HTMLInputElement)=>{
       const wrapper=element('label','office-flatten-option');
-      wrapper.append(control,element('span','',control.getAttribute('aria-label')!));
+      wrapper.append(control,element('span','',control.getAttribute('aria-label')??''));
       return wrapper;
     };
     const scope=select(label('对比范围','Scope'),[
@@ -201,7 +202,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     const controls=element('div','sheet-local-body sheet-text-fields');
     const columns=element('fieldset');
     const rangeField=field(rangeInput.placeholder,rangeInput),otherField=field(otherInput.placeholder,otherInput);
-    const dropdown=(control:HTMLSelectElement)=>field(control.getAttribute('aria-label')!,control);
+    const dropdown=(control:HTMLSelectElement)=>field(control.getAttribute('aria-label')??'',control);
     const firstField=dropdown(firstSheet),secondField=dropdown(otherSheet),method=dropdown(by);
     const descending=select(label('排名顺序','Rank order'),[['desc',label('降序','Descending')],['asc',label('升序','Ascending')]]);
     const target=select(label('输出位置','Destination'),[['new',label('新工作表','New sheet')],['current',label('当前工作表','Current sheet')]]);
@@ -245,7 +246,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         reference='A1:'+sheetColumn(Number(last.column??item?.maxColumn))+Number(last.row??item?.maxRow);
       }
       const bounds=sheetRange(reference);
-      if(bounds?.sheet)id=stringValue(sheets.find(s=>stringValue(s.name).toLowerCase()===bounds.sheet!.toLowerCase())?.id);
+      if(bounds?.sheet)id=stringValue(sheets.find(s=>stringValue(s.name).toLowerCase()===bounds.sheet?.toLowerCase())?.id);
       if(!id||!bounds)throw new Error(label('请输入有效的数据区域','Enter a valid range'));
       const {start,end}=bounds,width=end.column-start.column+1;
       const rows:Block['rows']=[];
@@ -270,7 +271,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
       };
       const inputRows=rows(list);
       if(ranking){
-        const values=inputRows.map(row=>row[0]!.value);
+        const values=inputRows.map(row=>itemAt(row, 0).value);
         const numbers=values.filter((v):v is number=>typeof v==='number'&&Number.isFinite(v));
         const ranks=new Map<number,number>();
         numbers.sort((a,b)=>descending.value==='asc'?a-b:b-a).forEach((v,i)=>{if(!ranks.has(v))ranks.set(v,i+1)});
@@ -278,7 +279,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
       }
       const indices=perCell()?[0]:checks.flatMap((c,i)=>c.checked?[i]:[]);
       const identity=(row:Block['rows'][number])=>{
-        const values=indices.map(i=>row[i]!.value);
+        const values=indices.map(i=>itemAt(row, i).value);
         if(values.every(v=>v===null||v===''))return;
         return JSON.stringify(values.map(v=>matchCase.checked?v:key(v)));
       };
@@ -300,14 +301,16 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         const result=row.map(cell=>cell.value);
         if(op==='count'||frequencies.checked)result.push(n);
         values.push(result);
-        if(marking)ranges.push(row.length===1?row[0]!.ref:row[0]!.ref+':'+row.at(-1)!.ref);
+        if(marking)ranges.push(row.length===1?itemAt(row, 0).ref:itemAt(row, 0).ref+':'+itemAt(row,row.length-1).ref);
       }
       return {values,ranges};
     };
     const paint=()=>{
       outputName.hidden=target.value!=='new';outputCell.hidden=target.value==='new';
       columns.hidden=perCell();method.hidden=scope.value==='cells';
-      if(op==='extractUnique')keep.parentElement!.hidden=removeAll.parentElement!.hidden=!!other;
+      if(op==='extractUnique')for(const control of [keep,removeAll]){
+        if(control.parentElement)control.parentElement.hidden=!!other;
+      }
       const action=marking?label('确认标记','Mark'):comparing&&target.value==='new'?label('提取到新工作表','Extract to new sheet'):tools.app.tr('confirm');
       confirm.textContent=action;confirm.setAttribute('aria-label',action);
       if(!ready||submitting)return;
@@ -336,11 +339,11 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         const primary=await block(whole?firstSheet.value:sheet,rangeInput.value,whole);
         const secondary=pair?await block(whole?otherSheet.value:sheet,otherInput.value,whole):undefined;
         if(version!==generation)return;
-        if(secondary&&primary.rows[0]!.length!==secondary.rows[0]!.length)
+        if(secondary&&itemAt(primary.rows, 0).length!==itemAt(secondary.rows, 0).length)
           throw new Error(label('两个区域的列数应相同','Both ranges must have the same number of columns'));
         list=primary;other=secondary;
         columns.append(element('legend','',label('请选择整行对比的列','Compare these columns')));
-        checks=primary.rows[0]!.map(({value},i)=>{
+        checks=itemAt(primary.rows, 0).map(({value},i)=>{
           const column=sheetColumn(primary.bounds.start.column+i);
           const control=input(String(value??'')+' ('+label(column+'列','Column '+column)+')',column,'checkbox');
           control.checked=true;
@@ -363,10 +366,11 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         // Coalesce adjacent rows so a long run of matches remains one undoable format change.
         let previous:ReturnType<typeof sheetRange>;
         for(const ref of ranges){
-          const area=sheetRange(ref)!;
+          const area=sheetRange(ref);
+          if (!area) throw new Error('Invalid worksheet command range');
           if(previous&&previous.end.row+1===area.start.row&&previous.start.column===area.start.column&&previous.end.column===area.end.column){
             previous.end=area.end;
-            commands.at(-1)!.range=sheetColumn(previous.start.column)+previous.start.row+':'+sheetColumn(area.end.column)+area.end.row;
+            itemAt(commands,commands.length-1).range=sheetColumn(previous.start.column)+previous.start.row+':'+sheetColumn(area.end.column)+area.end.row;
           }else{
             commands.push({kind:'sheet.setRangeStyle',sheetId:list.id,range:ref,style});
             previous=area;
@@ -376,17 +380,17 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
         if(ranking)for(const row of values)row.shift();
         if(op==='count')values.unshift([label('数据','Value'),label('次数','Count')]);
         if(header.checked){
-          const titles=perCell()?[list.rows[0]![0]!.value]:list.rows[0]!.map(c=>c.value);
+          const titles=perCell()?[itemAt(itemAt(list.rows, 0), 0).value]:itemAt(list.rows, 0).map(c=>c.value);
           if(frequencies.checked)titles.push(label('重复次数','Count'));
           values.unshift(titles);
         }
         const create=target.value==='new',titleName=name.value.trim();
         const start=create?'A1':destination.value.trim().toUpperCase();
         const at=sheetAddress(start);
-        if(!at||at.row+values.length-1>1048576||at.column+values[0]!.length-1>16384)
+        if(!at||at.row+values.length-1>1048576||at.column+itemAt(values, 0).length-1>16384)
           throw new Error(label('请输入有效的输出首格','Choose a valid output cell'));
         if(!create&&[list,other].some(data=>data&&data.id===sheet&&at.column<=data.bounds.end.column&&at.row<=data.bounds.end.row&&
-          at.row+values.length>data.bounds.start.row&&at.column+values[0]!.length>data.bounds.start.column))
+          at.row+values.length>data.bounds.start.row&&at.column+itemAt(values, 0).length>data.bounds.start.column))
           throw new Error(label('请将结果放在源区域之外','Choose an output outside the source range'));
         if(create){
           if(!titleName||existing.has(titleName.toLowerCase()))throw new Error(label('请输入未使用的工作表名','Enter an unused sheet name'));

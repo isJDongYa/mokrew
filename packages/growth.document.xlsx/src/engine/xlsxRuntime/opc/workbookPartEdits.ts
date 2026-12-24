@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { columnRangeCommand } from '../spreadsheet/columnRange.js';
 import type { GridEdit, SpreadsheetSnapshot } from '../spreadsheet/spreadsheetTypes.js';
 import { synchronizeGridBranch } from '../ast/worksheetBranches.js';
@@ -78,14 +79,14 @@ function projectDomainEdits(entries: Map<string, Uint8Array>, ast: SpreadsheetSn
   // Each structural edit is an ordering barrier. Compile the intervening
   // scalar writes once per run without re-opening the sheet for every cell.
   for (let i = 0; i < ast.gridEdits.length;) {
-    const first = ast.gridEdits[i++]!;
+    const first = itemAt(ast.gridEdits, i++);
     if (first.kind !== 'sheet.setCell' || first.metadataPlan) {
       applyXlsxMaterializedGridEdit(entries, first, options);
       continue;
     }
     const writes = [first];
     while (i < ast.gridEdits.length) {
-      const next = ast.gridEdits[i]!;
+      const next = itemAt(ast.gridEdits, i);
       if (next.kind !== first.kind || next.sheet !== first.sheet || next.metadataPlan) break;
       writes.push(next);
       i++;
@@ -174,7 +175,7 @@ export function applyXlsxMaterializedGridEdit(entries: Map<string, Uint8Array>, 
   }
   if (!('metadataPlan' in edit) || !edit.metadataPlan) return applyXlsxCommand(entries, edit, options);
   if (edit.kind === 'sheet.unmergeCells') return applyXlsxUnmergeCellsEdit(entries, edit, edit.metadataPlan);
-  let changed;
+  let changed: readonly string[];
   if (edit.kind === 'sheet.mergeCells') changed = applyXlsxMergeCellsEdit(entries, edit, edit.metadataPlan);
   else if (edit.kind === 'sheet.setTypedCell') changed = applyXlsxWorksheetTypedCellEdit(entries, edit, edit.metadataPlan);
   else return applyXlsxCommand(entries, edit, options);

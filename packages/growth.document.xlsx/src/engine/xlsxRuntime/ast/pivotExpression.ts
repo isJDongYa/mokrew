@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 // Pivot operands are field / item captions, never cell addresses. Compile once
 // per transaction and evaluate against the aggregates for each output cell.
 type Expr=(values:ReadonlyMap<string,number>)=>number;
@@ -5,9 +6,10 @@ const key=(value:string)=>value.toLocaleLowerCase('und');
 const binary:Record<string,(a:number,b:number)=>number>={
   '+':(a,b)=>a+b,'-':(a,b)=>a-b,'*':(a,b)=>a*b,'/':(a,b)=>a/b,'^':(a,b)=>a**b,
 };
+const sum=(values:number[])=>values.reduce((l,r)=>l+r,0);
 const functions:Record<string,(args:number[])=>number>={
-  SUM:a=>a.reduce((l,r)=>l+r,0),MIN:a=>Math.min(...a),MAX:a=>Math.max(...a),
-  AVERAGE:a=>functions.SUM!(a)/a.length,ABS:a=>a.length===1?Math.abs(a[0]!):NaN,
+  SUM:sum,MIN:a=>Math.min(...a),MAX:a=>Math.max(...a),
+  AVERAGE:a=>sum(a)/a.length,ABS:a=>a.length===1?Math.abs(itemAt(a, 0)):NaN,
   ROUND:([n,d=0,...rest])=>n===undefined||rest.length||!Number.isInteger(d)||Math.abs(d)>15?NaN:
     Math.sign(n)*Math.round(Math.abs(n)*10**d)/10**d,
 };
@@ -37,7 +39,7 @@ export function compilePivotExpression(formula:string,operands:string[],axis?:st
       if(!token)return invalid();
       index+=token[0].length;
       const offset=index-token[0].length;
-      let caption=token[1]?.replace(/''/gu,"'")??token[2]??token[3]!;
+      let caption=token[1]?.replace(/''/gu,"'")??token[2]??token[3]??'';
       if(token[3]&&eat('(')){
         const op=functions[caption.toUpperCase()];
         if(!op)throw new Error('暂不支持透视函数 '+caption);
@@ -49,7 +51,7 @@ export function compilePivotExpression(formula:string,operands:string[],axis?:st
       if(axis&&caption===axis&&eat('[')){
         const part=/^((?:[^\]']|'[\[\]'])+)\]/u.exec(input.slice(index));
         if(!part)return invalid();
-        caption=part[1]!.replace(/'([\[\]'])/gu,(_,c)=>c);
+        caption=itemAt(part,1).replace(/'([\[\]'])/gu,(_,c: string)=>c);
         index+=part[0].length;
       }
       const name=names.get(key(caption));
@@ -67,7 +69,9 @@ export function compilePivotExpression(formula:string,operands:string[],axis?:st
       if(rank<min)return result;
       index++;
       const left=result,right=expression(rank+1);
-      result=m=>binary[op]!(left(m),right(m));
+      const operation=binary[op];
+      if (!operation) throw new Error('Unknown pivot operation');
+      result=m=>operation(left(m),right(m));
     }
   }
   const expr=expression(0);

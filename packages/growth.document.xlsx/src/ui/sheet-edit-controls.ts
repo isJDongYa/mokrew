@@ -3,7 +3,7 @@ import { sheetColumn, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-
 import { borderControl, splitTool, styleRanges, sheetFontSizes } from './sheet-style-actions.js';
 import { element, button } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
-import { numeric, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeOption, OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -65,7 +65,7 @@ export function sheetFontControls(tools: OfficeTools, style: Fields, styleComman
     if (property==='underline') control.dataset.underline=remembered??'single';
     if (uncertain) control.setAttribute('aria-pressed','mixed');
     if(property==='strike')return control;
-    const key = property[0]!.toUpperCase();
+    const key = itemAt(property, 0).toUpperCase();
     const mac = /Mac/u.test(navigator.platform);
     control.setAttribute('aria-keyshortcuts',(mac ? 'Meta+' : 'Control+')+key);
     control.dataset.hint = tools.label(caption)+' · '+(mac?'⌘':'Ctrl+')+key;
@@ -73,11 +73,11 @@ export function sheetFontControls(tools: OfficeTools, style: Fields, styleComman
   };
   const borders=borderControl(tools,styleCommand,palette.storage,mixed.includes('border'),borderItems());
   const line=mixed.includes('underline')?'':stringValue(style.underlineStyle)||(!sheetFontFlags(style).underline?'none':style.textDecorationStyle==='double'?'double':'single');
-  const options=tools.menu(['下划线样式','Underline style'],'chevron-down',[
+  const options=tools.menu(['下划线样式','Underline style'],'chevron-down',([
     ['single','下划线','Single underline'],['double','双下划线','Double underline'],['doubleAccounting','会计用双下划线','Double accounting underline'],
-  ].map(([value,zh,en])=>({
-    label:tools.label([zh!,en!]),checked:value===line,
-    run:()=>{localStorage.setItem(lineKey,value!);dispatch(styleCommand({font:{underline:value}}))},
+  ] as const).map(([value,zh,en])=>({
+    label:tools.label([zh,en]),checked:value===line,
+    run:()=>{localStorage.setItem(lineKey,value);dispatch(styleCommand({font:{underline:value}}))},
   })),true,'position');
   options.disabled=!allowed;
   const fill = sheetColorPicker(tools,'fill',style,mixed.includes('fill'),palette,allowed
@@ -207,7 +207,8 @@ export function sheetSelectionStyle(selection: SheetSelection | undefined, prote
 export function clearSheetSelection(tools: OfficeTools, selection: SheetSelection): Promise<void> {
   let total = 0;
   const commands = (selection.ranges ?? [selection.range]).map(reference => {
-    const range = sheetRange(reference)!;
+    const range = sheetRange(reference);
+    if (!range) throw new Error('Invalid XLSX edit range');
     const rows = range.end.row - range.start.row + 1;
     const columns = range.end.column - range.start.column + 1;
     total += rows * columns;
@@ -215,7 +216,7 @@ export function clearSheetSelection(tools: OfficeTools, selection: SheetSelectio
     return { kind: 'sheet.setRange', sheet: selection.sheet, startCell: sheetColumn(range.start.column) + range.start.row,
       values: Array.from({ length: rows }, () => Array<null>(columns).fill(null)) };
   });
-  return tools.dispatch(commands.length === 1 ? commands[0]! : { kind: 'document.batch', commands });
+  return tools.dispatch(commands.length === 1 ? itemAt(commands, 0) : { kind: 'document.batch', commands });
 }
 
 export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:string,range:string,source?:Cell['hyperlink'],selection?:SheetSelection,sheets:Fields[]=[]) {
@@ -257,9 +258,10 @@ export function editSheetHyperlink(tools:OfficeTools,anchor:Anchor,sheetId:strin
     const nav=element('div','sheet-link-destinations');
     nav.setAttribute('role','group');nav.ariaLabel=tools.label(['链接到','Link to']);
     const fields=element('div','sheet-link-fields');
-    const kind=form.querySelector('select')!;
+    const kind=form.querySelector('select');
+    if (!kind) throw new Error('Missing XLSX control selector');
     const location=form.querySelectorAll('select')[1]?.closest<HTMLElement>('.field');
-    const target=form.querySelectorAll('input')[editable?1:0]!;
+    const target=itemAt(form.querySelectorAll('input'), editable?1:0);
     const refresh=()=>{
       const active=kind.value==='file'?'external':kind.value;
       for(const item of nav.querySelectorAll('button'))item.ariaPressed=String(item.dataset.location===active);
@@ -307,7 +309,9 @@ export function sheetCellMenu(tools: OfficeTools, anchor: Anchor, selection: She
   const single = (selection.ranges?.length ?? 1) === 1;
   const writable = !protection.readOnly && selection.writable!==false;
   const permits = (kind:string) => single && !protection.readOnly && (protection.sheet !== true || protection[kind]===false);
-  const {start, end} = sheetRange(selection.range)!;
+  const area=sheetRange(selection.range);
+    if(!area)return;
+    const {start,end}=area;
   const command = (kind: string, properties: Fields) => permits(kind) ? { kind: 'sheet.' + kind, sheetId: selection.sheet, ...properties } : undefined;
   const cells = (kind: string, direction: string) => command(kind, { range: selection.range, direction });
   const label = (zh: string, en: string) => tools.label([zh, en]);

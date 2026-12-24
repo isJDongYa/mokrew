@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { documentElement,type ElementNode } from './xmlNodes.js';
 import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -15,23 +16,24 @@ export function localXmlValues(xml:string,path:string,report?:Record<string,stri
   const steps=path.slice(descendants?2:1).split('/');
   if(steps.length>32)return fail('depth-limit');
   if(steps.some(s=>!s))return fail('unsupported-path');
-  const attribute=steps.at(-1)?.startsWith('@')?steps.pop()!.slice(1):undefined;
+  const attribute=steps.at(-1)?.startsWith('@')?steps.pop()?.slice(1):undefined;
   if(descendants&&steps.length!==1)return fail('unsupported-path');
   if(!steps.length||attribute!==undefined&&!/^[A-Za-z_][\w.-]*$/u.test(attribute))return fail('unsupported-path');
   try{
     const doc=parseOoxmlXml(xml,'local formula');
     let nodes:ElementNode[]=[documentElement(doc as Parameters<typeof documentElement>[0])];
     if(descendants){
-      const tag=steps[0]!;
+      const tag=itemAt(steps, 0);
       if(!/^[A-Za-z_][\w.-]*$/u.test(tag))return fail('unsupported-path');
-      const stack=[nodes[0]!];
+      const stack=[itemAt(nodes, 0)];
       nodes=[];
       while(stack.length){
-        const node=stack.pop()!;
+        const node=stack.pop();
+        if (!node) break;
         if(!node.name.namespaceUri&&node.name.localName===tag)nodes.push(node);
         if(nodes.length>4096)return fail('result-limit');
         for(let i=node.children.length-1;i>=0;i--){
-          const child=node.children[i]!;
+          const child=itemAt(node.children, i);
           if(child.kind==='element')stack.push(child);
         }
       }

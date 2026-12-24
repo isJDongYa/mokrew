@@ -1,3 +1,5 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import { isList } from '../spreadsheet/array.js';
 import { NumericSum } from './accumulator.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
@@ -21,7 +23,7 @@ type StyleSheet = {
 const inheritedColumnStyles = new WeakMap<StyleSheet,Int32Array>();
 
 export function selectionRanges(value: unknown): Range[] {
-  if (!Array.isArray(value) || !value.length || value.length > 64) throw new RangeError('Invalid spreadsheet selection');
+  if (!isList(value) || !value.length || value.length > 64) throw new RangeError('Invalid spreadsheet selection');
   return value.map(ref => {
     const range = typeof ref === 'string' ? sheetRange(ref) : undefined;
     if (!range || range.sheet !== undefined) throw new RangeError('Invalid spreadsheet selection range');
@@ -73,15 +75,15 @@ export function xlsxPainterTargets(rows:readonly Row[],request:DocumentFields):{
 }
 
 /** Distinct existing text for the cell menu. This is independent of a validation rule. */
-export function xlsxColumnEntries(rows:readonly Row[], request:DocumentFields, tables:readonly unknown[]) {
+export function xlsxColumnEntries(rows:readonly Row[], request:DocumentFields, tables:readonly {range?:string;headerRowCount?:number;totalsRowCount?:number;totalsRowShown?:boolean}[]) {
   const cell=typeof request.cell==='string'?sheetAddress(request.cell):undefined;
   if(!cell)throw new RangeError('Invalid cell address');
   const {row,column}=cell;
   const entries=new Map<number,string>();
   let first=1,last:number=sheetLimits.rows;
   let contained=false;
-  for(const item of tables){
-    const table=item as {range?:string;headerRowCount?:number;totalsRowCount?:number;totalsRowShown?:boolean};
+  for(const table of tables){
+
     const area=table.range&&sheetRange(table.range);
     if(!area || row<area.start.row || row>area.end.row || column<area.start.column || column>area.end.column)continue;
     first=area.start.row+(table.headerRowCount??1);
@@ -276,8 +278,8 @@ function styleIndexesForSelection(sheet:StyleSheet,ranges:readonly Rectangle[]):
     }
     inheritedColumnStyles.set(sheet,columnStyles);
   }
-  const rowStyles = new Map(sheet.rows.filter(row=>row.customFormat && row.styleIndex!==undefined)
-    .map(({index,styleIndex})=>[index,styleIndex!]));
+  const rowStyles = new Map<number,number>();
+    for (const row of sheet.rows) if (row.customFormat && row.styleIndex!==undefined) rowStyles.set(row.index,row.styleIndex);
   for (const {start,end} of ranges) {
     let inheritedRows = end.row-start.row+1;
     const width = end.column-start.column+1;
@@ -356,8 +358,8 @@ export function locateXlsxSelection(rows: readonly Row[], axes: SheetAxes, reque
   const mode = request.mode;
   if (!['data','constants','formulas','blanks','visible','different-row','different-column'].includes(String(mode))) throw new RangeError('Invalid worksheet selection condition');
   const result: Range[] = [];
-  const types=Array.isArray(request.valueTypes)?request.valueTypes:request.valueType?[request.valueType]:[];
-  if(types.some(type=>!['number','text','boolean','error'].includes(type)))throw new RangeError('Invalid selection value type');
+  const types=isList(request.valueTypes)?request.valueTypes:request.valueType?[request.valueType]:[];
+  if(types.some(type=>typeof type!=='string'||!['number','text','boolean','error'].includes(type)))throw new RangeError('Invalid selection value type');
   const different=mode==='different-row'||mode==='different-column';
   const origin=typeof request.basis==='string'?sheetAddress(request.basis):undefined;
   const values=new Map<string,Value>();
@@ -417,9 +419,9 @@ export function locateXlsxSelection(rows: readonly Row[], axes: SheetAxes, reque
         previousRow=index+1;
       } else {
         for (let offset=0;offset<columns.length;) {
-          const first = columns[offset++]!;
+          const first = itemAt(columns, offset++);
           let last = first;
-          while (columns[offset]===last+1) last=columns[offset++]!;
+          while (columns[offset]===last+1) last=itemAt(columns, offset++);
           add(index,index,first,last);
         }
       }

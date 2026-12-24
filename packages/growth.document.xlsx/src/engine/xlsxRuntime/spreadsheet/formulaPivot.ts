@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { verifiedCompactRows } from '../compatibility/compactRows.js';
 import { cacheItem, type PivotValue, type CacheField, type TableField, type Axis, type Area, type Sheet,
@@ -22,10 +23,11 @@ function findTable(catalog: Catalog, sheets: Iterable<Sheet>, areas: readonly Ar
     const overlaps = (area: Area, top: number, left: number, bottom: number, right: number) =>
       area.sheetId === sheetId && area.top <= bottom && area.bottom >= top && area.left <= right && area.right >= left;
     const first = range.start;
+    const location = table.location;
     const hasPage = (table.location.rowPageCount ?? 0) > 0 && (table.pageFields?.length ?? 0) > 0;
     const isInside = areas.some(area => overlaps(area, first.row, first.column, range.end.row, range.end.column)
-      || hasPage && overlaps(area, Math.max(1, first.row - (table.location!.rowPageCount ?? 0) - 1), first.column,
-        first.row - 2, first.column + 2 * (table.location!.columnPageCount ?? 1) - 1));
+      || hasPage && overlaps(area, Math.max(1, first.row - (location.rowPageCount ?? 0) - 1), first.column,
+        first.row - 2, first.column + 2 * (location.columnPageCount ?? 1) - 1));
     if (isInside) return { table: { ...table, location: table.location }, sheetId, range };
   }
 }
@@ -129,5 +131,5 @@ export function resolveXlsxPivotResult(catalog: Catalog | undefined, sheets: Ite
   const eligibleRows = candidates(rows, rowTests, fieldOnRows, range.end.row - firstRow);
   const eligibleColumns = candidates(columns, colTests, !fieldOnRows, range.end.column - firstColumn);
   if (eligibleRows.length !== 1 || eligibleColumns.length !== 1) return;
-  return { sheetId, row: firstRow + eligibleRows[0]!.position, column: firstColumn + eligibleColumns[0]!.position };
+  return { sheetId, row: firstRow + itemAt(eligibleRows, 0).position, column: firstColumn + itemAt(eligibleColumns, 0).position };
 }

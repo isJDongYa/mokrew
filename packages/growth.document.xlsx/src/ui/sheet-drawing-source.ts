@@ -2,13 +2,13 @@ import {paintPictureColors} from './sheet-picture-bitmap.js';
 import { shapePreview } from './sheet-shape-preview.js';
 import { element } from '@mokrew/workbench/ui/elements';
 import { renderWordArt } from '@mokrew/document/ui/word-art';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 
 type Fields = Record<string, unknown>;
 type GroupCanvas = { x: number; y: number; width: number; height: number };
 
 function applyEffects(node:HTMLElement,source:Fields) {
-  const filter=[];
+  const filter: string[]=[];
   for(const item of records(source.effects)){
     const size=Math.max(0,Math.min(100,numeric(item.amount))),color=stringValue(item.color)||'#31465b';
     if(item.kind==='outerShdw'){
@@ -249,7 +249,8 @@ export function installSheetPictureHitTest(node:HTMLElement,image:HTMLImageEleme
   const addHitArea = () => {
     if(!image.complete){image.addEventListener('load',addHitArea,{once:true});return}
     if (!image.naturalWidth || !image.naturalHeight || !node.contains(image)) return;
-    const picture = image.parentElement!;
+    const picture = image.parentElement;
+    if(!picture)return;
     const {naturalWidth,naturalHeight} = image;
     const scale = Math.min(1,128/Math.max(naturalWidth,naturalHeight));
     const canvas = document.createElement('canvas');
@@ -266,7 +267,7 @@ export function installSheetPictureHitTest(node:HTMLElement,image:HTMLImageEleme
     let previous = new Map<string,typeof rectangles[number]>();
     for (let y=0;y<height;y++) {
       const runs = new Map<string,typeof rectangles[number]>();
-      const visible = (x:number) => pixels[(y*width+x)*4+3]!>8;
+      const visible = (x:number) => itemAt(pixels, (y*width+x)*4+3)>8;
       for (let x=0;x<width;) {
         if (!visible(x)) { x++; continue }
         const left = x++;

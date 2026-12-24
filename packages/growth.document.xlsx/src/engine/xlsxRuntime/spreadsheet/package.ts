@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxPackageInspection, XlsxSheetKind } from './spreadsheetTypes.js';
 import type {
   OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship, OoxmlXmlDocument, OoxmlXmlElement,
@@ -29,6 +30,9 @@ const workbookIdentities = Object.freeze({
     'application/vnd.ms-excel.template.macroEnabled.main+xml': 'xltm',
     'application/vnd.ms-excel.sheet.binary.macroEnabled.main': 'xlsb',
 });
+function isWorkbookType(value:string|undefined):value is keyof typeof workbookIdentities {
+    return value!==undefined && Object.hasOwn(workbookIdentities,value);
+}
 const TRANSITIONAL_PROFILE: XlsxNamespaceProfile = Object.freeze({
     conformance: 'transitional',
     spreadsheetml: OOXML_NAMESPACE.spreadsheetml,
@@ -53,7 +57,8 @@ export function resolveXlsxWorkbookPart(entries: OoxmlArchiveEntries, packageMod
         ],
         contentTypes: Object.keys(workbookIdentities),
     }, model);
-    if (workbookIdentities[ooxmlContentTypeForPart(model.contentTypes, part)! as keyof typeof workbookIdentities] === 'xlsb') {
+    const type = ooxmlContentTypeForPart(model.contentTypes, part);
+    if (isWorkbookType(type) && workbookIdentities[type] === 'xlsb') {
         throw new Error(`此包的工作簿主部件 ${part} 使用 XLSB 二进制格式，请在 Excel 中另存为 XLSX。`);
     }
     return part;
@@ -70,7 +75,9 @@ export function inspectXlsxPackage(entries: OoxmlArchiveEntries, packageModel?: 
         }
     }
     const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, workbookPart);
-    const identity = workbookIdentities[contentType! as keyof typeof workbookIdentities];
+    if (!isWorkbookType(contentType)) throw new Error('Missing XLSX workbook content type');
+    const identity = workbookIdentities[contentType];
+    if (identity==='xlsb') throw new Error('Unsupported XLSB workbook');
     const workbookDocument = readPart(workbookPart);
     const rawWorkbookRoot = documentRoot(workbookDocument, 'workbook', workbookPart);
     const profile = profileForWorkbook(rawWorkbookRoot, workbookPart);
@@ -95,7 +102,7 @@ export function inspectXlsxPackage(entries: OoxmlArchiveEntries, packageModel?: 
         const matches = relationships.filter((candidate) => candidate.id === relationshipId);
         if (matches.length !== 1)
             throw new Error(`XLSX sheet relationship is missing or duplicated: ${name}`);
-        const relationship = matches[0]!;
+        const relationship = itemAt(matches, 0);
         const kind = sheetKindForRelationship(relationship.type, profile, name);
         const partPath = requiredInternalPart(entries, relationship, `${kind} ${name}`);
         const grid = kind === 'worksheet' && indexedWorksheet(entries, partPath);
@@ -113,7 +120,7 @@ export function inspectXlsxPackage(entries: OoxmlArchiveEntries, packageModel?: 
     const calcChain = optionalRelatedPart(entries, readPart, relationships, profile, 'calcChain', 'calcChain', profile.spreadsheetml);
     const metadata = optionalRelatedPart(entries, readPart, relationships, profile, 'sheetMetadata', 'metadata', profile.spreadsheetml);
     return Object.freeze({
-        profile, identity: identity as XlsxPackageInspection['identity'], contentType: contentType!, documentProperties: packageModel.properties,
+        profile, identity, contentType, documentProperties: packageModel.properties,
         displayImages: readDisplayImages(entries,packageModel,relationships,profile,readPart),
         parts: Object.freeze({
             workbook: workbookPart,

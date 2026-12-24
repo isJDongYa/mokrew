@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import {gridPickButton} from './sheet-tool-controls.js';
 import {smartSplitControls} from './sheet-smart-split.js';
@@ -51,11 +52,11 @@ export function openSplitWizard(app:Workbench,sheetId:string,range:string,smart:
     element('span','',t('请选择最合适的文件类型','Choose the file type that best describes your data.')),delimited.field,fixed.field);
 
   const delimiterPanel=element('div','sheet-split-section sheet-split-delimiters');
-  const delimiters=[['\t',t('Tab键','Tab')],[';',t('分号','Semicolon')],[',',t('逗号','Comma')],[' ',t('空格','Space')],['',t('其他','Other')]]
-    .map(([sep,label])=>({sep:sep!,...choice(label!,undefined,sep==='\t')}));
+  const delimiters=([['\t',t('Tab键','Tab')],[';',t('分号','Semicolon')],[',',t('逗号','Comma')],[' ',t('空格','Space')],['',t('其他','Other')]] as const)
+    .map(([sep,label])=>({sep:sep,...choice(label,undefined,sep==='\t')}));
   const other=input(t('自定义分隔符','Custom delimiter'));
   other.placeholder='';
-  const custom=delimiters.at(-1)!;
+  const custom=itemAt(delimiters,delimiters.length-1);
   custom.field.append(other);
   const qualifier=option(t('文本识别符号','Text qualifier'),[['"','"'],["'","'"],['none',t('无','None')]],'"');
   const qualifierLabel=element('label','sheet-split-choice',t('文本识别符号','Text qualifier'));
@@ -70,16 +71,16 @@ export function openSplitWizard(app:Workbench,sheetId:string,range:string,smart:
   const cuts=input(t('断点位置','Column breaks'));
   lines.append(element('span','',t('断点位置','Column breaks')),cuts,button(t('清空分列线','Clear breaks'),()=>setCuts([])));
   const formats=element('div','sheet-split-section');
-  const types=[['auto',t('常规','General')],['text',t('文本','Text')],['date',t('日期','Date')],
+  const types: [string,string][]=[['auto',t('常规','General')],['text',t('文本','Text')],['date',t('日期','Date')],
     ['skip',smart?t('忽略此列（跳过）','Skip this column'):t('不导入此列（跳过）','Do not import column (skip)')],['number',t('数字','Number')],['logical',t('逻辑值','Logical')]];
-  const typeControls=types.map(([kind,label])=>({kind:kind!,...choice(label!,'splitFormat',kind==='auto')}));
+  const typeControls=types.map(([kind,label])=>({kind:kind,...choice(label,'splitFormat',kind==='auto')}));
   const dateOrder=option(t('日期顺序','Date order'),['YMD','MDY','DMY','YDM','MYD','DYM'].map(v=>[v,v]),'YMD');
-  typeControls.find(row=>row.kind==='date')!.field.append(dateOrder);
+  typeControls.find(row=>row.kind==='date')?.field.append(dateOrder);
   const formatOptions=element('div','sheet-split-formats');
   const trailing=choice(t(smart?'按负号追踪负数':'按负号跟踪负数','Trailing minus for negative numbers'),undefined,true);
   formatOptions.append(element('strong','',t(smart?'列数据类型及预览':'列数据类型','Column data format')),...typeControls.slice(0,4).map(row=>row.field));
   const absolute=(address:string)=>address.replace(/^([A-Z]+)([0-9]+)$/u,'=$$$1$$$2');
-  const destination=input(t('目标首格','Destination start'),absolute(range.split(':')[0]!));
+  const destination=input(t('目标首格','Destination start'),absolute(itemAt(range.split(':'), 0)));
   const output=element('div','sheet-split-line-input');
   output.append(destination,gridPickButton(app,panel,destination,pick,true));
   const options=element('div','sheet-split-section');
@@ -109,7 +110,7 @@ export function openSplitWizard(app:Workbench,sheetId:string,range:string,smart:
   const next=button(t('下一步','Next'),()=>go(step+1));
   const done=element('button','',t('完成','Finish'));
   done.type='submit';
-  done.setAttribute('aria-label',done.textContent!);
+  done.setAttribute('aria-label',done.textContent);
   actions.append(button(t('取消','Cancel'),()=>app.popups.close(true)),back,next,done);
   form.append(instructions,method,delimiterPanel,lines,formats,sourceRow,heading,preview,status,actions);
   panel.dataset.smart=String(smart);
@@ -118,7 +119,7 @@ export function openSplitWizard(app:Workbench,sheetId:string,range:string,smart:
   if(smartControls){
     form.prepend(smartControls.root);
     form.insertBefore(autoHint,status);
-    actions.append(actions.firstChild!);
+    if(actions.firstChild)actions.append(actions.firstChild);
   }
   panel.append(title,form,confirmation);
   panel.setAttribute('role','dialog');
@@ -333,7 +334,7 @@ export function openSplitWizard(app:Workbench,sheetId:string,range:string,smart:
   other.oninput=()=>{custom.control.checked=true;update()};
   cuts.oninput=update;
   source.oninput=()=>{
-    const first=normalize(source.value).split(':')[0]!;
+    const first=itemAt(normalize(source.value).split(':'), 0);
     if(sheetAddress(first))destination.value=absolute(first);
     raw=undefined;
     update();

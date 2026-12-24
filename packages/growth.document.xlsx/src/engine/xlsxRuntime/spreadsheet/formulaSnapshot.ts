@@ -1,3 +1,4 @@
+import { isList } from './array.js';
 import { formulaRestricted } from '../ast/protectionView.js';
 import { calculateXlsxModel } from './formulaCalculation.js';
 import type { XlsxFormulaEnvironment } from './formulaInformation.js';
@@ -9,7 +10,7 @@ import type { XlsxFormulaEnvironment } from './formulaInformation.js';
 export function manualCalculationPending(ast:object, calculation?:{mode?:string;calculationCompleted?:boolean}, sheetId?:string) {
   if (calculation?.mode !== 'manual' || calculation.calculationCompleted !== false) return false;
   if ('localManualPass' in ast && ast.localManualPass === true) return false;
-  return !(sheetId && 'localManualSheets' in ast && Array.isArray(ast.localManualSheets) && ast.localManualSheets.includes(sheetId));
+  return !(sheetId && 'localManualSheets' in ast && isList(ast.localManualSheets) && ast.localManualSheets.includes(sheetId));
 }
 
 interface SnapshotSource {
@@ -47,7 +48,7 @@ export function formulaSnapshot(ast:SnapshotSource, formulaEnvironment?:XlsxForm
 }
 
 export function formulaIssue(snapshot:Result, key:string, sheets:ReadonlyMap<string,{name?:string}>):FormulaIssue|undefined {
-  const detail = snapshot.unavailableDetails.get(key) as Reason|undefined;
+  const detail = snapshot.unavailableDetails.get(key);
   if (!detail) return;
   function label(address:string) {
     const split=address.lastIndexOf('!');

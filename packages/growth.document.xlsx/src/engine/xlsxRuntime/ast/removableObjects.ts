@@ -1,3 +1,5 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import { isList } from '../spreadsheet/array.js';
 import type { OoxmlXmlElement, OoxmlXmlDocument } from '@mokrew/document/opc/ooxml/index';
 import { sheetAxes,sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -18,7 +20,7 @@ export function embeddedShapes(tree?:OoxmlXmlDocument){
     if(!['oleObject','control'].includes(element.name.localName))return;
     const id=Number(getOoxmlAttribute(element,'','shapeId'));
     if(!shapes.has(id))shapes.set(id,[]);
-    shapes.get(id)!.push(element);
+    shapes.get(id)?.push(element);
   });
   return shapes;
 }
@@ -35,8 +37,8 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:OoxmlXmlDo
   const ns=OOXML_NAMESPACE.spreadsheetml,r=OOXML_NAMESPACE.relationshipAttributes;
   const root=firstOoxmlElement(sheetTree,ns,'worksheet');
   if(!root||childOoxmlElements(root,ns,'oleObjects').length!==1||childOoxmlElements(root,ns,'drawing').length!==1)return;
-  const container=firstOoxmlElement(root,ns,'oleObjects'),object=objects[0]!;
-  if(!childOoxmlElements(container!,ns,'oleObject').includes(object)||
+  const container=firstOoxmlElement(root,ns,'oleObjects'),object=itemAt(objects, 0);
+  if(!container || !childOoxmlElements(container,ns,'oleObject').includes(object)||
     getOoxmlAttribute(object,'','progId')!=='Package'||getOoxmlAttribute(object,'','link')!==undefined||
     !['0','false',undefined].includes(getOoxmlAttribute(object,'','autoLoad')))return;
   const props=firstOoxmlElement(object,ns,'objectPr');
@@ -71,7 +73,7 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:OoxmlXmlDo
     if(!drawing)return;
     const ids=findOoxmlElements(drawing,xdr,'cNvPr').filter(el=>Number(getOoxmlAttribute(el,'','id'))===numericId);
     if(ids.length!==1)return;
-    const anchor=childOoxmlElements(drawing,xdr,undefined).find(el=>findOoxmlElements(el,xdr,'cNvPr').includes(ids[0]!));
+    const anchor=childOoxmlElements(drawing,xdr,undefined).find(el=>findOoxmlElements(el,xdr,'cNvPr').includes(itemAt(ids, 0)));
     if(!anchor||!['oneCellAnchor','twoCellAnchor','absoluteAnchor'].includes(anchor.name.localName)||
       findOoxmlElements(anchor,xdr,'cNvPr').length!==1||!firstOoxmlElement(anchor,xdr,'pic'))return;
     if(refs(anchor).length!==1)return;
@@ -83,7 +85,7 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:OoxmlXmlDo
 // execute an embedded object, and never delete its preview as a normal image.
 export function removableObjects(ast:Workbook,request:{sheetId:string;ranges:string[];floatingOnly?:boolean}){
   const sheet=ast.worksheets.get(request.sheetId);
-  if(!sheet||sheet.opaqueSource||!Array.isArray(request.ranges)||!request.ranges.length)
+  if(!sheet||sheet.opaqueSource||!isList(request.ranges)||!request.ranges.length)
     throw new Error('请选择工作表内的区域');
   const areas=request.ranges.map(ref=>{
     const area=sheetRange(ref);
@@ -124,7 +126,7 @@ export function removableObjects(ast:Workbook,request:{sheetId:string;ranges:str
   const visited=new Set<string>();
   for(const {start,end} of areas){
     for(let index=cellOffset(sheet.cells,start);index<sheet.cells.length;index++){
-      const cell=sheet.cells[index]!;
+      const cell=itemAt(sheet.cells, index);
       if(cell.row>end.row)break;
       if(cell.column<start.column||cell.column>end.column||visited.has(cell.reference))continue;
       const image=cell.metadata?.richValue?.localImage??cell.displayImage?.picture;

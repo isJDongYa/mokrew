@@ -12,7 +12,7 @@ function area(ast:Omit<XlsxReadAst, "kind">, owner:string, address:string) {
   const range=typeof address==='string' && sheetRange(address);
   if (!range) return;
   const sheet=range.sheet===undefined ? ast.worksheets.get(owner) :
-    [...ast.worksheets.values()].find(item=>item.name.toLowerCase()===range.sheet!.toLowerCase());
+    [...ast.worksheets.values()].find(item=>item.name.toLowerCase()===range.sheet?.toLowerCase());
   if (!sheet || sheet.pages || sheet.opaqueSource) return;
   const {start,end}=range;
   const prefix=sheet.id===owner?'':"'" + sheet.name.replaceAll("'","''") + "'!";
@@ -99,13 +99,13 @@ export function bindXlsxControlState(ast:Omit<XlsxReadAst, "kind"> & {conditiona
 // This pass follows recalculation once for the whole transaction. It only refreshes
 // cached control properties, never writes back to a source cell or evaluates a macro.
 export function changedXlsxFormControls(before:XlsxReadAst,after:XlsxReadAst) {
-  const changes=[];
+  const changes: Array<{sheetId:string;controlId:string;checked?:boolean;value?:number;items?:string[]}>=[];
   for (const owner of after.worksheets.values()) {
     for (const drawing of owner.drawings??[]) {
       const control=drawing.control as Control | undefined;
       if (!control || control.readOnly) continue;
       const {linkedCell,inputRange}=control;
-      let next,items;
+      let next: { checked: boolean; value?: undefined; } | { value: number; checked?: undefined; } | undefined,items: string[] | undefined;
       if (linkedCell) {
         const value=linkedValue(after,owner.id,linkedCell);
         if (value!==undefined && value!==linkedValue(before,owner.id,linkedCell)) {

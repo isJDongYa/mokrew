@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxFormulaGridMutation, XlsxFormulaGridRewriteOptions } from './spreadsheetTypes.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { rewriteXlsxFormulaGridReferences } from './formulaReferences.js';
@@ -64,7 +65,7 @@ export function transformXlsxGridInterval(start: number, end: number, mutation: 
             .filter(edge => edge >= start && edge <= end + 1).sort((left, right) => left - right);
         const spans = edges.slice(0, -1).map((edge,index) => {
             const first = reorderedCoordinate(edge,mutation);
-            return { start:first, end:first + edges[index + 1]! - edge - 1 };
+            return { start:first, end:first + itemAt(edges, index + 1) - edge - 1 };
         });
         const first = Math.min(...spans.map(span => span.start));
         const last = Math.max(...spans.map(span => span.end));
@@ -146,7 +147,8 @@ export function transformXlsxZeroBasedInterval(min: number, max: number, maximum
         throw new RangeError(`XLSX zero-based interval is invalid: ${min}:${max}/${maximum}`);
     if (mutation.mutation === 'move') {
         const interval = transformXlsxGridInterval(min + 1,max + 1,mutation);
-        return Object.freeze({ min:interval!.start - 1, max:interval!.end - 1 });
+        if (!interval) throw new RangeError('XLSX move deleted the entire interval');
+        return Object.freeze({ min:interval.start - 1, max:interval.end - 1 });
     }
     const start = mutation.start - 1;
     const fullTail = max === maximum;
@@ -176,7 +178,7 @@ export function validateXlsxGridMutation(mutation: XlsxFormulaGridMutation):asse
     if (!Number.isSafeInteger(mutation.start) || mutation.start < 1
         || !Number.isSafeInteger(mutation.count) || mutation.count < 1)
         throw new RangeError('XLSX grid mutation start and count must be positive safe integers');
-    if (mutation.mutation === 'move' && (!Number.isSafeInteger(mutation.before) || mutation.before! < 1))
+    if (mutation.mutation === 'move' && (mutation.before===undefined || !Number.isSafeInteger(mutation.before) || mutation.before < 1))
         throw new RangeError('XLSX grid move destination must be a positive safe integer');
 }
 

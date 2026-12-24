@@ -34,8 +34,8 @@ export type WorkbookCompatibilityAst = {
   }>;
 };
 
-const read = (node: unknown,key:string) => getOoxmlAttribute(node as OoxmlElementSource,'',key);
-const authored = (node: unknown,keys:readonly string[]) => keys.map(key=>[key,read(node,key)] as const);
+const read = (node: OoxmlElementSource | undefined,key:string) => getOoxmlAttribute(node,'',key);
+const authored = (node: OoxmlElementSource | undefined,keys:readonly string[]) => keys.map(key=>[key,read(node,key)] as const);
 
 export function inspectWorkbookCompatibilityLexicals(entries:Entries, relationships:readonly WorkbookPackageRelationship[],
   layout:Layout,profile:Profile,ast:WorkbookCompatibilityAst,signal?:AbortSignal):WorkbookCompatibilityLexical[] {
@@ -104,9 +104,9 @@ export function inspectWorkbookCompatibilityLexicals(entries:Entries, relationsh
     ],sheetNames.get(pivot.sourcePart),criterion.reference);
   }
   const chain = ast.workbook.calculationChain;
-  for (const item of chain?.cells ?? []) {
+  if (chain) for (const item of chain.cells) {
     signal?.throwIfAborted();
-    add('calculation-reference',chain!.partPath,'calcChain',[
+    add('calculation-reference',chain.partPath,'calcChain',[
       [item.referenceAttribute,item.cell],['l',item.newDependencyLevel],['s',item.childChain],
       ['t',item.newThread],['a',item.declaredArray ?? item.arrayFormula],
     ],ast.worksheets.get(item.sheetId)?.name,item.cell);
@@ -144,7 +144,7 @@ export function inspectWorkbookCompatibilityLexicals(entries:Entries, relationsh
         add('text-source',link.resolved,read(connection,'name')??'textPr',[
           ...authored(text,['sourceFile','fileType','characterSet','codePage','firstRow','prompt','delimited','decimal','thousands',
             'tab','space','comma','semicolon','consecutive','qualifier','delimiter']),
-          ...((fields&&childOoxmlElements(fields,ns,'textField'))??[]).map((field:unknown,index:number)=>
+          ...((fields&&childOoxmlElements(fields,ns,'textField'))??[]).map((field,index:number)=>
             ['textField '+(index+1),[read(field,'type'),read(field,'position')].filter(Boolean).join(' · ')] as const),
         ]);
       }

@@ -115,7 +115,7 @@ export function sheetDiagonalHeader(tools:OfficeTools, selected:()=>SheetSelecti
       event.preventDefault();
       if(ok.disabled)return;
       cancel.disabled=ok.disabled=true;
-      void apply().then(()=>dialog.close()).catch(error=>{
+      void apply().then(()=>dialog.close()).catch((error: unknown)=>{
         alert.textContent=error instanceof Error?error.message:String(error);
         cancel.disabled=ok.disabled=false;
       });

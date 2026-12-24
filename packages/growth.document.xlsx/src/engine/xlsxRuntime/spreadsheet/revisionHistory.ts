@@ -84,10 +84,10 @@ function flag(value: string | undefined, fallback: boolean): boolean {
   return value === undefined ? fallback : value === '1' || value === 'true';
 }
 function child(element: XmlElement, namespace: string, name: string): XmlElement | undefined {
-  return firstOoxmlElement(element, namespace, name) as XmlElement | undefined;
+  return firstOoxmlElement(element, namespace, name);
 }
 function children(element: XmlElement, namespace: string, name?: string): XmlElement[] {
-  return childOoxmlElements(element, namespace, name) as XmlElement[];
+  return childOoxmlElements(element, namespace, name);
 }
 function text(element?: XmlElement): string | undefined {
   return element?.children.filter(node => node.kind === 'text' || node.kind === 'cdata').map(node => node.value ?? '').join('');

@@ -1,3 +1,5 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
   XlsxHeaderFooterContentEdit, XlsxHeaderFooterContentField, XlsxHeaderFooterContentModel,
@@ -208,7 +210,8 @@ export function parseXlsxHeaderFooterContent(raw: string): XlsxHeaderFooterConte
             continue;
         }
         if (/\d/u.test(code)) {
-            const match = /^\d+(?:\.\d+)?/u.exec(raw.slice(index + 1))!;
+            const match = /^\d+(?:\.\d+)?/u.exec(raw.slice(index + 1));
+            if (!match) throw new Error('XLSX header/footer font size is invalid');
             const points = Number(match[0]);
             if (!Number.isFinite(points))
                 throw new Error('XLSX header/footer font size is invalid');
@@ -218,19 +221,19 @@ export function parseXlsxHeaderFooterContent(raw: string): XlsxHeaderFooterConte
         }
         if (code === 'K') {
             const payload = raw.slice(index + 2);
-            const rgb = /^([0-9A-Fa-f]{6})/u.exec(payload)!;
+            const rgb = /^([0-9A-Fa-f]{6})/u.exec(payload);
             const theme = /^([0-9A-Fa-f]{2})([+-][0-9A-Fa-f]{3,4})/u.exec(payload);
             if (!rgb && !theme)
                 throw new Error('XLSX header/footer color code is invalid');
             if (theme) {
                 section.tokens.push(Object.freeze({
-                    kind: 'color', color: Object.freeze({ kind: 'theme', theme: theme[1]!.toUpperCase(), tint: theme[2]!.toUpperCase() }),
+                    kind: 'color', color: Object.freeze({ kind: 'theme', theme: itemAt(theme,1).toUpperCase(), tint: itemAt(theme,2).toUpperCase() }),
                 }));
                 index += 2 + theme[0].length;
             }
-            else {
+            else if (rgb) {
                 section.tokens.push(Object.freeze({
-                    kind: 'color', color: Object.freeze({ kind: 'rgb', rgb: rgb[1]!.toUpperCase() }),
+                    kind: 'color', color: Object.freeze({ kind: 'rgb', rgb: itemAt(rgb,1).toUpperCase() }),
                 }));
                 index += 2 + rgb[0].length;
             }
@@ -316,10 +319,10 @@ export function buildXlsxHeaderFooterElement(prefix: string, namespaceUri: strin
     for (const [field, attribute] of [
         ['differentOddEven', 'differentOddEven'], ['differentFirst', 'differentFirst'],
         ['scaleWithDocument', 'scaleWithDoc'], ['alignWithMargins', 'alignWithMargins'],
-    ]) {
-        const value = edit[field! as keyof typeof edit];
+    ] as const) {
+        const value = edit[field];
         if (value !== undefined)
-            setOoxmlAttribute(element, ooxmlName('', attribute!, ''), value ? '1' : '0');
+            setOoxmlAttribute(element, ooxmlName('', attribute, ''), value ? '1' : '0');
     }
     for (const field of HEADER_FOOTER_CONTENT_FIELDS) {
         const value = edit[field];
@@ -470,11 +473,11 @@ function setHeaderFooter(root: OoxmlXmlElement, namespaceUri: string, edit: Xlsx
         ['differentFirst', 'differentFirst'],
         ['scaleWithDocument', 'scaleWithDoc'],
         ['alignWithMargins', 'alignWithMargins'],
-    ];
+    ] as const;
     for (const [field, attribute] of booleanFields) {
-        const value = edit[field! as keyof typeof edit];
+        const value = edit[field];
         if (value !== undefined)
-            setOoxmlAttribute(element, ooxmlName('', attribute!, ''), value ? '1' : '0');
+            setOoxmlAttribute(element, ooxmlName('', attribute, ''), value ? '1' : '0');
     }
     for (const field of HEADER_FOOTER_CONTENT_FIELDS) {
         const value = edit[field];
@@ -529,8 +532,8 @@ function serializeXlsxHeaderFooterContent(edit: XlsxHeaderFooterContentEdit): st
     if (!isList(sections))
         throw new TypeError('XLSX header/footer sections must be an array');
     return sections.map((section) => {
-        const prefix = HEADER_FOOTER_CODE_BY_POSITION[section.position as keyof typeof HEADER_FOOTER_CODE_BY_POSITION];
-        if (!prefix || !Array.isArray(section.tokens))
+        const prefix = HEADER_FOOTER_CODE_BY_POSITION[section.position];
+        if (!prefix || !isList(section.tokens))
             throw new TypeError('XLSX header/footer section is invalid');
         return `&${prefix}${section.tokens.map(serializeHeaderFooterToken).join('')}`;
     }).join('');
@@ -584,10 +587,10 @@ function serializeHeaderFooterToken(token: XlsxHeaderFooterToken): string {
 }
 function insertWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, kind: XlsxWorksheetChildKind): OoxmlXmlElement {
     const element = ooxmlElement(ooxmlName(root.name.prefix, kind, namespaceUri));
-    const desiredOrder = xlsxWorksheetChildOrder(kind);
+    const desiredOrder = requireWorksheetChildOrder(kind);
     const insertionIndex = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desiredOrder);
     root.children.splice(insertionIndex >= 0 ? insertionIndex : root.children.length, 0, element);
     return element;
 }

@@ -81,7 +81,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     if (!bytes) return;
     const source = decodeOoxmlXmlSource(bytes);
     const locations = new WeakMap<XmlElement,{ start: number; end: number }>();
-    const native = parseOoxmlXml(source,part,{ locations }) as { children: XmlNode[] };
+    const native = parseOoxmlXml(source,part,{ locations });
     const contents = native.children.find(node => isElement(node) && node.name.namespaceUri === ns && node.name.localName === 'MapInfo');
     if (!contents || !isElement(contents)) return;
     for (const map of kids(contents,'Map')) {
@@ -89,7 +89,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         connection:attr(map,'ID'), detail:[attr(map,'SchemaID'),attr(contents,'SelectionNamespaces')].filter((value): value is string => value !== undefined) });
     }
     for (const schema of kids(contents,'Schema')) {
-      const element = childOoxmlElements(schema,schemaNamespace,'schema')[0] as XmlElement | undefined;
+      const element = childOoxmlElements(schema,schemaNamespace,'schema')[0];
       const location = element && locations.get(element);
       const xml = location ? source.slice(location.start,location.end) : undefined;
       rows.push({ kind:'xml-schema',part,title:attr(schema,'ID') ?? part,target:attr(schema,'SchemaRef'),
@@ -109,8 +109,9 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         visitXlsxFormula(expression,item => {
           if (item.kind !== 'call' || item.name !== 'SUBTOTAL' || !item.arguments?.length) return;
           const [method,...input] = item.arguments;
+          if (!method) return;
           rows.push({ kind:'subtotal',part,title:'SUBTOTAL',sheet:sheet.name,reference:destination,
-            dataType:serializeXlsxFormula(method!),detail:input.map(argument => serializeXlsxFormula(argument)) });
+            dataType:serializeXlsxFormula(method),detail:input.map(argument => serializeXlsxFormula(argument)) });
         });
       };
       for (const row of kids(child(contents,'sheetData'),'row')) {
@@ -127,9 +128,9 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         });
         rows.push({ kind:'consolidation',part,title:attr(consolidation,'function') ?? 'sum',sheet:sheet.name,detail });
       }
-      const scenarios = parseXlsxScenarios(child(contents,'scenarios') as OoxmlXmlElement,ns,part) as {
-        summaryRanges: readonly string[]; items: readonly { name: string; inputs: readonly { reference: string; value: string; deleted: boolean; undone: boolean }[] }[];
-      } | undefined;
+      const scenarios = parseXlsxScenarios(child(contents,'scenarios') as OoxmlXmlElement,ns,part)
+
+;
       for (const scenario of scenarios?.items ?? []) {
         rows.push({ kind:'scenario',part,title:scenario.name,sheet:sheet.name,reference:scenarios?.summaryRanges.join(' '),
           detail:scenario.inputs.filter(item => !item.deleted && !item.undone).map(item => item.reference + ' · ' + item.value) });
@@ -228,11 +229,11 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     if (link.type === role('customXml')) {
       const bytes = entries.get(part);
       const source = bytes && decodeOoxmlXmlSource(bytes);
-      if (source?.includes(mashupNamespace)) {
+      if (bytes && source?.includes(mashupNamespace)) {
         const native = parseOoxmlXml(source,part) as { children: XmlNode[] };
         const element = native.children.find(isElement);
         if (element?.name.namespaceUri === mashupNamespace && element.name.localName === 'DataMashup') {
-          rows.push({ kind:'power-query',part,title:'DataMashup',reference:attr(element,'sqmid'),bytes:bytes!.length });
+          rows.push({ kind:'power-query',part,title:'DataMashup',reference:attr(element,'sqmid'),bytes:bytes.length });
         }
       }
       continue;

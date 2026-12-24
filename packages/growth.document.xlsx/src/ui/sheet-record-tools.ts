@@ -1,7 +1,7 @@
 import type { SheetSelection } from './sheet-workbench.js';
 import type { RangePicker } from './sheet-page-setup.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 export function openRecordTools(app:Workbench, compare:boolean, sheets:Fields[], selection:SheetSelection, pick:RangePicker,
@@ -74,7 +74,7 @@ export function openRecordTools(app:Workbench, compare:boolean, sheets:Fields[],
     const output=element('output');
     function update(delta:number) {
       index=(index+delta+diffs.length)%diffs.length;
-      const item=diffs[index]!;
+      const item=itemAt(diffs, index);
       const value=(cell:unknown,f:unknown)=>f?'='+String(f):String(cell??'∅');
       const detail=item.kind==='left'?t('仅基准','Baseline only'):item.kind==='right'?t('仅对照','Comparison only'):t('不同','Different');
       output.textContent=(index+1)+' / '+diffs.length+' · '+detail+' · '+value(item.left,item.leftFormula)+' ↔ '+value(item.right,item.rightFormula);
@@ -89,7 +89,7 @@ export function openRecordTools(app:Workbench, compare:boolean, sheets:Fields[],
       if(!ref)return;
       if(root.matches(':modal')){root.close();root.show();root.classList.add('sheet-compare-floating')}
       visited=true;
-      locate(sources[i]!.sheet.value,ref);
+      locate(itemAt(sources, i).sheet.value,ref);
     }
     const left=button(t('定位基准','Locate baseline'),()=>go(0));
     const right=button(t('定位对照','Locate comparison'),()=>go(1));
@@ -112,7 +112,7 @@ export function openRecordTools(app:Workbench, compare:boolean, sheets:Fields[],
   const submit=button(t('追加到新表','Append to new sheet'),()=>{
     if (!plan || submit.disabled)return;
     submit.disabled=true;
-    void apply(plan).then(close).catch(reason=>{status.textContent=String(reason)});
+    void apply(plan).then(close).catch((reason: unknown)=>{status.textContent=String(reason)});
   },undefined,'primary-button');
   actions.append(button(t('关闭','Close'),close),button(t('预览','Preview'),()=>void preview()));
   root.append(element('strong','',title),body);

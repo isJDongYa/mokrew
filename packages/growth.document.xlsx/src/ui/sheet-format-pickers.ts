@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { readSheetSettings, isSheetRecord } from './sheet-inputs.js';
 import { sheetInstalledFonts, sheetFontMatch, sheetThemeFonts, sheetPinnedFonts } from './sheet-font-catalog.js';
 import { splitTool } from './sheet-style-actions.js';
@@ -168,7 +169,7 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
       if (event.isComposing) return;
       if (event.key==='ArrowRight' && spec.familyStyle && cursor>=0) {
         event.preventDefault();
-        openFamily(list.querySelectorAll<HTMLElement>('[role=option]')[cursor]!, choices[cursor]!);
+        openFamily(itemAt(list.querySelectorAll<HTMLElement>('[role=option]'), cursor), itemAt(choices, cursor));
       } else if (event.key==='ArrowDown' || event.key==='ArrowUp') {
         event.preventDefault();
         if (!choices.length) return;
@@ -305,7 +306,8 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
   const special:Color = fill ? {key:'none',label:tools.label(['无填充','No fill'])} :
     {key:'auto',label:tools.label(['自动','Automatic']),swatch:'#000000',source:{kind:'auto'}};
   const lastKey=palette.storage+':last-'+role+'-color';
-  let last=explicitColor(fill?'#FFFF00':'#FF0000')!;
+  let last=explicitColor(fill?'#FFFF00':'#FF0000');
+  if (!last) throw new Error('Invalid XLSX color');
   try {
     const saved = readSheetSettings(localStorage.getItem(lastKey));
     const {key, label, swatch, source} = saved;
@@ -324,7 +326,7 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
   const recent = ():Color[] => {
     try {
       const value:unknown = JSON.parse(localStorage.getItem(paletteKey) ?? '[]');
-      return Array.isArray(value) ? value.filter((hex):hex is string=>typeof hex==='string').flatMap(hex=>explicitColor(hex) ?? []).slice(0,10) : [];
+      return isList(value) ? value.filter((hex):hex is string=>typeof hex==='string').flatMap(hex=>explicitColor(hex) ?? []).slice(0,10) : [];
     } catch { return [] }
   };
   function open(): void {

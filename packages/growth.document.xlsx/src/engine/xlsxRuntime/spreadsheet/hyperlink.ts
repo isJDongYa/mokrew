@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxHyperlinkActivation, XlsxHyperlinkParseContext, XlsxWorksheetHyperlinkModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries, OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
@@ -47,7 +48,7 @@ export function parseXlsxWorksheetHyperlinks(entries: OoxmlArchiveEntries, conta
             if (relationship.type !== expectedType) {
                 throw new Error(`XLSX hyperlink relationship type is invalid: ${relationship.type}`);
             }
-            if (relationship.targetMode === 'Internal' && !entries.has(relationship.resolvedTarget.split('#', 1)[0]!))
+            if (relationship.targetMode === 'Internal' && !entries.has(itemAt(relationship.resolvedTarget.split('#', 1), 0)))
                 throw new Error(`XLSX internal hyperlink target is missing: ${relationshipId}`);
         }
         const location = optionalAttribute(element, 'location');
@@ -102,7 +103,7 @@ export function formulaXlsxHyperlink(target: string, sourcePath: string | undefi
         return location ? { kind: 'internal', location, activation: 'allowed' } : undefined;
     }
     const policy = classifyXlsxHyperlinkTarget(destination);
-    let localPath;
+    let localPath: string | undefined;
     if (policy.activation === 'confirmation-required') {
         try {
             if (policy.scheme === 'file') localPath = localHyperlink(destination);

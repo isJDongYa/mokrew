@@ -36,13 +36,15 @@ export function worksheetIcons(tools:OfficeTools,selected:Selection,disabled:boo
         for(const entry of icons){
           if(![zh,en,entry].join(' ').toLocaleLowerCase().includes(needle))continue;
           const [glyph,name,english]=entry.split(' ');
-          const label=tools.label([name!,english!]);
+          if(!glyph||!name||!english)continue;
+          const label=tools.label([name,english]);
           const canvas=element('canvas');
           canvas.width=canvas.height=192;
-          const brush=canvas.getContext('2d')!;
+          const brush=canvas.getContext('2d');
+          if(!brush)continue;
           brush.font='128px system-ui,"Apple Color Emoji","Segoe UI Emoji",sans-serif';
           brush.fillStyle='#286497';brush.textBaseline='middle';brush.textAlign='center';
-          brush.fillText(glyph!,96,96,176);
+          brush.fillText(glyph,96,96,176);
           const choice=button(label,()=>{
             tools.app.popups.close();
             tools.app.act(()=>tools.dispatch({kind:'sheet.addImage',sheetId:at.sheet,

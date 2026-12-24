@@ -181,7 +181,7 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
       if (font?.strike) swatch.style.textDecoration='line-through';
       if (rule.visual) swatch.append(conditionalSample(rule.visual));
       else swatch.textContent='AaBb 123';
-      const absolute=rule.ranges.map(ref=>ref.replace(/\$?([A-Za-z]+)\$?(\d+)/gu,(_,col,row)=>'$'+col+'$'+row));
+      const absolute=rule.ranges.map(ref=>ref.replace(/\$?([A-Za-z]+)\$?(\d+)/gu,(_,col: string,row: string)=>'$'+col+'$'+row));
       item.replaceChildren(element('span', '', String(rule.priority)), swatch, element('span', '', description),
         element('small', 'muted', '='+absolute.join(' ')));
       item.toggleAttribute('data-stop', rule.stopIfTrue);
@@ -209,7 +209,7 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
     if (pending) return;
     pending = true;
     refresh();
-    void apply(command).then(() => { if (panel.isConnected) app.popups.close(true) }).catch(error => {
+    void apply(command).then(() => { if (panel.isConnected) app.popups.close(true) }).catch((error: unknown) => {
       if (!panel.isConnected) return;
       pending = false;
       refresh();
@@ -265,7 +265,7 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
     underline.setAttribute('aria-label', underlineLabel);
     underline.append(new Option(label('保持', 'Keep'), ''), new Option(label('无', 'None'), 'none'),
       new Option(label('单线', 'Single'), 'single'), new Option(label('双线', 'Double'), 'double'));
-    underline.value = ['none','single','double'].includes(originalFont?.underline ?? '') ? originalFont!.underline! : '';
+    underline.value = ['none','single','double'].includes(originalFont?.underline ?? '') ? originalFont?.underline??'' : '';
     function checkbox(value: HTMLInputElement, display: string) {
       const line = element('label', 'sheet-conditional-checkbox');
       line.append(value, element('span', '', display));

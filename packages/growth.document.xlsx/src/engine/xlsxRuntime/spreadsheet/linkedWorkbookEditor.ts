@@ -1,3 +1,4 @@
+import { xlsxInlineText } from './richText.js';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { isAbsolute, resolve } from 'node:path';
@@ -20,8 +21,7 @@ type LinkSet = { sourcePart: string; relationships: readonly Link[] };
 type Name = { prefix: string; namespaceUri: string; localName: string; qualifiedName: string };
 type XmlText = { kind: 'text' | 'cdata'; value: string };
 type XmlElement = { kind: 'element'; name: Name; attributes: {name:Name;value:string}[]; children: (XmlElement | XmlText)[] };
-type Cell = { reference: string; row: number; column: number; content?: {kind: string;value?: unknown;
-  index?: number; iso?: string; code?: string} };
+type Cell = { reference: string; row: number; column: number; content?: import('./calculationTypes.js').CellContent };
 type Sheet = { id: string; name: string; partPath: string; cells: readonly Cell[]; opaqueSource?: boolean;
   tables?: readonly { id: string; partPath: string }[] };
 type SourceWorkbook = { worksheets: ReadonlyMap<string,Sheet>; sharedStrings: readonly {text?:string}[];
@@ -33,7 +33,7 @@ const maxWorkbookBytes = 20 * 1024 * 1024;
 const maxInitialValues = 20_000;
 
 const attr = (node: XmlElement|undefined,name: string,namespace = '') =>
-  getOoxmlAttribute(node,namespace,name) as string|undefined;
+  getOoxmlAttribute(node,namespace,name);
 const children = (node: XmlElement|undefined,namespace: string,name: string): XmlElement[] => node ? childOoxmlElements(node,namespace,name) as XmlElement[] : [];
 const first = (node: XmlElement|undefined,namespace: string,name: string) => children(node,namespace,name)[0];
 const sameFile = (left: string,right: string) => resolve(left) === resolve(right);
@@ -66,8 +66,8 @@ function nativeCacheValue(cell: Cell,strings: readonly {text?:string}[],strict:b
   if (data.kind==='boolean') return {type:'b',text:data.value?'1':'0'};
   if (data.kind==='error' && data.code) return {type:'e',text:data.code};
   if (data.kind==='date' && data.iso) return {type:strict?'d':'str',text:data.iso};
-  const string = data.kind==='sharedString' ? strings[data.index!]?.text : data.kind==='inlineString'
-    ? (data.value as {text?:string})?.text : data.kind==='formulaString' ? data.value : undefined;
+  const string = data.kind==='sharedString' && data.index!==undefined ? strings[data.index]?.text : data.kind==='inlineString'
+    ? xlsxInlineText(data.value) : data.kind==='formulaString' ? data.value : undefined;
   return typeof string==='string' ? {type:'str',text:string} : undefined;
 }
 
@@ -160,7 +160,7 @@ function refreshWorkbookCache(book: XmlElement,upstream: SourceWorkbook,strict:b
     data.children=data.children.filter(node=>node.kind!=='element'||!emptyRows.has(node));
     for (const [,row] of [...byRow].sort(([a],[b])=>a-b)) {
       row.children.sort((a,b)=>a.kind==='element'&&b.kind==='element'
-        ? parseXlsxCellReference(attr(a,'r')!).column - parseXlsxCellReference(attr(b,'r')!).column : 0);
+        ? parseXlsxCellReference(attr(a,'r')??'').column - parseXlsxCellReference(attr(b,'r')??'').column : 0);
       data.children.push(row);
     }
     if (!saved) current.children.push(data);
@@ -176,13 +176,13 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
     throw new Error('The external workbook link is not registered in this workbook');
   const pkg = readXlsxPackageGraph(entries);
   const {profile} = inspectXlsxPackage(entries,pkg);
-  const ns = profile.spreadsheetml as string;
+  const ns = profile.spreadsheetml;
   const document = readXlsxPartTree(entries, part);
   const root = firstOoxmlElement(document,ns,'externalLink') as XmlElement|undefined;
   const book = first(root,ns,'externalBook');
   const id = attr(book,'id',profile.relationshipAttributes);
   const type = profile.documentRelationships+'/externalLinkPath';
-  const relationship = links(pkg.relationshipSets as readonly LinkSet[],part).find(item=>item.id===id&&(item.type===type||item.type===missingWorkbookPath)&&item.targetMode==='External');
+  const relationship = links(pkg.relationshipSets,part).find(item=>item.id===id&&(item.type===type||item.type===missingWorkbookPath)&&item.targetMode==='External');
   if (!book||!relationship) throw new Error('This link does not point to an external workbook');
   if (relationship.type===missingWorkbookPath && command.kind!=='workbook.replaceLinkedWorkbook')
     throw new Error('Missing link source. Select a replacement workbook first.');
@@ -195,7 +195,7 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
   if (command.kind==='workbook.replaceLinkedWorkbook') {
     if(selected.length!==names.size)throw new Error('Missing linked worksheet in replacement workbook');
     const target = pathToFileURL(upstream.path).href;
-    updateOoxmlRelationships(entries,part,{upsert:[{ id:id!,type,target,targetMode:'External' }]}, xlsxPartDrafts(entries));
+    updateOoxmlRelationships(entries,part,{upsert:[{ id:relationship.id,type,target,targetMode:'External' }]}, xlsxPartDrafts(entries));
     return;
   }
   const url = isAbsolute(relationship.target) ? pathToFileURL(relationship.target)
@@ -223,7 +223,7 @@ export function editLinkedQueryRange(entries: EntryMap, workbook: CurrentWorkboo
   const sheet = workbook.worksheets.get(sheetId);
   const pkg = readXlsxPackageGraph(entries);
   const {profile} = inspectXlsxPackage(entries,pkg);
-  const table = sheet?.tables?.find(table => links(pkg.relationshipSets as readonly LinkSet[],table.partPath).some(link =>
+  const table = sheet?.tables?.find(table => links(pkg.relationshipSets,table.partPath).some(link =>
     link.type===profile.documentRelationships+'/queryTable' && link.targetMode==='Internal' && link.resolvedTarget===part));
   if (!table) throw new Error('The query is not attached to a table on the selected worksheet');
   return applyXlsxUpdateTableEdit(entries,{sheetId,tableId:table.id,range});

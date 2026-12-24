@@ -47,7 +47,7 @@ export function commandReadPolicy(kind:string) {
 function validateFields(command:Record<string,unknown>) {
   const fail=(field:string):never=>{throw Object.assign(new TypeError('Invalid XLSX command field '+field),
     {code:'XLSX_INVALID_ARGUMENT',field,commandKind:command.kind})};
-  if(command.argumentProfile!==undefined || Array.isArray(command.requires)&&command.requires.includes('argumentProfiles'))
+  if(command.argumentProfile!==undefined || isList(command.requires)&&command.requires.includes('argumentProfiles'))
     checkArgumentProfile(command,fail);
   const conflicts: string[] = [];
   const inspect = (object:object, prefix:string) => {
@@ -71,10 +71,10 @@ function validateFields(command:Record<string,unknown>) {
   const scalar=(value:unknown)=>value===null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value);
   for (const key of ['sheet','sheetId','sourceSheetId','destinationSheetId','cell','startCell','destinationCell','sourceCell'])
     if (command[key]!==undefined) text(key);
-  const object=(value:unknown):value is Record<string,unknown>=>!!value && typeof value==='object' && !Array.isArray(value);
+  const object=(value:unknown):value is Record<string,unknown>=>!!value && typeof value==='object' && !isList(value);
   for(const key of ['hasHeader','caseSensitive','allowBlank','showErrorMessage','stopIfTrue'])
     if(command[key]!==undefined && typeof command[key]!=='boolean')fail(key);
-  if(command.preconditions!==undefined && (!Array.isArray(command.preconditions) || command.preconditions.length>1000 ||
+  if(command.preconditions!==undefined && (!isList(command.preconditions) || command.preconditions.length>1000 ||
       !command.preconditions.every(item=>object(item) && typeof item.sheetId==='string' && typeof item.cell==='string' &&
         (item.handle===undefined||typeof item.handle==='string') && (item.locator===undefined||typeof item.locator==='string') &&
         (item.exists===undefined||typeof item.exists==='boolean'))))fail('preconditions');
@@ -83,7 +83,7 @@ function validateFields(command:Record<string,unknown>) {
      command.formula.text!==undefined&&typeof command.formula.text!=='string'))fail('formula');
   switch(command.kind) {
     case 'document.batch':
-      if (!Array.isArray(command.commands)||!command.commands.length||command.commands.length>xlsxProtocol.limits.batch)fail('commands');
+      if (!isList(command.commands)||!command.commands.length||command.commands.length>xlsxProtocol.limits.batch)fail('commands');
       break;
     case 'sheet.setCell':
       text('cell');
@@ -91,7 +91,7 @@ function validateFields(command:Record<string,unknown>) {
       break;
     case 'sheet.setTypedCell':
       text('cell');
-      if (!command.content||typeof command.content!=='object'||Array.isArray(command.content))fail('content');
+      if (!command.content||typeof command.content!=='object'||isList(command.content))fail('content');
       break;
     case 'sheet.setRange':
       text('startCell');
@@ -150,7 +150,7 @@ export const xlsxCommands = Object.freeze([...new Set([
 export function checkXlsxProtocol(command:{kind?:unknown; commandVersion?:unknown; requires?:unknown; argumentProfile?:unknown}) {
   if (!command || typeof command.kind !== 'string') throw new TypeError('Invalid XLSX command');
   if (command.commandVersion !== undefined && command.commandVersion !== xlsxProtocol.commandVersion ||
-    command.requires !== undefined && (!Array.isArray(command.requires) ||
+    command.requires !== undefined && (!isList(command.requires) ||
       command.requires.some(x => typeof x !== 'string' || !features.includes(x)))) {
     throw Object.assign(new Error('Unsupported XLSX command version or required feature'), {code:'XLSX_UNSUPPORTED_PROTOCOL'});
   }

@@ -24,7 +24,7 @@ export function promotePagePart(path:string,pages:XlsxRowPages,signal?:AbortSign
     const row=el('row',{r:String(index),...(pages.hidden(index)?{hidden:'1'}:{})});
     for(const cell of pages.read(index)){
       const node=el('c',{r:cell.reference});
-      writeXlsxTypedCellContent(node as OoxmlXmlElement,ns,(cell.content??{kind:'blank'}) as Parameters<typeof writeXlsxTypedCellContent>[2],cell.formula as Parameters<typeof writeXlsxTypedCellContent>[3],'1900',cell.reference);
+      writeXlsxTypedCellContent(node as OoxmlXmlElement,ns,(cell.content??{kind:'blank'}),cell.formula,'1900',cell.reference);
       row.children.push(node);
     }
     data.children.push(row);

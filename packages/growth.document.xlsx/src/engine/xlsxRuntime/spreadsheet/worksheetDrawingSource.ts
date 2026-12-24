@@ -53,7 +53,7 @@ export function anchorNumber(raw: string | undefined, kind: 'index' | 'extent' |
   if (kind === 'offset') {
     const measure = /^(-?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/u.exec(token);
     if (measure) {
-      const emu = Number(measure[1]) * unitEmu.get(measure[2]!)!;
+      const emu = Number(measure[1]) * (unitEmu.get(measure[2]??'')??NaN);
       if (Number.isFinite(emu) && Math.abs(emu) <= Number.MAX_SAFE_INTEGER) return emu;
     }
   }

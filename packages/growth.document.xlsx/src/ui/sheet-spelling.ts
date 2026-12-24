@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { proofOptions, readProofing, validWord } from './sheet-proof-tools.js';
@@ -14,8 +15,9 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
   read:(after:number,signal:AbortSignal,all:boolean)=>Promise<SpellingPage>,
   write:(version:SpellingPage,corrections:Correction[])=>Promise<boolean>,
   locate:(cell:string)=>void):void {
-  const check=window.mokrew?.checkSpelling;
-  if (!check) return;
+  const hostCheck=window.mokrew?.checkSpelling;
+  if (!hostCheck) return;
+  const check=hostCheck;
   const label=(caption:Caption)=>officeLabel(app,caption);
   const title=label(['拼写检查','Spelling']);
   const panel=element('div','menu form-popover sheet-spelling');
@@ -134,7 +136,7 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
         for (let offset=0;offset<unknown.length;offset+=64) {
           request.signal.throwIfAborted();
           const batch=unknown.slice(offset,offset+64);
-          const findings=new Map((await check!(batch,canonical ?? '')).map(item=>[item.word,item.suggestions]));
+          const findings=new Map((await check(batch,canonical ?? '')).map(item=>[item.word,item.suggestions]));
           for (const word of batch) dictionary.set(word,findings.get(word) ?? null);
         }
         page.cells.forEach((cell,row)=>{
@@ -252,7 +254,7 @@ export function openSheetSpelling(app:Workbench,anchor:HTMLElement,ranges:readon
     }
     const corrections:Correction[]=[];
     for(const group of groups.values()){
-      const first=group[0]!;
+      const first=itemAt(group, 0);
       const edits=group.map(({start,word})=>({start,word,replacement:value}));
       let result=first.text;
       for(const {start,word} of edits.slice().reverse())result=result.slice(0,start)+value+result.slice(start+word.length);

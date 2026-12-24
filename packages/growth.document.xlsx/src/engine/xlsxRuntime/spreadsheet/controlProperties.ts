@@ -6,7 +6,7 @@ import { sheetRange, sheetColumn } from '@mokrew/document/sheet-layout';
 import type {OoxmlXmlElement as Element} from '@mokrew/document/opc/ooxml/index';
 const children=(node:Element|undefined,uri?:string,name?:string)=>node?childOoxmlElements(node,uri,name):[];
 const first=(node:Element|undefined,uri:string,name:string)=>node&&firstOoxmlElement(node,uri,name);
-const attr=(node:Element|undefined,name:string,uri='')=>getOoxmlAttribute(node,uri,name) as string|undefined;
+const attr=(node:Element|undefined,name:string,uri='')=>getOoxmlAttribute(node,uri,name);
 export { type Element as ControlElement, children as controlChildren, first as firstControl, attr as controlAttribute };
 export const propertyNamespace=ns.spreadsheet2010DataValidation;
 export const propertyMime='application/vnd.ms-excel.controlproperties+xml';
@@ -36,7 +36,7 @@ const enums:Record<string,readonly string[]>={
 };
 const bounded=['min','max','inc','page','dropLines'];
 export const editableFormTypes={checkbox:'CheckBox',label:'Label',group:'GBox',button:'Button',radio:'Radio',list:'List',combo:'Drop',scroll:'Scroll',spin:'Spin'} as const;
-const formKinds=new Map(Object.entries({...editableFormTypes,editBox:'EditBox',dialog:'Dialog'}).map(([kind,type])=>[type,kind] as [string,string]));
+const formKinds=new Map(Object.entries({...editableFormTypes,editBox:'EditBox',dialog:'Dialog'}).map(([kind,type])=>[type,kind]));
 
 function invalid(field:string):never {throw new Error('Invalid XLSX formControlPr '+field)}
 function number(raw:string|undefined,field:string,fallback?:number){
@@ -102,7 +102,7 @@ export function controlSettings(root:Element,presentation?:Element) {
   const selected=Number(options.sel??0);
   const tokens=attr(root,'multiSel')?.trim();
   if(tokens!==undefined&&selection!=='multi')invalid('multiSel');
-  const selectedIndices=tokens?tokens.split(',').map(token=>number(token,'multiSel')!):[];
+  const selectedIndices=tokens?tokens.split(',').map(token=>number(token,'multiSel')??0):[];
   if(selectedIndices.some(i=>i<1||i>count)||new Set(selectedIndices).size!==selectedIndices.length)invalid('multiSel');
   if(choice&&selected>count)invalid('sel');
   const linkedCell=(numeric||choice||flag)&&!multi?sourceLink:undefined;

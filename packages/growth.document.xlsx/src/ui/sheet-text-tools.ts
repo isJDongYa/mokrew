@@ -2,7 +2,7 @@ import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { diagnoseXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
 const partial = [['removeFirst','删除开头文本','Delete first characters'],['removeMid','删除中间文本','Delete middle characters'],
@@ -78,7 +78,7 @@ function transform(op:Kind, text:string, p:Settings):string|undefined {
     case 'flip': return [...text].map(c=>c===c.toUpperCase()?c.toLowerCase():c.toUpperCase()).join('');
     case 'zh': case 'en': {
       const [from,to] = op==='zh' ? [punctuation,wide] : [wide,punctuation];
-      return [...text].map(c=>to![from!.indexOf(c)]??c).join('');
+      return [...text].map(c=>to[from.indexOf(c)]??c).join('');
     }
     case 'trimStart': return text.trimStart();
     case 'trimEnd': return text.trimEnd();
@@ -145,7 +145,7 @@ export function planTextEdits(op:Kind, p:Settings, sheet:string, cells:Fields[],
     throw new Error(label('请至少选择一种字符','Select at least one character type'));
   if (!Number.isInteger(p.start) || p.start<1 || !Number.isInteger(p.count) || p.count<(op==='round'?0:1) || p.count>(op==='round'?15:32767))
     throw new Error(label('请输入有效的整数范围','Enter a valid whole number'));
-  const first=cells[0]!;
+  const first=itemAt(cells, 0);
   return cells.map(cell=>{
     const ref=sheetColumn(Number(cell.column))+cell.row;
     const target=destination?{row:destination.row+Number(cell.row)-Number(first.row),column:destination.column+Number(cell.column)-Number(first.column)}:undefined;
@@ -253,7 +253,7 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
     const select=(caption:string, options:string[][])=>{
       const el=element('select');
       el.setAttribute('aria-label',caption);
-      for (const [value,zh,en] of options) el.append(new Option(label(zh!,en!),value));
+      for (const [value,zh,en] of options) if(zh!==undefined && en!==undefined)el.append(new Option(label(zh,en),value));
       fields.append(field(caption,el));
       return el;
     };
@@ -280,10 +280,10 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
       const location=select(label('存放位置','Output'),[['source','替换源数据','Replace original'],['target','存放新位置','New location']]);
       add(destination);
       const update=()=>{
-        row.hidden=mode!.value!=='category';
+        row.hidden=mode?.value!=='category';
         destination.disabled=location.value==='source';
         destination.required=!destination.disabled;
-        destination.parentElement!.hidden=destination.disabled;
+        if(destination.parentElement)destination.parentElement.hidden=destination.disabled;
       };
       mode.onchange=location.onchange=update;
       update();
@@ -295,8 +295,9 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
       vertical=select(label('字符位置','Character position'),options);
       for(const [key,zh,en] of categories.slice(0,4)) scripts[key]=select(label(zh,en),[['','不变','Unchanged'],...options]);
       const update=()=>{
-        count.parentElement!.hidden=vertical!.parentElement!.hidden=mode!.value!=='tail';
-        for(const select of Object.values(scripts)) select.parentElement!.hidden=mode!.value!=='category';
+        if (!mode || !vertical) return;
+        for(const control of [count,vertical]) if(control.parentElement)control.parentElement.hidden=mode.value!=='tail';
+        for(const select of Object.values(scripts)) if(select.parentElement)select.parentElement.hidden=mode.value!=='category';
       };
       mode.onchange=update;
       update();
@@ -334,9 +335,10 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
             td.title=value;tr.append(td);
           }
           if(op==='script'&&row.commands.length){
-            const td=tr.lastElementChild!;
+            const td=tr.lastElementChild;
+            if(!td)return;
             td.replaceChildren();
-            for (const run of records(object(row.commands[0]!.item).runs)) {
+            for (const run of records(object(itemAt(row.commands, 0).item).runs)) {
               const alignment=object(run.properties).verticalAlignment;
               td.append(element(alignment==='subscript'?'sub':alignment==='superscript'?'sup':'span','',stringValue(run.text)));
             }
@@ -365,7 +367,8 @@ export function sheetTextTools(tools:OfficeTools,active:()=>SheetSelection,read:
           if(JSON.stringify(await snapshot(range))!==JSON.stringify(cells))
             throw new Error(label('数据已更改，请重新预览','Data changed. Preview again.'));
           if(!destination.disabled&&destination.value){
-            const start=sheetAddress(destination.value)!;
+            const start=sheetAddress(destination.value);
+            if (!start) throw new Error('Invalid worksheet text destination');
             const end=sheetColumn(start.column+bounds.end.column-bounds.start.column)+(start.row+bounds.end.row-bounds.start.row);
             const targets=await snapshot(destination.value.trim()+':'+end);
             const planned=new Set(commands.map(c=>c.cell));

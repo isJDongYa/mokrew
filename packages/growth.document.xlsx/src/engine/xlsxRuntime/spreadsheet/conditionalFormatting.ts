@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type { Threshold, Visual, VisualColor } from './linkedDataBars.js';
 import type {
@@ -55,7 +56,7 @@ export function parseXlsxWorksheetConditionalFormatting(root: OoxmlXmlElement, s
             || (child.name.localName !== 'cfRule' && child.name.localName !== 'extLst'))) {
             throw new Error('XLSX conditional formatting contains an unsupported child');
         }
-        if (extensionLists[0] && children.indexOf(extensionLists[0]) < children.indexOf(ruleElements.at(-1)!)) {
+        if (extensionLists[0] && children.indexOf(extensionLists[0]) < children.indexOf(itemAt(ruleElements,ruleElements.length-1))) {
             throw new Error('XLSX conditional formatting extLst must follow every cfRule');
         }
         const formattingRuleIds: string[] = [];
@@ -69,7 +70,7 @@ export function parseXlsxWorksheetConditionalFormatting(root: OoxmlXmlElement, s
             priorities.add(rule.priority);
             const linked = rule.visual?.kind === 'dataBar' && dataBarBinding(ruleElement, dataBars);
             rules.push(linked ? Object.freeze({ ...rule, linkedDataBarId: linked.id,
-                visual: effectiveDataBar(linked, rule.visual!) }) : rule);
+                visual: rule.visual ? effectiveDataBar(linked, rule.visual) : undefined }) : rule);
             formattingRuleIds.push(rule.id);
         }
         formattings.push(Object.freeze({
@@ -184,7 +185,7 @@ function parseRule(element: OoxmlXmlElement, context: {
     // CT_CfRule permits zero to three formula children before the
     // visual payload. Preserve those children for round-trips and shifts.
     if (visualChildren.length && formulas.length &&
-        childOoxmlElements(element)[formulas.length] !== visualChildren[0]!.child)
+        childOoxmlElements(element)[formulas.length] !== itemAt(visualChildren, 0).child)
         throw new Error('XLSX conditional formatting formulas must precede the visual payload');
     const visualRuleKind = visualChildren[0]?.kind;
     const visual = visualChildren[0]

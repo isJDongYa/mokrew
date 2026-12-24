@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { controlIdentifiers } from './revisionIdentifiers.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
@@ -14,7 +15,7 @@ const types=new Map([['application/vnd.ms-excel.timelinecache+xml','timelineCach
   ['application/vnd.ms-excel.timeline+xml','timelines']]);
 
 type Link={id:string;type:string;targetMode:string;resolvedTarget:string};
-type Graph={contentTypes:unknown;relationshipSets:readonly {sourcePart:string;relationships:readonly Link[]}[]};
+type Graph={contentTypes:OoxmlContentTypesModel;relationshipSets:readonly {sourcePart:string;relationships:readonly Link[]}[]};
 type Inspection={profile:{spreadsheetml:string;relationshipAttributes:string;documentRelationships:string};
   parts:{workbook:string;sheets:readonly {partPath:string;kind:string;relationshipId:string}[]}};
 type Cache={partPath:string;cacheId?:number;timelineData?:boolean;extensionCacheId?:number;source:{kind:string}};
@@ -33,6 +34,8 @@ function flag(path:string,node:Element,key:string){
   const value=attr(node,key);
   if(value!==undefined&&!['0','1','false','true'].includes(value.trim()))invalid(path,'invalid '+key);
 }
+function unique(path:string,node:Element,key:string):Element;
+function unique(path:string,node:Element,key:string,optional:boolean):Element|undefined;
 function unique(path:string,node:Element,key:string,optional=false) {
   const matches=children(node,key);
   if(matches.length>1||!optional&&!matches.length)invalid(path,'expected one '+key);
@@ -66,7 +69,7 @@ export function validateXlsxTimelineBindings(entries:ReadonlyMap<string,Uint8Arr
   const root=xml(workbook);
   const registered=new Map<string,string>();
   for(const path of entries.keys()){
-    const kind=types.get(ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)?.toLowerCase()??'');
+    const kind=types.get(ooxmlContentTypeForPart(graph.contentTypes,path)?.toLowerCase()??'');
     if(kind)registered.set(path,kind);
   }
   const rels=new Map(graph.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
@@ -135,7 +138,7 @@ export function validateXlsxTimelineBindings(entries:ReadonlyMap<string,Uint8Arr
       invalid(path,'missing date items');
     for(const candidate of fields){
       const group=standard(candidate,'fieldGroup')[0],range=standard(group,'rangePr')[0];
-      if(!group||!range||Number(attr(group,'base'))!==fields.indexOf(matches[0]!))continue;
+      if(!group||!range||Number(attr(group,'base'))!==fields.indexOf(itemAt(matches, 0)))continue;
       if(!levels.has(attr(range,'groupBy')??''))invalid(path,'invalid grouping level');
       for(const key of ['startDate','endDate'])if(attr(range,key)!==undefined&&!timelineDate(attr(range,key)))
         invalid(path,'invalid group '+key);
@@ -152,12 +155,12 @@ export function validateXlsxTimelineBindings(entries:ReadonlyMap<string,Uint8Arr
     const associated=names.filter(n=>fold(attr(n,'name'))===name&&attr(n,'localSheetId')===undefined);
     if(associated.length!==1||associated[0]?.children.map(n=>'value'in n?n.value:'').join('')!=='#N/A')
       invalid(path,'expected workbook defined name with #N/A');
-    const state=unique(path,part,'state')!;
+    const state=unique(path,part,'state');
     for(const key of ['minimalRefreshVersion','lastRefreshVersion'])uint(path,state,key);
     flag(path,state,'singleRangeFilterState');
     const filter=required(path,state,'filterType');
     if(!filterTypes.has(filter))invalid(path,'invalid filterType');
-    const dates=unique(path,state,'bounds')!;
+    const dates=unique(path,state,'bounds');
     const bounds=dateRange(path,dates);
     const selected=unique(path,state,'selection',true);
     if(selected){

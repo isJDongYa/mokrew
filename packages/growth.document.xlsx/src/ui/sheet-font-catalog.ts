@@ -1,3 +1,4 @@
+import { isList } from '@mokrew/contracts/field-values';
 import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -46,7 +47,7 @@ export function sheetPinnedFonts(key:string) {
   let pinned:string[]=[];
   try {
     const stored:unknown=JSON.parse(localStorage.getItem(key)??'[]');
-    if (Array.isArray(stored)) pinned=[...new Set(stored.filter((item:unknown):item is string=>typeof item==='string'&&item.length>0&&item.length<=255))];
+    if (isList(stored)) pinned=[...new Set(stored.filter((item:unknown):item is string=>typeof item==='string'&&item.length>0&&item.length<=255))];
   } catch { /* Session-only pins when storage is unavailable. */ }
   return { get:()=>pinned, toggle(name:string) {
     pinned=pinned.includes(name)?pinned.filter(entry=>entry!==name):[name,...pinned];

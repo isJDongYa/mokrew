@@ -42,10 +42,10 @@ export function openSheetFormulaFreeze(app:Workbench,anchor:HTMLElement,ranges:r
       body.append(row);
     }
     table.append(element('thead'),body);
-    table.tHead!.append(head);
+    table.createTHead().append(head);
     values.replaceChildren(table);
     commit.disabled=!result.values.length;
-  }).catch(error=>{
+  }).catch((error: unknown)=>{
     if(!controller.signal.aborted)status.textContent=error instanceof Error?error.message:String(error);
   });
 

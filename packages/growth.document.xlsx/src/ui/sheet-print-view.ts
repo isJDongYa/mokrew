@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isSheetRecord, recordsOf, textFields, numericFields, booleanFields, optionalText } from './sheet-inputs.js';
 import { intersectsSheetMerge, sheetColumn } from '@mokrew/document/sheet-layout';
 import type { SheetMerge } from '@mokrew/document/sheet-layout';
@@ -146,7 +147,7 @@ export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, st
           const room=(step:number,needed:number)=>{
             let span=0;
             for(let i=position+step;span<needed && i>=0 && i<page.columns.length;i+=step){
-              const next=page.columns[i]!;
+              const next=itemAt(page.columns, i);
               const neighbor=data.get(sheetColumn(next.index)+item.index);
               if(neighbor?.occupied || neighbor?.cellImage || merges.some(({merge})=>
                 intersectsSheetMerge(merge,item.index,next.index,item.index,next.index)))break;
@@ -248,7 +249,7 @@ export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, st
 
 function applyPrintGrayscale(surface: HTMLElement) {
   const colors = /#[\da-f]{8}\b|#[\da-f]{6}\b|#[\da-f]{3}\b|rgba?\(\s*(\d+)[, ]+\s*(\d+)[, ]+\s*(\d+)(?:\s*[,/]\s*([\d.]+))?\s*\)/giu;
-  const grayscale = (value: string): string => value.replace(colors, (match, first, second, third, opacity) => {
+  const grayscale = (value: string): string => value.replace(colors, (match, first: string, second: string, third: string, opacity: string | undefined) => {
     let channels = [Number(first), Number(second), Number(third)];
     let alpha = opacity === undefined ? 1 : Number(opacity);
     if (match.startsWith('#')) {
@@ -256,14 +257,14 @@ function applyPrintGrayscale(surface: HTMLElement) {
       channels = [0,2,4].map(offset => Number.parseInt(hex.slice(offset, offset + 2), 16));
       if (hex.length === 8) alpha = Number.parseInt(hex.slice(6), 16) / 255;
     }
-    const gray = Math.round(channels[0]! * .2126 + channels[1]! * .7152 + channels[2]! * .0722);
+    const gray = Math.round(itemAt(channels, 0) * .2126 + itemAt(channels, 1) * .7152 + itemAt(channels, 2) * .0722);
     return alpha < 1 ? `rgba(${gray}, ${gray}, ${gray}, ${alpha})` : `rgb(${gray}, ${gray}, ${gray})`;
   });
   for (const node of surface.querySelectorAll<HTMLElement | SVGElement>('[style], [stroke], [fill]')) {
     for (const property of Array.from(node.style).filter(name => /^(--worksheet-icon-color|color|background(?:-.+)?|border(?:-.+)?)$/u.test(name))) {
       const value = node.style.getPropertyValue(property);
       const tile = /^url\("data:image\/svg\+xml,(.+)"\)$/u.exec(value);
-      const mono = tile ? `url("data:image/svg+xml,${encodeURIComponent(grayscale(decodeURIComponent(tile[1]!)))}")` : grayscale(value);
+      const mono = tile ? `url("data:image/svg+xml,${encodeURIComponent(grayscale(decodeURIComponent(itemAt(tile,1))))}")` : grayscale(value);
       if (mono !== value) node.style.setProperty(property, mono);
     }
     for (const attribute of ['stroke', 'fill']) {
@@ -396,7 +397,8 @@ export async function mountSheetPrint(app: Workbench, viewport: HTMLElement, too
     }
     for (let index = low; index <= high; index++) {
       if (!active.has(index)) add(index);
-      const slot = active.get(index)!.slot;
+      const slot = active.get(index)?.slot;
+      if (!slot) continue;
       slot.style.width = initial.width * scale + 'px';
       slot.style.height = initial.height * scale + 'px';
       slot.style.top = (mode === 'single' ? 8 : (index - 1) * stride + 8) + 'px';

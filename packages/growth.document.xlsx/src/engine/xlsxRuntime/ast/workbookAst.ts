@@ -1,3 +1,4 @@
+import type { SpreadsheetSnapshot } from '../spreadsheet/spreadsheetTypes.js';
 import { isList } from '../spreadsheet/array.js';
 import { isGridVector } from './rowPages.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -36,19 +37,19 @@ function collectionView<K,V>(source: Map<K,V> | Set<K>) {
   const view = {};
   Reflect.setPrototypeOf(view,source instanceof Map ? Map.prototype : Set.prototype);
   exposed.set(source,view);
-  const data = source instanceof Map ? new Map<K,V|K>() : new Set<K>();
+  const data = source instanceof Map ? new Map<K|object,V|K|object>() : new Set<K|object>();
   if (data instanceof Map) {
-    for (const [key,item] of source.entries()) data.set(exposeXlsxSnapshot(key),exposeXlsxSnapshot(item));
+    for (const [key,item] of source.entries()) data.set(exposeMember(key),exposeMember(item));
     Object.defineProperties(view,{get:{value:data.get.bind(data)},set:{value:immutable}});
   } else {
-    for (const item of source.keys()) data.add(exposeXlsxSnapshot(item));
+    for (const item of source.keys()) data.add(exposeMember(item));
     Object.defineProperty(view,'add',{value:immutable});
   }
   Object.defineProperties(view,{
     size:{value:data.size}, has:{value:data.has.bind(data)},
     keys:{value:data.keys.bind(data)}, values:{value:data.values.bind(data)},
     entries:{value:data.entries.bind(data)}, [Symbol.iterator]:{value:data[Symbol.iterator].bind(data)},
-    forEach:{value:(visit:(item:V|K,key:K,collection:object)=>void,receiver?:unknown)=>{
+    forEach:{value:(visit:(item:V|K|object,key:K|object,collection:object)=>void,receiver?:unknown)=>{
       if (typeof visit !== 'function') throw new TypeError('Expected a callback');
       data.forEach((item,key)=>Reflect.apply(visit,receiver,[item,key,view]));
     }},
@@ -57,32 +58,49 @@ function collectionView<K,V>(source: Map<K,V> | Set<K>) {
   return Object.freeze(view);
 }
 
-export function exposeXlsxSnapshot<T>(value:T): T {
+
+function exposeMember<T>(value:T): T | object {
   if (!value || typeof value !== 'object' || isGridVector(value)) return value;
   const prior = exposed.get(value);
-  if (prior) return prior as T;
-  if (value instanceof Map || value instanceof Set) return collectionView(value) as T;
+  if (prior) return prior;
+  if (value instanceof Map || value instanceof Set) return collectionView(value);
   if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return structuredClone(value);
+  const result = exposeRecord(value, () => {
+    if (isList(value)) return value.slice();
+    const copy = {};
+    Reflect.setPrototypeOf(copy,Reflect.getPrototypeOf(value));
+    return Object.assign(copy,value);
+  });
+  exposed.set(value,result);
+  return result;
+}
 
-  // Share unchanged records and paged row sources. Copy only the paths
-  // leading to a new collection view, preserving sparse arrays and metadata.
-  let copy:object | undefined;
-  for (const key in value) {
-    if (!Object.hasOwn(value,key)) continue;
-    const item = value[key];
-    const next = exposeXlsxSnapshot(item);
+// Share unchanged records and paged row sources. Copy only the paths
+// leading to a new collection view, preserving sparse arrays and metadata.
+function exposeRecord<T extends object, C extends object>(source:T, clone:()=>C) {
+  let copy:C | undefined;
+  for (const key in source) {
+    if (!Object.hasOwn(source,key)) continue;
+    const item = source[key];
+    const next = exposeMember(item);
     if (next === item) continue;
-    if (!copy) {
-      if (isList(value)) copy=value.slice();
-      else {
-        copy={};
-        Reflect.setPrototypeOf(copy,Reflect.getPrototypeOf(value));
-        Object.assign(copy,value);
-      }
-    }
+    copy ??= clone();
     Object.defineProperty(copy,key,{value:next,enumerable:true});
   }
-  const result = Object.freeze(copy ?? value);
-  exposed.set(value,result);
-  return result as T;
+  return Object.freeze(copy ?? source);
+}
+
+const workbooks = new WeakMap<SpreadsheetSnapshot, Readonly<SpreadsheetSnapshot>>();
+
+export function exposeXlsxSnapshot(value: SpreadsheetSnapshot | undefined) {
+  if (!value) return;
+  const prior = workbooks.get(value);
+  if (prior) return prior;
+  const result = exposeRecord(value, () => ({...value}));
+  workbooks.set(value,result);
+  return result;
+}
+
+export function exposeXlsxChange<T extends object>(change:T) {
+  return exposeRecord(change, () => ({...change}));
 }

@@ -1,3 +1,5 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import { isList } from '../spreadsheet/array.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetCellWritable, type SheetProtectionRanges } from '@mokrew/document/sheet-layout';
 import { formatXlsxCellReference as address, parseXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
@@ -32,7 +34,7 @@ const isReferenceExpression = new Set(['reference', 'range', 'union', 'intersect
 const formulaKinds = new Set(['normal', 'shared']);
 const relations = new Set<Relation>(['le', 'eq', 'ge', 'integer', 'binary', 'different']);
 const membership = new Set<Relation>(['integer', 'binary', 'different']);
-const numeric = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
+const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const closeEnough = (left: number, right: number) => Math.abs(left - right) <= 1e-6 * Math.max(1, Math.abs(left), Math.abs(right));
 
 export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEnvironment?: XlsxFormulaEnvironment) {
@@ -42,6 +44,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
   });
   const current = sheets.find(item => item.sheet.id === request.sheetId);
   if (!current) throw new Error('Solver requires an available worksheet');
+  const activeId=current.sheet.id;
   const byId = new Map(sheets.map(sheet=>[sheet.sheet.id,sheet]));
   const referenceContext = createXlsxReferenceContext(ast.workbook,sheets);
   const objective = normalizeAddress(request.objective);
@@ -65,8 +68,13 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     }
   }
   const variableIndex = new Map(variables.map((ref,index)=>[ref,index]));
+  const requiredIndex=(ref:string)=>{
+    const index=variableIndex.get(ref);
+    if(index===undefined)throw new Error('Constraint must reference a changing cell');
+    return index;
+  };
   const authored = request.constraints;
-  if (!Array.isArray(authored) || authored.length > 120) throw new Error('Solver supports up to 120 constraint rows');
+  if (!isList(authored) || authored.length > 120) throw new Error('Solver supports up to 120 constraint rows');
   const groups: ConstraintGroup[] = [];
   let total = 0;
   for (const item of authored) {
@@ -89,7 +97,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
 
   const zero = (offset = 0): Affine => ({offset,factors:variables.map(()=>0)});
   const scale = (value: Affine, amount: number): Affine => ({ offset:value.offset*amount,factors:value.factors.map(factor=>factor*amount) });
-  const sum = (left: Affine, right: Affine): Affine => ({ offset:left.offset+right.offset,factors:left.factors.map((factor,index)=>factor+right.factors[index]!) });
+  const sum = (left: Affine, right: Affine): Affine => ({ offset:left.offset+right.offset,factors:left.factors.map((factor,index)=>factor+itemAt(right.factors, index)) });
   const variable = (value: Affine) => value.factors.some(factor=>factor!==0);
   const product = (left: Affine, right: Affine): Affine => {
     if (!variable(left)) return scale(right,left.offset);
@@ -114,18 +122,19 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     bounds.push({terms:magnitude===0 ? expression.factors : expression.factors.map(factor=>factor/magnitude),maximum:scaled});
   }
   for (const {op,rules} of groups) {
-    if (op==='different') allDifferent.push(rules.map(rule=>variableIndex.get(rule.left.cell)!));
+    if (op==='different') allDifferent.push(rules.map(rule=>requiredIndex(rule.left.cell)));
     for (const rule of rules) {
       const left=cellExpression(rule.left);
       if (membership.has(op)) {
-        integers.add(variableIndex.get(rule.left.cell)!);
+        integers.add(requiredIndex(rule.left.cell));
         if (op==='binary') {
           upper(left,1);
           upper(scale(left,-1));
         }
         continue;
       }
-      const right=typeof rule.right==='number' ? zero(rule.right) : cellExpression(rule.right!);
+      if (rule.right===undefined) throw new Error('Missing solver comparison operand');
+      const right=typeof rule.right==='number' ? zero(rule.right) : cellExpression(rule.right);
       const difference=sum(left,scale(right,-1));
       if (op==='le' || op==='eq') upper(difference);
       if (op==='ge' || op==='eq') upper(scale(difference,-1));
@@ -171,7 +180,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
   };
   const optimum=read(targetRef);
   const original=before.value(current.sheet.id,objective);
-  if (!Number.isFinite(optimum) || !closeEnough(optimum,score.offset+score.factors.reduce((total,factor,index)=>total+factor*result.values[index]!,0))
+  if (!Number.isFinite(optimum) || !closeEnough(optimum,score.offset+score.factors.reduce((total,factor,index)=>total+factor*itemAt(result.values, index),0))
       || mode==='value' && !closeEnough(optimum,target)
       || !groups.every(({op,rules})=>op==='different'
         ? new Set(rules.map(rule=>read(rule.left))).size===rules.length && rules.every(rule=>valid(rule,read))
@@ -185,12 +194,12 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
       content:{kind:'number',value:after}}))};
 
   function activeCell(ref: Ref): string {
-    if (ref.sheetId!==current!.sheet.id) throw new Error('Changing cells must be on the active worksheet');
+    if (ref.sheetId!==activeId) throw new Error('Changing cells must be on the active worksheet');
     return ref.cell;
   }
   function refs(source: string, sheet: SheetContext, limit: number): Ref[] {
     const resolved=resolveXlsxReference(parseXlsxFormula(source),sheet,undefined,referenceContext,new Set(),undefined);
-    if (!Array.isArray(resolved) || !resolved.length) throw new Error(`Enter a valid cell or range: ${source}`);
+    if (!isList(resolved) || !resolved.length) throw new Error(`Enter a valid cell or range: ${source}`);
     return expand(resolved,limit);
   }
   function expand(areas: Area[], limit: number): Ref[] {
@@ -205,7 +214,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     });
   }
   function cellExpression(ref: Ref): Affine {
-    const index=ref.sheetId===current!.sheet.id ? variableIndex.get(ref.cell) : undefined;
+    const index=ref.sheetId===activeId ? variableIndex.get(ref.cell) : undefined;
     if (index!==undefined) {
       const basis=zero();
       basis.factors[index]=1;
@@ -230,7 +239,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
       } else if (!cell?.formula && !cell?.formulaMembership && !cell?.metadata) {
         const content=cell?.content;
         if (!content || content.kind==='blank') value={...zero(),blank:true};
-        else if (content.kind==='number' && numeric(content.value)) value=zero(content.value as number);
+        else if (content.kind==='number' && numeric(content.value)) value=zero(content.value);
         else throw new Error(`Solver formula references a non-numeric cell: ${ref.cell}`);
       } else throw new Error(`Solver cannot vary a data table or array formula: ${ref.cell}`);
       cache.set(key,value);
@@ -242,7 +251,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     const deriveHere=(child:Formula)=>derive(child,sheet,location,depth+1);
     if (isReferenceExpression.has(node.kind)) {
       const areas=resolveXlsxReference(node,sheet,location,referenceContext,new Set(),undefined);
-      if (Array.isArray(areas) && areas.length) return expand(areas,1_000).map(cellExpression);
+      if (isList(areas) && areas.length) return expand(areas,1_000).map(cellExpression);
       if (node.kind==='name') {
         const scoped=resolveXlsxName(node,sheet,referenceContext);
         if (scoped?.expression && areas===undefined) return derive(scoped.expression,scoped.target,location,depth+1);
@@ -250,11 +259,11 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
       throw new Error('The linear method requires local, finite worksheet ranges');
     }
     if (node.kind==='number') return [zero(node.value)];
-    if (node.kind==='group') return deriveHere(node.expression!);
-    if (node.kind==='percent') return [scale(scalar(deriveHere(node.operand!)),0.01)];
-    if (node.kind==='unary' && (node.operator==='+' || node.operator==='-')) return [scale(scalar(deriveHere(node.operand!)),node.operator==='-'?-1:1)];
+    if (node.kind==='group') return deriveHere(node.expression);
+    if (node.kind==='percent') return [scale(scalar(deriveHere(node.operand)),0.01)];
+    if (node.kind==='unary' && (node.operator==='+' || node.operator==='-')) return [scale(scalar(deriveHere(node.operand)),node.operator==='-'?-1:1)];
     if (node.kind==='binary') {
-      const left=scalar(deriveHere(node.left!)), right=scalar(deriveHere(node.right!));
+      const left=scalar(deriveHere(node.left)), right=scalar(deriveHere(node.right));
       if (node.operator==='+') return [sum(left,right)];
       if (node.operator==='-') return [sum(left,scale(right,-1))];
       if (node.operator==='*') return [product(left,right)];
@@ -268,14 +277,14 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     if (node.kind==='call') {
       const name=node.name?.toUpperCase();
       if (name==='SUM' || name==='AVERAGE' || name==='PRODUCT' || name==='SUMPRODUCT') {
-        const args=node.arguments!.map(deriveHere);
+        const args=node.arguments.map(deriveHere);
         const flat=args.flat().filter(value=>!value.blank);
         if (name==='SUM') return [flat.reduce(sum,zero())];
         if (name==='AVERAGE' && flat.length) return [scale(flat.reduce(sum,zero()),1/flat.length)];
         if (name==='PRODUCT') return [flat.reduce(product,zero(1))];
         const first=args[0];
         if (name==='SUMPRODUCT' && first && args.every(arg=>arg.length===first.length)) {
-          return [first.reduce((acc,_,index)=>sum(acc,args.reduce((productSoFar,row)=>product(productSoFar,row[index]!),zero(1))),zero())];
+          return [first.reduce((acc,_,index)=>sum(acc,args.reduce((productSoFar,row)=>product(productSoFar,itemAt(row, index)),zero(1))),zero())];
         }
       }
     }
@@ -299,14 +308,15 @@ function finiteText(value: unknown, label: string): number {
 }
 function scalar(values: Affine[]): Affine {
   if (values.length!==1) throw new Error('Use a single numeric result inside the objective or a constraint cell');
-  return values[0]!;
+  return itemAt(values, 0);
 }
 function valid(rule: Constraint, read: (ref: Ref)=>number): boolean {
   const left=read(rule.left);
   if (!Number.isFinite(left)) return false;
   if (rule.op==='binary') return left===0 || left===1;
   if (rule.op==='integer' || rule.op==='different') return Number.isSafeInteger(left);
-  const right=typeof rule.right==='number' ? rule.right : read(rule.right!);
+  if(rule.right===undefined)return false;
+  const right=typeof rule.right==='number' ? rule.right : read(rule.right);
   if (!Number.isFinite(right)) return false;
   return closeEnough(left,right) || rule.op==='le' && left<right || rule.op==='ge' && left>right;
 }

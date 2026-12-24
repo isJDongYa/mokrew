@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxSparklineType, XlsxDeleteSparklineGroupEdit, XlsxSetSparklineGroupEdit, XlsxSparklineColor,
   XlsxSparklineColorRole,
@@ -13,7 +14,7 @@ import { inspectXlsxPackage } from './package.js';
 import { XLSX_SPARKLINE_EXTENSION_URI, XLSX_SPARKLINE_FORMULA_NAMESPACE, XLSX_SPARKLINE_NAMESPACE, XLSX_SPARKLINE_REVISION_NAMESPACE, validateXlsxSparklineGroup, } from './sparkline.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
-import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+import { requireWorksheetChildOrder, xlsxWorksheetChildOrder } from './worksheetSchema.js';
 const COLOR_ELEMENTS: Readonly<Record<XlsxSparklineColorRole, string>> = Object.freeze({
     series: 'colorSeries', negative: 'colorNegative', axis: 'colorAxis', markers: 'colorMarkers',
     first: 'colorFirst', last: 'colorLast', high: 'colorHigh', low: 'colorLow',
@@ -58,10 +59,8 @@ export function applyXlsxSetSparklineTypeEdit(entries: Map<string, Uint8Array>, 
     if (!selected) throw new Error('XLSX sparkline group was not found');
     if (selected.type === edit.type) return;
     const worksheet = openWorksheet(entries, sheet.partPath, spreadsheetNamespace);
-    const extensionList = firstOoxmlElement(worksheet.root!, spreadsheetNamespace, 'extLst');
-    const extension = sparklineExtension(extensionList!, spreadsheetNamespace);
-    const container = firstOoxmlElement(extension!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups');
-    const target = childOoxmlElements(container!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup')[selected.index];
+    const {container} = sparklineNodes(worksheet.root);
+    const target = childOoxmlElements(container, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup')[selected.index];
     if (!target) throw new Error('XLSX sparkline group XML identity is stale');
     setDefaultedAttribute(target, 'type', edit.type, 'line');
     writeXlsxPartTree(entries, sheet.partPath, worksheet.document);
@@ -82,20 +81,20 @@ export function applyXlsxSetSparklineGroupEdit(entries: Map<string, Uint8Array>,
     if (conflict)
         throw new Error(`XLSX sparkline target cell is already used: ${conflict.targetCell}`);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
-    const container = ensureSparklineContainer(worksheet.root!, context.spreadsheetNamespace);
+    const container = ensureSparklineContainer(worksheet.root, context.spreadsheetNamespace);
     const groups = childOoxmlElements(container, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
     const target = existing && groups[existing.index];
     if (existing && !target)
         throw new Error('XLSX sparkline group XML identity is stale');
     retainXlsxSparklineGroupIdentities(worksheet.root, context.model.sparklineGroups, groups);
     const uid = existing?.uid ?? newXlsxObjectIdentity(entries);
-    const replacement = createGroupElement(worksheet.root!, edit, uid);
+    const replacement = createGroupElement(worksheet.root, edit, uid);
     if (target)
         container.children.splice(container.children.indexOf(target), 1, replacement);
     else
         container.children.push(replacement);
-    ensureIgnorablePrefix(worksheet.root!, ensureNamespace(worksheet.root!, 'x14', XLSX_SPARKLINE_NAMESPACE));
-    ensureIgnorablePrefix(worksheet.root!, ensureNamespace(worksheet.root!, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE));
+    ensureIgnorablePrefix(worksheet.root, ensureNamespace(worksheet.root, 'x14', XLSX_SPARKLINE_NAMESPACE));
+    ensureIgnorablePrefix(worksheet.root, ensureNamespace(worksheet.root, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE));
     writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
@@ -107,9 +106,7 @@ export function applyXlsxDeleteSparklineGroupEdit(entries: Map<string, Uint8Arra
     if (!existing)
         throw new Error(`XLSX sparkline group was not found: ${edit.groupId}`);
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.spreadsheetNamespace);
-    const extensionList = firstOoxmlElement(worksheet.root!, context.spreadsheetNamespace, 'extLst')!;
-    const extension = sparklineExtension(extensionList, context.spreadsheetNamespace);
-    const container = childOoxmlElements(extension!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups')[0]!;
+    const {extensionList,extension,container} = sparklineNodes(worksheet.root);
     const groups = childOoxmlElements(container, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
     const target = groups[existing.index];
     if (!target)
@@ -117,11 +114,11 @@ export function applyXlsxDeleteSparklineGroupEdit(entries: Map<string, Uint8Arra
     retainXlsxSparklineGroupIdentities(worksheet.root, context.model.sparklineGroups, groups);
     container.children.splice(container.children.indexOf(target), 1);
     if (groups.length === 1) {
-        extension!.children.splice(extension!.children.indexOf(container), 1);
-        if (childOoxmlElements(extension!).length === 0)
-            extensionList.children.splice(extensionList.children.indexOf(extension!), 1);
+        extension.children.splice(extension.children.indexOf(container), 1);
+        if (childOoxmlElements(extension).length === 0)
+            extensionList.children.splice(extensionList.children.indexOf(extension), 1);
         if (childOoxmlElements(extensionList).length === 0)
-            worksheet.root!.children.splice(worksheet.root!.children.indexOf(extensionList), 1);
+            worksheet.root.children.splice(worksheet.root.children.indexOf(extensionList), 1);
     }
     writeXlsxPartTree(entries, context.sheet.partPath, worksheet.document);
     parseXlsxWorksheetModel(entries, edit.sheetId);
@@ -141,19 +138,19 @@ function resolveContext(entries: Map<string, Uint8Array>, sheetId: string) {
 function openWorksheet(entries: Map<string, Uint8Array>, partPath: string, namespaceUri: string) {
     const document = readXlsxPartTree(entries, partPath);
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== 'worksheet') {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
-    return { document, root: roots[0] };
+    return { document, root: itemAt(roots, 0) };
 }
 function ensureSparklineContainer(root: OoxmlXmlElement, spreadsheetNamespace: string): OoxmlXmlElement {
     let extensionList = firstOoxmlElement(root, spreadsheetNamespace, 'extLst');
     if (!extensionList) {
         extensionList = ooxmlElement(ooxmlName(root.name.prefix, 'extLst', spreadsheetNamespace));
-        const order = xlsxWorksheetChildOrder('extLst');
+        const order = requireWorksheetChildOrder('extLst');
         const insertion = root.children.findIndex((node) => node.kind === 'element'
             && node.name.namespaceUri === spreadsheetNamespace
-            && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+            && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
         root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, extensionList);
     }
     let extension = sparklineExtension(extensionList, spreadsheetNamespace);
@@ -170,6 +167,14 @@ function ensureSparklineContainer(root: OoxmlXmlElement, spreadsheetNamespace: s
         extension.children.push(container);
     }
     return container;
+}
+function sparklineNodes(root: OoxmlXmlElement) {
+    const ns = root.name.namespaceUri;
+    const extensionList = firstOoxmlElement(root, ns, 'extLst');
+    const extension = extensionList && sparklineExtension(extensionList, ns);
+    const container = extension && firstOoxmlElement(extension, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups');
+    if (!extensionList || !extension || !container) throw new Error('XLSX sparkline group XML identity is stale');
+    return {extensionList,extension,container};
 }
 function sparklineExtension(extensionList: OoxmlXmlElement, spreadsheetNamespace: string): OoxmlXmlElement | undefined {
     return childOoxmlElements(extensionList, spreadsheetNamespace, 'ext').find((extension) => getOoxmlAttribute(extension, undefined, 'uri')?.toUpperCase() === XLSX_SPARKLINE_EXTENSION_URI);
@@ -235,15 +240,13 @@ function textElement(prefix: string, localName: string, namespaceUri: string, va
 }
 export function retainXlsxSparklineGroupIdentities(root: OoxmlXmlElement | undefined, groups: readonly {index: number; uid?: string}[], existingElements: OoxmlXmlElement[] | undefined) {
     if (!groups.length) return;
-    const list = firstOoxmlElement(root!, root!.name.namespaceUri, 'extLst');
-    const extension = sparklineExtension(list!, root!.name.namespaceUri);
-    const container = firstOoxmlElement(extension!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroups');
-    const elements = existingElements ?? childOoxmlElements(container!, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
+    if (!root) throw new Error('XLSX worksheet root is missing');
+    const elements = existingElements ?? childOoxmlElements(sparklineNodes(root).container, XLSX_SPARKLINE_NAMESPACE, 'sparklineGroup');
     for (const { index, uid } of groups) {
-        const node = elements[index]!;
+        const node = itemAt(elements, index);
         if (getOoxmlAttribute(node, XLSX_SPARKLINE_REVISION_NAMESPACE, 'uid') === undefined) {
-            const prefix = ensureNamespace(root!, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE);
-            ensureIgnorablePrefix(root!, prefix);
+            const prefix = ensureNamespace(root, 'xr2', XLSX_SPARKLINE_REVISION_NAMESPACE);
+            ensureIgnorablePrefix(root, prefix);
             setOoxmlAttribute(node, ooxmlName(prefix, 'uid', XLSX_SPARKLINE_REVISION_NAMESPACE), uid);
         }
     }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { XlsxAutoFilterModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -44,7 +45,7 @@ export function readXlsxRowVisibilitySource(root: OoxmlXmlElement, rows: readonl
   if (!root) return undefined;
   const { extensions } = visibilitySlot(root);
   if (extensions.length !== 1) return undefined;
-  const payload = firstOoxmlElement(extensions[0]!, namespace, 'rowVisibility');
+  const payload = firstOoxmlElement(itemAt(extensions, 0), namespace, 'rowVisibility');
   if (!payload || getOoxmlAttribute(payload, undefined, 'filter') !== filterFingerprint(filter,tables)) return undefined;
   const hidden = new Set(rows.filter(row => row.hidden).map(row => row.index));
   const seen = new Set<Group>();
@@ -71,7 +72,8 @@ export function writeXlsxRowVisibilitySource(entries: Map<string, Uint8Array>, w
   if (!visibility) return;
   const part = worksheet.partPath;
   const tree = readXlsxPartTree(entries, part);
-  const root = tree.children.find(node => node.kind === 'element')!;
+  const root = tree.children.find(node => node.kind === 'element');
+  if (!root) throw new Error('Missing XLSX worksheet root');
   let { list, extensions } = visibilitySlot(root);
   const local = (name: string) => ooxmlName(root.name.prefix, name, root.name.namespaceUri);
   const attr = (element: OoxmlXmlElement, name: string, value: string) => setOoxmlAttribute(element, ooxmlName('', name, ''), value);
@@ -79,8 +81,8 @@ export function writeXlsxRowVisibilitySource(entries: Map<string, Uint8Array>, w
   const active = worksheet.autoFilter?.columns.some((column)=>column.criteria)
     || worksheet.tables?.some((table)=>table.filter?.columns.some((column)=>column.criteria));
   if (!visibility.unattributed.size && !visibility.excluded.size && !active) {
-    if (!extensions.length) return;
-    if (!list!.children.some(node => node.kind === 'element')) root.children = root.children.filter(child => child !== list);
+    if (!list || !extensions.length) return;
+    if (!list.children.some(node => node.kind === 'element')) root.children = root.children.filter(child => child !== list);
     writeXlsxPartTree(entries, part, tree);
     return;
   }

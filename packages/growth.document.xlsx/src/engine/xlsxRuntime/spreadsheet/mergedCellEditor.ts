@@ -1,3 +1,5 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {MetadataPlan} from './metadataEditor.js';
 import type {
   MetadataRecord, OpenWorksheet, XlsxMergeCellsEdit, XlsxMetadataBlockModel, XlsxMetadataModel,
@@ -79,10 +81,12 @@ export function applyXlsxUnmergeCellsEdit(entries: Map<string, Uint8Array>, edit
     const sheetData = requiredSheetData(worksheet.root, context.inspection.profile.spreadsheetml, context.sheet.partPath);
     if (nativeMetadata) writeXlsxPlannedMetadata(entries, sheetData, context.inspection.profile.spreadsheetml, nativeMetadata);
     else applySplitMetadata(entries, worksheet, sheetData, range, context.inspection.profile.spreadsheetml);
-    const mergeCells = firstOoxmlElement(worksheet.root, context.inspection.profile.spreadsheetml, 'mergeCells')!;
+    const mergeCells = firstOoxmlElement(worksheet.root, context.inspection.profile.spreadsheetml, 'mergeCells');
+    if (!mergeCells) throw new Error('Missing XLSX mergeCells');
     const target = childOoxmlElements(mergeCells, context.inspection.profile.spreadsheetml, 'mergeCell')
         .find((element) => parseXlsxCellRangeReference(getOoxmlAttribute(element, undefined, 'ref') ?? '').reference === range.reference);
-    mergeCells.children.splice(mergeCells.children.indexOf(target!), 1);
+    if (!target) throw new Error('Missing XLSX mergeCells entry');
+    mergeCells.children.splice(mergeCells.children.indexOf(target), 1);
     const remaining = childOoxmlElements(mergeCells, context.inspection.profile.spreadsheetml, 'mergeCell');
     if (remaining.length === 0)
         worksheet.root.children.splice(worksheet.root.children.indexOf(mergeCells), 1);
@@ -228,10 +232,10 @@ function openMetadata(entries: Map<string, Uint8Array>, metadata: XlsxMetadataMo
 }
 function requiredRoot(document: OoxmlXmlDocument, namespaceUri: string, localName: string, partPath: string): OoxmlXmlElement {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0]!.name.namespaceUri !== namespaceUri || roots[0]!.name.localName !== localName) {
+    if (roots.length !== 1 || itemAt(roots, 0).name.namespaceUri !== namespaceUri || itemAt(roots, 0).name.localName !== localName) {
         throw new Error(`XLSX ${localName} root is invalid: ${partPath}`);
     }
-    return roots[0]!;
+    return itemAt(roots, 0);
 }
 function requiredSheetData(root: OoxmlXmlElement, namespaceUri: string, partPath: string): OoxmlXmlElement {
     const sheetData = selectedSheetData(root, namespaceUri);
@@ -244,10 +248,10 @@ function ensureWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, local
     if (existing)
         return existing;
     const element = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
-    const order = xlsxWorksheetChildOrder(localName);
+    const order = requireWorksheetChildOrder(localName);
     const insertion = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, element);
     return element;
 }

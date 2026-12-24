@@ -134,7 +134,7 @@ export function openProtectionDialog(view:SheetWorkbench,sheetId:string|undefine
           recentPermissions.set(app,{document:activeId,pages});
         }
         if(panel.isConnected) app.popups.close(true);
-      })().catch(reason=>{
+      })().catch((reason: unknown)=>{
         apply.disabled=false;
         error.textContent=reason instanceof Error ? reason.message : String(reason);
         if(panel.isConnected) password.select();

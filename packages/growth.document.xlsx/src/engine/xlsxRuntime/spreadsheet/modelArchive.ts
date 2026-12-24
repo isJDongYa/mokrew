@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { ooxmlContentTypeForPart,type parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { parseOoxmlXml,decodeOoxmlXmlSource } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { XmlElement } from './xmlMappedFields.js';
@@ -14,7 +15,7 @@ const one=(e:XmlElement|undefined,local:string,uri='')=>children(e,local,uri)[0]
 const text=(e:XmlElement|undefined,key:string,uri='')=>one(e,key,uri)?.children.map(n=>
   n.kind==='text'||n.kind==='cdata'?n.value:'').join('');
 function xml(raw:string,name:string,uri='') {
-  const root=(parseOoxmlXml(raw,'model metadata').children as XmlElement[]).find(n=>n.kind==='element');
+  const root=(parseOoxmlXml(raw,'model metadata').children).find(n=>n.kind==='element');
   if(!root||root.name.localName!==name||root.name.namespaceUri!==uri)throw new Error('model-xml');
   return root;
 }
@@ -75,7 +76,7 @@ function metadata(source:Buffer,expected:number,compressed:boolean) {
         }
         length+=3;
         if(distance>t||t+length>size)throw new Error('model-distance');
-        for(let j=0;j<length;j++,t++)dest[start+t]=dest[start+t-distance]!;
+        for(let j=0;j<length;j++,t++)dest[start+t]=itemAt(dest, start+t-distance);
       }
       if(i!==packed)throw new Error('model-trailing-data');
     }

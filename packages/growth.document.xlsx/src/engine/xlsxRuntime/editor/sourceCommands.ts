@@ -1,3 +1,4 @@
+import type { XlsxExternalReferenceModel, XlsxConnectionModel, XlsxPivotCacheModel, XlsxCustomWorkbookViewModel } from '../spreadsheet/spreadsheetTypes.js';
 import type { CalculationContext, SpreadsheetSnapshot, XlsxDefinedNameEdit } from '../spreadsheet/spreadsheetTypes.js';
 import type { OoxmlDraftEntries } from '@mokrew/document/opc/ooxml/index';
 import { prepareXlsxFormControl } from '../ast/formControlLinks.js';
@@ -314,7 +315,7 @@ export function xlsxSourceEdit(command: import('./commands.js').SingleEdit, file
 
 function workbookReceipt(workbook: SpreadsheetSnapshot['workbook'], command: SourceCommand) {
   const property = workbookProperties.get(command.kind) ?? command.kind.split('.')[1];
-  let target;
+  let target: XlsxExternalReferenceModel | XlsxConnectionModel | XlsxPivotCacheModel | XlsxCustomWorkbookViewModel | undefined;
   if (property === 'connections' && 'connectionId' in command) target = workbook.connections.find((item) => item.connectionId === command.connectionId);
   if (property === 'pivotCaches' && 'cacheId' in command) target = workbook.pivotCaches.find((item) => item.cacheId === command.cacheId);
   if (property === 'externalReferences' && 'externalReferenceId' in command) target = workbook.externalReferences.find((item) => item.id === command.externalReferenceId);

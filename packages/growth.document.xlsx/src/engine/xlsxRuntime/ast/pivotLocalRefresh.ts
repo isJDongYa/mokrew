@@ -1,3 +1,5 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import type { PivotRevision } from '../spreadsheet/pivotPlans.js';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import type { XlsxReadAst, Worksheet } from './agentView.js';
 import { scalarValue } from './cellDisplay.js';
@@ -38,7 +40,7 @@ function localRange(ast:XlsxReadAst,source:Source):Selection|undefined {
 function *values(ast:XlsxReadAst,{sheet,area}:Selection) {
   const {start,end}=area;
   for(let i=cellOffset(sheet.cells,start);i<sheet.cells.length;i++){
-    const cell=sheet.cells[i]!;
+    const cell=itemAt(sheet.cells, i);
     if(cell.row>end.row)break;
     if(cell.column<start.column||cell.column>end.column)continue;
     const value=scalarValue(cell,ast.sharedStrings);
@@ -97,7 +99,7 @@ export function changedLocalPivots(before:XlsxReadAst,after:XlsxReadAst) {
 // and source-size checks. An unsupported local layout stays readable and
 // loses only its old sync assertion. Never invoke a connection or provider.
 export function applyLocalPivotUpdate(entries:Map<string,Uint8Array>,ast:import('../spreadsheet/spreadsheetTypes.js').SpreadsheetSnapshot,update:Update) {
-  let plan;
+  let plan: PivotRevision | undefined;
   if(update.command){
     try{plan=planXlsxPivotRevision(ast,update.command,undefined)}
     catch(error){

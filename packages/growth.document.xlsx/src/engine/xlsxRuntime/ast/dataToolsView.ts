@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   CalculationContext, SpreadsheetDataToolView,
   SpreadsheetSnapshot, ToolCell,
@@ -86,11 +87,11 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
     throw new Error('Invalid joined delimiters');
   const joined=new Set(edit.joinAfter);
   const target = parseXlsxCellReference(edit.destination || range.startCell);
-  const raw = [];
+  const raw: { ref: string; tokens: string[]; }[] = [];
   let fieldCount = 0;
   for (let row = range.start.row; row <= range.end.row; row += 1) {
     const ref = address(row, range.start.column);
-    let tokens;
+    let tokens: string[];
     const cell=cells.get(ref);
     const text=cell?String(scalarValue(cell,ast.sharedStrings)??''):'';
     try {
@@ -99,7 +100,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
       tokens=fixed?fixed(text):edit.delimiters&&!delimiters.some((c)=>c!==undefined && text.includes(c))
         ? [text] : tokenize(text,separators,qualifier,edit.collapse===true);
     }
-    catch (error) { throw new Error(ref + ' · ' + (error as Error).message) }
+    catch (error) { throw new Error(ref + ' · ' + (error instanceof Error ? error.message : String(error))) }
     if(joined.size)tokens=tokens.reduce<string[]>((output,part,i)=>{
       if(joined.has(i))output[output.length-1]+=delimiters[0]+part;
       else output.push(part);
@@ -125,7 +126,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
       const slot = address(target.row + row, target.column + column);
       const token=tokens[index] ?? '';
       try {
-        const type=types[index]!,dateSystem=ast.workbook.properties.dateSystem;
+        const type=itemAt(types, index),dateSystem=ast.workbook.properties.dateSystem;
         const existing=cells.get(slot) ;
         if(edit.reviewFormatted&&existing?.styleIndex&&slot!==ref)hasFormattedTarget=true;
         let value=type==='date'&&token&&edit.dateOrders?.[index]?orderedDate(token,edit.dateOrders[index]):token;
@@ -135,32 +136,32 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
           const match=/^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})$/u.exec(value.trim());
           if(match){
             try{
-              const serial=xlsxDateTimeToSerial({year:+match[1]!,month:+match[3]!,day:+match[4]!},dateSystem);
+              const serial=xlsxDateTimeToSerial({year:+itemAt(match,1),month:+itemAt(match,3),day:+itemAt(match,4)},dateSystem);
               return {cell:slot,token,content:{kind:'number' as const,value:serial},date:true};
             }catch{ /* An unrecognized calendar date stays text in General. */ }
           }
         }
         return {cell:slot,token,content:splitContent(value,type,dateSystem)};
       }
-      catch (error) { throw new Error(ref + ' · ' + slot + ' · ' + (error as Error).message) }
+      catch (error) { throw new Error(ref + ' · ' + slot + ' · ' + (error instanceof Error ? error.message : String(error))) }
     });
     return { ref, fields };
   });
-  const dateRanges=[],textRanges=[];
+  const dateRanges: string[]=[],textRanges: string[]=[];
   for (const [column,index] of outputIndexes.entries()) {
     // A column explicitly set to Text must remain text on later edits.
     // Don't reformat implicit string columns in older agent commands.
     if (edit.columns?.[index]==='text') {
-      const first=rows[0]!.fields[column]!.cell,last=rows.at(-1)!.fields[column]!.cell;
+      const first=itemAt(itemAt(rows, 0).fields, column).cell,last=itemAt(itemAt(rows,rows.length-1).fields, column).cell;
       textRanges.push(first===last?first:first+':'+last);
     }
     if (types[index]!=='date'&&!(edit.detectDates&&types[index]==='auto')) continue;
-    let first;
+    let first: string | undefined;
     for (let row=0;row<=rows.length;row++) {
       const field=rows[row]?.fields[column];
       if(field&&field.content.kind!=='blank'&&(field.date||types[index]==='date')){first??=field.cell;continue}
       if(first){
-        const last=rows[row-1]!.fields[column]!.cell;
+        const last=itemAt(itemAt(rows, row-1).fields, column).cell;
         dateRanges.push(first===last?first:first+':'+last);
         first=undefined;
       }
@@ -171,12 +172,12 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
 
 function tokenize(value: string, separators: ReadonlySet<string|undefined> | undefined, qualifier: string|undefined, collapse: boolean) {
   const characters = Array.from(value);
-  const tokens = [];
+  const tokens: string[] = [];
   let current = '';
   let quoted = false;
   let closed = false;
   for (let cursor = 0; cursor < characters.length; cursor += 1) {
-    const character = characters[cursor]!;
+    const character = itemAt(characters, cursor);
     if (quoted) {
       if (character === qualifier) {
         if (characters[cursor + 1] === qualifier) { current += character; cursor += 1; }
@@ -184,11 +185,11 @@ function tokenize(value: string, separators: ReadonlySet<string|undefined> | und
       } else current += character;
       continue;
     }
-    if (separators!.has(character)) {
+    if (separators?.has(character)) {
       tokens.push(current);
       current = '';
       closed = false;
-      while (collapse && separators!.has(characters[cursor + 1])) cursor += 1;
+      while (collapse && separators?.has(characters[cursor + 1])) cursor += 1;
       continue;
     }
     if (closed || /[\r\n]/u.test(character)) throw new Error('Unexpected content after a quoted field or unquoted line break');
@@ -203,14 +204,14 @@ function tokenize(value: string, separators: ReadonlySet<string|undefined> | und
 function orderedDate(token: string, order: string) {
   const text=token.trim();
   const match=/^(\d{1,4})([-/.])(\d{1,4})\2(\d{1,4})$/u.exec(text);
-  let parts;
+  let parts: (string | undefined)[];
   if(match)parts=[match[1],match[3],match[4]];
   else if(/^\d{8}$/u.test(text)) {
     let pos=0;
     parts=Array.from(order,c=>{const start=pos;pos+=c==='Y'?4:2;return text.slice(start,pos)});
   }else throw new Error('Invalid split date for '+order);
   const [y,m,d]=Array.from('YMD',c=>parts[order.indexOf(c)]);
-  if(y!.length!==4||m!.length>2||d!.length>2)throw new Error('Invalid split date for '+order);
+  if(!y||!m||!d||y.length!==4||m.length>2||d.length>2)throw new Error('Invalid split date for '+order);
   return [y,m,d].join('-');
 }
 
@@ -218,7 +219,7 @@ export function splitContent(token: string, type: string, dateSystem: '1900' | '
   if (token === '') return { kind:'blank' };
   const numeric = token.trim();
   const isNumber = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/iu.test(numeric) && Number.isFinite(Number(numeric));
-  const preserveDigits = dateSystem && numeric.split(/[eE]/u)[0]!.replace(/\D/gu,'').replace(/^0+/u,'').length>15;
+  const preserveDigits = dateSystem && itemAt(numeric.split(/[eE]/u), 0).replace(/\D/gu,'').replace(/^0+/u,'').length>15;
   if (type === 'number' || type === 'auto' && isNumber && !preserveDigits && !/^[-+]?0\d/u.test(numeric)) {
     if (!isNumber) throw new Error('Value is not a number');
     return { kind:'number', value:Number(numeric) };
@@ -235,7 +236,7 @@ export function splitContent(token: string, type: string, dateSystem: '1900' | '
       const year=Number(match[1]),month=Number(match[3]),day=Number(match[4]);
       const serial=xlsxDateTimeToSerial({year,month,day},dateSystem);
       if(dateSystem==='1900'&&serial===60)return {kind:'number',value:serial};
-      return {kind:'date',iso:match[1]+'-'+match[3]!.padStart(2,'0')+'-'+match[4]!.padStart(2,'0')+'T00:00:00.000Z'};
+      return {kind:'date',iso:match[1]+'-'+itemAt(match,3).padStart(2,'0')+'-'+itemAt(match,4).padStart(2,'0')+'T00:00:00.000Z'};
     }
     if (!/^\d{4}-\d\d-\d\d$/u.test(numeric)) throw new Error('Date must use YYYY-MM-DD');
     const iso = numeric + 'T00:00:00.000Z';
@@ -312,12 +313,12 @@ export function planDuplicateRows(ast: SpreadsheetDataToolView, edit: DuplicateR
         cell?.content?.kind === 'error' ? 'error' : cell?.content?.kind === 'date' ? 'date' : typeof raw;
       return [kind,text] as const;
     });
-    const key = JSON.stringify(edit.caseSensitive ? entries : entries.map(([kind,text]) => [kind,text!.toLocaleLowerCase('und')]));
+    const key = JSON.stringify(edit.caseSensitive ? entries : entries.map(([kind,text]) => [kind,text.toLocaleLowerCase('und')]));
     const group = groups.get(key);
     if (group) group.rows.push(row);
     else groups.set(key,{ values:entries.map(([,text])=>text), rows:[row] });
   }
-  const retained = [...groups.values()].map(group => group.rows[0]!);
+  const retained = [...groups.values()].map(group => itemAt(group.rows, 0));
   const duplicates = [...groups.values()].filter(group => group.rows.length > 1);
   if (duplicates.length) {
     if (sheet.mergedRanges?.some((merge) => {

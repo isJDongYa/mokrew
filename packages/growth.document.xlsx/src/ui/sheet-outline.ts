@@ -45,7 +45,8 @@ export function mountSheetOutline(axis: OutlineAxis, groups: readonly SheetOutli
     const fixed = axis.offset(frozen+1);
     const children: HTMLElement[] = [];
     for (const group of relevant) {
-      const range = captions.get(group)!;
+      const range = captions.get(group);
+      if (!range) continue;
       const lane = (group.level-1)*sheetOutlineLane;
       const summarySize = axis.size(group.summary);
       const assignedScroll = group.summary<=frozen ? 0 : scroll;

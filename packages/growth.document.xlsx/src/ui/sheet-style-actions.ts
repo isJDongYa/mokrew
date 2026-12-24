@@ -2,7 +2,7 @@ import type { SheetSelection } from './sheet-workbench.js';
 import type { MenuAction } from '@mokrew/workbench/ui/elements';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, stringValue, isObject } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -33,7 +33,7 @@ export function changePrecision(code:string, delta:number, raw:string) {
     const [base,decimals='']=token.split('.');
     const digits=Math.max(0,Math.min(30,decimals.length+delta));
     changed ||= digits!==decimals.length;
-    return base!+(digits?'.'+'0'.repeat(digits):'');
+    return (base??'')+(digits?'.'+'0'.repeat(digits):'');
   });
   return changed ? result : undefined;
 }
@@ -103,7 +103,7 @@ export function styleRanges(selection:Pick<SheetSelection,'sheet'|'range'|'range
   for (const range of selection.ranges??[selection.range]) {
     const set=(reference:string,value:Fields|null)=>commands.push({kind:'sheet.setRangeStyle',sheetId:selection.sheet,range:reference,style:value});
     if (!rangeBorder || Object.keys(rest).length) set(range,style===null?null:rest);
-    if (!rangeBorder) continue;
+    if (!isObject(rangeBorder)) continue;
     const bounds=sheetRange(range);
     if (!bounds) continue;
     const {start:{row:a,column:x},end:{row:b,column:y}}=bounds;
@@ -141,7 +141,7 @@ export function borderControl(tools:OfficeTools,command:StyleCommand,storage:str
     localStorage.setItem(key,id);
     tools.app.act(()=>tools.dispatch(patch));
   };
-  const selected=choices.find(([id])=>id===localStorage.getItem(key))??choices[1]!;
+  const selected=choices.find(([id])=>id===localStorage.getItem(key))??itemAt(choices, 1);
   const main=tools.action(['边框','Borders'],'grid-2x2',()=>apply(selected[0]),{disabled:!command({}),compact:true});
   main.dataset.hint=tools.label(selected[1]);
   main.dataset.borderPreset=selected[0];

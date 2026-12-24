@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -92,7 +93,7 @@ export async function planSheetCopy(read:Read,sheet:string,request:Request,t:Lab
   const model=records(workbook.sheets).find(s=>s.id===sheet);
   if(!model)throw new Error(t('找不到工作表','Worksheet unavailable'));
   const layout=object(model.layout) as SheetLayout;
-  const transfers=request.mode==='visible'?visibleTransfers(areas[0]!,dest,layout):
+  const transfers=request.mode==='visible'?visibleTransfers(itemAt(areas, 0),dest,layout):
     areas.map(a=>move(a,{row:dest.row+a.start.row-corner.row,column:dest.column+a.start.column-corner.column}));
   if(!transfers.length)throw new Error(t('选区没有可见单元格','The selection has no visible cells'));
   if(transfers.some(({target})=>target.end.column>sheetLimits.columns||target.end.row>sheetLimits.rows))
@@ -102,7 +103,7 @@ export async function planSheetCopy(read:Read,sheet:string,request:Request,t:Lab
   const preview=transfers.map(({source,target})=>[address(source),height(source)+' × '+width(source),address(target)]);
   const commands:Fields[]=[],occupied:string[]=[],dimensions:string[]=[];
   const notes=new Set(snapshot.objects.filter(o=>o.kind==='note'||o.kind==='threadedComment').map(o=>o.reference));
-  const validations=records(model.dataValidations).flatMap(v=>Array.isArray(v.ranges)?v.ranges.map(x=>sheetRange(String(x))).filter(a=>!!a):[]);
+  const validations=records(model.dataValidations).flatMap(v=>isList(v.ranges)?v.ranges.map(x=>sheetRange(String(x))).filter(a=>!!a):[]);
   const columnSizes=new Map<number,number>(),rowSizes=new Map<number,number>();
   const digit=layout.columnDigitWidth??7;
   const defaultWidth=layout.defaultColumnWidth??Math.floor(((layout.baseColumnWidth??8)+5/digit)*256)/256;
@@ -147,7 +148,7 @@ export async function planSheetCopy(read:Read,sheet:string,request:Request,t:Lab
     if(layer==='value-number'||layer==='formula-number'||layer==='except-borders'){
       const origin=await cells(read,sheet,source,t);
       for(const [i,c] of destination.entries()){
-        const style=object(origin[i]!.style);
+        const style=object(itemAt(origin, i).style);
         const keep=layer==='except-borders';
         commands.push({kind:'sheet.setRangeStyle',sheetId:sheet,range:sheetColumn(Number(c.column))+c.row,
           style:keep?{...style,border:object(c.style).border??{}}:{numberFormat:stringValue(style.numberFormat)||'General'},
@@ -205,7 +206,7 @@ export function sheetCopyTools(tools:OfficeTools,selected:()=>SheetSelection|und
         radios.set(id,item.control);grid.append(item.label);
       }
       same.control.oninput=()=>{
-        if(layer!=='value-number'){layer='values';radios.get(layer)!.checked=true}
+        if(layer!=='value-number'){layer='values';const radio=radios.get(layer);if(radio)radio.checked=true}
       };
       params.append(element('strong','',t('粘贴选项','Paste options')),grid,element('strong','',t('存放位置','Location')),same.label,other.label);
     }
@@ -237,7 +238,7 @@ export function sheetCopyTools(tools:OfficeTools,selected:()=>SheetSelection|und
         const row=table.insertRow();
         for(const s of line){const c=row.insertCell();c.textContent=c.title=s}
       }
-      const fields=[];
+      const fields: string[]=[];
       if(!plan.commands.length)fields.push(t('当前选项不会更改数据','No changes for these options'));
       if(plan.overlap)fields.push(same.control.checked?t('将用当前值替换源公式','Replace source formulas with values'):t('目标与源区域重叠','Source and destination overlap'));
       if(plan.occupied.length)fields.push(t('目标已有内容 ','Occupied targets ')+plan.occupied.join('、'));

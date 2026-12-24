@@ -2,7 +2,7 @@ import { sheetRevision } from './sheet-inputs.js';
 import type { SheetWorkbench, SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, sheetRangeAxis, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeFile } from '@mokrew/document/ui/office-workbench';
 import type { RangePicker } from './sheet-page-setup.js';
 import { captureSheetCamera, cameraPage } from './sheet-camera.js';
@@ -19,7 +19,7 @@ const stem=(s:string)=>s.replace(/\.(?:png|jpe?g|gif)$/iu,'');
 const key=(s:string)=>stem(s.trim()).normalize('NFC').toLowerCase();
 const select=(name:string,items:string[][],value?:string)=>{
   const control=element('select');control.setAttribute('aria-label',name);
-  for(const item of items)control.append(new Option(item[1]!,item[0]!));
+  for(const item of items)control.append(new Option(item[1],item[0]));
   if(value!==undefined)control.value=value;
   return control;
 };
@@ -56,13 +56,13 @@ async function matchedFiles(read:Read,sheet:string,files:OfficeFile[],options:Im
         warnings.push(file.name+' · '+(matches.length?t('匹配到多个位置','Ambiguous match'):t('未找到对应名称','No matching name')));
         continue;
       }
-      const j=matches[0]!;
+      const j=itemAt(matches, 0);
       if(!targets.has(j))targets.set(j,[]);
-      targets.get(j)!.push(i);
+      targets.get(j)?.push(i);
     }
     for(const [j,matches] of targets){
-      if(matches.length===1)indices.set(matches[0]!,j);
-      else warnings.push(matches.map(i=>files[i]!.name).join('、')+t(' · 多个文件匹配同一格',' · Multiple files for one cell'));
+      if(matches.length===1)indices.set(itemAt(matches, 0),j);
+      else warnings.push(matches.map(i=>itemAt(files, i).name).join('、')+t(' · 多个文件匹配同一格',' · Multiple files for one cell'));
     }
   }
   return {warnings,indices};
@@ -83,7 +83,7 @@ export async function planPictureImport(read:Read,sheet:string,files:OfficeFile[
   const placements:{file:number;cell:string;caption?:string}[]=[];
   const stride=names==='none'?1:2;
   for(const [i,index] of indices){
-    const file=files[i]!;
+    const file=itemAt(files, i);
     if(!['image/png','image/jpeg','image/gif'].includes(file.mime)||!file.base64)
       throw new Error(t('不支持此图片 ','Unsupported image ')+file.name);
     const row=start.row+(mode==='stack'?0:direction==='column'?Math.floor(index/count):index%count);
@@ -122,7 +122,7 @@ export async function planPictureExport(read:Read,sheet:string,source:string,sca
   const used=object(model.usedCell),lastRow=Number(used.row)||1,lastCol=Number(used.column)||1;
   let range=source.trim().toUpperCase();
   if(range==='*')range='A1:'+ref(lastRow,lastCol);
-  range=range.replace(/^(\d+):(\d+)$/u,'A$1:XFD$2').replace(/^([A-Z]+):([A-Z]+)$/u,(_m,a,b)=>a+'1:'+b+sheetLimits.rows);
+  range=range.replace(/^(\d+):(\d+)$/u,'A$1:XFD$2').replace(/^([A-Z]+):([A-Z]+)$/u,(_m,a: string,b: string)=>a+'1:'+b+sheetLimits.rows);
   const bounds=sheetRange(range);
   if(!bounds||bounds.sheet)throw new Error(t('请选择当前工作表的连续区域','Select a contiguous area on this sheet'));
   const axis=sheetRangeAxis(bounds);
@@ -155,7 +155,7 @@ export async function renderPictureExport(capture:Capture,options:ExportOptions,
     if(options.color!=='color'){
       const pixels=ctx.getImageData(0,0,width,height),data=pixels.data;
       for(let i=0;i<data.length;i+=4) {
-        const y=.2126*data[i]!+.7152*data[i+1]!+.0722*data[i+2]!;
+        const y=.2126*itemAt(data, i)+.7152*itemAt(data, i+1)+.0722*itemAt(data, i+2);
         data[i]=data[i+1]=data[i+2]=options.color==='mono'?(y>=128?255:0):y;
       }
       ctx.putImageData(pixels,0,0);
@@ -193,7 +193,7 @@ export function sheetPictureContext(view:SheetWorkbench,current:()=>SheetSelecti
   return (sheet:string,ranges:readonly string[]):MenuAction=>{
     const selected=()=>{
       const live=current();
-      return live?.sheet===sheet?{...live,range:ranges[0]!,ranges}:undefined;
+      return live?.sheet===sheet?{...live,range:itemAt(ranges, 0),ranges}:undefined;
     };
     return {...pictureAction(view,selected,read,{mode:'output'},pick,pictureUrl),
       icon:'image',disabled:ranges.length!==1};
@@ -264,7 +264,7 @@ function pictureAction(view:SheetWorkbench,selected:()=>SheetSelection|undefined
           const row=wrap(),thumb=element('img'),name=element('span','',file.name);
           thumb.src='data:'+file.mime+';base64,'+file.base64;
           thumb.width=48;thumb.height=32;thumb.style.objectFit='contain';name.style.overflowWrap='anywhere';
-          const move=(delta:number)=>{const item=files.splice(i,1)[0]!;files.splice(i+delta,0,item);showList()};
+          const move=(delta:number)=>{const item=itemAt(files.splice(i,1), 0);files.splice(i+delta,0,item);showList()};
           const up=button(t('上移','Move up'),()=>move(-1)),down=button(t('下移','Move down'),()=>move(1));
           up.disabled=!i;down.disabled=i===files.length-1;
           row.append(thumb,name,up,down,button(t('移除','Remove'),()=>{files.splice(i,1);showList()}));
@@ -330,7 +330,7 @@ function pictureAction(view:SheetWorkbench,selected:()=>SheetSelection|undefined
         const table=element('table','sheet-range-preview');
         for(const placement of plan.placements){
           const tr=table.insertRow();
-          for(const label of [files[placement.file]!.name,placement.cell,placement.caption??'']){const c=tr.insertCell();c.textContent=c.title=label}
+          for(const label of [itemAt(files, placement.file).name,placement.cell,placement.caption??'']){const c=tr.insertCell();c.textContent=c.title=label}
         }
         preview.append(element('strong','',t('插入预览','Placement preview')),table);
         const warnings=[...plan.warnings];
@@ -343,16 +343,16 @@ function pictureAction(view:SheetWorkbench,selected:()=>SheetSelection|undefined
       };
     }else{
       const scope=select(t('输出范围','Scope'),[['range',t('选中的区域','Selected range')],['sheet',t('当前工作表','Current worksheet')]]);
-      add(scope.ariaLabel!,scope);
+      add(scope.ariaLabel??'',scope);
       const source=location(t('选区','Range'),pictureRangeLabel(selection.range));
-      const format=select(t('输出格式','Format'),[['png','PNG'],['jpeg','JPEG']]);add(format.ariaLabel!,format);
-      const scale=select(t('输出品质','Resolution'),[['2',t('标清（2 倍）','Standard (2×)')],['1',t('原始尺寸','Original size')]]);add(scale.ariaLabel!,scale);
+      const format=select(t('输出格式','Format'),[['png','PNG'],['jpeg','JPEG']]);add(format.ariaLabel??'',format);
+      const scale=select(t('输出品质','Resolution'),[['2',t('标清（2 倍）','Standard (2×)')],['1',t('原始尺寸','Original size')]]);add(scale.ariaLabel??'',scale);
       const color=select(t('输出颜色','Color'),[['color',t('彩色','Color')],['grey',t('灰度','Grayscale')],['mono',t('黑白','Black and white')]]);
-      add(color.ariaLabel!,color);
+      add(color.ariaLabel??'',color);
       const watermark=input(t('自定义水印（留空为无水印）','Watermark (blank for none)'));add(watermark.placeholder,watermark);
       draw=async token=>{
         source.row.hidden=scope.value==='sheet';
-        scope.options[0]!.textContent=t('选中的区域','Selected range')+'('+source.value.value+')';
+        itemAt(scope.options, 0).textContent=t('选中的区域','Selected range')+'('+source.value.value+')';
         const options:ExportOptions={source:source.row.hidden?'*':source.value.value,format:format.value as ExportOptions['format'],
           color:color.value as ExportOptions['color'],scale:Number(scale.value),watermark:watermark.value};
         const capture=await planPictureExport(read,sheet,options.source,options.scale,t);

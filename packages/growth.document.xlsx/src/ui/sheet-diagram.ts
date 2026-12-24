@@ -18,7 +18,8 @@ export function diagramTool(tools:OfficeTools,mind:boolean,sheet:Fields,selected
     let active:Vertex|undefined;
     const canvas=element('div','sheet-diagram-board');
     const lines=element('canvas');lines.width=460;lines.height=300;
-    const context=lines.getContext('2d')!;
+    const context=lines.getContext('2d');
+    if(!context)return;
     const shape=selectField(t('节点类型','Node type'),mind?
       [['roundRect',t('主题','Topic')],['ellipse',t('圆形','Ellipse')],['rect',t('矩形','Rectangle')]]:
       [['flowChartProcess',t('过程','Process')],['flowChartDecision',t('决策','Decision')],['flowChartTerminator',t('开始或结束','Start or end')]]);
@@ -33,7 +34,8 @@ export function diagramTool(tools:OfficeTools,mind:boolean,sheet:Fields,selected
       if(!origin||origin.sheet||!nodes.length)throw new Error(t('请添加节点并选择放置位置','Add a node and choose a starting cell'));
       const axes=sheetAxes(object(sheet.layout) as SheetLayout);
       function place(x:number,y:number,w:number,h:number){
-        const px=axes.columns.offset(origin!.start.column)+x,py=axes.rows.offset(origin!.start.row)+y;
+        if (!origin) throw new Error('Invalid worksheet diagram origin');
+        const px=axes.columns.offset(origin.start.column)+x,py=axes.rows.offset(origin.start.row)+y;
         if(px+w>axes.columns.total||py+h>axes.rows.total)throw new Error(t('请在边界内放置','Place the diagram within the sheet'));
         const column=axes.columns.at(px),row=axes.rows.at(py);
         return {kind:'oneCell',from:{row,column,columnOffset:px-axes.columns.offset(column),rowOffset:py-axes.rows.offset(row)},width:w,height:h};

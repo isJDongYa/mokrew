@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxCellContentModel, XlsxDynamicArrayMetadataModel, XlsxMergedCellRangeModel, XlsxMetadataModel,
   XlsxWorksheetCellModel, XlsxWorksheetRowModel, XlsxWorksheetChildKind, XlsxWorksheetChildModel,
@@ -177,8 +178,9 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
     const sharedStringCount = countXlsxSharedStrings(entries, inspection.parts.sharedStrings, inspection.profile.spreadsheetml);
     const metadata = sharedMetadata ?? parseXlsxMetadataModel(entries);
     const dynamicArrayMetadata = parseXlsxDynamicArrayMetadata(entries, inspection.parts.metadata, inspection.profile.spreadsheetml, metadata?.indexBase);
-    const theme = parseXlsxThemeModel(entries)!;
-    const grid = parseRows(sheetData!, stableSheetId, inspection.profile.spreadsheetml, sharedStringCount, dynamicArrayMetadata, metadata, {
+    const theme = parseXlsxThemeModel(entries);
+    if (!sheetData) throw new Error('Missing XLSX sheetData');
+    const grid = parseRows(sheetData, stableSheetId, inspection.profile.spreadsheetml, sharedStringCount, dynamicArrayMetadata, metadata, {
         opaqueValues, inspectMissingArray:options.inspectMissingArray, styles, theme, columnRanges, dateSystem: xlsxCalendarSystem(workbook), displayImages:workbook.displayImages,
     });
     const layout = createWorksheetLayout(format, columnRanges, grid.rows, resolveXlsxNormalFont(styles, theme));
@@ -726,9 +728,10 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                 let node = parseXlsxFormula(source);
                 while (node.kind === 'group') node = node.expression;
                 if (node.kind !== 'call' || !['FORMATNUMBER','SETNUMBERFORMAT'].includes(node.name) || node.arguments.length !== 2) continue;
-                const format = node.arguments[1]!;
+                const format = itemAt(node.arguments, 1);
                 if (format.workbook) continue;
                 const sheet = format.sheet ? workbook.sheets.find((s) => s.name.toLowerCase() === format.sheet?.toLowerCase())?.id : id;
+                if (sheet===undefined) continue;
                 const validated = (code: string | number | boolean | undefined) => {
                     if (typeof code !== 'string') return;
                     try { parseXlsxNumberFormat(code); return code; } catch { return; }
@@ -745,10 +748,10 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                     codes.set(cell.reference,(point) => {
                         const row = a.row === b.row ? a.row : a.row + point.row - cell.row;
                         const column = a.column === b.column ? a.column : a.column + point.column - cell.column;
-                        if (row <= b.row && column <= b.column) return validated(textAt(sheet!,formatXlsxCellReference({row,column})));
+                        if (row <= b.row && column <= b.column) return validated(textAt(sheet,formatXlsxCellReference({row,column})));
                     });
                 } else {
-                    const code = validated(format.kind === 'reference' ? textAt(sheet!,format.reference) : 'value' in format ? format.value : undefined);
+                    const code = validated(format.kind === 'reference' ? textAt(sheet,format.reference) : 'value' in format ? format.value : undefined);
                     codes.set(cell.reference,() => code);
                 }
             } catch { /* Keep the original numeric cache until explicit recalculation. */ }
@@ -778,14 +781,14 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
                 const owner = node.sheet ? workbook.sheets.find((s) => s.name.toLowerCase() === node.sheet?.toLowerCase())?.id : id;
                 const key = owner+'!'+node.reference.replaceAll('$','').toUpperCase();
                 if (!subscribers.has(key)) subscribers.set(key,[]);
-                subscribers.get(key)!.push([id,cell.reference]);
+                subscribers.get(key)?.push([id,cell.reference]);
             } catch { /* leave unsupported formulas untouched */ }
         }
     }
     const formats = new Map<string, Map<string, string | undefined>>();
     for (const [id,ref,code] of queue) {
         if (!formats.has(id)) formats.set(id,new Map());
-        formats.get(id)!.set(ref,code);
+        formats.get(id)?.set(ref,code);
         const key = id+'!'+ref;
         for (const [target,dest] of subscribers.get(key) ?? []) {
             queue.push([target,dest,code]);
@@ -819,7 +822,7 @@ export function xlsxCellDisplayPresentation(content: {kind:string;value?:unknown
     if (content.kind === 'number' && typeof content.value==='number') {
         if (content.preferredFormat !== undefined && /^general$/iu.test(typeof formatCode==='object'?formatCode?.source??'General':formatCode??'General'))
             formatCode = content.preferredFormat;
-        let numberFormatEvaluation;
+        let numberFormatEvaluation: ReturnType<typeof evaluateXlsxNumberFormat> | undefined;
         try {
             numberFormatEvaluation = evaluateXlsxNumberFormat(content.value, formatCode, { dateSystem });
         } catch (error) {
@@ -828,7 +831,8 @@ export function xlsxCellDisplayPresentation(content: {kind:string;value?:unknown
             if (!(error instanceof RangeError) || !/^XLSX date-time serial is outside /u.test(error.message)) throw error;
             numberFormatEvaluation = Object.freeze({kind:'number',sectionIndex:0,text:String(content.value)});
         }
-        let temporal;
+        let temporal: {kind:'time' | 'elapsed' | 'calendar' | 'timeOnly' | 'excel1900LeapDay';
+            dateSystem:'1900' | '1904'; serial:number; value:ReturnType<typeof xlsxSerialToDuration> | ReturnType<typeof xlsxSerialToDateTime>} | undefined;
         if (numberFormatEvaluation.kind === 'dateTime') {
             const style = xlsxTemporalFormatKind(formatCode, numberFormatEvaluation.sectionIndex);
             const value = style === 'elapsed' ? xlsxSerialToDuration(content.value) : xlsxSerialToDateTime(content.value,dateSystem);

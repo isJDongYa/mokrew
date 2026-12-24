@@ -1,3 +1,5 @@
+import { itemAt } from '@mokrew/contracts/field-values';
+import { isList } from './array.js';
 import { attr,children,flag,structure,text,type Element } from './linkedExtension.js';
 import { child,string,uint,x14,x15 } from './sourceExtensionHost.js';
 import { versionSettings } from './pivotVersionSettings.js';
@@ -45,7 +47,7 @@ function parseFields(root:Element,roles:Role[],parse:(row:Feature,owner:Element,
         if(guids[role].some(id=>attr(ext,'uri')?.trim().toUpperCase()==='{'+id+'}'))fail('incorrect '+role+' QName');
         continue;
       }
-      const node=all[0]!,ns=node.name.namespaceUri;
+      const node=itemAt(all, 0),ns=node.name.namespaceUri;
       const guid=guids[role][ns===x14?0:1];
       if(all.length!==1 || node.name.localName!==role || seen.has(ns) || !guid ||
          attr(ext,'uri')?.trim().toUpperCase()!=='{'+guid+'}' || text(ext).trim())fail('invalid '+role+' host, URI or duplicate');
@@ -57,7 +59,8 @@ function parseFields(root:Element,roles:Role[],parse:(row:Feature,owner:Element,
   // This also detects a valid QName attached to a different SML owner.
   const walk=[root],sml=root.name.namespaceUri;
   while(walk.length){
-    const next=walk.pop()!;
+    const next=walk.pop();
+    if (!next) break;
     for(const e of children(next)){
       if(known(e)&&!accepted.has(e))fail('misplaced '+e.name.localName);
       if(e.name.namespaceUri===sml&&e.children.length&&!['sharedItems','groupItems','items'].includes(e.name.localName))walk.push(e);
@@ -269,7 +272,7 @@ export function validateFieldLinks(caches:readonly Cache[],tables:readonly Table
         const source=fields[field];
         if(!source||attr(source,'hierarchy')===undefined||uses.has(i))return;
         const id=uint(source,'hierarchy');
-        if(h[id]&&flag(h[id]!,'measure')){
+        if(h[id]&&flag(h[id],'measure')){
           if(existing.has(id))fail('duplicate OLAP measure without sourceField');
           existing.add(id);
         }
@@ -303,7 +306,7 @@ export function* pivotFieldRows(catalog:{pivotCacheDefinitions?:readonly Owner[]
       const properties:Record<string,unknown>={};
       for(const [k,v] of Object.entries(r)){
         if(v===undefined)continue;
-        if(Array.isArray(v)){properties[k+'Count']=v.length;continue}
+        if(isList(v)){properties[k+'Count']=v.length;continue}
         if(k==='tupleSet'&&r.tupleSet){
           const {headers,rows}=r.tupleSet;
           properties.tupleColumns=headers.length;properties.tupleRows=rows.length;continue;

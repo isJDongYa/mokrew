@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import type { Pivot, XlsxPivotMetadata } from './pivotMetadataView.js';
 import { canEditPivotGroup,pivotGroupCache } from '../spreadsheet/pivotGroupEditor.js';
@@ -28,11 +29,11 @@ function readAxis(table: Pivot, orientation: 'row' | 'column', region: NonNullab
     const indexes = [...previous.slice(0, entry.repeat), ...entry.indexes];
     previous = indexes;
     const kind = entry.kind === 'grand' ? 'grand' : valueTypes.has(entry.kind) ? 'subtotal' : undefined;
-    if (kind) totals.push({ kind, index: coordinate, start: others[0]!, end: others[1]! });
+    if (kind) totals.push({ kind, index: coordinate, start: itemAt(others, 0), end: itemAt(others, 1) });
     if (table.showDrill === false || entry.kind === 'grand' || entry.kind === 'blank') continue;
     for (const [level, { field, slot }] of slots.slice(0, -1).entries()) {
       if (slot < entry.repeat || indexes[slot] === undefined || kind === 'subtotal' && slot > entry.repeat) continue;
-      const item = table.fields?.[field]?.items?.[indexes[slot]!];
+      const item = table.fields?.[field]?.items?.[indexes[slot]];
       if (!item || item.hidden) continue;
       const key = indexes.slice(0, slot + 1).join('/');
       if (shown.has(key)) continue;
@@ -44,7 +45,7 @@ function readAxis(table: Pivot, orientation: 'row' | 'column', region: NonNullab
       if (group.row <= region.end.row && group.column <= region.end.column) {
         if(!table.showDrill)continue;
         groups.push(group);
-        if (canEditPivotGroup(table,pivotGroupCache(catalog!,table),orientation,slot,entry.kind)) {
+        if (canEditPivotGroup(table,pivotGroupCache(catalog,table),orientation,slot,entry.kind)) {
           toggles.push({row:group.row,column:group.column,pivotId:table.id,rowIndex:index});
         }
       }

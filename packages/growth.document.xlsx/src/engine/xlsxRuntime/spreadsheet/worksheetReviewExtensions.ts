@@ -12,10 +12,10 @@ export const ids={protectedRanges:'{FC87AEE6-9EDD-4A0A-B7FB-166176984837}',ignor
 type Kind=keyof typeof ids;
 const minimumRefs=8192;
 const errorFlags:readonly string[]=XLSX_IGNORED_ERROR_BOOLEAN_FIELDS;
-const make=(prefix:string,key:string,uri:string)=>ooxmlElement(ooxmlName(prefix,key,uri)) as Element;
+const make=(prefix:string,key:string,uri:string)=>ooxmlElement(ooxmlName(prefix,key,uri));
 const plain=(key:string)=>ooxmlName('',key,'');
 const attr=(item:Element,key:string):string|undefined=>getOoxmlAttribute(item,'',key);
-const nodes=(item:Element|undefined,uri?:string,key?:string):Element[]=>item?childOoxmlElements(item,uri,key) as Element[]:[];
+const nodes=(item:Element|undefined,uri?:string,key?:string):Element[]=>item?childOoxmlElements(item,uri,key):[];
 const text=(item:Element)=>item.children.flatMap(node=>node.kind==='text'||node.kind==='cdata'?[node.value]:[]).join('').trim();
 const remove=(parent:Element,item:Element)=>parent.children.splice(parent.children.indexOf(item),1);
 const invalid=(message:string):never=>{throw new Error('XLSX x14 '+message)};
@@ -117,7 +117,8 @@ export function x14ReviewData(root:Element,sheetId:string,baseRanges:readonly Pr
   if(ignoredGroup)check(ignoredGroup,[]);
   const errors=nodes(ignoredGroup);
   if(errors.at(-1)?.name.namespaceUri===x14 && errors.at(-1)?.name.localName==='extLst'){
-    const tail=errors.pop()!;
+    const tail=errors.pop();
+    if (!tail) throw new Error('Missing XLSX review extension list');
     check(tail,[]);
     for(const ext of nodes(tail)){
       // CT_ExtensionList is defined in the base SpreadsheetML namespace.
@@ -170,16 +171,16 @@ export function partitionReviewEdit(root:Element,kind:Kind,input:RecordEdit[]|nu
   const records=nodes(prior,x14,kind==='protectedRanges'?'protectedRange':'ignoredError');
   const originals=new Map<string,Element[]>();
   for(const item of records){
-    const key=kind==='protectedRanges' ? decodeSpreadsheetText(attr(item,'name')!).toLowerCase()
+    const key=kind==='protectedRanges' ? decodeSpreadsheetText(attr(item,'name')??'').toLowerCase()
       : parseRefs(text(rangeNode(item))).join(' ');
     if(!originals.has(key))originals.set(key,[]);
-    originals.get(key)!.push(item);
+    originals.get(key)?.push(item);
   }
   const ordinary:RecordEdit[]=[];
   const replacements:Element[]=[];
   for(const edit of input??[]){
     const ranges=parseRefs(edit.ranges.join(' ').trim());
-    const key=kind==='protectedRanges'?edit.name!.toLowerCase():ranges.join(' ');
+    const key=kind==='protectedRanges'?(edit.name??'').toLowerCase():ranges.join(' ');
     const source=originals.get(key)?.shift();
     if(!source && edit.source!=='x14'){
       ordinary.push(edit);
@@ -190,13 +191,15 @@ export function partitionReviewEdit(root:Element,kind:Kind,input:RecordEdit[]|nu
     const tag=kind==='protectedRanges'?'protectedRange':'ignoredError';
     const item:Element=source??make(container.name.prefix,tag,x14);
     const {list,ext}=locate(root,kind);
-    const chain=[list!,ext!,container,item];
+    if (!list || !ext) throw new Error('Missing XLSX review extension');
+    const chain=[list,ext,container,item];
     const ref:Element=source ? rangeNode(source) :
       make(ensureExtensionNamespace(root,xm,'xm',chain),'sqref',xm);
     ref.children=[{kind:'text',value:ranges.join(' ')}];
     if(!source)item.children.push(ref);
     if(kind==='protectedRanges'){
-      setOoxmlAttribute(item,plain('name'),encodeSpreadsheetText(edit.name!));
+      if (!edit.name) throw new Error('Missing XLSX protected range name');
+      setOoxmlAttribute(item,plain('name'),encodeSpreadsheetText(edit.name));
       if(edit.securityDescriptors){
         if(edit.securityDescriptors.length>1)invalid('protectedRange permits one securityDescriptor');
         setOoxmlAttribute(item,plain('securityDescriptor'),edit.securityDescriptors[0]);
@@ -208,7 +211,8 @@ export function partitionReviewEdit(root:Element,kind:Kind,input:RecordEdit[]|nu
         for(const key of ['password','algorithmName','hashValue','saltValue','spinCount'])setOoxmlAttribute(item,plain(key),undefined);
         if(verifier?.kind==='legacy')setOoxmlAttribute(item,plain('password'),verifier.hash);
         else if(verifier){
-          setOoxmlAttribute(item,plain('algorithmName'),encodeSpreadsheetText(verifier.algorithm!));
+          if (!verifier.algorithm) throw new Error('Missing XLSX password algorithm');
+          setOoxmlAttribute(item,plain('algorithmName'),encodeSpreadsheetText(verifier.algorithm));
           setOoxmlAttribute(item,plain('hashValue'),verifier.hash);
           setOoxmlAttribute(item,plain('saltValue'),verifier.salt);
           setOoxmlAttribute(item,plain('spinCount'),String(verifier.spinCount));

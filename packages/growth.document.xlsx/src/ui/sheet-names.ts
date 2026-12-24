@@ -1,6 +1,6 @@
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -182,7 +182,7 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
               (first<last||area.end.column-area.start.column>=3?', …':'')+'}';
           }).catch(()=>local('暂不可用','Unavailable'));
         previews.set(ref,cached);
-        void cached.then(value=>{if(summary.isConnected)summary.cells[1]!.textContent=summary.cells[1]!.title=value});
+        void cached.then(value=>{if(summary.isConnected)itemAt(summary.cells, 1).textContent=itemAt(summary.cells, 1).title=value});
       }
       const remove=button(local('删除名称','Delete name')+' · '+name,()=>{},'trash-2');
       remove.disabled=true;
@@ -241,8 +241,8 @@ export function createNamesFromLabels(app:Workbench,anchor:HTMLElement,selection
   panel.onsubmit=event=>{
     event.preventDefault();
     if (accept.disabled) return;
-    const [top,left,bottom,right]=sides.map(c=>Number(!c.disabled&&c.checked));
-    const r1=start.row+top!,r2=end.row-bottom!,c1=start.column+left!,c2=end.column-right!;
+    const [top=0,left=0,bottom=0,right=0]=sides.map(c=>Number(!c.disabled&&c.checked));
+    const r1=start.row+top,r2=end.row-bottom,c1=start.column+left,c2=end.column-right;
     if (r1>r2 || c1>c2 || !(top||left||bottom||right)) {
       status.textContent=local('请保留标题和数据区域。','Select labels and keep at least one data cell.');
       return;

@@ -116,7 +116,7 @@ export function openSheetWorkbookSplit(app:Workbench,anchor:HTMLElement,selectio
   }
   function pick(){
     let choice='';
-    openPathPicker(app, {kind:'directory',title:folder.textContent!,workspace:scope.workspace,accept:app.tr('confirm'),
+    openPathPicker(app, {kind:'directory',title:folder.textContent,workspace:scope.workspace,accept:app.tr('confirm'),
       confirm:async([value])=>{choice=value},cancelled:show,accepted:()=>{path.value=choice;show();sync()}});
   }
   function sync(){

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxPhoneticAlignment, XlsxPhoneticProperties, XlsxPhoneticRunModel, XlsxPhoneticType,
   XlsxRichTextRunEdit, XlsxRichStringEdit, XlsxRichStringModel, XlsxRichTextColor, XlsxRichTextRunModel,
@@ -73,7 +74,7 @@ export function parseXlsxRichString(element: OoxmlXmlElement, namespaceUri: stri
 }
 
 function splitRuns(runs: readonly XlsxRichTextRunEdit[], offset: number): [XlsxRichTextRunEdit[], XlsxRichTextRunEdit[]] {
-    const before = [], after = [];
+    const before: XlsxRichTextRunEdit[] = [], after: XlsxRichTextRunEdit[] = [];
     let cursor = 0;
     for (const run of runs) {
         const end = cursor + run.text.length;
@@ -222,15 +223,15 @@ function parseRichTextRun(element: OoxmlXmlElement, namespaceUri: string, id: st
     const texts = children.filter(({ name }) => name.localName === 't');
     if (children.some(({ name }) => name.localName !== 'rPr' && name.localName !== 't')
         || properties.length > 1 || texts.length !== 1
-        || (properties[0] && children.indexOf(properties[0]) > children.indexOf(texts[0]!))) {
+        || (properties[0] && children.indexOf(properties[0]) > children.indexOf(itemAt(texts, 0)))) {
         throw new Error('XLSX rich text run must contain optional rPr followed by exactly one t element');
     }
-    const text = textElementValue(texts[0]!);
+    const text = textElementValue(itemAt(texts, 0));
     return Object.freeze({
         id,
         index,
         text,
-        preserveSpace: textPreservesSpace(texts[0]!),
+        preserveSpace: textPreservesSpace(itemAt(texts, 0)),
         ...classifyXlsxText(text),
         ...(properties[0] ? { properties: parseRichTextProperties(properties[0], namespaceUri) } : {}),
     });
@@ -251,11 +252,12 @@ export function classifyXlsxText(value: string): Readonly<{
     let hasComplex = false;
     for (const character of value) {
         const codePoint = character.codePointAt(0);
-        if (isRightToLeftCodePoint(codePoint!)) {
+        if (codePoint===undefined) continue;
+        if (isRightToLeftCodePoint(codePoint)) {
             hasRightToLeft = true;
             hasComplex = true;
         }
-        else if (isEastAsianCodePoint(codePoint!)) {
+        else if (isEastAsianCodePoint(codePoint)) {
             hasLeftToRight = true;
             hasEastAsian = true;
         }
@@ -282,6 +284,7 @@ function parseRichTextProperties(element: OoxmlXmlElement, namespaceUri: string)
             throw new Error(`Unsupported XLSX rich text run property: ${child.name.localName}`);
     }
     const byName = new Map(children.map((child) => [child.name.localName, child]));
+    const color = byName.get('color');
     const value: XlsxRichTextRunProperties = {
         ...booleanProperty(byName, 'b', 'bold'),
         ...booleanProperty(byName, 'i', 'italic'),
@@ -293,7 +296,7 @@ function parseRichTextProperties(element: OoxmlXmlElement, namespaceUri: string)
         ...enumProperty(byName, 'u', 'underline', isUnderline, 'single'),
         ...enumProperty(byName, 'vertAlign', 'verticalAlignment', isVerticalAlignment),
         ...numberProperty(byName, 'sz', 'fontSize', 1, 409),
-        ...(byName.get('color') ? { color: parseColor(byName.get('color')!) } : {}),
+        ...(color ? { color: parseColor(color) } : {}),
         ...stringProperty(byName, 'rFont', 'font'),
         ...numberProperty(byName, 'family', 'family', 0, 14),
         ...numberProperty(byName, 'charset', 'charset', 0, 255),
@@ -364,14 +367,14 @@ function parsePhoneticRun(element: OoxmlXmlElement, namespaceUri: string, id: st
     if (texts.length !== 1 || childOoxmlElements(element).some(({ name }) => name.namespaceUri === namespaceUri && name.localName !== 't')) {
         throw new Error('XLSX phonetic run must contain exactly one t element');
     }
-    const text = textElementValue(texts[0]!);
+    const text = textElementValue(itemAt(texts, 0));
     return Object.freeze({
         id,
         index,
         start: requiredUnsignedAttribute(element, 'sb', 'phonetic start'),
         end: requiredUnsignedAttribute(element, 'eb', 'phonetic end'),
         text,
-        preserveSpace: textPreservesSpace(texts[0]!),
+        preserveSpace: textPreservesSpace(itemAt(texts, 0)),
     });
 }
 export function parseXlsxPhoneticProperties(element: OoxmlXmlElement): XlsxPhoneticProperties {
@@ -413,7 +416,7 @@ function validatePhoneticRuns(runs: readonly Pick<XlsxPhoneticRunModel, 'start' 
     }
 }
 function parseColor(element: OoxmlXmlElement): XlsxRichTextColor {
-    const color = parseXlsxStyleColor(element, 'rich text color') as Exclude<XlsxRichTextColor,{kind:'rgb'}> | {kind:'rgb'; rgb:string; tint?:number};
+    const color = parseXlsxStyleColor(element, 'rich text color');
     if (color.kind !== 'rgb') return color;
     const { rgb, ...source } = color;
     return Object.freeze({ ...source, argb: rgb });
@@ -595,4 +598,8 @@ function isPhoneticType(value: string): value is XlsxPhoneticType {
 }
 function isPhoneticAlignment(value: string): value is XlsxPhoneticAlignment {
     return value === 'noControl' || value === 'left' || value === 'center' || value === 'distributed';
+}
+
+export function xlsxInlineText(value: XlsxRichStringModel | XlsxRichStringEdit): string {
+    return 'text' in value ? value.text : value.runs.map(run=>run.text).join('');
 }

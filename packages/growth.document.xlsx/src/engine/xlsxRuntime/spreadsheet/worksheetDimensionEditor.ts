@@ -1,3 +1,5 @@
+import { requireWorksheetChildOrder } from './worksheetSchema.js';
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
 import type {
   XlsxWorksheetColumnPropertiesEdit, XlsxWorksheetFormatPropertiesEdit, XlsxWorksheetRowPropertiesEdit,
@@ -41,7 +43,7 @@ export function applyXlsxWorksheetColumnPropertiesEdits(entries: Map<string, Uin
         throw new TypeError('XLSX column property edits must be a non-empty array');
     for (const edit of edits)
         validateColumnEdit(edit);
-    const sheetId = edits[0]!.sheetId;
+    const sheetId = itemAt(edits, 0).sheetId;
     if (edits.some((edit) => edit.sheetId !== sheetId))
         throw new Error('XLSX batched column property edits must target one worksheet');
     const target = worksheetTarget(entries, sheetId);
@@ -60,7 +62,7 @@ export function applyXlsxWorksheetRowPropertiesEdits(entries: Map<string, Uint8A
         throw new TypeError('XLSX row property edits must be a non-empty array');
     for (const edit of edits)
         validateRowEdit(edit);
-    const sheetId = edits[0]!.sheetId;
+    const sheetId = itemAt(edits, 0).sheetId;
     if (edits.some((edit) => edit.sheetId !== sheetId))
         throw new Error('XLSX batched row property edits must target one worksheet');
     const target = worksheetTarget(entries, sheetId);
@@ -190,7 +192,7 @@ export function rewriteWorksheetColumns(root: OoxmlXmlElement, ns: string, edits
         const column = cloneOoxmlNode(slot.column);
         setOoxmlAttribute(column, ooxmlName('', 'min', ''), String(index));
         setOoxmlAttribute(column, ooxmlName('', 'max', ''), String(max));
-        output.get(slot.group)!.push(column);
+        output.get(slot.group)?.push(column);
         index = max + 1;
     }
     for (const [section, columns] of output) {
@@ -232,30 +234,31 @@ function updateRowChildren(sheetData: OoxmlXmlElement, original: ReturnType<type
     let previous = 0;
     let scanned = 0;
     const lastOriginal = original.at(-1)?.index ?? 0;
-    const children = [];
+    const children: OoxmlXmlElement['children'][number][] = [];
     function append(index: number | null) {
-        const row = rowsByIndex.get(index!);
+        if (index===null) return;
+        const row = rowsByIndex.get(index);
         if (!row) return;
         if (getOoxmlAttribute(row, undefined, 'r') === undefined && index !== previous + 1)
             setOoxmlAttribute(row, ooxmlName('', 'r', ''), String(index));
         children.push(row);
-        previous = index!;
+        previous = index;
     }
     for (const child of sheetData.children) {
         const index = child.kind === 'element' ? indexByElement.get(child) : undefined;
         if (index !== undefined) {
-            while (inserted[insertedIndex]! < index) append(inserted[insertedIndex++]!);
+            while (insertedIndex < inserted.length && itemAt(inserted, insertedIndex) < index) append(itemAt(inserted, insertedIndex++));
             append(index);
             scanned = index;
         } else {
             if (child.kind === 'element' && child.name.namespaceUri === namespaceUri
                 && scanned === lastOriginal) {
-                while (insertedIndex < inserted.length) append(inserted[insertedIndex++]!);
+                while (insertedIndex < inserted.length) append(itemAt(inserted, insertedIndex++));
             }
             children.push(child);
         }
     }
-    while (insertedIndex < inserted.length) append(inserted[insertedIndex++]!);
+    while (insertedIndex < inserted.length) append(itemAt(inserted, insertedIndex++));
     sheetData.children = children;
 }
 function updateOutlineCaches(root: OoxmlXmlElement, namespaceUri: string, fallbackRowHeight: number): void {
@@ -300,10 +303,10 @@ function ensureWorksheetChild(root: OoxmlXmlElement, namespaceUri: string, local
     if (existing)
         return existing;
     const element = ooxmlElement(ooxmlName(root.name.prefix, localName, namespaceUri));
-    const order = xlsxWorksheetChildOrder(localName);
+    const order = requireWorksheetChildOrder(localName);
     const insertion = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order!);
+        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
     root.children.splice(insertion >= 0 ? insertion : root.children.length, 0, element);
     return element;
 }
@@ -316,8 +319,8 @@ function setNamespacedNumber(root: OoxmlXmlElement, element: OoxmlXmlElement, lo
             element.attributes.splice(element.attributes.indexOf(existing), 1);
         return;
     }
-    const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root as Parameters<typeof ensureExtensionNamespace>[0], ADDITIONAL_CHARACTERISTICS_NAMESPACE,
-        'x14ac', (parent ? [parent, element] : [element]) as Parameters<typeof ensureExtensionNamespace>[3]);
+    const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root, ADDITIONAL_CHARACTERISTICS_NAMESPACE,
+        'x14ac', (parent ? [parent, element] : [element]));
     setOoxmlAttribute(element, ooxmlName(prefix, localName, ADDITIONAL_CHARACTERISTICS_NAMESPACE), String(value));
 }
 function setOutlineManualHidden(root: OoxmlXmlElement, dimension: OoxmlXmlElement, edit: XlsxWorksheetColumnPropertiesEdit | XlsxWorksheetRowPropertiesEdit) {
@@ -330,7 +333,7 @@ function setOutlineManualHidden(root: OoxmlXmlElement, dimension: OoxmlXmlElemen
             dimension.attributes.splice(dimension.attributes.indexOf(existing), 1);
         return;
     }
-    const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root as Parameters<typeof ensureExtensionNamespace>[0], xlsxOutlineVisibilityNamespace, 'mkOutline');
+    const prefix = existing?.name.prefix ?? ensureExtensionNamespace(root, xlsxOutlineVisibilityNamespace, 'mkOutline');
     setOoxmlAttribute(dimension, ooxmlName(prefix, 'manualHidden', xlsxOutlineVisibilityNamespace), '1');
 }
 function setNullableAttribute(element: OoxmlXmlElement, name: string, value: string | number | null | undefined): void {
@@ -382,8 +385,8 @@ function validateNullableBooleans(edit: object, names: readonly string[]): void 
         }
     }
 }
-function hasDefinedEdit(edit: object, ignored: readonly string[]): boolean {
-    return Object.entries(edit).some(([key, value]) => !ignored.includes(key) && value !== undefined);
+function hasDefinedEdit(edit: XlsxWorksheetFormatPropertiesEdit, ignored: readonly string[]): boolean {
+    return Object.entries({...edit}).some(([key, value]) => !ignored.includes(key) && value !== undefined);
 }
 function isTrue(value: string): boolean {
     return value === '1' || value === 'true' || value === 'on';

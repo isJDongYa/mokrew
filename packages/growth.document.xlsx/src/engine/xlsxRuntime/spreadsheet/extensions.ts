@@ -100,11 +100,12 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
     };
     for (const partPath of [...entries.keys()].sort()) {
         if (!partPath.endsWith('.xml') || partPath === '[Content_Types].xml' ||
-            ((customData||models) && ['application/binary',dataModelType].includes(ooxmlContentTypeForPart(packageModel.contentTypes,partPath)?.toLowerCase()!)))
+            ((customData||models) && ['application/binary',dataModelType].includes(ooxmlContentTypeForPart(packageModel.contentTypes,partPath)?.toLowerCase()??'')))
             continue;
         const tree = (entries as import('../opc/partTrees.js').PartArchive)[xlsxXmlPartReader]?.(partPath);
-        const source = tree ?? entries.get(partPath)!;
-        if (!tree && indexedGrid(source as Uint8Array)) {
+        const source = tree ?? entries.get(partPath);
+        if (!source) continue;
+        if (source instanceof Uint8Array && indexedGrid(source)) {
             namespaces.add('http://schemas.openxmlformats.org/spreadsheetml/2006/main');
             continue;
         }
@@ -115,7 +116,7 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
             continue;
         }
         const local: NamespaceScan = {names:new Set(),ids:[]};
-        const document = tree ?? parseOoxmlXml(decodeOoxmlXmlSource(source as Uint8Array), partPath);
+        const document = source instanceof Uint8Array ? parseOoxmlXml(decodeOoxmlXmlSource(source), partPath) : source;
         visitOoxmlElements(document, (element) => {
             if(isExtendedFilterNode(element)) local.hasFilters=true;
             if (element.name.localName==='f' && pythonCandidate(element)) {
@@ -134,8 +135,8 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
                 }
             }
         });
-        if(local.hasFilters) local.filterBranches=inspectFilterAlternates(partPath,
-            document.children.find(node=>node.kind==='element')!,inspection.profile.spreadsheetml);
+        const root = document.children.find(node=>node.kind==='element');
+            if(local.hasFilters && root) local.filterBranches=inspectFilterAlternates(partPath,root,inspection.profile.spreadsheetml);
         if (tree || (entries as import('../opc/partTrees.js').PartArchive)[xlsxXmlPartReader]) usedNamespaces.set(source, local);
         collect(partPath, local);
     }
@@ -152,7 +153,7 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
         && !namespaceUri.includes('openxmlformats.org/spreadsheetml/')
         && !knownUris.has(namespaceUri))
         .sort();
-    const typeParts = [];
+    const typeParts: string[] = [];
     const activeByPart = new Map<string, XlsxActiveContentModel>();
     for (const partPath of entries.keys()) {
         const contentType = ooxmlContentTypeForPart(packageModel.contentTypes, partPath);

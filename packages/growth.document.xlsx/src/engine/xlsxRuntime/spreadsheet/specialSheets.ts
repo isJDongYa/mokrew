@@ -18,7 +18,7 @@ type Book = ReturnType<typeof import('./workbookModel.js').parseXlsxWorkbookMode
 type Link = { id: string; targetMode: string; type: string; resolvedTarget: string };
 type Binding = { role: string; id?: string; target?: string; mode?: string; shapeId?: number; name?: string };
 const attr = (node: Element, name: string): string | undefined => getOoxmlAttribute(node, '', name);
-const children = (node: Element, ns: string, name: string): Element[] => node ? childOoxmlElements(node, ns, name) : [];
+const children = (node: Element, ns: string, name: string): NonNullable<Element>[] => node ? childOoxmlElements(node, ns, name) : [];
 
 function integer(node: Element, name: string, fallback?: number) {
   const raw = attr(node, name);
@@ -68,7 +68,7 @@ export function bindSpecialSheets(entries: ReadonlyMap<string, Uint8Array>, book
       viewIds.add(workbookViewId);
       const zoomScale = integer(view, 'zoomScale', 100);
       if (zoomScale < 10 || zoomScale > 400) throw new Error('Invalid ' + kind + ' zoomScale: ' + zoomScale);
-      if (!chart) return { ...parseWorksheetView(view!, sheet.id, Math.max(1, book.views.length), ns), zoomScale };
+      if (!chart) return { ...parseWorksheetView(view, sheet.id, Math.max(1, book.views.length), ns), zoomScale };
       if (children(view, ns, 'pane').length || children(view, ns, 'selection').length)
         throw new Error('Unexpected grid selection in ' + path);
       return { workbookViewId, zoomScale, tabSelected: flag(view, 'tabSelected'),
@@ -104,7 +104,7 @@ export function bindSpecialSheets(entries: ReadonlyMap<string, Uint8Array>, book
         bindings.push({ role, ...shape, mode: 'External', target: attr(node, 'link') });
         return;
       }
-      const link = registry.get(id!);
+      const link = id && registry.get(id);
       if (!link || link.type !== rel + '/' + expected || (link.targetMode !== 'Internal' && role !== 'oleObject'))
         throw new Error(`Invalid ${kind} ${role} relationship: ${path}#${id ?? ''}`);
       const target = link.resolvedTarget;

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   XlsxCellFormulaModel, XlsxDynamicArrayMetadataModel, XlsxFormulaEdit, XlsxFormulaResolution,
   XlsxInactiveFormulaAttributes, XlsxSharedFormulaMasterModel,
@@ -205,7 +206,7 @@ export function validateXlsxFormulaEdit(edit: XlsxFormulaEdit, cellReference: st
 }
 export function createXlsxCellFormulaElement(prefix: string, namespaceUri: string, cellReference: string, edit: XlsxFormulaEdit): OoxmlXmlElement {
     validateXlsxFormulaEdit(edit, cellReference);
-    const attributes = [];
+    const attributes: { name: import('@mokrew/document/opc/ooxml/index').OoxmlQualifiedName; value: string; }[] = [];
     if (edit.kind !== 'normal') {
         attributes.push({ name: ooxmlName('', 't', ''), value: edit.kind === 'dynamicArray' ? 'array' : edit.kind });
     }
@@ -269,8 +270,8 @@ export function resolveXlsxFormulaGroups(cells: readonly Readonly<{ reference: s
     }
     for (let left = 0; left < groupRanges.length; left += 1) {
         for (let right = left + 1; right < groupRanges.length; right += 1) {
-            if (rangesOverlap(groupRanges[left]!.range, groupRanges[right]!.range)) {
-                throw new Error(`Overlapping XLSX formula ranges: ${groupRanges[left]!.range.reference} and ${groupRanges[right]!.range.reference}`);
+            if (rangesOverlap(itemAt(groupRanges, left).range, itemAt(groupRanges, right).range)) {
+                throw new Error(`Overlapping XLSX formula ranges: ${itemAt(groupRanges, left).range.reference} and ${itemAt(groupRanges, right).range.reference}`);
             }
         }
     }

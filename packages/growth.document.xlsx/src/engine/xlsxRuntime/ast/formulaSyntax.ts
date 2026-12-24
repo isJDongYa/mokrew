@@ -17,7 +17,7 @@ export function readXlsxCellFormulaSyntax(cell: object, source: string): Formula
   try {
     result = Object.freeze({ source, syntax: inspectXlsxFormula(source) });
   } catch (error) {
-    result = Object.freeze({ source, issue: xlsxFormulaDiagnostic(source, error as Record<string, unknown>) });
+    result = Object.freeze({ source, issue: xlsxFormulaDiagnostic(source, error) });
   }
   inspected.set(cell, result);
   return result;

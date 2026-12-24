@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 
 export type NotePoint = { row:number; column:number; rowOffset:number; columnOffset:number };
@@ -61,7 +62,8 @@ export function mountSheetNoteBubbles(grid:HTMLElement,options:{
       if (position) draw(drag?.next ?? position.box);
     }
     function adjusted(box:SheetNoteBox,part:Handle,dx:number,dy:number):SheetNoteBox {
-      const {left,right,top,bottom} = position!.bounds;
+      if(!position)return box;
+      const {left,right,top,bottom} = position.bounds;
       if (part==='move') return {...box,x:clamp(box.x+dx,left,right-box.width),y:clamp(box.y+dy,top,bottom-box.height)};
       return {...box,
         width:part==='height' ? box.width : clamp(box.width+dx,Math.min(104,right-box.x),right-box.x),
@@ -148,7 +150,7 @@ export function mountSheetNoteBubbles(grid:HTMLElement,options:{
         const fallback=selected?picked?.fallback:undefined;
         const title=preview.bubble.querySelector<HTMLElement>('.worksheet-note-heading');
         const text=preview.bubble.querySelector<HTMLElement>('.worksheet-note-text');
-        if(title)title.textContent=fallback?fallback.split('\n',1)[0]!:note.author;
+        if(title)title.textContent=fallback?itemAt(fallback.split('\n',1), 0):note.author;
         if(text)text.textContent=fallback?fallback.slice(fallback.indexOf('\n')+1).trim():note.text;
       }
       preview.place();

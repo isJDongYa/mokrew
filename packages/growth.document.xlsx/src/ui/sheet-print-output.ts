@@ -3,7 +3,7 @@ import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { exportOfficePdf, officeArchive, printableClone } from '@mokrew/document/ui/office-print';
 import type { PrintablePage } from '@mokrew/workbench/ui/values';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
-import { stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import { resolveSheetPaper, sheetPaper } from './sheet-print-view.js';
 import { exportOfficeObjectImage } from '@mokrew/document/ui/office-object-image';
 import { renderSheetCamera } from './sheet-camera.js';
@@ -88,7 +88,7 @@ async function raster(page:OutputPage,options:Options,signal:AbortSignal):Promis
       if(options.color!=='color'){
         const pixels=ctx.getImageData(0,0,pixelWidth,pixelHeight),data=pixels.data;
         for(let i=0;i<data.length;i+=4){
-          const grey=.2126*data[i]!+.7152*data[i+1]!+.0722*data[i+2]!;
+          const grey=.2126*itemAt(data, i)+.7152*itemAt(data, i+1)+.0722*itemAt(data, i+2);
           data[i]=data[i+1]=data[i+2]=options.color==='mono'?(grey>=128?255:0):grey;
         }
         ctx.putImageData(pixels,0,0);
@@ -131,7 +131,7 @@ export async function saveSheetOutput(name:string,pages:OutputPage[],format:Opti
     entries[file]=decodeBase64(encoded);
   }
   const single=pages.length===1;
-  const bytes=single?Object.values(entries)[0]!:officeArchive(entries);
+  const bytes=single?itemAt(Object.values(entries), 0):officeArchive(entries);
   const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:single?'image/'+format:'application/zip'}));
   const link=element('a');link.href=url;link.download=base+(single?'.'+format:'-images.zip');
   link.click();window.setTimeout(()=>URL.revokeObjectURL(url),30000);
@@ -151,7 +151,7 @@ export function openSheetPrintOutput(context:Context, initialFormat:'pdf'|'png'=
   const controls=element('div','sheet-settings-actions');
   const select=(name:string,items:string[][],value?:string)=>{
     const control=element('select');control.setAttribute('aria-label',name);
-    items.forEach(([id,text])=>control.append(new Option(text!,id)));
+    items.forEach(([id,text])=>control.append(new Option(text,id)));
     if(value!==undefined)control.value=value;
     params.append(field(name,control));return control;
   };
@@ -212,7 +212,11 @@ export function openSheetPrintOutput(context:Context, initialFormat:'pdf'|'png'=
     pending.abort();pending=new AbortController();
     const signal=AbortSignal.any([pending.signal,context.signal]),sequence=++token;
     const pdf=format.value==='pdf',scan=format.value==='scan';
-    custom.hidden=water.value!=='custom';scale.closest('label')!.hidden=color.closest('label')!.hidden=pdf;
+    custom.hidden=water.value!=='custom';
+    for(const control of [scale,color]){
+      const row=control.closest('label');
+      if(row)row.hidden=pdf;
+    }
     hint.textContent=scan?t('每页转为位图，保留纸型和页序。文字将无法选取，文件大小可能变化。','Each page is rasterized without changing paper size or order. Text cannot be selected and file size may change.'):
       pdf?t('保留可选文字和打印分页。','Retain selectable text and print pagination.'):
       t('工作表逐表输出，多张图片打包为 ZIP。水印仅用于此次输出。','One image per sheet or preview page. Multiple images are saved as a ZIP. Watermarks affect this export only.');

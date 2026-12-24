@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { SheetPasteMode } from './sheet-clipboard.js';
 
@@ -48,7 +49,7 @@ export function showPasteSpecial(label: Localize, options: {
     wrapper.append(input,caption);
     return { wrapper,input };
   };
-  const defaultMode = options.modes[0]!;
+  const defaultMode = itemAt(options.modes, 0);
   for (const [mode,zh,en] of modes) {
     const {wrapper,input} = choice('mode',mode,label(zh,en));
     input.disabled = !options.modes.includes(mode);
@@ -90,7 +91,8 @@ export function showPasteSpecial(label: Localize, options: {
   function refresh(): void {
     const mode = settings().mode;
     operationGroup.disabled = options.limitToMove || !options.canReadBlanks || mode!=='values';
-    if (operationGroup.disabled) operationGroup.querySelector<HTMLInputElement>('input[value=none]')!.checked = true;
+    const none=operationGroup.querySelector<HTMLInputElement>('input[value=none]');
+    if (operationGroup.disabled && none) none.checked = true;
     blanks.input.disabled = options.limitToMove || !options.canReadBlanks || mode==='column-widths';
     transpose.input.disabled = options.limitToMove || mode==='column-widths';
     if (blanks.input.disabled) blanks.input.checked = false;

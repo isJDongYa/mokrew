@@ -9,7 +9,9 @@ type Box={width:number;height:number;paint:(x:number,y:number)=>void};
 const mathTag='Mokrew Math: ';
 const symbols:Record<string,string>={alpha:'α',beta:'β',theta:'θ',pi:'π',sigma:'σ',Delta:'Δ',infty:'∞',int:'∫',sum:'∑',times:'×',div:'÷',pm:'±',le:'≤',ge:'≥',cdot:'·'};
 function typeset(canvas:HTMLCanvasElement,expression:string) {
-  const c=canvas.getContext('2d')!;
+  const context=canvas.getContext('2d');
+  if (!context) throw new Error('Equation rendering requires a 2D canvas');
+  const c=context;
   const tokens=expression.match(/\\[a-zA-Z]+|./gu)??[];
   const invalid=new Error('请检查括号、分式、根号和上下标。');
   function unit(size:number,depth:number):Box{
@@ -90,7 +92,7 @@ export function mathTool(tools:OfficeTools,sheetId:string|undefined,initial:stri
     expression.oninput=render;
     const shortcuts=element('div','sheet-settings-actions');
     for(const [label,fragment] of [['a/b','\\frac{a}{b}'],['√','\\sqrt{x}'],['x²','x^2'],['π','\\pi'],['∑','\\sum']] as const){
-      shortcuts.append(button(label,()=>{expression.setRangeText(fragment,expression.selectionStart!,expression.selectionEnd!,'end');render();expression.focus()}));
+      shortcuts.append(button(label,()=>{expression.setRangeText(fragment,expression.selectionStart??0,expression.selectionEnd??0,'end');render();expression.focus()}));
     }
     canvas.className='sheet-math-preview';
     p.body.append(field(expression.placeholder,expression),shortcuts,canvas,field(cell.placeholder,cell));

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OoxmlArchiveEntries, OoxmlPackageModel, OoxmlPackageRelationship,
   OoxmlXmlElement,
@@ -113,7 +114,8 @@ export function readXlsxWorksheetBackground(entries: OoxmlArchiveEntries, worksh
 
 export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, worksheetRoot: OoxmlXmlElement | undefined, context: DrawingContext, role = 'drawing') {
     const paper = role === 'drawingHF';
-    const references = childOoxmlElements(worksheetRoot!, context.spreadsheetNamespace, role);
+    if (!worksheetRoot) throw new Error('Missing XLSX drawing worksheet');
+    const references = childOoxmlElements(worksheetRoot, context.spreadsheetNamespace, role);
     if (references.length > 1)
         throw new Error('Duplicate XLSX worksheet drawing reference');
     if (!references[0])
@@ -142,7 +144,7 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
         throw new Error(`XLSX spreadsheet drawing root is invalid: ${partPath}`);
     const drawingRelationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === partPath)?.relationships ?? [];
     const controls = paper ? new Map<string, import('./worksheetFormControls.js').WorksheetControl>() : context.formControls ?? readXlsxWorksheetControls(entries,worksheetRoot,context,packageModel);
-    const objects = !paper && firstOoxmlElement(worksheetRoot!,context.spreadsheetNamespace,'oleObjects');
+    const objects = !paper && firstOoxmlElement(worksheetRoot,context.spreadsheetNamespace,'oleObjects');
     const attachments = new Map((objects ? childOoxmlElements(objects, context.spreadsheetNamespace, 'oleObject') : []).flatMap(object=>{
         if (getOoxmlAttribute(object,'','progId') !== 'Package' || getOoxmlAttribute(object,'','link')) return [];
         const id = getOoxmlAttribute(object,'','shapeId');
@@ -162,7 +164,7 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
         const rel=drawingRelationships.find(item=>item.id===id&&item.targetMode==='Internal'&&item.type===context.documentRelationshipNamespace+'/image');
         const bytes=rel&&entries.get(rel.resolvedTarget);
         const mime=rel&&ooxmlContentTypeForPart(packageModel.contentTypes, rel.resolvedTarget)?.toLowerCase();
-        if(!bytes||!['image/png','image/jpeg','image/gif','image/webp'].includes(mime!)||thumbnailBytes+bytes.length>4_194_304||xlsxImageIssue(bytes,mime))return;
+        if(!mime||!bytes||!['image/png','image/jpeg','image/gif','image/webp'].includes(mime)||thumbnailBytes+bytes.length>4_194_304||xlsxImageIssue(bytes,mime))return;
         thumbnailBytes+=bytes.length;
         return 'data:'+mime+';base64,'+Buffer.from(bytes).toString('base64');
     };
@@ -179,7 +181,7 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
             throw new Error(`Unsupported XLSX spreadsheet drawing anchor: ${anchor.name.qualifiedName}`);
         const top = extension?.frame ?? worksheetDrawingObject(anchor);
         const anchorSource = readWorksheetAnchorSource(anchor);
-        const carrier = childOoxmlElements(anchor)[2]!;
+        const carrier = itemAt(childOoxmlElements(anchor), 2);
         const alternate = carrier.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility && carrier.name.localName === 'AlternateContent';
         if (!top && !alternate) throw new Error(`Invalid XLSX drawing object: ${index}`);
         const properties = top ? drawingObjectProperties(top) : findOoxmlElements(carrier, expectedNamespace, 'cNvPr')[0];
@@ -208,7 +210,7 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
         const common = {
             id,
             numericId,
-            ...(paper && { paperSlots: references[0]!.attributes.filter(({name,value}) =>
+            ...(paper && { paperSlots: itemAt(references, 0).attributes.filter(({name,value}) =>
                 !name.namespaceUri && /^[lcr][hf][oef]$/u.test(name.localName) && Number(value) === numericId
             ).map(attr => attr.name.localName) }),
             name,
@@ -245,9 +247,13 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
                 if(!props||!blip)continue;
                 const embed=getOoxmlAttribute(blip,context.relationshipAttributeNamespace,'embed');
                 if(!embed)continue;
-                if(!resources.has(embed))resources.set(embed,imageResource(entries,packageModel,
-                    drawingRelationships.find(item=>item.id===embed),embed,context,'Internal'));
-                pictures.set(getOoxmlAttribute(props,'','id'),{...resources.get(embed)!,crop:readWorksheetCrop(pic)});
+                let resource=resources.get(embed);
+                if(!resource){
+                    resource=imageResource(entries,packageModel,
+                        drawingRelationships.find(item=>item.id===embed),embed,context,'Internal');
+                    resources.set(embed,resource);
+                }
+                pictures.set(getOoxmlAttribute(props,'','id'),{...resource,crop:readWorksheetCrop(pic)});
             }
             function attach(source: import('./worksheetDrawingSource.js').DrawingSourceTree){
                 if(source.storage==='pic'&&pictures.has(source.id))source.image=pictures.get(source.id);
@@ -261,14 +267,14 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
             const list=control.kind==='list';
             if ((formAnchor && common.hidden) || list) {
                 if (!visibleControls) {
-                    const legacy=firstOoxmlElement(worksheetRoot!,context.spreadsheetNamespace,'legacyDrawing');
+                    const legacy=firstOoxmlElement(worksheetRoot,context.spreadsheetNamespace,'legacyDrawing');
                     const id=legacy && getOoxmlAttribute(legacy,context.relationshipAttributeNamespace,'id');
                     const rel=id ? relationshipById(packageModel,context.worksheetPart,id) : undefined;
                     const part=rel?.targetMode==='Internal' && rel.type===context.documentRelationshipNamespace+'/vmlDrawing'
                         ? rel.resolvedTarget : undefined;
                     visibleControls=visibleVmlControls(entries,part);
                 }
-                if (formAnchor && common.hidden && visibleControlChoice(owner,properties,top!,control,anchorSource,visibleControls,context.controlGrid)) common.hidden=false;
+                if (formAnchor && top && common.hidden && visibleControlChoice(owner,properties,top,control,anchorSource,visibleControls,context.controlGrid)) common.hidden=false;
                 if (list && !common.hidden) {
                     const client=visibleControls.get('_x0000_s'+control.id)?.client;
                     control={...control,...listWindow(control.options ?? {},client)};
@@ -337,7 +343,7 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
                     const size=firstOoxmlElement(transform,identityNamespace,'ext');
                     const [x,y,width,height]=([[pos,'x'],[pos,'y'],[size,'cx'],[size,'cy']] as const)
                         .map(([node,key])=>Number(getOoxmlAttribute(node,'',key)));
-                    if([x,y,width,height].every(v=>Number.isSafeInteger(v)&&v!>=0))
+                    if([x,y,width,height].every(v=>v!==undefined&&Number.isSafeInteger(v)&&v>=0))
                         common.anchor=Object.freeze({kind:'absolute',x:emuPixels(x),y:emuPixels(y),
                             width:emuPixels(width),height:emuPixels(height)});
                 }
@@ -363,7 +369,7 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
         const order=anchors.filter(item=>'control' in item)
             .sort((a,b)=>(a.control.anchor?.zOrder??0)-(b.control.anchor?.zOrder??0));
         let index=0;
-        for (const [slot,item] of anchors.entries()) if ('control' in item && item.control) anchors[slot]=order[index++]!;
+        for (const [slot,item] of anchors.entries()) if ('control' in item && item.control) anchors[slot]=itemAt(order, index++);
     }
     return Object.freeze(anchors);
 }
@@ -371,9 +377,9 @@ export function parseXlsxWorksheetDrawings(entries: OoxmlArchiveEntries, workshe
 function parseAnchor(source: ReturnType<typeof readWorksheetAnchorSource>) {
     const marker = (point: NonNullable<typeof source.from>) => Object.freeze({ row: point.row + 1, column: point.column + 1,
         rowOffset: emuPixels(point.rowOffsetEmu), columnOffset: emuPixels(point.columnOffsetEmu) });
-    if (source.to) return Object.freeze({ kind: 'twoCell', from: marker(source.from!), to: marker(source.to) });
+    if (source.to && source.from) return Object.freeze({ kind: 'twoCell', from: marker(source.from), to: marker(source.to) });
     const size = { width: emuPixels(source.widthEmu), height: emuPixels(source.heightEmu) };
-    return source.from ? Object.freeze({ kind: 'oneCell', from: marker(source.from!), ...size })
+    return source.from ? Object.freeze({ kind: 'oneCell', from: marker(source.from), ...size })
         : Object.freeze({ kind: 'absolute', x: emuPixels(source.xEmu), y: emuPixels(source.yEmu), ...size });
 }
 function relationshipById(model: OoxmlPackageModel, sourcePart: string, id: string) {
@@ -395,8 +401,8 @@ function booleanAttribute(element: OoxmlXmlElement | undefined, name: string, fa
     const raw = getOoxmlAttribute(element, undefined, name);
     return raw === undefined ? fallback : raw === '1' || raw === 'true' || raw === 'on';
 }
-function emuPixels(value: number | undefined) { return Math.round(value! / EMU_PER_PIXEL * 1000) / 1000; }
-function resourceIssue(code: string, message: string, relationshipId: string, partPath?: string) {
+function emuPixels(value: number | undefined) { return Math.round((value ?? NaN) / EMU_PER_PIXEL * 1000) / 1000; }
+function resourceIssue(code: string, message: string, relationshipId: string | undefined, partPath?: string) {
     return Object.freeze({ code, message, ...(relationshipId ? { relationshipId } : {}), ...(partPath ? { partPath } : {}) });
 }
 
@@ -404,14 +410,14 @@ export function imageResource(entries: OoxmlArchiveEntries, model: OoxmlPackageM
     const external = relationship?.targetMode === 'External';
     const resourcePartPath = relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
     const mimeType = resourcePartPath ? ooxmlContentTypeForPart(model.contentTypes, resourcePartPath)?.toLowerCase() : undefined;
-    const resourceDiagnostic = imageResourceIssue(entries, relationship, relationshipId!,
-        context.documentRelationshipNamespace + '/image', resourcePartPath!, mimeType,expectedMode);
+    const resourceDiagnostic = imageResourceIssue(entries, relationship, relationshipId,
+        context.documentRelationshipNamespace + '/image', resourcePartPath, mimeType,expectedMode);
     return { relationshipId, external,
         ...(resourcePartPath ? { resourcePartPath, mimeType } : {}),
         ...(resourceDiagnostic ? { resourceDiagnostic } : external ? { target: relationship.target } : {}) };
 }
 
-function imageResourceIssue(entries: OoxmlArchiveEntries, relationship: OoxmlPackageRelationship | undefined, id: string, expectedType: string, path: string, mimeType: string | undefined,expectedMode: string | undefined) {
+function imageResourceIssue(entries: OoxmlArchiveEntries, relationship: OoxmlPackageRelationship | undefined, id: string | undefined, expectedType: string, path: string | undefined, mimeType: string | undefined,expectedMode: string | undefined) {
     if (!relationship) return resourceIssue('missing-relationship', 'The drawing image relationship is missing.', id);
     if (relationship.type !== expectedType || expectedMode && relationship.targetMode!==expectedMode) return resourceIssue('invalid-relationship', 'The drawing relationship does not target an image.', id, path);
     if (!path) return undefined;

@@ -1,3 +1,4 @@
+import { isList } from '../spreadsheet/array.js';
 import { localSourceKind, validateLocalQueryUpdate, type LocalSourceKind } from '../spreadsheet/localQuery.js';
 import { isAbsolute } from 'node:path';
 import { delimitedTarget } from './delimitedTarget.js';
@@ -77,7 +78,7 @@ export function projectQueryRefresh<T extends Input>(ast:Source,input:T) {
       input.values.length!==last-body+1||input.values.some(row=>row.length!==width))
     throw new Error('来源大小与查询结果范围不一致，已保留原数据。');
   const headers=src.fields;
-  if(!Array.isArray(headers)||headers.length!==width||headers.some(v=>typeof v!=='string'||!v.trim())||
+  if(!isList(headers)||headers.length!==width||headers.some(v=>typeof v!=='string'||!v.trim())||
       new Set(headers).size!==width||query.fields.length!==width)
     throw new Error('来源字段缺失、重复或与查询不一致。');
   const indexes=new Map(headers.map((label,i)=>[label,i]));

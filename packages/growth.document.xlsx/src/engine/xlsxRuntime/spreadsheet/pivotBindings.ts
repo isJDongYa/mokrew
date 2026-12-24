@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { OoxmlContentTypesModel } from '@mokrew/document/opc/ooxml/index';
 import { isDeepStrictEqual } from 'node:util';
 import {validatePivotContent} from './pivotContentModel.js';
@@ -14,7 +15,7 @@ import { xlsxTimelineCacheDeclarations } from './pivotLinkedParts.js';
 import type { XmlElement as Element } from './xmlMappedFields.js';
 
 type Link = {id:string; type:string; targetMode:string; resolvedTarget:string};
-type Graph = {contentTypes:unknown; relationshipSets:readonly {sourcePart:string; relationships:readonly Link[]}[]};
+type Graph = {contentTypes:OoxmlContentTypesModel; relationshipSets:readonly {sourcePart:string; relationships:readonly Link[]}[]};
 type Inspection = {
     profile:{spreadsheetml:string; documentRelationships:string; relationshipAttributes:string};
     parts:{workbook:string; sheets:readonly {partPath:string; kind:string; name:string; relationshipId:string}[]};
@@ -42,8 +43,8 @@ type Entries = ReadonlyMap<string,Uint8Array>;
 const officeRole = /^(?:http:\/\/purl\.oclc\.org\/ooxml\/officeDocument|http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006)\/relationships\/(.+)$/u;
 const roles = ['pivotTable','pivotCacheDefinition','pivotCacheRecords'];
 const content = new Map(roles.map(role=>['application/vnd.openxmlformats-officedocument.spreadsheetml.'+role+'+xml',role]));
-const kids = (node:Element,key:string) => childOoxmlElements(node,node.name.namespaceUri,key) as Element[];
-const attr = (node:Element,key:string,ns='') => getOoxmlAttribute(node,ns,key) as string|undefined;
+const kids = (node:Element,key:string) => childOoxmlElements(node,node.name.namespaceUri,key);
+const attr = (node:Element,key:string,ns='') => getOoxmlAttribute(node,ns,key);
 function root(entries:Entries,path:string):Element {
     const node=inspectXlsxPartTree(entries,path).children.find((item:{kind:string})=>item.kind==='element') as Element|undefined;
     return node ?? invalid(path,'missing root');
@@ -69,7 +70,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
     const sheets=parts.sheets.filter(sheet=>sheet.kind==='worksheet');
     const byPath=new Map<string,string>();
     for (const path of entries.keys()) {
-        const role=content.get(ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)??'');
+        const role=content.get(ooxmlContentTypeForPart(graph.contentTypes,path)??'');
         if (role) byPath.set(path,role);
     }
     const privateReports=new Set(tables.filter(t=>t.sourcePart===parts.workbook).map(t=>t.partPath));
@@ -100,11 +101,11 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
 
     const main=root(entries,parts.workbook);
     const groups=kids(main,'pivotCaches');
-    if (groups.length>1 || (groups.length && !kids(groups[0]!,'pivotCache').length))
+    if (groups.length>1 || (groups.length && !kids(itemAt(groups, 0),'pivotCache').length))
         invalid(parts.workbook,'expected one nonempty pivotCaches group');
     const extended=workbookPivotGroups(main,profile,parts.workbook);
     const declarations=[...groups.flatMap(group=>kids(group,'pivotCache')),...extended.olap,...extended.external];
-    const timeline=xlsxTimelineCacheDeclarations(main,profile.spreadsheetml) as Element[];
+    const timeline=xlsxTimelineCacheDeclarations(main,profile.spreadsheetml);
     const ids=new Map<number,Cache>(), byRel=new Map(caches.map(cache=>[cache.relationshipId,cache]));
     const claimed=new Set<string>(), timelineOnly=new Set<string>();
     for (const node of [...declarations,...timeline]) {
@@ -127,7 +128,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
         if (claimed.has(path)) invalid(path,'multiple worksheet relationships');
         claimed.add(path);
         const cache=ids.get(table.cacheId), references=links.get(path)??[];
-        if (!cache || references.length!==1 || references[0]!.resolvedTarget!==cache.partPath)
+        if (!cache || references.length!==1 || itemAt(references, 0).resolvedTarget!==cache.partPath)
             invalid(path,'cacheId '+table.cacheId+' and pivotCacheDefinition relationship disagree');
         used.add(cache.partPath);
         validateTable(table,cache);
@@ -150,7 +151,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
     }
     for (const cache of caches) {
         const path=cache.partPath, definition=root(entries,path);
-        if (!used.has(path) && !timelineOnly.has(path) && !features.olapCaches.has(cache.extensionCacheId!)) invalid(path,'cache has no pivot table');
+        if (!used.has(path) && !timelineOnly.has(path) && (cache.extensionCacheId===undefined || !features.olapCaches.has(cache.extensionCacheId))) invalid(path,'cache has no pivot table');
         fieldCounts.set(path,cache.fields.length);
         const sources=kids(definition,'cacheSource');
         if (sources.length!==1 || kids(definition,'cacheFields').length!==1)
@@ -164,7 +165,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
         }
         const source=cache.source;
         if (source.kind==='worksheet') {
-            const input=kids(sources[0]!,'worksheetSource');
+            const input=kids(itemAt(sources, 0),'worksheetSource');
             const extended=cache.dynamicSource;
             const ownFormula=extended?.host==='cacheSource'&&extended.kind==='formula';
             if (input.length!==(ownFormula?0:1)) invalid(path,'expected one worksheetSource');
@@ -226,7 +227,7 @@ function validateTable(table:Table,cache:Cache) {
     }
     for (const page of table.pageFields) checkIndex(path,'page field',page.field,total);
     for (const [index,field] of table.fields.entries()) {
-        const source=cache.fields[index]!;
+        const source=itemAt(cache.fields, index);
         const size=source.group?.items.length || source.sharedItems.length;
         for (const item of field.items) if (item.cacheIndex!==undefined)
             checkIndex(path,'field '+index+' item',item.cacheIndex,size);

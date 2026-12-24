@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isSheetList } from './sheet-inputs.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import {generatePivotReference,togglePivotReference} from './sheet-pivot-reference.js';
@@ -17,13 +18,15 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const table=records(sheet.pivotReports).find(report=>{
     const b=sheetRange(stringValue(report.reference));
     return b&&target.row>=b.start.row&&target.row<=b.end.row&&target.column>=b.start.column&&target.column<=b.end.column;
-  })!;
-  const b=sheetRange(stringValue(table.reference))!;
+  });
+  if (!table) throw new Error('No worksheet pivot report selected');
+  const b=sheetRange(stringValue(table.reference));
+  if (!b) throw new Error('Invalid pivot report range');
   const loc=object(table.location),p=object(table.presentation),style=object(p.style);
   const row=b.start.row+Number(loc.firstDataRow),col=b.start.column+Number(loc.firstDataColumn);
   const labels=target.column<col&&target.row>=row;
   const value=target.column>=col&&target.row>=row;
-  const names=Array.isArray(table.names)?table.names.map(String):[];
+  const names=isList(table.names)?table.names.map(String):[];
   const group=labels?object(isSheetList(table.hierarchy)?table.hierarchy[target.row-row]:undefined):{};
   const active=labels?group.field??table.rowField:value||table.columnField===null?table.valueField:table.columnField;
   const fieldName=names[Number(active)]??'';
@@ -147,7 +150,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
     tools.item(['取消组合','Ungroup'],table.grouped?revise({},{grouping:null}):undefined),
   ];
   const grouping=tools.menu(['组合','Group'],'group',groupingItems);
-  const combine=tools.action(['组合选择','Group selection'],'group',()=>groupingItems[0]!.run(),{disabled:groupingItems[0]!.disabled});
+  const combine=tools.action(['组合选择','Group selection'],'group',()=>itemAt(groupingItems, 0).run(),{disabled:itemAt(groupingItems, 0).disabled});
   const separate=tools.command(['取消组合','Ungroup'],'ungroup',table.grouped?revise({},{grouping:null}):undefined);
   const fieldGroup=tools.group(['活动字段','Active field'],tools.rows([current],[fields,hide]),tools.rows([expand],[drill(true)]),
     tools.rows([combine],[separate]),grouping);
@@ -167,7 +170,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const address=(value:string,defaultSheet:unknown)=>{
     const match=/^(?:(?:'((?:[^']|'')+)'|([^!]+))!)?(\$?[A-Z]+\$?[0-9]+(?::\$?[A-Z]+\$?[0-9]+)?)$/iu.exec(value.trim());
     if(!match)throw new Error(label('请填写工作表区域。','Enter a worksheet range.'));
-    return {sheetName:match[1]?.replaceAll("''","'")??match[2]??stringValue(defaultSheet),ref:match[3]!.replaceAll('$','').toUpperCase()};
+    return {sheetName:match[1]?.replaceAll("''","'")??match[2]??stringValue(defaultSheet),ref:itemAt(match,3).replaceAll('$','').toUpperCase()};
   };
   const picker=(control:HTMLInputElement,single=false)=>{
     const wrapper=element('div','sheet-sparkline-source');
@@ -177,7 +180,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const dataGroup=tools.group(['透视表数据','PivotTable data'],connect,splitTool(one,more),
     tools.form(['更改数据源','Change data source'],'database',[{...text('reference','源区域','Source range',qualified(source.sheetName,source.reference)),
       decorateInput:picker}],source.reference?v=>{
-        const input=address(v.reference!,source.sheetName);
+        const input=address(v.reference??'',source.sheetName);
         if(input.sheetName.toLowerCase()!==stringValue(source.sheetName).toLowerCase())
           throw new Error(label('请在源工作表中选择完整区域。','Select a range in the source worksheet.'));
         return refresh({sourceRange:input.ref,isolate:true});
@@ -196,7 +199,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
         const name='Sheet'+index;
         return {kind:'document.batch',commands:[{kind:'workbook.addSheet',name},edit({destinationSheet:name,destination:'A3'})]};
       }
-      const {ref,sheetName}=address(v.destination!,sheet.name);
+      const {ref,sheetName}=address(v.destination??'',sheet.name);
       const owner=sheets.find(s=>stringValue(s.name).toLowerCase()===sheetName.toLowerCase());
       if(!owner||ref.includes(':'))throw new Error(label('请选择工作表及目标首格。','Choose a worksheet and one destination cell.'));
       return owner.id===sheet.id?revise({},{destination:ref}):edit({destinationSheet:owner.name,destination:ref});
@@ -240,7 +243,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
   const tile=(name:string,n:number)=>{
     const control=button(name,()=>{tools.app.popups.close();tools.app.act(()=>tools.dispatch(styleChange({name})))},undefined,'pivot-style-tile');
     control.setAttribute('aria-pressed',String(name===style.name));
-    control.style.setProperty('--pivot-tone',colors[n%7]!);
+    control.style.setProperty('--pivot-tone',itemAt(colors, n%7));
     const preview=element('table');
     for(let r=0;r<5;r++){
       const tr=preview.insertRow();
@@ -274,7 +277,7 @@ export function pivotActions(tools:OfficeTools,sheet:Fields,target:SheetSelectio
 function pivotCalculationMenu(tools:OfficeTools,table:Fields,base:Fields,onMember:boolean){
   const state=object(table.calculations),fields=records(state.fields),items=records(state.items);
   const label=(zh:string,en:string)=>tools.label([zh,en]);
-  const names=Array.isArray(table.names)?table.names.map(String):[];
+  const names=isList(table.names)?table.names.map(String):[];
   const rows=isSheetList(table.rowLabels)?table.rowLabels.filter(n=>n!=null).map(String):[];
   const titles={field:label('计算字段','Calculated field'),item:label('计算项','Calculated item'),
     order:label('求解次序','Solve order'),list:label('列出公式','List formulas')};
@@ -324,7 +327,7 @@ function pivotCalculationMenu(tools:OfficeTools,table:Fields,base:Fields,onMembe
       }
       function move(by:number){
         const i=select.selectedIndex;
-        ordered.splice(i+by,0,ordered.splice(i,1)[0]!);
+        ordered.splice(i+by,0,itemAt(ordered.splice(i,1), 0));
         render(i+by);
       }
       select.onchange=update;

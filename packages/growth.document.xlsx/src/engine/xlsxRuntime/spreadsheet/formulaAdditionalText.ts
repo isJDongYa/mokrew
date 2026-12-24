@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { parseDateText } from './formulaCalendar.js';
 import type { DateSystem } from './formulaCalendar.js';
 import { roundXlsxDecimal } from './formulaMath.js';
@@ -72,9 +73,9 @@ function valueOperand(operand: Operand, dateSystem: DateSystem, currentYear: () 
   const numeric = /^(\()?([+-])?\s*([$￥¥])?\s*([+-])?((?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(%)?\s*(\))?$/iu.exec(literal);
   if (numeric) {
     const [, left, sign, currency, afterCurrency, amount, percent, right] = numeric;
-    if (Boolean(left) !== Boolean(right) || left && (sign || afterCurrency) || sign && afterCurrency
+    if (amount===undefined || Boolean(left) !== Boolean(right) || left && (sign || afterCurrency) || sign && afterCurrency
         || afterCurrency && !currency || percent && currency) return invalid();
-    const n = Number(amount!.replaceAll(',', '')) * (left || (sign ?? afterCurrency) === '-' ? -1 : 1) / (percent ? 100 : 1);
+    const n = Number(amount.replaceAll(',', '')) * (left || (sign ?? afterCurrency) === '-' ? -1 : 1) / (percent ? 100 : 1);
     return Number.isFinite(n) ? makeNumber(n) : badNumber();
   }
   const date = parseDateText(source, dateSystem, currentYear);
@@ -87,7 +88,7 @@ export function roman(value: number, mode: number): string {
   let remaining = Math.trunc(value);
   let result = '';
   for (let index = 0; index < romanNumbers.length; index++) {
-    const major = romanNumbers[index]!;
+    const major = itemAt(romanNumbers, index);
     while (remaining >= major) {
       result += romanSymbols[index];
       remaining -= major;
@@ -95,10 +96,10 @@ export function roman(value: number, mode: number): string {
     const regular = index + (index % 2 ? 1 : 2);
     if (regular >= romanNumbers.length) continue;
     let minor = Math.min(regular + mode, romanNumbers.length - 1);
-    while (minor > regular && remaining < major - romanNumbers[minor]!) minor--;
-    const difference = major - romanNumbers[minor]!;
+    while (minor > regular && remaining < major - itemAt(romanNumbers, minor)) minor--;
+    const difference = major - itemAt(romanNumbers, minor);
     if (remaining >= difference) {
-      result += romanSymbols[minor]! + romanSymbols[index]!;
+      result += itemAt(romanSymbols, minor) + itemAt(romanSymbols, index);
       remaining -= difference;
     }
   }
@@ -116,18 +117,18 @@ function thaiAmount(digits: string): string {
     if (place === 0 && digit === 1 && index > 0) result += 'เอ็ด';
     else if (place === 1 && digit === 1) result += 'สิบ';
     else if (place === 1 && digit === 2) result += 'ยี่สิบ';
-    else if (digit) result += thaiDigits[digit]! + thaiPlaces[place]!;
+    else if (digit) result += itemAt(thaiDigits, digit) + itemAt(thaiPlaces, place);
   }
   return result;
 }
 
 function baht(value: number): string {
   const rounded = roundXlsxDecimal(value, 2);
-  const [integer, cents] = new Intl.NumberFormat('en-US', { useGrouping: false, minimumFractionDigits: 2,
+  const [integer = '0', cents = '00'] = new Intl.NumberFormat('en-US', { useGrouping: false, minimumFractionDigits: 2,
     maximumFractionDigits: 2 }).format(Math.abs(rounded)).split('.');
-  const groups = integer!.match(/^\d{1,6}(?=(?:\d{6})*$)|\d{6}/gu) ?? [];
+  const groups = integer.match(/^\d{1,6}(?=(?:\d{6})*$)|\d{6}/gu) ?? [];
   const whole = groups.map(thaiAmount).join('ล้าน');
-  const satang = thaiAmount(cents!);
+  const satang = thaiAmount(cents);
   return (rounded < 0 ? 'ลบ' : '') + (Number(integer) || !satang ? (whole || thaiDigits[0]) + 'บาท' : '')
     + (satang ? satang + 'สตางค์' : 'ถ้วน');
 }
@@ -153,8 +154,8 @@ export function evaluateAdditionalXlsxText(name: string, operands: Operand[], da
   if (name === 'VALUE') return valueOperand(first, dateSystem, currentYear, locale);
   if (name === 'CLEAN') return makeText(source.replace(/[\u0000-\u001f]/gu, ''));
   if (name === 'PROPER') return makeText(source.replace(/\p{L}+/gu, word => {
-    const [initial, ...tail] = Array.from(word);
-    return initial!.toLocaleUpperCase('und') + tail.join('').toLocaleLowerCase('und');
+    const [initial = '', ...tail] = Array.from(word);
+    return initial.toLocaleUpperCase('und') + tail.join('').toLocaleLowerCase('und');
   }));
   if (name === 'CODE') {
     const index = characterSet.indexOf(source[0] ?? '');
@@ -164,5 +165,5 @@ export function evaluateAdditionalXlsxText(name: string, operands: Operand[], da
   if (numeric === undefined) return invalid();
   if (name === 'BAHTTEXT') return makeText(baht(numeric));
   const index = Math.trunc(numeric);
-  return index < 1 || index > 255 ? invalid() : makeText(characterSet[index]!);
+  return index < 1 || index > 255 ? invalid() : makeText(itemAt(characterSet, index));
 }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type { CalculationContext, SpreadsheetDataToolView, XlsxPageBreakEdit, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
 import type { FormulaValue } from '../spreadsheet/calculationTypes.js';
 import type { SubtotalQuery } from './analysisTools.js';
@@ -109,10 +110,10 @@ function readRows(source: Source,below: boolean) {
     if (!label || formulas.length+1!==fields.length || fields.length!==data.length ||
         data.some((c)=>metadata(c)||c.formulaMembership)) throw conflict();
     const title=display(value(label.reference));
-    let code;
+    let code: number | undefined;
     for(const cell of formulas) {
-      const match=/^SUBTOTAL\((\d+),([A-Z]+)(\d+)(?::\2(\d+))?\)$/iu.exec(cell.formula!.text);
-      if (!match || match[2]!.toUpperCase()!==cell.reference.replace(/\d+$/u,'') ||
+      const match=/^SUBTOTAL\((\d+),([A-Z]+)(\d+)(?::\2(\d+))?\)$/iu.exec(cell.formula?.text??'');
+      if (!match || match[2]?.toUpperCase()!==cell.reference.replace(/\d+$/u,'') ||
           code!==undefined && code!==Number(match[1])) throw conflict();
       code=Number(match[1]);
       const first=Number(match[3]),last=Number(match[4]??match[3]);
@@ -120,7 +121,8 @@ function readRows(source: Source,below: boolean) {
       if (record.first && (record.first!==first || record.last!==last)) throw conflict();
       Object.assign(record,{first,last});
     }
-    const names=labels[subtotalFunctions[code!-1]!?.name!];
+    const average=code!==undefined?subtotalFunctions[code-1]:undefined;
+    const names=average&&labels[average.name];
     if (!names || typeof title!=='string') throw conflict();
     record.grand=record.level===0;
     if(record.grand ? title!==names[1] && title!=='Grand '+names[2] :
@@ -136,7 +138,7 @@ function readRows(source: Source,below: boolean) {
     if (!grands.length || !summaries.some(r=>!r.grand) || depth!==grands.length+1 ||
         detail.some(r=>r.level!==depth) || summaries.some(r=>r.level>=depth) ||
         grands.some((r,i)=>r.row!==(below?end.row-grands.length+1:start.row+1)+i ||
-          r.first!>detail[0]!.row || r.last!<detail.at(-1)!.row)) throw conflict();
+          r.first===undefined||r.last===undefined||r.first>itemAt(detail, 0).row || r.last<itemAt(detail,detail.length-1).row)) throw conflict();
   }
   return {all,detail,summaries,grands};
 }
@@ -228,8 +230,8 @@ export function planInPlaceSubtotal(ast: SpreadsheetDataToolView,query: Subtotal
   // references. Only the breaks at former subtotal boundaries are retired.
   if(oldBreaks.length) commands.push({kind:'sheet.setPrintSettings',sheetId,rowBreaks:retained.length?retained.map(asBreak):null});
   if(!keep) for(let i=summaries.length-1;i>=0;i--){
-    let first=summaries[i]!.row,last=first;
-    while(i>0 && summaries[i-1]!.row===first-1)first=summaries[--i]!.row;
+    let first=itemAt(summaries, i).row,last=first;
+    while(i>0 && itemAt(summaries, i-1).row===first-1)first=itemAt(summaries, --i).row;
     commands.push({kind:'sheet.deleteRows',sheetId,startRow:first,count:last-first+1});
   }
   if(insertLabel) commands.push({kind:'sheet.insertColumns',sheetId,beforeColumn:left,count:1});
@@ -250,7 +252,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetDataToolView,query: Subtotal
       out.push(item);
     }
   };
-  const grand:Total={fresh:true,grand:true,level:0,first:detail[0]!,last:detail.at(-1)!};
+  const grand:Total={fresh:true,grand:true,level:0,first:itemAt(detail, 0),last:itemAt(detail,detail.length-1)};
   const depth=remove?0:keep?grands.length+2:2;
   for(const row of before){
     const segment=byBoundary.get(row);
@@ -263,7 +265,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetDataToolView,query: Subtotal
     if (!remove && below && row===before[before.length-1-grands.length*Number(keep)]) emit(grand);
   }
   for(let i=0;i<fresh.length;i++){
-    const beforeRow=fresh[i]!.target;
+    const beforeRow=itemAt(fresh, i).target;
     let count=1;
     while (fresh[i+1]?.target===beforeRow+count) {count++;i++}
     commands.push({kind:'sheet.insertRows',sheetId,beforeRow,count});
@@ -271,7 +273,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetDataToolView,query: Subtotal
   for(const row of out) if (!row.summary) commands.push({kind:'sheet.setRowProperties',sheetId,row:row.target,outlineLevel:row.level||null});
   const [suffix,grandName,en]=labels[operation];
   const english=query.language==='en';
-  const bold=[];
+  const bold: string[]=[];
   for(const row of fresh){
     const rowIndex=row.target;
     const donor=below?row.last.target:row.first.target;
@@ -288,7 +290,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetDataToolView,query: Subtotal
       commands.push({kind:'sheet.setCell',sheet:sheetId,cell:ref(rowIndex,column),value:null,formula:{kind:'normal',text}});
     }
   }
-  if (bold.length) commands.push({kind:'sheet.setRangeStyle',sheetId,range:bold[0]!,additionalRanges:bold.slice(1),style:{font:{bold:true}}});
+  if (bold.length) commands.push({kind:'sheet.setRangeStyle',sheetId,range:itemAt(bold, 0),additionalRanges:bold.slice(1),style:{font:{bold:true}}});
   if(!remove && query.pageBreaks){
     const updated: {id:number;min?:number;max?:number;manual?:boolean;pivotCreated?:boolean}[]=retained.map((b)=>{
       let id=b.position;

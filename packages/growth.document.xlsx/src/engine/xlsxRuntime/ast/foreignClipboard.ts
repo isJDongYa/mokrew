@@ -1,3 +1,5 @@
+import { shape, finite, optional, text, choice, list, isObject } from '@mokrew/contracts/response-checks';
+import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from '../spreadsheet/array.js';
 import { cellAt, cellOffset, rowOffset } from './gridIndex.js';
 import { manualCalculationPending, formulaIssue, formulaSnapshot } from '../spreadsheet/formulaSnapshot.js';
@@ -27,8 +29,28 @@ type Workbook = { worksheets: ReadonlyMap<string,Worksheet & import('../spreadsh
   workbook: import('../spreadsheet/calculationTypes.js').CalendarWorkbook & { calculation?:{mode?:string;calculationCompleted?:boolean}; properties: { dateSystem: DateSystem } };
   textResources?: import('../spreadsheet/styles.js').StyleResources; sharedStrings: import('../spreadsheet/calculationTypes.js').StringTable;
   numberFormatRanges?: readonly {sheetId:string; range:{start:Address;end:Address};format:{source:string}}[] };
-type TransferCell = Address & { tableStyle?:DocumentFields; unavailable?:string;content: Content; formula?: string; style: DocumentFields; date?: DocumentFields; display?: string };
+type TransferCell = Address & { tableStyle?:DocumentFields; unavailable?:string;content: Content; formula?: string; style: DocumentFields; date?: Parameters<typeof xlsxDateTimeToSerial>[0]; display?: string };
 type Transfer = { start: Address; height: number; width: number; dateSystem: DateSystem; cells: TransferCell[]; validations?:readonly ValidationRule[] };
+
+const transferAddress=shape<Address>({row:finite,column:finite});
+const transferDate=shape<Parameters<typeof xlsxDateTimeToSerial>[0]>({
+  year:finite,month:finite,day:finite,hour:optional(finite),minute:optional(finite),second:optional(finite),nanosecond:optional(finite),
+});
+const transferValidation=shape<ValidationRule>({
+  id:optional(text),index:optional(finite),uid:optional(text),ranges:list(text),formula1:optional(text),formula2:optional(text),
+});
+function transferContent(value:unknown): value is Content {
+  return isObject(value) && typeof value.kind==='string' && (value.index===undefined || finite(value.index));
+}
+const transferCell=shape<TransferCell>({
+  row:finite,column:finite,content:transferContent,style:isObject,tableStyle:optional(isObject),
+  formula:optional(text),unavailable:optional(text),date:optional(transferDate),display:optional(text),
+});
+const transfer=shape<Transfer>({
+  start:transferAddress,height:finite,width:finite,dateSystem:choice('1900','1904'),
+  cells:list(transferCell),validations:optional(list(transferValidation)),
+});
+
 
 const maximumCells = 500;
 const reference = (row:number,column:number) => sheetColumn(column)+row;
@@ -64,7 +86,7 @@ function translateForeignFormula(formula:string,row:number,column:number):string
 }
 
 function object(value: unknown): DocumentFields {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as DocumentFields : {};
+  return isObject(value) ? value : {};
 }
 
 function rgb(color: unknown): DocumentFields | undefined {
@@ -74,7 +96,7 @@ function rgb(color: unknown): DocumentFields | undefined {
 
 export function xlsxPortableCellStyle(resolved: DocumentFields): DocumentFields {
   const font=object(resolved.font),fill=object(resolved.fill),border=object(resolved.border);
-  const stops = Array.isArray(fill.stops) ? fill.stops.map(value=>{
+  const stops = isList(fill.stops) ? fill.stops.map(value=>{
     const stop=object(value);
     return {position:stop.position,color:rgb(stop.color)};
   }) : undefined;
@@ -130,7 +152,7 @@ export function assertXlsxPasteValues(ast:PasteWorkbook,sheetId:string,area:Rect
   const sheet=ast.worksheets.get(sheetId);
   if (!sheet || !area) return;
   for (let i=cellOffset(sheet.cells,area.start);i<sheet.cells.length;i++) {
-    const cell=sheet.cells[i]!;
+    const cell=itemAt(sheet.cells, i);
     if (cell.row>area.end.row) break;
     if (cell.column<area.start.column || cell.column>area.end.column) continue;
     const error=pasteIssue(ast,sheetId,cell,environment);
@@ -147,17 +169,18 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
   if (height*width>maximumCells) return;
   const rowFormats = new Map<number,number>();
   for (let index=rowOffset(sheet.rows,start.row);index<sheet.rows.length;index++) {
-    const row=sheet.rows[index]!;
+    const row=itemAt(sheet.rows, index);
     if (row.index>end.row) break;
     if (row.customFormat && row.styleIndex!==undefined) rowFormats.set(row.index,row.styleIndex);
   }
   const formats = ast.numberFormatRanges?.filter(range=>range.sheetId===request.sheet) ?? [];
   // An explicit keep-formatting paste outside a table should retain the
   // source bands and edge colors even though the grid no longer owns them.
-  const overlays = request.tableAppearance===true && ast.textResources?.styles ? (sheet.tables??[]).flatMap(table=>{
+  const resources=ast.textResources;
+  const overlays = request.tableAppearance===true && resources?.styles ? (sheet.tables??[]).flatMap(table=>{
     const area=sheetRange(table.range);
     if (!area || !table.style || !intersection(area,range)) return [];
-    const {styles,theme}=ast.textResources!;
+    const {styles,theme}=resources;
     const resolved=resolveXlsxTableStyle(styles,theme,table.style.name,false);
     if (!resolved) return [];
     const at=tableStyleCascade(styles,table,{startRow:area.start.row,startColumn:area.start.column,
@@ -180,12 +203,12 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
     }
     const table=overlays.find(({area})=>row>=area.start.row&&row<=area.end.row&&column>=area.start.column&&column<=area.end.column);
     const index=paint?.effectiveStyleIndex ?? rowFormats.get(row) ?? sheet.columnRanges.find(group=>column>=group.min && column<=group.max)?.styleIndex ?? 0;
-    const patch=table?.at(row,column,index) as DocumentFields|undefined;
+    const patch=table?.at(row,column,index);
     const tableStyle=patch && Object.keys(patch).length ? patch : undefined;
     const style = xlsxPortableCellStyle(paint?.resolvedStyle ?? defaultStyle());
     const override = formats.findLast(({range})=>row>=range.start.row && row<=range.end.row && column>=range.start.column && column<=range.end.column);
     if (override) style.numberFormat = override.format.source;
-    const {temporal,displayValue} = xlsxCellDisplayPresentation(content,style.numberFormat as string,ast.workbook.properties.dateSystem);
+    const {temporal,displayValue} = xlsxCellDisplayPresentation(content,typeof style.numberFormat==='string'?style.numberFormat:'General',ast.workbook.properties.dateSystem);
     const date = temporal && 'value' in temporal && (temporal.kind==='calendar' || temporal.kind==='excel1900LeapDay')
       ? temporal.value : undefined;
     const display = typeof displayValue==='string' ? displayValue : undefined;
@@ -212,8 +235,8 @@ function foreignValidationCommands(copied:Transfer,target:Address,sheet:string,d
   const commands:DocumentFields[]=[];
   function edit(rule:ValidationRule,areas:Rectangle[],validationId?:string) {
     const {id:_id,index:_index,uid:_uid,formula1,formula2,...properties}=rule;
-    const original = parseXlsxCellRangeReference(rule.ranges[0]!).start;
-    const first=areas[0]!.start;
+    const original = parseXlsxCellRangeReference(itemAt(rule.ranges, 0)).start;
+    const first=itemAt(areas, 0).start;
     const translate=(formula:string)=>validationId ? translateXlsxFormulaA1References(formula,first.row-original.row,first.column-original.column)
       : translateForeignFormula(formula,first.row-original.row,first.column-original.column);
     commands.push({...properties,kind:'sheet.setDataValidation',sheetId:sheet,validationId,ranges:areas.map(rectangleRef),
@@ -261,11 +284,11 @@ export function planForeignClipboardPaste(dateSystem: DateSystem,request: Docume
   if (!['all','values','formulas','formats','transpose','validation'].includes(String(mode))) throw new RangeError('Invalid cross-workbook paste mode');
   const target=typeof request.cell==='string' ? sheetAddress(request.cell):undefined;
   const sheet=request.sheet;
-  const copied=request.source as Transfer | undefined;
-  if (!target || typeof sheet!=='string' || !copied || !copied.start || !Array.isArray(copied.cells)
+  const copied=request.source;
+  if (!target || typeof sheet!=='string' || !transfer(copied)
     || [copied.height,copied.width,copied.start.row,copied.start.column].some(value=>!Number.isSafeInteger(value)||value<1)
-    || copied.width*copied.height>maximumCells || copied.cells.length!==copied.width*copied.height
-    || !['1900','1904'].includes(copied.dateSystem)) throw new RangeError('Invalid cross-workbook clipboard range');
+    || copied.width*copied.height>maximumCells || copied.cells.length!==copied.width*copied.height) throw new RangeError('Invalid cross-workbook clipboard range');
+
   const transpose=mode==='transpose' || request.transpose===true;
   const skipBlanks=request.skipBlanks===true;
   const operation=request.operation;
@@ -280,7 +303,7 @@ export function planForeignClipboardPaste(dateSystem: DateSystem,request: Docume
   const destinations = (axis: 'rows'|'columns', value: unknown, count: number): number[] | undefined => {
     if (value === undefined) return;
     if (mode !== 'values' || transpose || !isList(value) || value.length !== count || !value.every(index=>typeof index==='number') || value.some((index,offset) =>
-      !Number.isSafeInteger(index) || index < 1 || index > sheetLimits[axis] || offset>0 && index<=value[offset-1]!)) {
+      !Number.isSafeInteger(index) || index < 1 || index > sheetLimits[axis] || offset>0 && index<=itemAt(value, offset-1))) {
       throw new RangeError('Invalid visible clipboard destination');
     }
     return [...value];
@@ -291,7 +314,7 @@ export function planForeignClipboardPaste(dateSystem: DateSystem,request: Docume
   const values=mode!=='formats';
   const format=mode==='all'||mode==='formats'||mode==='transpose';
   const formulas=mode==='all'||mode==='formulas'||mode==='transpose';
-  const targets = operation ? new Map(destination!.cells.filter(cell=>
+  const targets = operation && destination ? new Map(destination.cells.filter(cell=>
     cell.row>=target.row && cell.row<target.row+(transpose?copied.width:copied.height)
     && cell.column>=target.column && cell.column<target.column+(transpose?copied.height:copied.width))
     .map(cell=>[cell.reference,cell])) : undefined;
@@ -308,7 +331,7 @@ export function planForeignClipboardPaste(dateSystem: DateSystem,request: Docume
     if(values){
       let content=cell.content;
       if(cell.date&&copied.dateSystem!==dateSystem){
-        try {content={kind:'number',value:xlsxDateTimeToSerial(cell.date as typeof cell.date & Parameters<typeof xlsxDateTimeToSerial>[0],dateSystem)}}
+        try {content={kind:'number',value:xlsxDateTimeToSerial(cell.date,dateSystem)}}
         catch {
           if(!cell.display) throw new RangeError('Clipboard date is outside the target workbook calendar');
           content={kind:'inlineString',value:{kind:'plain',text:cell.display}};

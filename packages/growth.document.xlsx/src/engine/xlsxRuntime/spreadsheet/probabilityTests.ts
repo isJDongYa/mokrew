@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { centeredSample } from './formulaStatistics.js';
 import { gammaTails, gaussianTails } from './distributionMath.js';
 import { fTails, tTails } from './formulaProbability.js';
@@ -47,13 +48,13 @@ export function fTest(first: readonly number[], second: readonly number[]): Test
 export function tTest(first: readonly number[], second: readonly number[], tails: number, kind: number): TestResult {
     if (first.length < 2 || second.length < 2) return '#DIV/0!';
     if (kind === 1) {
-        const scale = first.some((x,i)=>!Number.isFinite(x-second[i]!)) ? 2 : 1;
-        const differences = first.map((value, index) => value / scale - second[index]! / scale);
+        const scale = first.some((x,i)=>!Number.isFinite(x-itemAt(second, i))) ? 2 : 1;
+        const differences = first.map((value, index) => value / scale - itemAt(second, index) / scale);
         const { mean, variance, count } = sampleMoments(differences,absoluteScale(differences,[]));
         if (!variance) return '#DIV/0!';
         return tails * tTails(Math.abs(mean) / (Math.sqrt(variance) / Math.sqrt(count)), count - 1)[1];
     }
-    const origin = first[0]!;
+    const origin = itemAt(first, 0);
     if (first.every(x=>Number.isFinite(x-origin)) && second.every(x=>Number.isFinite(x-origin))) {
         first = first.map(x=>x-origin);
         second = second.map(x=>x-origin);

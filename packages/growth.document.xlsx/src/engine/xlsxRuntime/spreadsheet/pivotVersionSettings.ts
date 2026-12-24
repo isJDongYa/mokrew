@@ -114,7 +114,9 @@ export function versionSettings(root:Element,cacheVersion?:Version){
   const hosts=cache?['cacheField','cacheHierarchy']:['pivotField','pivotHierarchy','dataField','filter'];
   const staged=[{node:root,owner:root.name.localName,index:0}];
   while(staged.length){
-    const {node,owner,index}=staged.pop()!;
+    const nextItem=staged.pop();
+    if (!nextItem) break;
+    const {node,owner,index}=nextItem;
     const seen=new Set<Role>();
     for(const item of children(node)){
       if(known(item))fail('unwrapped '+item.name.localName);
@@ -200,7 +202,7 @@ export function unsupportedRefresh(report:Metadata){
   return report.fieldExtensions?.some(s=>s.role==='dataFieldFutureData'||s.role==='pivotFilter'||
     s.role==='ignorableAfterVersion'||s.role==='pivotVersionInfo'&&s.blocked)??false;
 }
-type Owner={cacheId?:number;name?:string;partPath:string;fieldExtensions?:readonly {role:string;[key:string]:unknown}[]};
+type Owner={cacheId?:number;name?:string;partPath:string;fieldExtensions?:readonly {role:string;sourceDataName?:string;entities?:readonly {name:string;type:number;typeDefaulted?:boolean}[];wholeDayEligible?:boolean;useWholeDay?:boolean}[]};
 // Apply the schema default only when there is evidence for an actual
 // dimension in the bound cache. Do this during AST construction so an
 // unresolved default can never appear as a trusted name in an Agent read.
@@ -225,7 +227,7 @@ export function validateDefaultedEntities(tables:readonly Owner[],caches:readonl
   }
   for(const table of tables)for(const item of table.fieldExtensions??[]){
     if(item.role!=='pivotTableUISettings')continue;
-    for(const entity of item.entities as {name:string;typeDefaulted?:boolean}[]){
+    for(const entity of item.entities??[]){
       if(!entity.typeDefaulted)continue;
       const bound=caches.filter(c=>c.cacheId===table.cacheId);
       if(bound.length!==1||bound[0]?.source.kind!=='external'||!names(bound[0].partPath).has(entity.name))
@@ -245,7 +247,7 @@ export function validateVersionLinks(tables:readonly Owner[],caches:readonly (Ow
       if(e.role!=='pivotTableUISettings')continue;
       const key=table.cacheId;
       const cache=caches.find(c=>c.cacheId===key);
-      for(const entity of e.entities as {name:string;type:number}[]){
+      for(const entity of e.entities??[]){
         if(entity.type===1){
           names??=context.tableNames();
           if(!names.has(entity.name.toUpperCase()))fail('missing field list table');
@@ -274,7 +276,7 @@ type Options={layoutDefaults?:{enabledSubtotals?:boolean;subtotalsOnTop?:boolean
 export function setPivotViewOptions(root:Element,options:Options){
   const ns=root.name.namespaceUri,prefix=root.name.prefix;
   function create(parent:Element,key:string,pre=prefix,uri=ns):Element{
-    const element=ooxmlElement(ooxmlName(pre,key,uri)) as Element;
+    const element=ooxmlElement(ooxmlName(pre,key,uri));
     parent.children.push(element);
     return element;
   }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { timelineSourceKey } from '../spreadsheet/timelineDate.js';
 import { reportSettings } from './pivotRevision.js';
 import { canRebuildPivotRows } from '../spreadsheet/pivotGroupEditor.js';
@@ -28,7 +29,7 @@ export function readXlsxSlicerDrawing(catalog: XlsxPivotMetadata | undefined, sh
   const matches = (catalog?.pivotLinks?.slicers ?? []).flatMap(link => link.views.filter(view =>
     view.sheetPart === sheetPart && sameName(view.name, name)).map(view => ({ link, view })));
   if (matches.length !== 1) return;
-  const { link, view } = matches[0]!;
+  const { link, view } = itemAt(matches, 0);
   const cache = declaredCache(catalog, link.extensionCacheId, false);
   if(cache && link.kind==='olap' && link.olap) {
     const level=link.olap.levels[view.level??0];
@@ -63,7 +64,7 @@ export function readXlsxTimelineDrawing(catalog:XlsxPivotMetadata|undefined,shee
   const matches=(catalog?.pivotLinks?.timelines??[]).flatMap(link=>link.views.filter(view=>
     view.sheetPart===sheetPart&&sameName(view.name,name)).map(view=>({link,view})));
   if(matches.length!==1)return;
-  const {link,view}=matches[0]!;
+  const {link,view}=itemAt(matches, 0);
   if(!link.bounds)return;
   const cache=declaredCache(catalog,link.extensionCacheId,true);
   const field=cache?.fields.find(item=>sameName(item.name,link.field));
@@ -78,7 +79,7 @@ export function readXlsxTimelineDrawing(catalog:XlsxPivotMetadata|undefined,shee
   const reportCache=targets[0]?.data;
   const selectable=field?.sharedItemTypes?.includes('d')&&link.singleRange&&!!reportCache?.source.reference&&
     ['unknown','dateEqual','dateBetween'].includes(link.filter??'unknown')&&
-    timelineSourceKey(cache!.source)===timelineSourceKey(reportCache.source)&&
+    !!cache&&timelineSourceKey(cache.source)===timelineSourceKey(reportCache.source)&&
     targets.every(({report,data,date})=>report&&data===reportCache&&date?.sharedItemTypes?.includes('d')
       &&(report.rowAxis?.fields.includes(date.index)||report.columnAxis?.fields.includes(date.index)))
     &&!reportCache.fields.some(item=>item.group||item.formula);
@@ -168,21 +169,23 @@ export function xlsxPivotOutline(catalog: XlsxPivotMetadata | undefined, partPat
         rowGrandIndex:table.rowAxis?.items?.findIndex(item=>item.kind==='grand'),
         columnGrandIndex:table.columnAxis?.items?.findIndex(item=>item.kind==='grand'),
         columnLabels:column===undefined?undefined:table.columnAxis?.items?.map(item=>{
-          const key=table.fields?.[column]?.items?.[item.indexes[0]!]?.cacheIndex;
+          if(item.indexes[0]===undefined)return null;
+          const key=table.fields?.[column]?.items?.[item.indexes[0]]?.cacheIndex;
           return item.kind==='grand'||key===undefined?null:cache?.fields[column]?.sharedItems?.[key];
         }),
         rowLabels:row===undefined?undefined:table.rowAxis?.items?.map(item=>{
-          const cacheIndex=table.fields?.[row]?.items?.[item.indexes[0]!]?.cacheIndex;
+          if(item.indexes[0]===undefined)return null;
+          const cacheIndex=table.fields?.[row]?.items?.[item.indexes[0]]?.cacheIndex;
           return item.kind==='grand'||cacheIndex===undefined?null:cache?.fields[row]?.sharedItems?.[cacheIndex];
         }),
         names:cache?.fields.map(f=>f.name),source:cache?.source,cacheId:cache?.cacheId,
-        hierarchy:table.rowAxis&&table.rowAxis.fields.length>1&&canRebuildPivotRows(table,cache!)?
+        hierarchy:table.rowAxis&&table.rowAxis.fields.length>1&&canRebuildPivotRows(table,cache)?
           table.rowAxis.items?.map((item,index,rows)=>{
-            const field=table.rowAxis!.fields[item.repeat],next=rows[index+1];
-            if(field===undefined||item.repeat>=table.rowAxis!.fields.length-1||item.kind==='grand'||item.kind==='blank')return null;
-            const member=table.fields?.[field]?.items?.[item.indexes[0]!];
+            const field=table.rowAxis.fields[item.repeat],next=rows[index+1];
+            if(item.indexes[0]===undefined||field===undefined||item.repeat>=table.rowAxis.fields.length-1||item.kind==='grand'||item.kind==='blank')return null;
+            const member=table.fields?.[field]?.items?.[item.indexes[0]];
             if(!member||member.hidden)return null;
-            return {index,level:item.repeat,field,child:table.rowAxis!.fields[item.repeat+1],
+            return {index,level:item.repeat,field,child:table.rowAxis.fields[item.repeat+1],
               collapsed:member.detailsHidden??(item.kind==='default'&&(!next||next.repeat<=item.repeat||next.kind==='grand'))};
           }):undefined,
         rowIndexes:table.rowAxis?.fields,columnIndexes:table.columnAxis?.fields,rowField:row,columnField:column??null,

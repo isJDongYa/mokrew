@@ -8,8 +8,8 @@ const a14='http://schemas.microsoft.com/office/drawing/2010/main';
 const modes=new Set(['clr','auto','gray','ltGray','invGray','grayWhite','blackGray','blackWhite','black','white','hidden']);
 const lockNames=['noGrp','noSelect','noRot','noChangeAspect','noMove','noResize','noEditPoints',
   'noAdjustHandles','noChangeArrowheads','noChangeShapeType'];
-const attr=(node:XmlElement,key:string)=>getOoxmlAttribute(node,'',key) as string|undefined;
-const children=(node:XmlElement)=>childOoxmlElements(node,undefined,undefined) as XmlElement[];
+const attr=(node:XmlElement,key:string)=>getOoxmlAttribute(node,'',key);
+const children=(node:XmlElement)=>childOoxmlElements(node,undefined,undefined);
 function invalid(field:string):never{throw new Error('Invalid xdr14:contentPart '+field)}
 function flag(node:XmlElement,key:string,fallback=false){
   const raw=attr(node,key)?.trim();

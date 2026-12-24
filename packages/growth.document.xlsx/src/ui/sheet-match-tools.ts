@@ -5,7 +5,7 @@ import type { SheetSelection } from './sheet-workbench.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { sheetColumn, sheetLimits, sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
-import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
 
 type Read=(request:Fields)=>Promise<Fields>;
 type Label=(zh:string,en:string)=>string;
@@ -36,10 +36,10 @@ async function readTable(read:Read,active:string,sheets:Fields[],range:string,t:
     if(cells.length!==(bottom-row+1)*(last-column+1))throw new Error(t('区域未读取完整','Incomplete range'));
     for(const c of cells){
       if(c.unavailable)throw new Error(sheetColumn(Number(c.column))+c.row+t(' 的公式尚未计算',' has a pending formula'));
-      rows[Number(c.row)-start.row]!.push(asValue(c));
+      itemAt(rows, Number(c.row)-start.row).push(asValue(c));
     }
   }
-  const fields=rows[0]!.map((v,i)=>({name:stringValue(v).trim(),column:sheetColumn(start.column+i)}));
+  const fields=itemAt(rows, 0).map((v,i)=>({name:stringValue(v).trim(),column:sheetColumn(start.column+i)}));
   return {fields,rows:rows.slice(1),first:start.row+1};
 }
 
@@ -68,14 +68,14 @@ export async function planSheetMatch(read:Read,sheet:string,request:MatchRequest
 
   const leftNames=base.fields.map(h=>normalize(h.name)),rightNames=extra.fields.map(h=>normalize(h.name));
   const common=leftNames.map(n=>n?rightNames.indexOf(n):-1);
-  const preferred=leftNames.findIndex((n,i)=>['key','id','编号','编码','序号','标识'].includes(n)&&common[i]!>=0);
+  const preferred=leftNames.findIndex((n,i)=>['key','id','编号','编码','序号','标识'].includes(n)&&itemAt(common, i)>=0);
   const left=request.left??(preferred>=0?preferred:Math.max(0,common.findIndex(i=>i>=0)));
   const right=request.right??Math.max(0,common[left]??-1);
   if(!base.fields[left]||!extra.fields[right])throw new Error(t('请重新选择匹配列','Select valid key columns'));
   const pairs:[[number,number],...[number,number][]]=[[left,right]];
   if(request.common)common.forEach((j,i)=>{
-    if(i!==left&&j>=0&&j!==right&&leftNames.indexOf(leftNames[i]!)===leftNames.lastIndexOf(leftNames[i]!)&&
-      rightNames.indexOf(rightNames[j]!)===rightNames.lastIndexOf(rightNames[j]!))pairs.push([i,j]);
+    if(i!==left&&j>=0&&j!==right&&leftNames.indexOf(itemAt(leftNames, i))===leftNames.lastIndexOf(itemAt(leftNames, i))&&
+      rightNames.indexOf(itemAt(rightNames, j))===rightNames.lastIndexOf(itemAt(rightNames, j)))pairs.push([i,j]);
   });
   const additions=extra.fields.flatMap((_,i)=>pairs.some(([,index])=>index===i)?[]:[i]);
   const warnings:string[]=[],seen=new Set<string>();
@@ -87,15 +87,15 @@ export async function planSheetMatch(read:Read,sheet:string,request:MatchRequest
     if(!header.name)warnings.push(t('空标题 ','Empty header ')+header.column+' → '+label);
     seen.add(normalize(label));return label;
   }
-  const headings=[...base.fields.map(title),...additions.map(i=>title(extra.fields[i]!))];
+  const headings=[...base.fields.map(title),...additions.map(i=>title(itemAt(extra.fields, i)))];
   if(headings.length>sheetLimits.columns||headings.length*(base.rows.length+1)>50000)
     throw new Error(t('合并结果超过 50000 格，请缩小选区','Reduce the selection to fit 50,000 output cells'));
   function keys(data:typeof base,side:0|1) {
     const label=t('区域 ','Area ')+(side+1)+' · ';
     const values=new Map<string,{parts:string[];indexes:number[]}>();
     const ids=data.rows.map((row,index)=>{
-      const parts=pairs.map(p=>normalize(row[p[side]]!));
-      const addr=data.fields[pairs[0][side]]!.column+(data.first+index);
+      const parts=pairs.map(p=>normalize(itemAt(row, p[side])));
+      const addr=itemAt(data.fields, pairs[0][side]).column+(data.first+index);
       if(parts.some(part=>!part)){
         warnings.push(label+addr+t(' 空键',' empty key'));return '';
       }
@@ -106,7 +106,7 @@ export async function planSheetMatch(read:Read,sheet:string,request:MatchRequest
       return id;
     });
     for(const {parts,indexes} of values.values())if(indexes.length>1){
-      const cells=indexes.map(i=>data.fields[pairs[0][side]]!.column+(data.first+i));
+      const cells=indexes.map(i=>itemAt(data.fields, pairs[0][side]).column+(data.first+i));
       warnings.push(label+t('重复键 ','duplicate key ')+parts.join(' / ')+' · '+cells.join('、'));
     }
     return {ids,values};
@@ -115,14 +115,14 @@ export async function planSheetMatch(read:Read,sheet:string,request:MatchRequest
   const values:Value[][]=[headings];
   let matched=0;
   for(const [i,row] of base.rows.entries()){
-    const id=a.ids[i]!,indexes=b.values.get(id)?.indexes;
-    if(id&&!indexes)warnings.push(t('区域 1 未匹配 ','Unmatched in area 1 ')+base.fields[left]!.column+(base.first+i)+' · '+stringValue(row[left]));
+    const id=itemAt(a.ids, i),indexes=b.values.get(id)?.indexes;
+    if(id&&!indexes)warnings.push(t('区域 1 未匹配 ','Unmatched in area 1 ')+base.fields[left].column+(base.first+i)+' · '+stringValue(row[left]));
     const index=indexes&&(indexes.length===1||request.duplicates==='first'?indexes[0]:request.duplicates==='last'?indexes.at(-1):undefined);
     if(index!==undefined)matched++;
-    values.push([...row,...additions.map(j=>index===undefined?null:extra.rows[index]![j]??null)]);
+    values.push([...row,...additions.map(j=>index===undefined?null:itemAt(extra.rows, index)[j]??null)]);
   }
   for(const [i,id] of b.ids.entries())if(id&&!a.values.has(id))
-    warnings.push(t('区域 2 多余行 ','Only in area 2 ')+extra.fields[right]!.column+(extra.first+i)+' · '+stringValue(extra.rows[i]![right]));
+    warnings.push(t('区域 2 多余行 ','Only in area 2 ')+extra.fields[right].column+(extra.first+i)+' · '+stringValue(itemAt(extra.rows, i)[right]));
   return {left,right,leftFields:base.fields,rightFields:extra.fields,matched,warnings,values,expected,name,
     commands:[{kind:'workbook.importDelimitedSheet',name,values}]};
 }
@@ -204,7 +204,7 @@ export function sheetMatchTools(tools:OfficeTools,selected:()=>SheetSelection|un
       keys.hidden=false;example.hidden=true;submit.disabled=false;
       const rows=plan.values.length-1;
       preview.replaceChildren(element('strong','',t('已匹配 ','Matched ')+plan.matched+' / '+rows+
-        ' · '+plan.values[0]!.length+t(' 列',' columns')),table(plan.values));
+        ' · '+itemAt(plan.values, 0).length+t(' 列',' columns')),table(plan.values));
       status.textContent=plan.warnings.join(' · ');
     }
     function verify(){if(selected()?.sheet!==sheet)throw new Error(t('请返回原工作表','Return to the original worksheet'))}

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import type {
   OfficeSpreadsheetConditionalFormattingRule, XlsxPhoneticProperties, XlsxRichValueModel,
   XlsxWorksheetCellModel,
@@ -52,9 +53,9 @@ export function applyConditionalFormattingToCells(rows: readonly {cells: readonl
     const presentations = new Map<string,ConditionalResult>();
     for (const rule of rules) {
         if (!rule.type) continue;
-        const ranges = rule.ranges.map(parseSpreadsheetRange).filter(Boolean);
-        const covered = cells.filter(cell => ranges.some(range => cell.row >= range!.startRow && cell.row <= range!.endRow
-            && cell.column >= range!.startColumn && cell.column <= range!.endColumn));
+        const ranges = rule.ranges.map(parseSpreadsheetRange).filter(range => range != null);
+        const covered = cells.filter(cell => ranges.some(range => cell.row >= range.startRow && cell.row <= range.endRow
+            && cell.column >= range.startColumn && cell.column <= range.endColumn));
         const values = valueList && (rule.visual || ['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type))
             ? valueList(rule) : covered.map(cellValue);
         const visualValues = rule.visual ? orderedVisualValues(values) : undefined;
@@ -105,19 +106,19 @@ export function orderedVisualValues(values: readonly Scalar[]) {
 export function conditionalVisualPresentation(visual:Visual, candidate:Scalar, sorted:number[]|undefined, evaluateFormula:Formula|undefined) {
     if (typeof candidate!=='number' || !Number.isFinite(candidate) || !sorted?.length)
         return undefined;
-    const minimum = sorted[0]!;
-    const maximum = sorted.at(-1)!;
+    const minimum = itemAt(sorted, 0);
+    const maximum = itemAt(sorted,sorted.length-1);
     if (visual.kind === 'colorScale') {
         const thresholds = visual.thresholds.map((threshold) => conditionalThreshold(threshold, sorted, minimum, maximum, evaluateFormula));
-        const colors = visual.colors!.map(conditionalColor);
+        const colors = (visual.colors ?? []).map(conditionalColor);
         if (!thresholds.every(threshold=>threshold!==undefined) || !colors.every(color=>color!==undefined))
             return undefined;
         const color = interpolatedConditionalColor(candidate, thresholds, colors);
         return color ? { kind: 'colorScale' as const, color } : undefined;
     }
     if (visual.kind === 'dataBar') {
-        const low = conditionalThreshold(visual.thresholds[0]!, sorted, minimum, maximum, evaluateFormula);
-        const high = conditionalThreshold(visual.thresholds[1]!, sorted, minimum, maximum, evaluateFormula);
+        const low = conditionalThreshold(itemAt(visual.thresholds, 0), sorted, minimum, maximum, evaluateFormula);
+        const high = conditionalThreshold(itemAt(visual.thresholds, 1), sorted, minimum, maximum, evaluateFormula);
         if (low === undefined || high === undefined)
             return undefined;
         const ratio = high === low ? 1 : clamp((candidate - low) / (high - low), 0, 1);
@@ -133,8 +134,8 @@ export function conditionalVisualPresentation(visual:Visual, candidate:Scalar, s
         return undefined;
     let iconIndex = 0;
     for (let index = 0; index < thresholds.length; index += 1) {
-        const inclusive = visual.thresholds[index]!.greaterThanOrEqual !== false;
-        if (inclusive ? candidate >= thresholds[index]! : candidate > thresholds[index]!)
+        const inclusive = itemAt(visual.thresholds, index).greaterThanOrEqual !== false;
+        if (inclusive ? candidate >= itemAt(thresholds, index) : candidate > itemAt(thresholds, index))
             iconIndex = index;
     }
     if (visual.reverse)
@@ -149,7 +150,7 @@ function conditionalThreshold(threshold:Threshold, sorted: number[], minimum: nu
         return minimum;
     if (threshold.type === 'max')
         return maximum;
-    const value = threshold.type === 'formula' ? Number(evaluateFormula?.(threshold.value!) ?? threshold.value) : Number(threshold.value);
+    const value = threshold.type === 'formula' && threshold.value!==undefined ? Number(evaluateFormula?.(threshold.value) ?? threshold.value) : Number(threshold.value);
     if (!Number.isFinite(value))
         return undefined;
     if (threshold.type === 'num' || threshold.type === 'formula')
@@ -160,7 +161,7 @@ function conditionalThreshold(threshold:Threshold, sorted: number[], minimum: nu
         const rank = clamp(value, 0, 100) / 100 * Math.max(0, sorted.length - 1);
         const lower = Math.floor(rank);
         const upper = Math.ceil(rank);
-        return sorted[lower]! + (sorted[upper]! - sorted[lower]!) * (rank - lower);
+        return itemAt(sorted, lower) + (itemAt(sorted, upper) - itemAt(sorted, lower)) * (rank - lower);
     }
     return undefined;
 }
@@ -171,15 +172,15 @@ function conditionalColor(color: VisualColor|undefined) {
     return undefined;
 }
 function interpolatedConditionalColor(value: number, thresholds:number[], colors:string[]) {
-    if (value <= thresholds[0]!)
+    if (value <= itemAt(thresholds, 0))
         return colors[0];
-    if (value >= thresholds.at(-1)!)
+    if (value >= itemAt(thresholds,thresholds.length-1))
         return colors.at(-1);
     for (let index = 1; index < thresholds.length; index += 1) {
-        if (value <= thresholds[index]!) {
-            const span = thresholds[index]! - thresholds[index - 1]!;
-            const ratio = span === 0 ? 1 : (value - thresholds[index - 1]!) / span;
-            return mixCssColors(colors[index - 1]!, colors[index]!, ratio);
+        if (value <= itemAt(thresholds, index)) {
+            const span = itemAt(thresholds, index) - itemAt(thresholds, index - 1);
+            const ratio = span === 0 ? 1 : (value - itemAt(thresholds, index - 1)) / span;
+            return mixCssColors(itemAt(colors, index - 1), itemAt(colors, index), ratio);
         }
     }
     return colors.at(-1);
@@ -189,8 +190,8 @@ function mixCssColors(left: string, right: string, ratio: number) {
     const second = cssColorComponents(right);
     if (!first || !second)
         return ratio < 0.5 ? left : right;
-    const alpha = first[3]! + (second[3]! - first[3]!) * ratio;
-    const channels = [0, 1, 2].map((index) => Math.round(first[index]! + (second[index]! - first[index]!) * ratio));
+    const alpha = itemAt(first, 3) + (itemAt(second, 3) - itemAt(first, 3)) * ratio;
+    const channels = [0, 1, 2].map((index) => Math.round(itemAt(first, index) + (itemAt(second, index) - itemAt(first, index)) * ratio));
     if (Math.abs(alpha - 1) < 0.0005)
         return `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
     return `rgba(${channels.join(', ')}, ${round(alpha, 3)})`;
@@ -198,7 +199,7 @@ function mixCssColors(left: string, right: string, ratio: number) {
 function cssColorComponents(value: string) {
     const hex = /^#([0-9A-F]{6})$/iu.exec(value);
     if (hex)
-        return [0, 2, 4].map((offset) => Number.parseInt(hex[1]!.slice(offset, offset + 2), 16)).concat(1);
+        return [0, 2, 4].map((offset) => Number.parseInt(hex[1]??''.slice(offset, offset + 2), 16)).concat(1);
     const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/u.exec(value);
     return rgba ? [Number(rgba[1]), Number(rgba[2]), Number(rgba[3]), Number(rgba[4])] : undefined;
 }
@@ -378,7 +379,7 @@ export function previewNumberFormatColor(color: string|undefined, fontColor?:str
     return rgb ? cssColor(rgb) : undefined;
 }
 function previewGradient(fill:Fill) {
-    const stops = fill.stops!.map(({ position, color }) => `${cssColor(color.rgb!)} ${Math.round(position * 10000) / 100}%`).join(', ');
+    const stops = (fill.stops??[]).map(({ position, color }) => `${cssColor(color.rgb??'')} ${Math.round(position * 10000) / 100}%`).join(', ');
     if (fill.type === 'path')
         return `radial-gradient(ellipse at center, ${stops})`;
     const cssDegrees = ((90 - (fill.degree ?? 0)) % 360 + 360) % 360;
@@ -389,7 +390,7 @@ function borderWidth(style: string) {
         : ['thick', 'double'].includes(style) ? 3 : 1;
 }
 function previewBorder(border:NonNullable<Border['left']>) {
-    const width = border.style === 'none' ? 0 : borderWidth(border.style!);
+    const width = !border.style || border.style === 'none' ? 0 : borderWidth(border.style);
     const kind = border.style === 'dashed' || border.style?.includes('Dash') ? 'dashed'
         : border.style === 'dotted' || border.style === 'hair' ? 'dotted'
             : border.style === 'double' ? 'double' : 'solid';

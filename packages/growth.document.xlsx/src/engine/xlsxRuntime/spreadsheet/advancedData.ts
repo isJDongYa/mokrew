@@ -96,7 +96,7 @@ function parsePivotCacheDefinition(entries: OoxmlArchiveEntries, packageModel: O
         field: optionalUnsigned(item, 'field'), formula: getOoxmlAttribute(item, undefined, 'formula'),
         area: parseCalculatedPivotArea(firstOoxmlElement(item, ns, 'pivotArea'), ns),
     }));
-    assertCount(itemsElement!, calculatedItems.length, 'pivot calculated items');
+    assertCount(itemsElement, calculatedItems.length, 'pivot calculated items');
     const source = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'cacheSource');
     const worksheetSource = firstOoxmlElement(source ?? root, inspection.profile.spreadsheetml, 'worksheetSource');
     const sourceId = getOoxmlAttribute(worksheetSource, inspection.profile.relationshipAttributes, 'id');
@@ -171,7 +171,7 @@ function parsePivotDimensions(root: OoxmlXmlElement, ns: string) {
 function parseCacheField(element: OoxmlXmlElement, index: number, namespaceUri: string) {
     const shared = firstOoxmlElement(element, namespaceUri, 'sharedItems');
     const sharedItems = shared ? childOoxmlElements(shared).map(parsePivotValue) : [];
-    assertCount(shared!, sharedItems.length, `pivot cache field ${index + 1} shared items`);
+    assertCount(shared, sharedItems.length, `pivot cache field ${index + 1} shared items`);
     return Object.freeze({
         index,
         name: requiredText(element, 'name'),
@@ -193,8 +193,8 @@ function parsePivotFieldGroup(group: OoxmlXmlElement | undefined, namespace: str
     const values = firstOoxmlElement(group, namespace, 'groupItems');
     const items = values ? childOoxmlElements(values, namespace) : [];
     const members = discrete ? childOoxmlElements(discrete, namespace, 'x').map(item => requiredUnsigned(item, 'v')) : [];
-    assertCount(discrete!, members.length, 'pivot discrete group members');
-    assertCount(values!, items.length, 'pivot group items');
+    assertCount(discrete, members.length, 'pivot discrete group members');
+    assertCount(values, items.length, 'pivot group items');
     const number = (key: string) => {
         const source = getOoxmlAttribute(range, undefined, key);
         return source !== undefined && Number.isFinite(Number(source)) ? Number(source) : undefined;
@@ -222,7 +222,7 @@ function parseCalculatedPivotArea(area: OoxmlXmlElement | undefined, namespace: 
             byPosition: booleanAttribute(element, 'byPosition', false), members: Object.freeze(members),
         });
     });
-    assertCount(container!, references.length, 'pivot calculated references');
+    assertCount(container, references.length, 'pivot calculated references');
     return Object.freeze({
         field: optionalSigned(area, 'field'), type: getOoxmlAttribute(area, undefined, 'type') ?? 'normal',
         dataOnly: booleanAttribute(area, 'dataOnly', true), labelOnly: booleanAttribute(area, 'labelOnly', false),
@@ -261,7 +261,7 @@ function parsePivotCacheRecords(entries: OoxmlArchiveEntries, inspection: XlsxPa
 // Preserve authored thresholds in the AST for inspection without applying a
 // worksheet predicate to the report or evaluating unrelated criteria.
 function pivotDynamicThresholds(container: OoxmlXmlElement, ns: string) {
-    const rows = [];
+    const rows: Array<Record<'filterId'|'field'|'reference'|'columnId'|'type'|'value'|'maximumValue'|'valueIso'|'maximumValueIso',string | undefined>> = [];
     const attr = (node: OoxmlXmlElement, key: string) => getOoxmlAttribute(node, '', key);
     for (const filter of childOoxmlElements(container, ns, 'filter')) {
         const auto = firstOoxmlElement(filter, ns, 'autoFilter');
@@ -310,7 +310,7 @@ function parsePivotTable(entries: OoxmlArchiveEntries, packageModel: OoxmlPackag
             hidden: booleanAttribute(item, 'h', false), caption: getOoxmlAttribute(item, undefined, 'n'),
             ...(getOoxmlAttribute(item, '', 'sd') !== undefined ? { detailsHidden: booleanAttribute(item, 'sd', true) } : {}),
         }));
-        assertCount(itemsElement!, items.length, 'pivot field items');
+        assertCount(itemsElement, items.length, 'pivot field items');
         const subtotals = ['sum', 'countA', 'avg', 'max', 'min', 'product', 'count', 'stdDev', 'stdDevP', 'var', 'varP'];
         return Object.freeze({
             ...(optionalUnsigned(field, 'numFmtId') !== undefined ? { numberFormatId: optionalUnsigned(field, 'numFmtId') } : {}),
@@ -330,25 +330,28 @@ function parsePivotTable(entries: OoxmlArchiveEntries, packageModel: OoxmlPackag
         });
     });
     if (fieldsElement && !fields.length) throw new Error('XLSX pivotFields cannot be empty');
-    assertCount(fieldsElement!, fields.length, 'pivot table fields');
+    assertCount(fieldsElement, fields.length, 'pivot table fields');
     const dataFieldsElement = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'dataFields');
-    const dataFields = childOoxmlElements(dataFieldsElement ?? root, inspection.profile.spreadsheetml, 'dataField').map((field,index) => Object.freeze({
+    const dataFields = childOoxmlElements(dataFieldsElement ?? root, inspection.profile.spreadsheetml, 'dataField').map((field,index) => {
+        const aggregate = calculations.aggregates.get(index);
+        return Object.freeze({
         name: getOoxmlAttribute(field, undefined, 'name') ?? '', field: requiredUnsigned(field, 'fld'),
         subtotal: properties.counts.get(index)?.isCountDistinct ? 'countDistinct' : getOoxmlAttribute(field, '', 'subtotal') ?? 'sum',
         showDataAs: properties.data.get(index)?.pivotShowAs ?? getOoxmlAttribute(field, '', 'showDataAs') ?? 'normal',
-        ...(properties.data.get(index)?.sourceField!==undefined&&{sourceField:properties.data.get(index)!.sourceField}),
+        ...(properties.data.get(index)?.sourceField!==undefined&&{sourceField:properties.data.get(index)?.sourceField}),
         ...(properties.futureFields.has(index)&&{
             legacyField:requiredUnsigned(field,'fld'),field:properties.futureFields.get(index),sourceField:properties.futureFields.get(index),
         }),
-        ...(calculations.aggregates.has(index)&&{
+        ...(aggregate&&{
             legacyField:requiredUnsigned(field,'fld'),legacySubtotal:getOoxmlAttribute(field,'','subtotal')??'sum',
-            field:calculations.aggregates.get(index)!.sourceField,subtotal:calculations.aggregates.get(index)!.aggregationType,
-            ...calculations.aggregates.get(index),
+            field:aggregate.sourceField,subtotal:aggregate.aggregationType,
+            ...aggregate,
         }),
         baseField: optionalSigned(field, 'baseField') ?? -1, baseItem: optionalUnsigned(field, 'baseItem') ?? 1048832,
         numberFormatId: optionalUnsigned(field, 'numFmtId'),
-    }));
-    assertCount(dataFieldsElement!, dataFields.length, 'pivot table data fields');
+        });
+    });
+    assertCount(dataFieldsElement, dataFields.length, 'pivot table data fields');
     const style = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'pivotTableStyleInfo');
     const compact = booleanAttribute(root, 'compact', true);
     const outline = booleanAttribute(root, 'outline', false);
@@ -432,8 +435,8 @@ function parsePivotFormulaAxis(root: OoxmlXmlElement, prefix: string, ns: string
         indexes: Object.freeze(childOoxmlElements(item, ns, 'x').map(index => optionalSigned(index, 'v') ?? 0)),
     }));
     if (fields && !assignments.length) throw new Error('XLSX '+prefix+'Fields cannot be empty');
-    assertCount(fields!, assignments.length, 'pivot axis fields');
-    assertCount(items!, displayed.length, 'pivot axis items');
+    assertCount(fields, assignments.length, 'pivot axis fields');
+    assertCount(items, displayed.length, 'pivot axis items');
     return Object.freeze({ fields: Object.freeze(assignments), items: Object.freeze(displayed),
         ...(assignments.length && !items ? {missingItems:true} : {}) });
 }
@@ -451,11 +454,11 @@ function parseQueryTable(entries: OoxmlArchiveEntries, inspection: XlsxPackageIn
         fillFormulas: booleanAttribute(field, 'fillFormulas', false),
         ...(optionalUnsigned(field, 'tableColumnId') !== undefined ? { tableColumnId: optionalUnsigned(field, 'tableColumnId') } : {}),
     }));
-    assertCount(fieldsElement!, fields.length, 'query table fields');
+    assertCount(fieldsElement, fields.length, 'query table fields');
     const deleted = firstOoxmlElement(refresh ?? root, inspection.profile.spreadsheetml, 'queryTableDeletedFields');
     const deletedFields = childOoxmlElements(deleted ?? root, inspection.profile.spreadsheetml, 'deletedField')
         .map(field => requiredText(field, 'name'));
-    assertCount(deleted!, deletedFields.length, 'deleted query table fields');
+    assertCount(deleted, deletedFields.length, 'deleted query table fields');
     // AG_AutoFormat carries no schema defaults. Preserve explicit false as
     // distinct from a setting delegated to the importing application.
     const autoFormat: Record<string, number | boolean> = {};
@@ -539,4 +542,4 @@ function numberValue(raw: string) { const value = Number(raw); if (!/^[+-]?(?:\d
 function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean): boolean;
 function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean | undefined): boolean | undefined;
 function booleanAttribute(element: OoxmlXmlElement, name: string, fallback: boolean | undefined): boolean | undefined { const raw = getOoxmlAttribute(element, undefined, name)?.trim(); if (raw === undefined) return fallback; if (['1', 'true', 'on'].includes(raw)) return true; if (['0', 'false', 'off'].includes(raw)) return false; throw new Error(`XLSX ${name} boolean is invalid: ${raw}`); }
-function assertCount(element: OoxmlXmlElement, actual: number, label: string): void { const expected = optionalUnsigned(element, 'count'); if (expected !== undefined && expected !== actual) throw new Error(`XLSX ${label} count ${expected} does not match ${actual}`); }
+function assertCount(element: OoxmlXmlElement | undefined, actual: number, label: string): void { if (!element) return; const expected = optionalUnsigned(element, 'count'); if (expected !== undefined && expected !== actual) throw new Error(`XLSX ${label} count ${expected} does not match ${actual}`); }

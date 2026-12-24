@@ -1,3 +1,4 @@
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 // Queries operate on a typed, detached preview. Column names survive a
 // different column order on refresh. Missing columns stop the refresh.
 export type QueryValue=string|number|boolean|null;
@@ -61,7 +62,7 @@ function convert(value:QueryValue,type:QueryType):QueryValue {
 }
 
 function headers(row:QueryValue[]|undefined):string[]{
-  if(!Array.isArray(row)||!row.length)throw Error('查询至少需要一列。');
+  if(!isList(row)||!row.length)throw Error('查询至少需要一列。');
   const used=new Set<string>();
   return Array.from(row,value=>{
     if(typeof value!=='string'||!value.trim())throw Error('查询首行需要非空列名。');
@@ -72,11 +73,11 @@ function headers(row:QueryValue[]|undefined):string[]{
   });
 }
 function verify(matrix:QueryMatrix){
-  if(!Array.isArray(matrix))throw Error('无效的查询数据。');
+  if(!isList(matrix))throw Error('无效的查询数据。');
   const fields=headers(matrix[0]);
   for(let i=1;i<matrix.length;i++){
     const row=matrix[i];
-    if(!Array.isArray(row)||row.length!==fields.length)throw Error('第 '+(i+1)+' 行的列数与表头不一致。');
+    if(!isList(row)||row.length!==fields.length)throw Error('第 '+(i+1)+' 行的列数与表头不一致。');
     for(const value of row){
       if(value!==null&&typeof value!=='string'&&typeof value!=='boolean'&&!(typeof value==='number'&&Number.isFinite(value)))
         throw Error('第 '+(i+1)+' 行中存在无效单元格。');
@@ -94,7 +95,7 @@ export function queryPivot(matrix:QueryMatrix,selection?:QueryPivot):QueryPivot{
   if(fields.some(field=>field.length>255))throw Error('透视表字段名不能超过 255 个字符。');
   if(!selection){
     const numeric=fields.findIndex((_,col)=>matrix.some(row=>typeof row[col]==='number'));
-    return {row:fields[numeric===0?1:0]!,value:fields[numeric<0?1:numeric]!,op:numeric<0?'count':'sum'};
+    return {row:itemAt(fields, numeric===0?1:0),value:itemAt(fields, numeric<0?1:numeric),op:numeric<0?'count':'sum'};
   }
   const {row,value,column,op}=selection;
   const names=column===undefined?[row,value]:[row,column,value];
@@ -118,11 +119,11 @@ function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
     return i;
   };
   const select=(columns:string[])=>{
-    if(!Array.isArray(columns)||!columns.length||new Set(columns).size!==columns.length)throw Error('请选择不重复的列。');
+    if(!isList(columns)||!columns.length||new Set(columns).size!==columns.length)throw Error('请选择不重复的列。');
     return columns.map(index);
   };
   const all=names.map((_,i)=>i);
-  const project=(indices:number[])=>matrix.map(row=>indices.map(i=>row[i]!));
+  const project=(indices:number[])=>matrix.map(row=>indices.map(i=>itemAt(row, i)));
   // A persisted plan comes from the file. A missing column or invalid option
   // must not silently change another column or choose a default operation.
   const col=['keep','remove','rows','nonempty','promote','demote','transpose','unique','merge','unpivot'].includes(step.kind)
@@ -136,7 +137,7 @@ function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
   };
   const update=(fn:(value:QueryValue)=>QueryValue)=>{
     body.forEach((row,k)=>{
-      try{row[col]=fn(row[col]!)}
+      try{row[col]=fn(itemAt(row, col))}
       catch(e){throw Error(names[col]+' 第 '+(k+2)+' 行：'+(e instanceof Error?e.message:String(e)))}
     });
     return matrix;
@@ -169,7 +170,7 @@ function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
       if(typeof step.descending!=='boolean')throw Error('无效的排序方向。');
       const collator=new Intl.Collator('zh-CN',{numeric:true});
       body.sort((a,b)=>{
-        const x=a[col]!,y=b[col]!;
+        const x=itemAt(a, col),y=itemAt(b, col);
         if(blank(x)||blank(y))return Number(blank(x))-Number(blank(y));
         return (step.descending?-1:1)*(typeof x==='number'&&typeof y==='number'?x-y:collator.compare(text(x),text(y)));
       });
@@ -178,7 +179,7 @@ function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
     case 'filter':
       strings(step.value);
       return [names,...body.filter(row=>{
-      const v=row[col]!;
+      const v=itemAt(row, col);
       switch(step.test){
         case 'empty':return blank(v);
         case 'nonempty':return !blank(v);
@@ -210,18 +211,18 @@ function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
     case 'nonempty':return [names,...body.filter(row=>!row.every(blank))];
     case 'promote':{
       if(!body.length)throw Error('没有可提升为表头的数据行。');
-      return [body[0]!.map(text),...body.slice(1)];
+      return [itemAt(body, 0).map(text),...body.slice(1)];
     }
     case 'demote':return [names.map((_,i)=>'Column'+(i+1)),...matrix];
     case 'transpose':{
       if(!body.length)throw Error('没有可转置的数据行。');
-      return [body.map((_,i)=>'Column'+(i+1)),...all.map(i=>body.map(row=>row[i]!))];
+      return [body.map((_,i)=>'Column'+(i+1)),...all.map(i=>body.map(row=>itemAt(row, i)))];
     }
     case 'fill':{
       if(!['up','down'].includes(step.direction))throw Error('无效的填充方向。');
       let previous:QueryValue=null;
       for(const row of step.direction==='up'?body.reverse():body){
-        const val=row[col]!;
+        const val=itemAt(row, col);
         if(!blank(val))previous=val;
         else if(previous!==null)row[col]=previous;
       }
@@ -231,29 +232,29 @@ function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
       if(!['trim','lower','upper'].includes(step.style))throw Error('无效的文本格式。');
       return update(v=>typeof v==='string'?
       step.style==='trim'?v.trim():step.style==='lower'?v.toLowerCase():v.toUpperCase():v);
-    case 'copy':return append(step.name,row=>row[col]!);
+    case 'copy':return append(step.name,row=>itemAt(row, col));
     case 'split':{
       if(typeof step.delimiter!=='string'||!step.delimiter)throw Error('请输入分隔符。');
-      const pieces=body.map(row=>row[col]===null?[]:text(row[col]!).split(step.delimiter));
+      const pieces=body.map(row=>row[col]===null?[]:text(itemAt(row, col)).split(step.delimiter));
       const width=pieces.reduce((w,s)=>Math.max(w,s.length),1);
       expansion(matrix.length,names.length-1+width);
       const fields=Array.from({length:width},(_,i)=>step.column+'.'+(i+1));
       return [[...names.slice(0,col),...fields,...names.slice(col+1)],
-        ...body.map((row,k)=>[...row.slice(0,col),...fields.map((_,i)=>pieces[k]![i]??null),...row.slice(col+1)])];
+        ...body.map((row,k)=>[...row.slice(0,col),...fields.map((_,i)=>itemAt(pieces, k)[i]??null),...row.slice(col+1)])];
     }
     case 'merge':{
       strings(step.delimiter);
       const cols=select(step.columns);
       if(cols.length<2)throw Error('合并列至少需要两列。');
       const keep=all.filter(i=>!cols.includes(i));
-      return [[...keep.map(i=>names[i]!),required(step.name)],...body.map(row=>[
-        ...keep.map(i=>row[i]!),cols.map(i=>text(row[i]!)).join(step.delimiter)])];
+      return [[...keep.map(i=>itemAt(names, i)),required(step.name)],...body.map(row=>[
+        ...keep.map(i=>itemAt(row, i)),cols.map(i=>text(itemAt(row, i))).join(step.delimiter)])];
     }
     case 'calculate':{
       const other=index(step.other);
       return append(step.name,row=>{
-        if(blank(row[col]!)||blank(row[other]!))return null;
-        const x=numeric(row[col]!),y=numeric(row[other]!);
+        if(blank(itemAt(row, col))||blank(itemAt(row, other)))return null;
+        const x=numeric(itemAt(row, col)),y=numeric(itemAt(row, other));
         switch(step.op){
           case '+':return x+y;
           case '-':return x-y;
@@ -265,18 +266,18 @@ function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
     }
     case 'condition':
       strings(step.equals,step.yes,step.no);
-      return append(step.name,row=>text(row[col]!)===step.equals?step.yes:step.no);
+      return append(step.name,row=>text(itemAt(row, col))===step.equals?step.yes:step.no);
     case 'group':{
       if(!['count','sum','average','min','max'].includes(step.op))throw Error('无效的聚合方式。');
       const key=index(step.by);
       const grouped=new Map<QueryValue,{count:number;sum:number;max:number;min:number}>();
       for(const row of body){
-        const k=row[key]!;
+        const k=itemAt(row, key);
         const stats=grouped.get(k)??{count:0,sum:0,min:Infinity,max:-Infinity};
         grouped.set(k,stats);
         if(step.op==='count'){stats.count++;continue}
-        if(blank(row[col]!))continue;
-        const x=numeric(row[col]!);
+        if(blank(itemAt(row, col)))continue;
+        const x=numeric(itemAt(row, col));
         stats.count++;stats.sum+=x;stats.max=Math.max(stats.max,x);stats.min=Math.min(stats.min,x);
       }
       return [[step.by,required(step.name)],...Array.from(grouped,([k,s])=>[k,
@@ -286,24 +287,24 @@ function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
       const columns=select(step.columns);
       const keep=all.filter(i=>!columns.includes(i));
       expansion(body.length*columns.length+1,keep.length+2);
-      return [[...keep.map(i=>names[i]!),required(step.attribute),required(step.value)],
-        ...body.flatMap(row=>columns.map(i=>[...keep.map(j=>row[j]!),names[i]!,row[i]!]))];
+      return [[...keep.map(i=>itemAt(names, i)),required(step.attribute),required(step.value)],
+        ...body.flatMap(row=>columns.map(i=>[...keep.map(j=>itemAt(row, j)),itemAt(names, i),itemAt(row, i)]))];
     }
     case 'pivot':{
       const value=index(step.value);
       if(value===col)throw Error('透视列与值列必须不同。');
       const keep=all.filter(i=>i!==col&&i!==value);
-      const fields=[...new Set(body.map(row=>required(text(row[col]!))))];
+      const fields=[...new Set(body.map(row=>required(text(itemAt(row, col)))))];
       const groups=new Map<string,{key:QueryValue[];values:Map<string,QueryValue>}>();
       for(const row of body){
-        const key=keep.map(i=>row[i]!),id=JSON.stringify(key);
+        const key=keep.map(i=>itemAt(row, i)),id=JSON.stringify(key);
         const group=groups.get(id)??{key,values:new Map()};
-        const name=text(row[col]!);
+        const name=text(itemAt(row, col));
         if(group.values.has(name))throw Error('同一分组中的透视字段重复，请先分组聚合。');
-        group.values.set(name,row[value]!);groups.set(id,group);
+        group.values.set(name,itemAt(row, value));groups.set(id,group);
       }
       expansion(groups.size+1,keep.length+fields.length);
-      return [[...keep.map(i=>names[i]!),...fields],...Array.from(groups.values(),g=>[
+      return [[...keep.map(i=>itemAt(names, i)),...fields],...Array.from(groups.values(),g=>[
         ...g.key,...fields.map(name=>g.values.get(name)??null)])];
     }
     default:throw Error('未知查询步骤。');

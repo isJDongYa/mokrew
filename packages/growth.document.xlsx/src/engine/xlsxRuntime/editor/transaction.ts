@@ -355,11 +355,14 @@ function applyOne(working: EditState, input: SingleEdit, context: OneContext): E
       }
     }
   }
-  let protectedGroupEntries;
+  let protectedGroupEntries: ReturnType<typeof xlsxArchiveView> | undefined;
   if(matchesKind(input,'sheet.setCell','sheet.setTypedCell','sheet.setSharedString','sheet.setRichValue','sheet.insertCellImage','sheet.setCellCheckbox','sheet.setRange')) assertXlsxArrayWriteRange(working.ast,input,cell=>assertWorkbookProtection(working.ast,
     protectedGroupEntries??=xlsxArchiveView(working.sourceEntries,working.ast.source.xmlParts),{kind:'sheet.setTypedCell',sheetId:targetSheetId(input),cell}));
-  if (matchesKind(input,'sheet.copyCell','sheet.copyRange') && input.paste === 'values')
-    assertXlsxPasteValues(working.ast,input.sourceSheetId,sheetRange(input.kind==='sheet.copyCell' ? input.sourceCell : input.range)!,options.formulaEnvironment);
+  if (matchesKind(input,'sheet.copyCell','sheet.copyRange') && input.paste === 'values') {
+    const bounds=sheetRange(input.kind==='sheet.copyCell' ? input.sourceCell : input.range);
+    if (!bounds) throw new Error('Invalid XLSX paste range');
+    assertXlsxPasteValues(working.ast,input.sourceSheetId,bounds,options.formulaEnvironment);
+  }
   if (input.kind === 'sheet.moveCell' || input.kind === 'sheet.copyCell' && !['formats','validation'].includes(input.paste)) {
     const sheet = working.ast.worksheets.get(input.destinationSheetId);
     const {row,column} = parseXlsxCellReference(input.destinationCell);
@@ -457,7 +460,7 @@ function applyOne(working: EditState, input: SingleEdit, context: OneContext): E
   // The linked cell belongs to the same user command as the control. Use
   // the ordinary typed write so the actual calculation pass decides whether
   // to retain the workbook settings and the original dependency chain.
-  let cellChange;
+  let cellChange: Change | undefined;
   if(formCell) {
     const write=applyOne({...working,ast,sourceEntries},formCell,context);
     ast=bindFormReturn(write.ast);
@@ -533,7 +536,7 @@ function runTransaction(initial: EditState, command: SpreadsheetEdit, { filePath
   }
   let working = initial;
   const results: Change[] = [];
-  const imports = [];
+  const imports: NonNullable<ReturnType<typeof describeLocalInput>>[] = [];
   const references: (readonly [string,string])[] = [];
   const validationTargets = new Map<string,ValidationTarget>();
   const addValidation = (item: ValidationTarget, initialRules = false) => {
@@ -631,7 +634,9 @@ function runTransaction(initial: EditState, command: SpreadsheetEdit, { filePath
               ? working.ast.worksheets.get(nested.sheetId)?.autoFilter?.reference : undefined) }];
         for (const area of areas ?? []) {
           if (typeof area?.range==='string' && typeof area.sheetId==='string') {
-            assertXlsxPasteValues(working.ast,area.sheetId,sheetRange(area.range)!,options.formulaEnvironment);
+            const bounds=sheetRange(area.range);
+            if (!bounds) throw new Error('Invalid XLSX paste range');
+            assertXlsxPasteValues(working.ast,area.sheetId,bounds,options.formulaEnvironment);
           }
         }
       }

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { solveFinanceRate } from './formulaFinance.js';
 
 type CashPoint = { time: number; value: number };
@@ -44,7 +45,7 @@ export function netPresentValue(rate: number, values: readonly number[], dates?:
     // NPV discounts at integer exponents. A negative discount factor
     // alternates the signs. XNPV's fractional periods have a separate domain.
     const signed = rate < -1 ? values.map((amount,i) => i%2 ? amount : -amount) : values;
-    const points = dates ? values.map((value, index) => ({ value, time: (dates[index]! - dates[0]!) / 365 })) : periodic(signed, 1);
+    const points = dates ? values.map((value, index) => ({ value, time: (itemAt(dates, index) - itemAt(dates, 0)) / 365 })) : periodic(signed, 1);
     const { total, logScale } = aggregate(points, rate < -1 ? Math.log(-1-rate) : Math.log1p(rate));
     return total ? Math.sign(total) * Math.exp(Math.log(Math.abs(total)) + logScale) : 0;
 }
@@ -57,8 +58,9 @@ export function internalRate(values: readonly number[], guess: number, dates?: r
         return '#NUM!' as const;
     };
     if (!values.some(value => value < 0) || !values.some(value => value > 0)) return invalid('cash-flow-sign');
-    const points = dates ? values.map((value, index) => ({ value, time: (dates[index]! - dates[0]!) / 365 })) : periodic(values);
-    const initialTime = points.find(point => point.value)!.time;
+    const points = dates ? values.map((value, index) => ({ value, time: (itemAt(dates, index) - itemAt(dates, 0)) / 365 })) : periodic(values);
+    const initialTime = points.find(point => point.value)?.time;
+    if (initialTime === undefined) return invalid('cash-flow-sign');
     if (!points.some(point => point.value && point.time !== initialTime)) return invalid('same-date');
     return solveFinanceRate(logarithm => {
         const { total, magnitude } = aggregate(points, logarithm);
