@@ -486,7 +486,7 @@ test('resuming a goal from another window while pause is stopping the turn resta
   assert.deepEqual(done.turns.map(turn => turn.status), ['stopped', 'complete']);
 });
 
-test('goal recovery keeps a paused reservation and only starts the first legacy goal', async t => {
+test('goal recovery retains a paused reservation and starts it only after resume', async t => {
   const { runtime, folder } = runtimeFixture(t);
   const opened = [];
   await choose(runtime, await fakeProvider(t, body => {
@@ -496,38 +496,29 @@ test('goal recovery keeps a paused reservation and only starts the first legacy 
     opened.push(userText(body.messages.at(-1).content));
     return text('Done');
   }));
-  const legacy = await runtime.dispatch('session.new', { name: 'Legacy goals' });
   const paused = await runtime.dispatch('session.new', { name: 'Reserved goal' });
-  const duplicate = randomUUID();
+  const pendingRequestId = randomUUID();
   runtime.store.write(next => {
-    function enqueue(id, text, requestId = randomUUID()) {
-      const session = next.sessions.find(item => item.id === id);
-      session.queue.push({ requestId, text, prompt: text, at: new Date().toISOString(),
-        directive: 'goal', references: [], source: { kind: 'user' } });
-      next.receipts.push({ sessionId: id, requestId, state: 'queued' });
-      return requestId;
-    }
-    enqueue(legacy.id, 'First');
-    enqueue(legacy.id, 'Duplicate', duplicate);
-    const pendingRequestId = enqueue(paused.id, 'Paused');
-    next.sessions.find(item => item.id === paused.id).goal = {
+    const session = next.sessions.find(item => item.id === paused.id);
+    session.queue.push({ requestId: pendingRequestId, text: 'Paused', prompt: 'Paused', at: new Date().toISOString(),
+      directive: 'goal', references: [], source: { kind: 'user' } });
+    next.receipts.push({ sessionId: paused.id, requestId: pendingRequestId, goalId: 'paused', state: 'queued' });
+    session.goal = {
       id: 'paused', status: 'paused', objective: 'Paused', revision: 2, pendingRequestId,
     };
   });
   await runtime.close();
   const reopened = new RunningTree(join(folder, 'data'));
   try {
-    const done = await untilGoalState(reopened, legacy.id, session => session.goal?.status === 'complete');
-    assert.equal(done.goal.objective, 'First');
-    assert.equal(done.turns.length, 1);
-    assert.equal((await reopened.dispatch('message.receipt', { requestId: duplicate })).receipt.state, 'cancelled');
+    assert.equal((await reopened.dispatch('message.receipt', { requestId: pendingRequestId })).receipt.state, 'queued');
+    assert.deepEqual(opened, []);
     const waiting = await reopened.dispatch('goal.show', { id: paused.id });
     assert.equal(waiting.status, 'paused');
     assert.equal(waiting.revision, 2);
     await assert.rejects(reopened.dispatch('goal.set', { session: paused.id, text: 'Unexpected' }), /已有目标/u);
     await reopened.dispatch('goal.resume', { id: paused.id });
     await untilGoalState(reopened, paused.id, session => session.goal?.status === 'complete');
-    assert.deepEqual(opened, ['First', 'Paused']);
+    assert.deepEqual(opened, ['Paused']);
   } finally { await reopened.close() }
 });
 
@@ -1204,14 +1195,11 @@ test('provider settings use a local catalog, test drafts without saving, and all
   assert.equal(requests.at(-1).auth, undefined);
   assert.equal((await runtime.dispatch('provider.show', { id: custom.id })).hasKey, true);
   assert.deepEqual(await runtime.dispatch('provider.test', { id: custom.id }), { modelId: 'fixture' });
-  runtime.store.write(state => {
-    state.providers.find(item => item.id === custom.id).models = [{ id: 'legacy-model', label: 'Legacy model', thinking: {} }];
-  });
   await runtime.dispatch('provider.set', { id: custom.id, key: '  ' });
   const cleared = await runtime.dispatch('provider.show', { id: custom.id });
   assert.equal(cleared.hasKey, false);
   assert.deepEqual(cleared.models, []);
-  assert.deepEqual(cleared.manualModels.map(model => model.id).sort(), ['another-model', 'fixture', 'legacy-model']);
+  assert.deepEqual(cleared.manualModels.map(model => model.id).sort(), ['another-model', 'fixture']);
   await runtime.dispatch('provider.check', { id: custom.id, modelId: 'another-model' });
   assert.deepEqual(requests.at(-1), { path: '/v1/chat/completions', model: 'another-model', auth: undefined });
   assert.deepEqual(runtime.snapshot().defaultModel, initialDefault);
@@ -3388,26 +3376,24 @@ test('MCP shares one global stdio connection across workspaces while results and
   assert.deepEqual(logs().filter(row => row[0] === 'write_note' && row[2] === 'disconnect'), [['write_note', 'UPDATED', 'disconnect']]);
 });
 
-test('MCP retains existing registrations when moving to the global service list', async t => {
+test('global MCP registrations retain revisions, launch approval and working directory across restart', async t => {
   const { runtime, folder } = runtimeFixture(t);
-  const workspace = await runtime.dispatch('workspace.add', { path: process.env.MOKREW_MCP_TEST1 || folder });
-  const original = { id: 'notes', version: 'auto', enabled: false, url: 'https://mcp.example.test' };
-  const scoped = { id: 'notes', workspaceId: workspace.id, transport: 'stdio', version: 'auto', command: process.execPath,
-    cwd: 'child', startApproved: true, readOnlyTools: ['example'] };
-  runtime.store.write(state => { state.mcpServers = [original, scoped] });
+  const url = 'https://mcp.example.test/';
+  await runtime.dispatch('mcp.configure', { id: 'notes', url, enabled: false });
+  await runtime.dispatch('mcp.configure', {
+    id: 'notes-local', transport: 'stdio', command: process.execPath, cwd: folder, enabled: false,
+  });
+  const before = await runtime.dispatch('mcp.list');
   const directory = runtime.directory;
   await runtime.close();
   const restored = new RunningTree(directory);
   try {
-    const [existing, migrated] = await restored.dispatch('mcp.list');
-    assert.equal(existing.id, 'notes');
-    assert.equal(existing.url, original.url);
-    assert.equal(migrated.id, 'notes-2');
-    assert.equal(migrated.cwd, join(workspace.path, 'child'));
-    assert.equal(migrated.status, 'disabled');
-    assert.equal(migrated.readOnlyTools, undefined);
-    assert.ok(restored.store.read().mcpServers.every(item => !Object.hasOwn(item, 'workspaceId')));
-    await restored.dispatch('mcp.configure', { id: 'notes-2', enabled: true });
+    const saved = await restored.dispatch('mcp.list');
+    assert.deepEqual(saved, before);
+    assert.equal(saved[0].url, url);
+    assert.equal(saved[1].cwd, folder);
+    assert.equal(saved[1].status, 'disabled');
+    await restored.dispatch('mcp.configure', { id: 'notes-local', enabled: true, revision: saved[1].revision });
     const [, enabled] = await restored.dispatch('mcp.list');
     assert.equal(enabled.status, 'approval-required');
   } finally { await restored.close() }

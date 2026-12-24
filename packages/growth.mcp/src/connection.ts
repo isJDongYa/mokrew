@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { Client, SSEClientTransport, StreamableHTTPClientTransport, extractWWWAuthenticateParams,
   type ElicitResult, type Transport } from '@modelcontextprotocol/client';
 import type { CredentialEnvironment, NetworkEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
-import { currentVersion, checkedUrl, expand, legacyVersions, type Registration } from './configuration.js';
+import { currentVersion, checkedUrl, expand, legacyVersions, type McpServer } from './configuration.js';
 import { StdioTransport } from './stdio.js';
 
 export interface AuthChallenge { resourceMetadataUrl?: URL; scope?: string }
@@ -30,21 +30,21 @@ export interface Connection {
 const inherited = ['PATH', 'HOME', 'USERPROFILE', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'SYSTEMROOT',
   'ComSpec', 'COMSPEC', 'PATHEXT', 'APPDATA', 'LOCALAPPDATA', 'LANG', 'LC_ALL'];
 
-function environment(config: Registration, credentials: CredentialEnvironment): NodeJS.ProcessEnv {
+function environment(config: McpServer, credentials: CredentialEnvironment): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
   for (const key of inherited) if (process.env[key] !== undefined) result[key] = process.env[key];
   for (const [key, reference] of Object.entries(config.environment ?? {})) result[key] = expand(credentials.get(reference));
   return result;
 }
 
-export function secretHeaders(config: Registration, credentials: CredentialEnvironment): Headers {
+export function secretHeaders(config: McpServer, credentials: CredentialEnvironment): Headers {
   const headers = new Headers();
   for (const [name, reference] of Object.entries(config.headers ?? {})) headers.set(name, expand(credentials.get(reference)));
   if (config.secret) headers.set('authorization', 'Bearer ' + expand(credentials.get(config.secret)));
   return headers;
 }
 
-export async function connect(config: Registration, hooks: Hooks): Promise<Connection> {
+export async function connect(config: McpServer, hooks: Hooks): Promise<Connection> {
   let lastStatus: number | undefined;
   const requested = config.version;
   const local = config.transport === 'stdio';

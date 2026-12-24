@@ -898,21 +898,6 @@ export class Sessions {
     if (this.store.read().sessions.some(session => session.turns.some(turn => toolsIn(turn).some(pendingTerminalId)))) {
       this.store.write(next => { for (const session of next.sessions) recoverTerminalCalls(session) });
     }
-    // Older snapshots only created the goal when its first turn started.
-    if (this.store.read().sessions.some(session => session.queue.some(input =>
-      input.directive === 'goal' && input.requestId !== session.goal?.pendingRequestId))) {
-      this.store.write(next => {
-        for (const session of next.sessions) {
-          session.queue = session.queue.filter(input => {
-            if (input.directive !== 'goal') return true;
-            session.goal ??= reserveGoal(input);
-            if (input.requestId === session.goal.pendingRequestId) return true;
-            setReceipt(next, input.requestId, 'cancelled');
-            return false;
-          });
-        }
-      });
-    }
     const stopping: Promise<Session>[] = [];
     for (const session of this.store.read().sessions) {
       const turn = current(session);
@@ -939,11 +924,7 @@ export class Sessions {
             const mode = sessionPermissionMode(live);
             if (!request) completeCall(call, interruptedTurn);
             else if (mode === 'read-only') completeCall(call, readOnlyApproval);
-            else if (call.name === 'session_stop' && request.once) {
-              // Re-plan pre-upgrade stops under the calling chat's current permission mode.
-              delete call.authorization;
-              call.state = 'pending';
-            } else if (!request.once && (mode === 'full' || approved(next, live, call.name, request.targets))) call.state = 'pending';
+            else if (!request.once && (mode === 'full' || approved(next, live, call.name, request.targets))) call.state = 'pending';
             else waiting = true;
           } else if (call.state === 'uncertain') {
             unknown = unknownEffect(next, live, active, call, call.uncertainty ?? 'interrupted');

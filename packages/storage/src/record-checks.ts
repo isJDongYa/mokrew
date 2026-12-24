@@ -15,13 +15,13 @@ export function storedRecord<T extends object>(fields: Checks<T>): Check<T> {
   return (value): value is T => check(value) && Object.keys(value).every(key => Object.hasOwn(fields, key));
 }
 
-const mcpServer = shape<Item<'mcpServers'>>({
-  id: text, transport: optional(choice('stdio', 'http', 'sse')), revision: stringField, title: stringField,
+const mcpServer = storedRecord<Item<'mcpServers'>>({
+  id: text, transport: choice('stdio', 'http', 'sse'), revision: text, title: stringField,
   version: choice('auto', '2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'),
   url: stringField, command: stringField, args: optional(strings), cwd: stringField,
   environment: optional(valuesOf(text)), headers: optional(valuesOf(text)), secret: stringField,
-  oauthRef: stringField, oauthClientId: stringField, oauth: optional(flag), enabled: optional(flag),
-  startApproved: optional(flag), timeout: numberField, includeTools: optional(strings),
+  oauthRef: stringField, oauthClientId: stringField, oauth: optional(flag), enabled: flag,
+  startApproved: flag, timeout: numberField, includeTools: optional(strings),
   excludeTools: optional(strings), readOnlyTools: optional(strings),
 });
 const identity = shape({ tree: text, boot: text, key: text });

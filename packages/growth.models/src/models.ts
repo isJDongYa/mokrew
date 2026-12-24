@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { readProvider } from '@mokrew/contracts/action-results';
 import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/context-window';
 import type { ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
 import { decodeJson, integer, obj } from '@mokrew/contracts/json-values';
@@ -19,11 +20,12 @@ function thinkingFrom(value: unknown): Thinking | undefined {
   const mode = raw.mode;
   if (mode !== undefined && !(mode === 'on' || mode === 'off' || mode === 'auto')) throw new Error('未知思考模式');
   if (raw.level !== undefined && typeof raw.level !== 'string') throw new Error('思考档位必须是文本');
-  if (raw.budget !== undefined && integer(raw.budget) === undefined) throw new Error('思考预算必须是非负整数');
+  const budget = integer(raw.budget);
+  if (raw.budget !== undefined && budget === undefined) throw new Error('思考预算必须是非负整数');
   const result: Thinking = {};
-  if (raw.level && raw.level !== 'default') result.level = raw.level as string;
+  if (raw.level && raw.level !== 'default') result.level = raw.level;
   if (mode) result.mode = mode;
-  if (raw.budget !== undefined) result.budget = raw.budget as number;
+  if (budget !== undefined) result.budget = budget;
   return Object.keys(result).length ? result : undefined;
 }
 
@@ -91,8 +93,7 @@ export class Models {
     const { id, name, url, protocol, presetId, modelSource, secret } = provider;
     const models = modelSource === 'custom' ? [] : [...this.adapters.catalogModels(provider)];
     const included = new Set(models.map(model => model.id));
-    // Preserve model entries saved by earlier versions as local additions.
-    const manualModels = providerModels(provider).filter(model => !included.has(model.id));
+    const manualModels = provider.manualModels.filter(model => !included.has(model.id));
     const configure = (model: Model) => {
       const media = provider.mediaOverrides?.[model.id] ?? model.media;
       return media ? { ...model, media, vision: media.imageInput ?? model.vision } : model;
@@ -114,15 +115,16 @@ export class Models {
     const defaults = presetId === previous?.presetId ? previous : undefined;
     const customModels = data.customModels === undefined ? undefined : customModelConfigs(data.customModels);
     if (customModels && presetId) throw new Error('请在自定义提供商中配置模型档位');
-    const protocol = data.protocol ?? defaults?.protocol ?? preset?.protocol;
-    if (!catalog.protocols.some(item => item.id === protocol)) throw new Error('协议可选 ' + catalog.protocols.map(item => item.id).join(', '));
-    const url = this.adapters.normalizeUrl(string(data.url ?? defaults?.url ?? preset?.url, 'API 地址'), String(protocol));
+    const requested = data.protocol ?? defaults?.protocol ?? preset?.protocol;
+    const protocol = catalog.protocols.find(item => item.id === requested)?.id;
+    if (!protocol) throw new Error('协议可选 ' + catalog.protocols.map(item => item.id).join(', '));
+    const url = this.adapters.normalizeUrl(string(data.url ?? defaults?.url ?? preset?.url, 'API 地址'), protocol);
     const name = optionalString(data.name, '提供商名称') ?? defaults?.name ?? preset?.name ?? string(data.id, '提供商名称');
     if (data.key !== undefined && data.key !== null && typeof data.key !== 'string') throw new Error('API Key 必须是文本');
     const key = typeof data.key === 'string' ? data.key.trim() : undefined;
     const keepKey = key === undefined && previous && new URL(previous.url).origin === new URL(url).origin;
     const provider: Provider = {
-      id, name, url, protocol: protocol as Provider['protocol'], presetId,
+      id, name, url, protocol, presetId,
       modelSource: customModels ? 'custom' : defaults?.modelSource,
       secret: keepKey ? previous.secret : undefined,
       models: [],
@@ -164,7 +166,7 @@ export class Models {
   setProvider(args: unknown, requestId?: string): ReturnType<Models['publicProvider']> {
     const data = record(args);
     const accepted = requestId ? this.store.read().configReceipts?.find(receipt => receipt.id === requestId) : undefined;
-    if (accepted) return accepted.value as ReturnType<Models['publicProvider']>;
+    if (accepted) return readProvider(accepted.value);
     return this.saveProvider(this.providerDraft(data), requestId);
   }
 

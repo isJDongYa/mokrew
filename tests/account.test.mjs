@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
-import { accountSiteOrigin, canonicalAccountOrigin, legacyAccountOrigin } from '../dist/tree/node_modules/@mokrew/contracts/dist/account.js';
+import { accountSiteOrigin, canonicalAccountOrigin } from '../dist/tree/node_modules/@mokrew/contracts/dist/account.js';
 import { Account } from '../dist/tree/node_modules/@mokrew/growth.account/dist/index.js';
 import { stageLocalLaunchers } from '../scripts/local-launchers.mjs';
 
@@ -22,7 +22,7 @@ const avatar = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAABklE
 const expires = { token_type: 'Bearer', expires_in: 900 };
 const token = () => randomBytes(32).toString('base64url');
 
-test('all launchers use the canonical site and old accounts migrate only to mokrew.com', async t => {
+test('all launchers use the canonical site and saved credentials stay bound to their origin', async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-launchers-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   for (const platform of ['darwin', 'win32', 'linux']) {
@@ -31,10 +31,10 @@ test('all launchers use the canonical site and old accounts migrate only to mokr
     }
   }
   assert.equal(canonicalAccountOrigin, 'https://mokrew.com');
-  assert.equal(accountSiteOrigin(legacyAccountOrigin + '/'), canonicalAccountOrigin);
+  assert.equal(accountSiteOrigin(canonicalAccountOrigin + '/'), canonicalAccountOrigin);
   assert.equal(accountSiteOrigin('http://localhost:8787'), 'http://localhost:8787');
   const profile = { id, name: 'Device user' };
-  const data = { account: { origin: legacyAccountOrigin, profile, credential: 'saved' } };
+  const data = { account: { origin: canonicalAccountOrigin, profile, credential: 'saved' } };
   const store = { read: () => data, write: update => update(data) };
   const service = {
     origin: canonicalAccountOrigin, profile: async () => ({ profile }),
@@ -44,8 +44,8 @@ test('all launchers use the canonical site and old accounts migrate only to mokr
   t.after(() => account.close());
   assert.equal((await account.refresh()).state, 'signed-in');
   assert.equal(data.account.origin, canonicalAccountOrigin);
-  for (const origin of [legacyAccountOrigin, 'https://unrelated.example']) {
-    const other = new Account(store, {}, { origin });
+  for (const origin of ['http://localhost:8787', 'https://unrelated.example']) {
+    const other = new Account(store, { get: () => assert.fail('cross-origin credential read') }, { origin });
     assert.equal(other.snapshot().state, 'signed-out');
     other.close();
   }

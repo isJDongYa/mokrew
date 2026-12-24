@@ -100,3 +100,17 @@ test('data writes cannot follow a linked profile directory', { skip: process.pla
   assert.throws(() => new Store(root), /数据目录无效/)
   assert.equal(existsSync(join(external, 'app.sqlite3')), false)
 })
+
+test('MCP requires a current global registration and never infers launch approval', t => {
+  for (const invalid of [{ workspaceId: 'workspace' }, { revision: undefined }, { transport: undefined }, { startApproved: undefined }]) {
+    const paths = profile(t)
+    const store = new Store(paths.root)
+    try {
+      store.write(next => {
+        next.mcpServers = [{ id: 'notes', transport: 'stdio', version: 'auto', command: process.execPath,
+          revision: 'configured', startApproved: false, enabled: false, ...invalid }]
+      })
+    } finally { store.close() }
+    assert.throws(() => new Store(paths.root), /数据版本不受支持/)
+  }
+})

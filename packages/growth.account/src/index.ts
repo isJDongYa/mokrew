@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
-import { accountSiteOrigin, canonicalAccountOrigin, legacyAccountOrigin } from '@mokrew/contracts/account';
+import { accountSiteOrigin, canonicalAccountOrigin } from '@mokrew/contracts/account';
 import type { AccountEvents, AccountIssue, AccountStatus, SavedAccount } from '@mokrew/contracts/account';
 import type { ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
 import { managedCredential, net } from '@mokrew/contracts/environment-traits';
@@ -37,9 +37,7 @@ export class Account implements AccountEvents {
 
   private saved(): SavedAccount | undefined {
     const account = this.store.read().account;
-    const origin = this.service?.origin;
-    if (!account || !origin) return;
-    if (account.origin === origin || (origin === canonicalAccountOrigin && account.origin === legacyAccountOrigin)) return account;
+    return account && account.origin === this.service?.origin ? account : undefined;
   }
 
   snapshot(): AccountStatus {
@@ -247,8 +245,8 @@ export class Account implements AccountEvents {
       if (account.profile.id !== identity.profile.id) throw new AccountServiceError('invalid_grant');
       this.offline = false;
       this.issue = undefined;
-      if (account.origin !== service.origin || account.profile.name !== identity.profile.name || account.profile.avatar !== identity.profile.avatar) {
-        this.store.write(next => { next.account = { ...account, origin: service.origin, ...identity } });
+      if (account.profile.name !== identity.profile.name || account.profile.avatar !== identity.profile.avatar) {
+        this.store.write(next => { next.account = { ...account, ...identity } });
       }
       this.changed();
       this.schedule();

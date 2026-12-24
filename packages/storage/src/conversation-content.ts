@@ -60,10 +60,15 @@ export const isStoredTurn = storedRecord<StoredTurn>({
   supplements: list(storedInput), cancelledSupplements: list(storedInput),
   steps: list(either(shape({ ...assistantFields, tools: list(storedCall) }), shape({ kind: choice('supplement'), input: storedInput }))),
 });
-export const isStoredSession = shape<StoredSession>({
+const sessionRecord = shape<StoredSession>({
   ...sessionFields, queue: list(storedInput), replacement: optional(shape({ targetTurnId: text, input: storedInput })),
   queueHistory: optional(list(shape({ action: choice('edit', 'remove', 'withdraw', 'clear'), at: text, input: storedInput }))),
 });
+
+export function isStoredSession(value: unknown): value is StoredSession {
+  return sessionRecord(value) && value.queue.every(input =>
+    input.directive !== 'goal' || input.requestId === value.goal?.pendingRequestId);
+}
 
 function packInput(input: Input, store: StoreText): StoredInput {
   const { prompt, referenceText, references, ...attributes } = input;

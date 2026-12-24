@@ -295,7 +295,7 @@ test('pending and remembered approvals persist across restart, while mode change
     await assert.rejects(f.decide(previous, 'allow', 'file', 'workspace'));
   });
 
-test('pre-upgrade peer stop confirmations resume under the calling chat permission mode', { timeout: 100_000 }, async t => {
+test('peer stop requests retain their approval identity and respect the calling chat permission mode on restart', { timeout: 100_000 }, async t => {
   const f = await fixture(t);
   const workspace = await f.workspace('Peer stop');
   const peer = await f.session(workspace, 'approval', 'Peer');
@@ -309,14 +309,11 @@ test('pre-upgrade peer stop confirmations resume under the calling chat permissi
     await f.reopen(snapshot => {
       const session = snapshot.sessions.find(item => item.id === controller.id);
       session.permissionMode = mode;
-      const turn = session.turns.find(item => item.id === previous.turnId);
-      turn.steps.flatMap(step => step.tools ?? []).find(tool => tool.id === previous.callId).authorization.once = true;
     });
     if (mode === 'approval') {
       const current = await f.pending(stop);
       assert.ok(!current.once);
-      assert.notEqual(current.approvalId, previous.approvalId);
-      await assert.rejects(f.decide(previous, 'allow'));
+      assert.equal(current.approvalId, previous.approvalId);
       await f.decide(current, 'deny');
       assert.equal(firstResult(await f.finish(stop)).ok, false);
       assert.deepEqual(await f.pending(task), target);

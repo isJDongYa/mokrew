@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { auth, isSpecType, type OAuthClientProvider, type OAuthDiscoveryState, type StoredOAuthClientInformation,
   type StoredOAuthTokens } from '@modelcontextprotocol/client';
 import type { CredentialEnvironment, NetworkEnvironment } from '@mokrew/contracts/environment';
-import { checkedUrl, type Registration } from './configuration.js';
+import { checkedUrl, type McpServer } from './configuration.js';
 import type { AuthChallenge } from './connection.js';
 
 interface Credentials {
@@ -38,7 +38,7 @@ class Login implements OAuthClientProvider {
   private verifier?: string;
   url?: string;
 
-  constructor(readonly registration: Registration, readonly challenge: AuthChallenge, readonly data: Credentials) {}
+  constructor(readonly registration: McpServer, readonly challenge: AuthChallenge, readonly data: Credentials) {}
   get redirectUrl() { return this.data.redirect }
   get clientMetadata() {
     return { client_name: 'Mokrew', redirect_uris: [this.redirectUrl], grant_types: ['authorization_code', 'refresh_token'],
@@ -81,13 +81,13 @@ export class McpOAuth {
   private readonly pending = new Map<string, Login>();
   constructor(private readonly network: NetworkEnvironment, private readonly credentials: CredentialEnvironment) {}
 
-  private read(config: Registration): Credentials | undefined {
+  private read(config: McpServer): Credentials | undefined {
     if(!config.oauthRef)return;
     const data:unknown=JSON.parse(this.credentials.get(config.oauthRef));
     if(!savedCredentials(data))throw new Error('MCP OAuth 凭据无效，请重新授权。');
     return data;
   }
-  token(config: Registration): string | undefined { return this.read(config)?.tokens?.access_token }
+  token(config: McpServer): string | undefined { return this.read(config)?.tokens?.access_token }
 
   private options(login: Login, signal: AbortSignal) {
     return { serverUrl: checkedUrl(login.registration.url), ...login.challenge,
@@ -98,7 +98,7 @@ export class McpOAuth {
     };
   }
 
-  async start(config: Registration, redirect: string, challenge: AuthChallenge, signal: AbortSignal) {
+  async start(config: McpServer, redirect: string, challenge: AuthChallenge, signal: AbortSignal) {
     for (const [id, login] of this.pending) {
       if (login.expires <= Date.now() || login.registration.revision === config.revision) this.pending.delete(id);
     }
@@ -113,7 +113,7 @@ export class McpOAuth {
   }
 
   async finish(state: string, code: string | undefined, iss: string | undefined, signal: AbortSignal,
-    stillCurrent: (config: Registration) => boolean) {
+    stillCurrent: (config: McpServer) => boolean) {
     const login = this.pending.get(state);
     this.pending.delete(state);
     if (!login || login.expires <= Date.now() || !stillCurrent(login.registration)) throw new Error('MCP 登录请求已经失效');
@@ -123,7 +123,7 @@ export class McpOAuth {
     return { registration: login.registration, credential: this.credentials.put(JSON.stringify(login.data)) };
   }
 
-  async refresh(config: Registration, challenge: AuthChallenge, signal: AbortSignal): Promise<string | undefined> {
+  async refresh(config: McpServer, challenge: AuthChallenge, signal: AbortSignal): Promise<string | undefined> {
     const saved = this.read(config);
     if (!saved?.tokens?.refresh_token) return;
     const login = new Login(config, challenge, saved);

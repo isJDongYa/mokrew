@@ -10,8 +10,7 @@ import { StaleToolError, UncertainToolError, type ToolContext } from '@mokrew/co
 import type { Store } from '@mokrew/storage';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
-import { checkedId, checkedUrl, checkRegistrationArgs, configuration, expand, importEntries, migrateRegistrations, normalize,
-  type McpServer, type Registration } from './configuration.js';
+import { checkedId, checkedUrl, checkRegistrationArgs, configuration, expand, importEntries, type McpServer } from './configuration.js';
 import { definitions, outputContent, validator, verify, type Definition } from './catalogue.js';
 import { connect, secretHeaders, type AuthChallenge, type Connection } from './connection.js';
 import { McpOAuth } from './oauth.js';
@@ -31,7 +30,7 @@ export interface Interaction {
 }
 
 interface Instance {
-  registration: Registration;
+  registration: McpServer;
   status: ServerStatus;
   lifetime: AbortController;
   connection?: Connection;
@@ -64,7 +63,7 @@ interface Services {
   version: string;
 }
 
-function fixedStatus(config: Registration): ServerStatus | undefined {
+function fixedStatus(config: McpServer): ServerStatus | undefined {
   if (config.enabled === false) return 'disabled';
   if (config.transport === 'stdio' && config.startApproved !== true) return 'approval-required';
 }
@@ -84,8 +83,6 @@ export class Mcp {
   private readonly reap: NodeJS.Timeout;
 
   constructor(private readonly store: Store, readonly services: Services) {
-    const migrated = migrateRegistrations(this.servers(), id => store.read().workspaces.find(item => item.id === id)?.path);
-    if (migrated) store.write(state => { state.mcpServers = migrated });
     this.oauth = new McpOAuth(services.network, services.credentials);
     this.reap = setInterval(() => {
       for (const instance of this.instances.values()) {
@@ -102,20 +99,20 @@ export class Mcp {
   private emit() { for (const listener of this.listeners) listener() }
   inputs(): Interaction[] { return [...this.interactions.values()].map(item => item.view) }
   private servers(): McpServer[] { return this.store.read().mcpServers ?? [] }
-  private instance(config: Registration): Instance | undefined {
+  private instance(config: McpServer): Instance | undefined {
     const instance = this.instances.get(config.id);
     return instance?.registration.revision === config.revision ? instance : undefined;
   }
   private registered(id: string): McpServer | undefined {
     return this.servers().find(item => item.id === id);
   }
-  server(value: unknown): Registration {
+  server(value: unknown): McpServer {
     const found = this.registered(checkedId(value));
     if (!found) throw new Error('找不到该 MCP 服务');
-    return normalize(found);
+    return found;
   }
 
-  view(config: Registration) {
+  view(config: McpServer) {
     const instance = this.instance(config);
     const { id, title, transport, version, url, command, args, cwd, enabled, timeout, oauth, oauthClientId,
       includeTools, excludeTools, readOnlyTools } = config;
@@ -134,14 +131,14 @@ export class Mcp {
   }
 
   list() {
-    return this.servers().map(item => this.view(normalize(item))).sort((a, b) => a.id.localeCompare(b.id));
+    return this.servers().map(item => this.view(item)).sort((a, b) => a.id.localeCompare(b.id));
   }
 
   configure(data: Obj) {
     checkRegistrationArgs(data);
     const id = checkedId(data.id);
     const previous = this.registered(id);
-    if (data.revision !== undefined && (!previous || digest(normalize(previous).revision) !== data.revision)) {
+    if (data.revision !== undefined && (!previous || digest(previous.revision) !== data.revision)) {
       throw new StaleToolError('MCP 服务配置已变化，请重新查看后操作');
     }
     if ((data.createOnly === true && previous) || (data.editOnly === true && !previous)) {
@@ -206,7 +203,7 @@ export class Mcp {
 
   writeConfigurations(state: State, configurations?: McpServer[]) {
     if (configurations) state.mcpServers = configurations;
-    return (state.mcpServers ?? []).map(item => this.view(normalize(item)));
+    return (state.mcpServers ?? []).map(item => this.view(item));
   }
 
   validateConnections(): void {
@@ -227,7 +224,7 @@ export class Mcp {
     await Promise.allSettled([connection?.close(), instance.job]);
   }
 
-  private redact(config: Registration, message: string): string {
+  private redact(config: McpServer, message: string): string {
     const refs = [config.secret, ...Object.values(config.headers ?? {}), ...Object.values(config.environment ?? {})];
     for (const reference of refs) {
       if (!reference) continue;
@@ -243,7 +240,7 @@ export class Mcp {
     return message;
   }
 
-  private redactValue(config: Registration, value: unknown): unknown {
+  private redactValue(config: McpServer, value: unknown): unknown {
     if (typeof value === 'string') return this.redact(config, value);
     if (Array.isArray(value)) return value.map(item => this.redactValue(config, item));
     if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value)
@@ -329,7 +326,7 @@ export class Mcp {
     return instance;
   }
 
-  private async ensure(config: Registration, force = false): Promise<Instance> {
+  private async ensure(config: McpServer, force = false): Promise<Instance> {
     this.closing.signal.throwIfAborted();
     if (fixedStatus(config)) throw new Error(fixedStatus(config) === 'disabled' ? 'MCP 服务已停用' : '请在 MCP 设置中确认本机启动命令');
     let instance = this.instance(config);
@@ -361,7 +358,7 @@ export class Mcp {
   warm(): Promise<void> {
     if (this.closing.signal.aborted) return Promise.resolve();
     if (this.warming) return this.warming;
-    const queue = this.servers().map(normalize).filter(item => !fixedStatus(item));
+    const queue = this.servers().filter(item => !fixedStatus(item));
     if (!queue.length) return Promise.resolve();
     const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
       for (let item = queue.shift(); item && !this.closing.signal.aborted; item = queue.shift()) {
@@ -377,9 +374,9 @@ export class Mcp {
     else void this.warm();
   }
 
-  private serverStillCurrent(config: Registration) {
+  private serverStillCurrent(config: McpServer) {
     const current = this.registered(config.id);
-    return current !== undefined && normalize(current).revision === config.revision;
+    return current !== undefined && current.revision === config.revision;
   }
 
   async test(data: Obj, signal: AbortSignal) {
@@ -401,13 +398,13 @@ export class Mcp {
     })]).finally(() => signal.removeEventListener('abort', stop));
   }
 
-  private saveOAuth(config: Registration, credential: string, newIdentity: boolean): Registration {
+  private saveOAuth(config: McpServer, credential: string, newIdentity: boolean): McpServer {
     const actual = this.registered(config.id);
-    if (!actual || normalize(actual).revision !== config.revision) {
+    if (!actual || actual.revision !== config.revision) {
       this.services.credentials.remove(credential);
       throw new StaleToolError('MCP 服务配置已变化，请重新登录');
     }
-    const updated = { ...normalize(actual), oauthRef: credential,
+    const updated = { ...actual, oauthRef: credential,
       revision: newIdentity ? randomUUID() : config.revision, readOnlyTools: newIdentity ? undefined : config.readOnlyTools };
     this.store.write(next => {
       next.mcpServers = (next.mcpServers ?? []).map(item => item.id === config.id ? updated : item);
@@ -440,7 +437,7 @@ export class Mcp {
 
   known(): KnownTool[] {
     const tools: KnownTool[] = [];
-    for (const config of this.servers().map(normalize)) {
+    for (const config of this.servers()) {
       if (fixedStatus(config)) continue;
       const instance = this.instance(config);
       if (!instance?.valid || instance.status !== 'ready' || !instance.connection) continue;
@@ -453,7 +450,7 @@ export class Mcp {
     return tools;
   }
 
-  private toolEnabled(config: Registration, name: string): boolean {
+  private toolEnabled(config: McpServer, name: string): boolean {
     return !config.excludeTools?.includes(name) && (!config.includeTools || config.includeTools.includes(name));
   }
 
@@ -516,7 +513,7 @@ export class Mcp {
     }
   }
 
-  private output(result: Obj, config: Registration, context: ToolContext, referenceName?: string): ToolResult {
+  private output(result: Obj, config: McpServer, context: ToolContext, referenceName?: string): ToolResult {
     const output = outputContent(result, (name, bytes, mime) =>
       this.services.resources.create(name, bytes, this.services.tools.scope(context), mime).id);
     const text = this.redact(config, output.text);

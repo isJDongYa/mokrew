@@ -1,6 +1,5 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isList, strings } from '@mokrew/contracts/field-values';
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
 import type { CredentialEnvironment } from '@mokrew/contracts/environment';
 import { decodeJson, obj, str, type Obj } from '@mokrew/contracts/json-values';
 import { optionalString, record, string } from '@mokrew/contracts/schema';
@@ -12,9 +11,8 @@ export type TransportKind = 'stdio' | 'http' | 'sse';
 
 export interface McpServer {
   id: string;
-  // Older stores contain only an ID, HTTP URL, version and optional secret.
-  transport?: TransportKind;
-  revision?: string;
+  transport: TransportKind;
+  revision: string;
   title?: string;
   version: Version;
   url?: string;
@@ -27,36 +25,12 @@ export interface McpServer {
   oauthRef?: string;
   oauthClientId?: string;
   oauth?: boolean;
-  enabled?: boolean;
-  startApproved?: boolean;
+  enabled: boolean;
+  startApproved: boolean;
   timeout?: number;
   includeTools?: string[];
   excludeTools?: string[];
   readOnlyTools?: string[];
-}
-
-export type Registration = McpServer & { transport: TransportKind; revision: string };
-export function normalize(server: McpServer): Registration {
-  return { ...server, transport: server.transport ?? 'http', revision: server.revision ??
-    JSON.stringify([server.id, server.url, server.version, server.secret]) };
-}
-
-export function migrateRegistrations(servers: McpServer[], workspacePath: (id: string) => string | undefined): McpServer[] | undefined {
-  const prior = servers as (McpServer & { workspaceId?: string })[];
-  if (!prior.some(item => Object.hasOwn(item, 'workspaceId'))) return;
-  const ids = new Set(prior.filter(item => !item.workspaceId).map(item => item.id));
-  return prior.map(({ workspaceId, ...server }) => {
-    if (!workspaceId) return server;
-    let id = server.id;
-    for (let number = 2; ids.has(id); number++) {
-      const suffix = '-' + number;
-      id = server.id.slice(0, 64 - suffix.length) + suffix;
-    }
-    ids.add(id);
-    const root = server.transport === 'stdio' ? workspacePath(workspaceId) : undefined;
-    return { ...server, id, cwd: root ? resolve(root, server.cwd ?? '.') : server.cwd, revision: randomUUID(),
-      enabled: false, startApproved: false, readOnlyTools: undefined };
-  });
 }
 
 export function checkRegistrationArgs(data: Obj): void {
@@ -84,20 +58,21 @@ export function checkedUrl(input: unknown): URL {
 
 function versionOf(input: unknown): Version {
   const value = input ?? 'auto';
-  if (value === 'legacy') return legacyVersions[0];
-  if (value === 'auto' || value === currentVersion || legacyVersions.some(item => value === item)) return value as Version;
+  if (value === 'auto' || value === currentVersion) return value;
+  const version = legacyVersions.find(item => item === value);
+  if (version) return version;
   throw new Error('MCP 协议版本不受支持');
 }
 
 function names(input: unknown, label: string): string[] | undefined {
   if (input === undefined) return undefined;
-  if (!Array.isArray(input) || input.some(item => typeof item !== 'string' || !item.trim())) throw new Error(label + '必须是名称列表');
+  if (!strings(input) || input.some(item => !item.trim())) throw new Error(label + '必须是名称列表');
   return [...new Set(input)];
 }
 
 function argv(input: unknown): string[] | undefined {
   if (input === undefined) return undefined;
-  if (!Array.isArray(input) || input.some(item => typeof item !== 'string' || item.includes('\0'))) throw new Error('MCP 参数必须是字符串列表');
+  if (!strings(input) || input.some(item => item.includes('\0'))) throw new Error('MCP 参数必须是字符串列表');
   return [...input];
 }
 
@@ -110,20 +85,22 @@ const reservedHeaders = new Set(['host', 'cookie', 'content-type', 'content-leng
 function values(value: unknown, credentials: CredentialEnvironment, environment: boolean): Record<string, string> | undefined {
   if (value === undefined) return undefined;
   const entries = Object.entries(record(value, environment ? '环境变量' : 'HTTP 请求头'));
+  const validated: [string, string][] = [];
   for (const [key, value] of entries) {
     const valid = environment ? /^[a-zA-Z_][a-zA-Z_0-9]*$/u.test(key)
       : /^[!#$%&'*+.^_\x60|~0-9a-zA-Z-]+$/u.test(key) && !reservedHeaders.has(key.toLowerCase()) && !/^mcp-/iu.test(key);
     if (!valid || typeof value !== 'string') throw new Error('MCP 环境变量或请求头无效');
+    validated.push([key, value]);
   }
   if (!environment && new Set(entries.map(([key]) => key.toLowerCase())).size !== entries.length) throw new Error('MCP 请求头重复');
-  return Object.fromEntries(entries.map(([key, value]) => [key, credentials.put(value as string)]));
+  return Object.fromEntries(validated.map(([key, value]) => [key, credentials.put(value)]));
 }
 
-export function configuration(data: Obj, id: string, credentials: CredentialEnvironment, prior?: McpServer): Registration {
+export function configuration(data: Obj, id: string, credentials: CredentialEnvironment, prior?: McpServer): McpServer {
   checkRegistrationArgs(data);
   const transport = data.transport ?? prior?.transport ?? 'http';
   if (transport !== 'stdio' && transport !== 'http' && transport !== 'sse') throw new Error('MCP 连接类型无效');
-  const sameTransport = transport === (prior?.transport ?? 'http');
+  const sameTransport = transport === prior?.transport;
   const url = transport === 'stdio' ? undefined : checkedUrl(data.url ?? prior?.url).href;
   const command = transport === 'stdio' ? string(data.command ?? prior?.command, 'MCP 启动命令') : undefined;
   if (command?.includes('\0')) throw new Error('MCP 启动命令无效');
