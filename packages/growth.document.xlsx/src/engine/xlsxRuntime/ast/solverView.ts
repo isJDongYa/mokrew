@@ -198,7 +198,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     return ref.cell;
   }
   function refs(source: string, sheet: SheetContext, limit: number): Ref[] {
-    const resolved=resolveXlsxReference(parseXlsxFormula(source),sheet,undefined,referenceContext,new Set(),undefined);
+    const resolved=resolveXlsxReference(parseXlsxFormula(source),sheet,undefined,referenceContext,new Set<string>(),undefined);
     if (!isList(resolved) || !resolved.length) throw new Error(`Enter a valid cell or range: ${source}`);
     return expand(resolved,limit);
   }
@@ -250,7 +250,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     if (depth>96 || ++expanded>8_000) throw new Error('The Solver expression exceeds the calculation limit');
     const deriveHere=(child:Formula)=>derive(child,sheet,location,depth+1);
     if (isReferenceExpression.has(node.kind)) {
-      const areas=resolveXlsxReference(node,sheet,location,referenceContext,new Set(),undefined);
+      const areas=resolveXlsxReference(node,sheet,location,referenceContext,new Set<string>(),undefined);
       if (isList(areas) && areas.length) return expand(areas,1_000).map(cellExpression);
       if (node.kind==='name') {
         const scoped=resolveXlsxName(node,sheet,referenceContext);

@@ -117,7 +117,7 @@ export function parseXlsxScenarios(container: OoxmlXmlElement | undefined, names
         if (declaredCount !== undefined && declaredCount !== inputElements.length) {
             throw new Error(`XLSX scenario ${name} count ${declaredCount} does not match ${inputElements.length} inputs`);
         }
-        const references = new Set();
+        const references = new Set<string>();
         const inputs = inputElements.map((input, inputIndex) => {
             if (childOoxmlElements(input).length > 0)
                 throw new Error(`XLSX scenario ${name} inputCells must be empty`);

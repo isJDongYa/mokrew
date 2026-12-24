@@ -34,7 +34,7 @@ export function worksheetScreen(layout:SheetLayout|undefined,normal:GridTypeface
   // row at 100% first would accumulate an error on every successive row.
   const measure:RowMeasure={
     normal:Math.min(546,normal.fixedHeight||!height?specified:Math.max(specified,minimumHeight)),
-    custom:new Map(),
+    custom:new Map<number, number>(),
   };
   for(const r of layout.rows??[]){
     if(measure.custom.has(r.row))continue;

@@ -1,6 +1,6 @@
 import { itemAt } from '@mokrew/contracts/field-values';
 import { isList } from './array.js';
-import type { ErrorValue } from './calculationTypes.js';
+import type { ErrorValue, Reason } from './calculationTypes.js';
 import type { ReferenceArea, ReferenceResult } from './formulaAreas.js';
 import type { ArrayMember, Blocker, CalculationCell, CalendarWorkbook, CalculationContext, CalculationIssue, CalculationOptions, CalculationSheet,
     CellContent, DependencyAreas, Follower, FormulaBinding, FormulaLocation, FormulaValue, Graph, Pending,
@@ -64,7 +64,7 @@ import { localizedText,evaluateLocalizedText } from './formulaLocalizedText.js';
 import { dynamicXlsxFunctions, evaluateXlsxDynamicArray, valueRows } from './formulaDynamicArrays.js';
 
 const MAX_DENSE_CELLS = 1_000_000;
-const evaluatedErrors = new WeakSet();
+const evaluatedErrors = new WeakSet<ErrorValue>();
 const pairedSquares = new Map([
     ['SUMX2MY2', (x: number, y: number) => x === y ? 0 : (x - y) * (x + y)],
     ['SUMX2PY2', (x: number, y: number) => x ** 2 + y ** 2],
@@ -165,7 +165,7 @@ function dependencyContext(environment: XlsxFormulaEnvironment={}) {
         clock:environment.clockVersion,random:environment.randomVersion,external:environment.externalVersion};
 }
 
-function indexReferenceAreas(key: string, areas: Iterable<ReferenceArea>, dependencies: Set<string>, sheetById: Map<string, ReferenceSheet>, wideRanges: WideRanges) {
+function indexReferenceAreas(key: string, areas: Iterable<ReferenceArea, void, void>, dependencies: Set<string>, sheetById: Map<string, ReferenceSheet>, wideRanges: WideRanges) {
     for (const area of areas) {
         if (xlsxAreaSize(area) <= 256) {
             for (let row = area.top; row <= area.bottom; row++) {
@@ -228,9 +228,9 @@ function indexXlsxModel(workbook: CalendarWorkbook, models: ReadonlyMap<string, 
     // operate on the new map when no reusable plan is supplied.
     const parsed = new Map<string,FormulaBinding>();
     const formulas = reuse ? bindFormulaPlan(reuse.formulas,sheetById) : parsed;
-    const graph: Graph = reuse?.graph ?? new Map();
-    const dependencyAreas: DependencyAreas = reuse?.dependencyAreas ?? new Map();
-    const wideRanges: WideRanges = reuse?.wideRanges ?? new Map();
+    const graph: Graph = reuse?.graph ?? new Map<string, readonly string[]>();
+    const dependencyAreas: DependencyAreas = reuse?.dependencyAreas ?? new Map<string, readonly ReferenceArea[]>();
+    const wideRanges: WideRanges = reuse?.wideRanges ?? new Map<string, { key: string; area: ReferenceArea; }[]>();
     const volatileReferences = reuse?.volatileReferences ?? [];
     let volatileInputs = reuse?.volatileInputs ?? false;
     const versions=dependencyContext(options.formulaEnvironment);
@@ -398,11 +398,11 @@ export function calculateXlsxModel(workbook: CalendarWorkbook, models: ReadonlyM
     const clock = typeof clockSource?.now === 'function' ? { now: () => calculationTime ??= clockSource.now() } : undefined;
     const hyperlinkTargets = new Map<string,string>();
     const context: CalculationContext = {
-        workbook, sharedStrings, formulas, graph, results, storedValue, state, order, diagnostics, sheetById, referenceContext, solverReports:new Map(), observe,
-        resolvedAddresses: options.snapshot && !reuse && !options.captureBindings ? new Map() : undefined,
-        fieldErrors:new WeakMap(), forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
+        workbook, sharedStrings, formulas, graph, results, storedValue, state, order, diagnostics, sheetById, referenceContext, solverReports:new Map<string, SolverReport>(), observe,
+        resolvedAddresses: options.snapshot && !reuse && !options.captureBindings ? new Map<string, Map<string, ReferenceArea>>() : undefined,
+        fieldErrors:new WeakMap<FormulaValue, {owner?:string; field:string}>(), forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
         unavailableCache: options.unavailableCache,
-        unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(), entityResults: new Map(),
+        unavailable: new Set<string>(), unavailableDetails: new Map<string, Reason>(), namesInProgress: new Set<string>(), entityResults: new Map<string, FormulaValue>(),
         retiredDefinedNames: options.retiredDefinedNames,
         formulaTrace: options.formulaTrace, numberFormatRanges: options.numberFormatRanges,
         trialRules:options.trialRules, signal, random: options.random, formulaEnvironment: options.formulaEnvironment, visibleCell: options.visibleCell,
@@ -419,7 +419,7 @@ export function calculateXlsxModel(workbook: CalendarWorkbook, models: ReadonlyM
         return source ? [[cubeKey(definition.connectionName), {definition, source}]] : [];
     }));
     const localCubes = new Map<string,LocalCube|undefined>();
-    if (localCubeSources.size) context.unavailableCubeInputs = new WeakSet();
+    if (localCubeSources.size) context.unavailableCubeInputs = new WeakSet<FormulaValue>();
     context.localCube = localCubeSources.size ? createXlsxLocalCubeEvaluator(connection => {
         const key = cubeKey(connection);
         if (!localCubes.has(key)) {
@@ -537,7 +537,7 @@ export function calculateXlsxModel(workbook: CalendarWorkbook, models: ReadonlyM
             const cell = { ...parseXlsxCellReference(reference), reference };
             const pending: Pending = {};
             const value = evaluateCellExpression(parseXlsxFormula(formula), item, { ...context, cell, pending, previewing:true,
-                hyperlinkTargets:new Map(), diagnostics:[], formulaTrace:undefined }, asCell);
+                hyperlinkTargets:new Map<string, string>(), diagnostics:[], formulaTrace:undefined }, asCell);
             return {value, pending:pending.reason};
         },
         diagnostics: Object.freeze([...diagnostics]),
@@ -954,7 +954,7 @@ function evaluateBinaryValues(operator: string, left: FormulaValue, right: Formu
     return Number.isFinite(value) ? number(value) : error('#NUM!');
 }
 
-function containsUnavailableCubeInput(value: FormulaValue, unavailable: WeakSet<object>):boolean {
+function containsUnavailableCubeInput(value: FormulaValue, unavailable: WeakSet<FormulaValue>):boolean {
     if (unavailable.has(value)) return true;
     if (value.kind === 'array') return value.rows.some((row) => row.some((item) => containsUnavailableCubeInput(item, unavailable)));
     return value.kind === 'sparse' && value.values.some((item) => containsUnavailableCubeInput(item, unavailable));

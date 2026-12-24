@@ -1,3 +1,4 @@
+import { readOutlineGroups } from './sheet-action-results.js';
 import { readSheetLayout, readGridTypeface } from './sheet-grid-results.js';
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { readPathListing } from '@mokrew/contracts/action-results';
@@ -26,7 +27,6 @@ import { openSheetXmlMaps } from './sheet-xml-maps.js';
 import {conditionalMenu} from './sheet-conditional-tools.js';
 import {axisMenu} from './sheet-axes-menu.js';
 import {sheetOutlineActions} from './sheet-outline-tools.js';
-import type {SheetOutlineGroup} from './sheet-outline.js';
 import {sheetDuplicates} from './sheet-duplicates.js';
 import {sheetCompressCopy} from './sheet-compress-copy.js';
 import {sheetPdfImport} from './sheet-pdf-import.js';
@@ -1100,7 +1100,7 @@ export function sheetRibbon(view: SheetWorkbench, sheets: Fields[], selected: ()
   const currentSize=(axis:SheetAxis)=>axis==='column' ? sheetColumnFieldWidth(layout,first.column)
     : Number(sheetRowPoints(axes.rows.size(first.row)).toFixed(2));
   const dimensions=(axis:SheetAxis,n:number)=>sheetAxisSizes(sheetId??'',axis,[{min:first[axis],max:last[axis]}],n);
-  const outline=sheetOutlineActions(tools.app,target,records(sheet.outlineGroups) as SheetOutlineGroup[],
+  const outline=sheetOutlineActions(tools.app,target,readOutlineGroups(sheet.outlineGroups ?? []),
     sheetProtection,cmd=>tools.dispatch(cmd));
   const groupSelection=tools.action(['创建组','Group'],'group',()=>outline.edit('group'),{disabled:!outline.canEdit});
   const ungroupSelection=tools.action(['取消组合','Ungroup'],'ungroup',()=>outline.edit('ungroup'),{disabled:!outline.canEdit});

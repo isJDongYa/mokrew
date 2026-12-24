@@ -79,7 +79,7 @@ export function parseXlsxWorksheetModel(entries: OoxmlArchiveEntries, stableShee
     const sourceDocument = options.readXmlPart?.(sheet.partPath) ?? inspectXlsxPartTree(entries, sheet.partPath);
     const sourceRoot = sourceDocument.children.find((node) => node.kind === 'element');
     if (!sourceRoot) throw new Error('Missing XLSX worksheet root: ' + sheet.partPath);
-    const opaqueValues = new WeakSet();
+    const opaqueValues = new WeakSet<OoxmlXmlElement>();
     const document = processMarkupCompatibility(sourceDocument, SUPPORTED_XLSX_NAMESPACES, {
         ...(options.validateLayout && { onExtensionAttribute: onLayoutAttribute }),
         onElement(original, projected) {
@@ -787,7 +787,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
     }
     const formats = new Map<string, Map<string, string | undefined>>();
     for (const [id,ref,code] of queue) {
-        if (!formats.has(id)) formats.set(id,new Map());
+        if (!formats.has(id)) formats.set(id,new Map<string, string | undefined>());
         formats.get(id)?.set(ref,code);
         const key = id+'!'+ref;
         for (const [target,dest] of subscribers.get(key) ?? []) {

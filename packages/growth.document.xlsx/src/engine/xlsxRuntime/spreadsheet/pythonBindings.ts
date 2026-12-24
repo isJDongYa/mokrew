@@ -113,7 +113,7 @@ function* sheetFormulas(entries:Archive,sml:string,sheets:readonly Sheet[],candi
   }
 }
 
-function reconcile(items:RecordPart[],issues:Issue[],sources:Iterable<SourceFormula>){
+function reconcile(items:RecordPart[],issues:Issue[],sources:Iterable<SourceFormula, void, void>){
   const hasPart=!!(items.length||issues.length);
   const record=items[0],used=new Set<number>();
   for(const {sheet,address,source} of sources){

@@ -298,7 +298,7 @@ function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
       const groups=new Map<string,{key:QueryValue[];values:Map<string,QueryValue>}>();
       for(const row of body){
         const key=keep.map(i=>itemAt(row, i)),id=JSON.stringify(key);
-        const group=groups.get(id)??{key,values:new Map()};
+        const group=groups.get(id)??{key,values:new Map<string, QueryValue>()};
         const name=text(itemAt(row, col));
         if(group.values.has(name))throw Error('同一分组中的透视字段重复，请先分组聚合。');
         group.values.set(name,itemAt(row, value));groups.set(id,group);

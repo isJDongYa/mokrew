@@ -232,7 +232,7 @@ export class PlainGridSource {
 // that the part has no cross-sheet formula hosts. An ordinary XML worksheet
 // never qualifies merely because the current visible cells look empty.
 const passiveParts=new WeakMap<object,ReadonlySet<string>>();
-export function registerPassiveGridParts(entries:object,sheets:Iterable<{partPath:string;pages?:{formulas:number}}>) {
+export function registerPassiveGridParts(entries:object,sheets:Iterable<{partPath:string;pages?:{formulas:number}}, void, void>) {
   const paths=new Set<string>();
   for(const sheet of sheets)if(sheet.pages?.formulas===0)paths.add(sheet.partPath);
   if(paths.size)passiveParts.set(entries,paths);

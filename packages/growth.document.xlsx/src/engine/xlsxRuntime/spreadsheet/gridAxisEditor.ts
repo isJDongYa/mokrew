@@ -876,7 +876,7 @@ function assertInsertionDoesNotOverflow(model: ReturnType<typeof parseXlsxWorksh
     }
 }
 function mutateRows(sheetData: OoxmlXmlElement, namespaceUri: string, edit: XlsxGridAxisMutationEdit): void {
-    const positions = edit.mutation === 'move' ? new Map() : undefined;
+    const positions = edit.mutation === 'move' ? new Map<OoxmlXmlElement, number>() : undefined;
     for (const { element: row, index } of resolveXlsxRows(sheetData, namespaceUri)) {
         const next = transformXlsxGridItem(index,edit);
         if (next === undefined) {
@@ -908,7 +908,7 @@ function mutateCellsByColumn(sheetData: OoxmlXmlElement, namespaceUri: string, e
         // its successor must still refer to the original worksheet row.
         if (edit.mutation === 'delete' && getOoxmlAttribute(row,undefined,'r')===undefined)
             setOoxmlAttribute(row,ooxmlName('','r',''),String(rowIndex));
-        const positions = edit.mutation === 'move' ? new Map() : undefined;
+        const positions = edit.mutation === 'move' ? new Map<OoxmlXmlElement, number>() : undefined;
         for (const { element: cell, reference } of resolveXlsxCells(row, rowIndex, namespaceUri)) {
             const next = transformXlsxGridItem(reference.column,edit);
             if (next === undefined) {

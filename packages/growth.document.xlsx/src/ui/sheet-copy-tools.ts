@@ -1,3 +1,4 @@
+import { readSheetLayout } from './sheet-grid-results.js';
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import type { SheetSelection } from './sheet-workbench.js';
 import { sheetAddress, sheetAxes, sheetColumn, sheetLimits, sheetRange, type SheetLayout } from '@mokrew/document/sheet-layout';
@@ -92,7 +93,7 @@ export async function planSheetCopy(read:Read,sheet:string,request:Request,t:Lab
   const workbook=object((await read({view:'workbench'})).workbook);
   const model=records(workbook.sheets).find(s=>s.id===sheet);
   if(!model)throw new Error(t('找不到工作表','Worksheet unavailable'));
-  const layout=object(model.layout) as SheetLayout;
+  const layout=readSheetLayout(model.layout) ?? {};
   const transfers=request.mode==='visible'?visibleTransfers(itemAt(areas, 0),dest,layout):
     areas.map(a=>move(a,{row:dest.row+a.start.row-corner.row,column:dest.column+a.start.column-corner.column}));
   if(!transfers.length)throw new Error(t('选区没有可见单元格','The selection has no visible cells'));

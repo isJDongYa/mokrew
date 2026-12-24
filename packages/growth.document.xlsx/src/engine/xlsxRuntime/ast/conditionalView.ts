@@ -28,7 +28,7 @@ type PreviewRow = {index:number; cells: {ref:string;row:number;column:number;val
 const decisions=new WeakMap<ConditionReader,WeakMap<ConditionalSheet,ReturnType<typeof buildContext>>>();
 function conditionContext(ast:ConditionReader,sheet:ConditionalSheet) {
   let sheets=decisions.get(ast);
-  if (!sheets) decisions.set(ast,sheets=new WeakMap());
+  if (!sheets) decisions.set(ast,sheets=new WeakMap<ConditionalSheet,ReturnType<typeof buildContext>>());
   let cached=sheets.get(sheet);
   if(cached) return cached;
   cached=buildContext(ast,sheet);

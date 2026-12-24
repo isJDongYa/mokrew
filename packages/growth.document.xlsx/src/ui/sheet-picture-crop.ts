@@ -1,5 +1,6 @@
+import { readSheetLayout } from './sheet-grid-results.js';
 import {worksheetShapeGroups} from '@mokrew/xlsx-shared/worksheet-shapes';
-import {sheetAxes,sheetDrawingBox,type SheetLayout} from '@mokrew/document/sheet-layout';
+import {sheetAxes,sheetDrawingBox} from '@mokrew/document/sheet-layout';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { object, stringValue, type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -41,7 +42,7 @@ export function cropGallery(tools:OfficeTools,sheet:Fields,drawing:Fields,disabl
             if(!img?.naturalWidth)return;
             const ratio=a/b,aspect=img.naturalWidth/img.naturalHeight;
             const x=Math.max(0,1-ratio/aspect)/2,y=Math.max(0,1-aspect/ratio)/2;
-            const axes=sheetAxes(object(sheet.layout) as SheetLayout);
+            const axes=sheetAxes(readSheetLayout(sheet.layout) ?? {});
             const box=sheetDrawingBox(axes,object(drawing.anchor));
             const width=Math.min(box.width,box.height*ratio),height=width/ratio;
             const left=box.start.x+(box.width-width)/2,top=box.start.y+(box.height-height)/2;

@@ -10,7 +10,7 @@ export function calculateXlsxNumericIterations(
   commit: (key:string,value:NumericValue)=>void, diagnose: (issue:CalculationIssue)=>void, signal?: AbortSignal,
 ) {
   if (!settings?.iterate || !active.length) return;
-  const keys = new Set();
+  const keys = new Set<string>();
   const order: string[] = [];
   // Walk the actual referenced formula graph without consuming the JavaScript call stack.
   for (const root of active) {
@@ -28,7 +28,7 @@ export function calculateXlsxNumericIterations(
     }
   }
 
-  const seen=new Set();
+  const seen=new Set<string>();
   const cycles: string[][]=[];
   for (const root of order.reverse()) {
     if(seen.has(root)) continue;

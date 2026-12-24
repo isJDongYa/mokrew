@@ -261,8 +261,8 @@ export function planMultiRangeConsolidation(ast: SpreadsheetDataToolView,query: 
   const linked=!external && query.link!==false;
   const left=query.useLeftColumn===true;
   const top=query.useTopRow===true;
-  const rowAxes:Axis=new Map();
-  const columnAxes:Axis=new Map();
+  const rowAxes:Axis=new Map<string, { index: number; label: Value; }>();
+  const columnAxes:Axis=new Map<string, { index: number; label: Value; }>();
   const matching=new Map<string,{value:Value;source:string}[]>();
   let corner: Value | undefined;
   function indexFor(axes: Axis,label: Value,index: number,useLabel: boolean,source: string) {

@@ -47,11 +47,11 @@ function pivotStatus(ast:ReferenceAst,cache:Cache) {
   return 'current';
 }
 
-export function* referenceOwners(ast:ReferenceAst, formulasOnly=false): Generator<Owner> {
+export function* referenceOwners(ast:ReferenceAst, formulasOnly=false): Generator<Owner, void, void> {
   const workbook=ast.workbook;
   let states=cacheStates.get(ast);
   if (!states && !formulasOnly) {
-    states=new Map();
+    states=new Map<number | undefined, string>();
     for (const cache of workbook.advancedData?.pivotCacheDefinitions??[]) states.set(cache.cacheId,pivotStatus(ast,cache));
     cacheStates.set(ast,states);
   }

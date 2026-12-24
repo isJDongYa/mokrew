@@ -81,7 +81,7 @@ export async function resolveSheetPaper(page: PrintPage, pictureUrl: (resource: 
   return renderSheetPaper(page, assets);
 }
 
-export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, string> = new Map()): HTMLElement {
+export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, string> = new Map<string, string>()): HTMLElement {
   const surface = element('div', 'sheet-paper-surface');
   surface.style.width = page.width + 'px';
   surface.style.height = page.height + 'px';

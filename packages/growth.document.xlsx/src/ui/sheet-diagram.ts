@@ -1,7 +1,8 @@
+import { readSheetLayout } from './sheet-grid-results.js';
 import type { SheetSelection } from './sheet-workbench.js';
-import {sheetAxes,sheetRange,type SheetLayout} from '@mokrew/document/sheet-layout';
+import {sheetAxes,sheetRange} from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
-import { object, type Fields } from '@mokrew/contracts/field-values';
+import { type Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import {localPanel,selectField} from './sheet-local-panels.js';
 
@@ -32,7 +33,7 @@ export function diagramTool(tools:OfficeTools,mind:boolean,sheet:Fields,selected
     const p=localPanel(tools,a,name,t('插入','Insert'),async()=>{
       const origin=sheetRange(target.value.trim());
       if(!origin||origin.sheet||!nodes.length)throw new Error(t('请添加节点并选择放置位置','Add a node and choose a starting cell'));
-      const axes=sheetAxes(object(sheet.layout) as SheetLayout);
+      const axes=sheetAxes(readSheetLayout(sheet.layout) ?? {});
       function place(x:number,y:number,w:number,h:number){
         if (!origin) throw new Error('Invalid worksheet diagram origin');
         const px=axes.columns.offset(origin.start.column)+x,py=axes.rows.offset(origin.start.row)+y;

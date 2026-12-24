@@ -6,7 +6,7 @@ import { cacheItem, type PivotValue, type BoundTable, type Cache, type Literal,
 // proven by the local cache AND the literal sheet, never by the formula cache.
 type CompactNode = { children: Map<string, CompactNode>; sum: number; shown: boolean };
 function compactNode(): CompactNode {
-  return { children: new Map(), sum: 0, shown: false };
+  return { children: new Map<string, CompactNode>(), sum: 0, shown: false };
 }
 
 function compactMembers(bound: BoundTable, cache: Cache, read: Literal, records: readonly (readonly unknown[])[],

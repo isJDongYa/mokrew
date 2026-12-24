@@ -20,7 +20,7 @@ const dynamicArrayUri = XLSX_DYNAMIC_ARRAY_EXTENSION_URI.toLowerCase();
 /** Resolves the Microsoft XLDAPR metadata indirection used by modern spill formulas. */
 export function parseXlsxDynamicArrayMetadata(entries: OoxmlArchiveEntries, partPath: string | undefined, spreadsheetNamespace: string, indexBase = 1): ReadonlyMap<number, XlsxDynamicArrayMetadataModel> {
     if (!partPath)
-        return new Map();
+        return new Map<number, XlsxDynamicArrayMetadataModel>();
     const document = processMarkupCompatibility(readXlsxPartTree(entries, partPath), SUPPORTED_XLSX_NAMESPACES);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== spreadsheetNamespace || root.name.localName !== 'metadata') {
@@ -29,7 +29,7 @@ export function parseXlsxDynamicArrayMetadata(entries: OoxmlArchiveEntries, part
     const metadataTypes = firstOoxmlElement(root, spreadsheetNamespace, 'metadataTypes');
     const cellMetadata = firstOoxmlElement(root, spreadsheetNamespace, 'cellMetadata');
     if (!metadataTypes)
-        return new Map();
+        return new Map<number, XlsxDynamicArrayMetadataModel>();
     const types = childOoxmlElements(metadataTypes, spreadsheetNamespace, 'metadataType');
     assertDeclaredCount(metadataTypes, types.length, 'metadataTypes');
     const dynamicTypeIndexes = new Set<number>();
@@ -39,7 +39,7 @@ export function parseXlsxDynamicArrayMetadata(entries: OoxmlArchiveEntries, part
         }
     }
     if (dynamicTypeIndexes.size === 0)
-        return new Map();
+        return new Map<number, XlsxDynamicArrayMetadataModel>();
     const futureSections = childOoxmlElements(root, spreadsheetNamespace, 'futureMetadata')
         .filter((element) => getOoxmlAttribute(element, undefined, 'name') === XLSX_DYNAMIC_ARRAY_METADATA_NAME);
     if (futureSections.length !== 1)
@@ -47,7 +47,7 @@ export function parseXlsxDynamicArrayMetadata(entries: OoxmlArchiveEntries, part
     const futureBlocks = childOoxmlElements(itemAt(futureSections, 0), spreadsheetNamespace, 'bk');
     assertDeclaredCount(itemAt(futureSections, 0), futureBlocks.length, 'XLDAPR futureMetadata');
     const futureRecords = futureBlocks.map((block, index) => parseDynamicArrayRecord(block, index, spreadsheetNamespace));
-    if (!cellMetadata) return new Map();
+    if (!cellMetadata) return new Map<number, XlsxDynamicArrayMetadataModel>();
     const blocks = childOoxmlElements(cellMetadata, spreadsheetNamespace, 'bk');
     assertDeclaredCount(cellMetadata, blocks.length, 'cellMetadata');
     const result = new Map<number, XlsxDynamicArrayMetadataModel>();

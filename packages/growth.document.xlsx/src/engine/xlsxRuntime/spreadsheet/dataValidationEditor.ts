@@ -296,7 +296,7 @@ export function writeValidationUid(root: OoxmlXmlElement, element: OoxmlXmlEleme
     setOoxmlAttribute(element, ooxmlName(prefix, 'uid', XLSX_DATA_VALIDATION_REVISION_NAMESPACE), uid);
     ensureIgnorablePrefix(root, prefix);
 }
-export function retainXlsxValidationIdentities(root: OoxmlXmlElement, spreadsheetNamespace: string, rules: Iterable<{index:number;uid?:string;source:string}>) {
+export function retainXlsxValidationIdentities(root: OoxmlXmlElement, spreadsheetNamespace: string, rules: Iterable<{index:number;uid?:string;source:string}, void, void>) {
     for (const [source, collection] of Map.groupBy(rules, rule => rule.source)) {
         if (source !== 'base' && source !== 'x14') throw new Error('Unexpected XLSX validation source: '+source);
         const container = findValidationContainer(root, spreadsheetNamespace, source);

@@ -994,7 +994,7 @@ function appendBlankFormats(rows: Row[], ranges: NumberFormatRange[],
     if (startColumn > endColumn) continue;
     for (let row = Math.max(rowStart, range.start.row); row <= Math.min(rowEnd, range.end.row); row++) {
       let cells = existing.get(row);
-      if (!cells) existing.set(row, cells = new Map());
+      if (!cells) existing.set(row, cells = new Map<number, Cell>());
       for (let column = startColumn; column <= endColumn; column++) {
         if (cells.has(column)) continue;
         if (++returned > 100_000) throw new RangeError('工作表窗口超过单次读取上限');

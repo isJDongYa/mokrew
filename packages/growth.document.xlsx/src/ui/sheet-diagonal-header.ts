@@ -1,5 +1,6 @@
+import { readSheetLayout } from './sheet-grid-results.js';
 import type { SheetSelection } from './sheet-workbench.js';
-import { sheetAddress, sheetAxes, sheetColumnWidth, sheetRange, sheetRowPoints, type SheetLayout } from '@mokrew/document/sheet-layout';
+import { sheetAddress, sheetAxes, sheetColumnWidth, sheetRange, sheetRowPoints } from '@mokrew/document/sheet-layout';
 import { sheetTextFont } from '@mokrew/xlsx-shared/text-layout';
 import { button, element, field, input, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { object, records, stringValue, type Fields } from '@mokrew/contracts/field-values';
@@ -37,7 +38,7 @@ export function sheetDiagonalHeader(tools:OfficeTools, selected:()=>SheetSelecti
     const native=object(record.content),value=object(native.value),style=object(record.style),border=object(style.border);
     const labels=border.diagonalDown&&!border.diagonalUp?
       diagonalHeaderLabels(records(value.runs).map(run=>({text:stringValue(run.text)}))):undefined;
-    const layout=object(sheet.layout) as SheetLayout,axes=sheetAxes(layout);
+    const layout=readSheetLayout(sheet.layout) ?? {},axes=sheetAxes(layout);
     const width=axes.columns.size(position.column),height=axes.rows.size(position.row);
     const face=object(style.font);
     const fontSize=Number(face.size)||11;

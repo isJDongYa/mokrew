@@ -1,3 +1,4 @@
+import { readFilterChoices, readPages } from './sheet-action-results.js';
 import { noteAnchor, readGridWindow, type CellDifference } from './sheet-grid-results.js';
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isSheetList, isNumberList, isStringList, isSheetRecord, readSheetSettings, isAbortError } from './sheet-inputs.js';
@@ -42,7 +43,7 @@ import type { SheetAxisCommand, SheetAxisSpan } from './sheet-dimensions.js';
 import { mountWorksheetPageBoundaries, moveWorksheetPageBreak, positionWorksheetPageBoundaries } from './sheet-page-boundaries.js';
 import type { WorksheetPageBreaks } from './sheet-page-boundaries.js';
 import { worksheetFilterControl } from './sheet-filter-tools.js';
-import type { WorksheetAutoFilter, WorksheetFilterChoices, WorksheetSortState } from './sheet-filter-tools.js';
+import type { WorksheetAutoFilter, WorksheetSortState } from './sheet-filter-tools.js';
 import type { Cell } from './sheet-cell.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { sheetFontFlags } from './sheet-edit-controls.js';
@@ -1267,7 +1268,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     }
   }
   function changeGroup(next: Set<string>): void {
-    group = next.size > 1 ? next : new Set();
+    group = next.size > 1 ? next : new Set<string>();
     options.group?.changed([...group]);
     tabButtons.forEach((tab,i)=>tab.toggleAttribute('data-grouped',group.has(itemAt(available, i).sheet.id)));
     showGroup();
@@ -1296,7 +1297,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         changeGroup(next);
       } else if (!group.has(target.sheet.id)) {
         groupAnchor = index;
-        changeGroup(new Set());
+        changeGroup(new Set<string>());
       }
     }
     changeSheet(index);
@@ -3666,8 +3667,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       ? sort.conditions.find(condition=>sheetRange(condition.reference)?.start.column===column) : undefined;
     const columnId = column-range.start.column;
     const control = worksheetFilterControl(app,sheet.id,filter,column,columnId,changeAxis ? {
-      values:async signal=>await options.read({view:'filter-values',sheet:sheet.id,columnId,...(table ? {tableId:table.id} : {})},
-        AbortSignal.any([signal,options.signal])) as WorksheetFilterChoices,
+      values:async signal=>readFilterChoices(await options.read({view:'filter-values',sheet:sheet.id,columnId,...(table ? {tableId:table.id} : {})},
+        AbortSignal.any([signal,options.signal]))),
       dispatch:changeAxis,sortAllowed:!sheet.protection?.sheet || sheet.protection.sort===false,
       filterAllowed:!sheet.protection?.sheet || sheet.protection.autoFilter===false,tableId:table?.id,
     } : undefined,ordered ? ordered.descending ? 'descending' : 'ascending' : undefined);
@@ -4062,7 +4063,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         if(!sheet)return [];
         const result = await options.read({view:'print-break-preview',sheet:sheet.id,axis:boundary.axis,
           source:boundary.position,target,first:boundary.start,last:boundary.stop},signal);
-        return isList(result.pages) ? result.pages as SheetPrintPage[] : [];
+        return isList(result.pages) ? readPages(result.pages) : [];
       } : undefined);
     } else pane.pageBoundaries = undefined;
     // Keep the drawing layer mounted so refreshing the grid does not blur an object editor.
@@ -5054,7 +5055,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (entry?.input === cellInput) transferEntryInput(formulaBar);
     point = formulaDrag = undefined;
     current = available.find(item => item.index === index);
-    if (!entry && group.size && current && !group.has(current.sheet.id)) changeGroup(new Set());
+    if (!entry && group.size && current && !group.has(current.sheet.id)) changeGroup(new Set<string>());
     refresh();
   }
   function locate(sheetId: string, reference: string, last = reference, firstActive = false): boolean {

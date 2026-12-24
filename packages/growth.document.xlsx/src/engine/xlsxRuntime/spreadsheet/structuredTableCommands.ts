@@ -272,7 +272,7 @@ function assertUnmergedTable(model: XlsxWorksheetModel,range: XlsxCellRangeRefer
 function tableNames(model: XlsxWorksheetModel,range: XlsxCellRangeReference,headers: boolean,provided: readonly string[] | undefined,existing: readonly ({name:string}|undefined)[]=[]) {
     const width=range.end.column-range.start.column+1;
     if (provided && (!isList(provided) || provided.length !== width)) throw new Error('输入的列名数量须与表格列数一致。');
-    const used=new Set();
+    const used=new Set<string>();
     return Array.from({length:width},(_,index) => {
         const inherited=existing[index]?.name;
         const text=headers ? model.cellPresentations.get(address(range.start.row,range.start.column+index))?.displayValue : undefined;

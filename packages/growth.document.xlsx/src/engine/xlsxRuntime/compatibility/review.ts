@@ -29,7 +29,7 @@ function scope(ast:Root,object?:string){
   if(!id||!ast.worksheets.has(id)||extra.length||address==='')throw new TypeError('请指定本工作簿的工作表标识与单元格范围。');
   return {id,range:address?parseXlsxCellRangeReference(address.replaceAll('$','')):undefined};
 }
-function* selectedCells(sheet:Worksheet,range?:Range):Generator<Cell>{
+function* selectedCells(sheet:Worksheet,range?:Range):Generator<Cell, void, void>{
   if(!range){yield* sheet.cells;return}
   const {start,end}=range;
   for(let i=cellOffset(sheet.cells,start);i<sheet.cells.length;i++){

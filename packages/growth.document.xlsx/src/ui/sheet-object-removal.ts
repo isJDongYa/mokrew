@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isRemovalPlan } from './sheet-action-results.js';
 import type { SheetSelection } from './sheet-workbench.js';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 import { button, element, input, type MenuAction } from '@mokrew/workbench/ui/elements';
@@ -41,8 +41,8 @@ export function sheetObjectRemoval(tools:OfficeTools,selected:()=>SheetSelection
     if(!selection)throw new Error(t('请选择对象所在的区域','Select a cell range'));
     const sheetId=selection.sheet,ranges=selection.ranges?.length?[...selection.ranges]:[selection.range];
     const query={view:'sheet-removable-objects',sheetId,ranges};
-    const snapshot=await read(query) as Snapshot;
-    if(!isList(snapshot.items)||!snapshot.expected)throw new Error(t('无法读取对象','Could not read objects'));
+    const snapshot=await read(query);
+    if(!isRemovalPlan(snapshot))throw new Error(t('无法读取对象','Could not read objects'));
     const dialog=element('dialog','sheet-settings sheet-local-dialog');
     const title=t('删除对象','Delete objects');
     dialog.setAttribute('aria-label',title);dialog.style.inlineSize='min(510px,94vw)';

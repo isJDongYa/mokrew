@@ -174,7 +174,7 @@ function copySheet(entries: Map<string, Uint8Array>, context: WorkbookEditContex
 }
 function assignCopyTableIdentities(entries: Map<string, Uint8Array>, clonedParts: Set<string>, namespace: string) {
     const packageModel = readXlsxPackageGraph(entries);
-    const names = new Set();
+    const names = new Set<string>();
     const copied: { part: string; xml: import('@mokrew/document/opc/ooxml/index').OoxmlXmlDocument; root: OoxmlXmlNode; name: string | undefined; displayName: string | undefined; }[] = [];
     let nextId = 0;
     for (const part of entries.keys()) {

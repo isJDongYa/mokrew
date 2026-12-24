@@ -37,7 +37,7 @@ export function parseXlsxWorkbookResourceCatalog(entries: OoxmlArchiveEntries, i
     const webPublishing = webPublishingElement ? parseWebPublishing(webPublishingElement) : undefined;
     const customViewsElement = firstOoxmlElement(workbookRoot, inspection.profile.spreadsheetml, 'customWorkbookViews');
     const customWorkbookViews = childOoxmlElements(customViewsElement ?? workbookRoot, inspection.profile.spreadsheetml, 'customWorkbookView').map(element => parseCustomWorkbookView(element, sheets));
-    const viewGuids = new Set();
+    const viewGuids = new Set<string>();
     for (const view of customWorkbookViews) {
         const key = view.guid.toUpperCase();
         if (viewGuids.has(key)) throw new Error(`Duplicate XLSX custom workbook view GUID: ${view.guid}`);
@@ -123,18 +123,18 @@ function externalBookCache(book: OoxmlXmlElement, ns: string, names: string[], p
         sheetId: getOoxmlAttribute(item, undefined, 'sheetId') === undefined ? undefined : scopedSheet(item),
     }));
     const sheets = firstOoxmlElement(book, ns, 'sheetDataSet');
-    const ids = new Set();
+    const ids = new Set<number>();
     let values = 0, unresolvedCells = 0;
     for (const data of childOoxmlElements(sheets ?? book, ns, 'sheetData')) {
         const id = scopedSheet(data);
         if (ids.has(id)) throw new Error(`XLSX duplicate external sheetId ${id}: ${part}`);
         ids.add(id);
-        const rows = new Set();
+        const rows = new Set<number>();
         for (const row of childOoxmlElements(data, ns, 'row')) {
             const r = requiredUnsignedInteger(row, 'r');
             if (r < 1 || r > sheetLimits.rows || rows.has(r)) throw new Error(`XLSX invalid external row ${r}: ${part}`);
             rows.add(r);
-            const seen = new Set();
+            const seen = new Set<number>();
             for (const cell of childOoxmlElements(row, ns, 'cell')) {
                 if (getOoxmlAttribute(cell, undefined, 't') === 'inlineStr')
                     throw new Error(`XLSX inlineStr is forbidden in external cells: ${part}`);

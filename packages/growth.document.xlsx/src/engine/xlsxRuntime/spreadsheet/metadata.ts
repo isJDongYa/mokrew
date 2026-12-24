@@ -429,7 +429,7 @@ function parseRichValueStructures(entries: OoxmlArchiveEntries, partPath: string
     const root = parseRoot(entries, partPath, XLSX_RICH_VALUE_NAMESPACE, 'rvStructures');
     const structures = childOoxmlElements(root, XLSX_RICH_VALUE_NAMESPACE, 's').map((structure, index) => {
         const type = requiredString(structure, 't', 'rich value structure type');
-        const keyNames = new Set();
+        const keyNames = new Set<string>();
         const keys = childOoxmlElements(structure, XLSX_RICH_VALUE_NAMESPACE, 'k').map((key, keyIndex) => {
             const name = decodeSpreadsheetText(requiredString(key, 'n', 'rich value key name'));
             if (keyNames.has(name))
@@ -481,7 +481,7 @@ function parseRichArrays(entries: OoxmlArchiveEntries, partPath: string): readon
 function parseSupportingPropertyBagStructures(entries: OoxmlArchiveEntries, partPath: string): readonly XlsxSupportingPropertyBagStructureModel[] {
     const root = parseRoot(entries, partPath, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'spbStructures');
     const structures = childOoxmlElements(root, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 's').map((element, index) => {
-        const keyNames = new Set();
+        const keyNames = new Set<string>();
         const keys = childOoxmlElements(element, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'k').map((key, keyIndex) => {
             const name = decodeSpreadsheetText(requiredString(key, 'n', 'supporting property bag key name'));
             if (keyNames.has(name))
@@ -615,7 +615,7 @@ function parseRichValueTypeFlags(entries: OoxmlArchiveEntries, partPath: string)
     assertRichOrder(root, ['global', 'types', 'extLst']);
     const globalElement = directSingle(root, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'global');
     const typesElement = directSingle(root, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'types');
-    const global = globalElement ? parseKeyFlagContainer(globalElement) : new Map();
+    const global = globalElement ? parseKeyFlagContainer(globalElement) : new Map<string, ReadonlyMap<string, boolean>>();
     const byType = new Map<string, ReadonlyMap<string, ReadonlyMap<string, boolean>>>();
     for (const typeElement of typesElement
         ? childOoxmlElements(typesElement, XLSX_RICH_VALUE_SUPPORT_NAMESPACE, 'type')
@@ -628,7 +628,8 @@ function parseRichValueTypeFlags(entries: OoxmlArchiveEntries, partPath: string)
     return Object.freeze({ recognizedTypes: new Set(byType.keys()), global, byType });
 }
 function emptyTypeFlags(): RichFlagMap {
-    return Object.freeze({ recognizedTypes: new Set<string>(), global: new Map(), byType: new Map() });
+    return Object.freeze({ recognizedTypes: new Set<string>(), global: new Map<string, ReadonlyMap<string, boolean>>(),
+        byType: new Map<string, ReadonlyMap<string, ReadonlyMap<string, boolean>>>() });
 }
 function parseKeyFlagContainer(parent: OoxmlXmlElement): ReadonlyMap<string, ReadonlyMap<string, boolean>> {
     assertRichOrder(parent, ['keyFlags', 'extLst']);

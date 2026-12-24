@@ -527,7 +527,7 @@ function runTransaction(initial: EditState, command: SpreadsheetEdit, { filePath
   let handleStep:SingleEdit|undefined, handleSteps = 0;
   options={...options,replaying,mergeReview:planValidation ? mergeReview : undefined};
   options.signal?.throwIfAborted();
-  if (!replaying && command.kind === 'document.batch') checkCellConditions(initial.ast,command,initial.handles ?? new Map(),options.cellLocator);
+  if (!replaying && command.kind === 'document.batch') checkCellConditions(initial.ast,command,initial.handles ?? new Map<string, { sheetId: string; cell: string; }>(),options.cellLocator);
   const commands = command.kind === 'document.batch' ? [...validateDocumentBatch(command)] : [command];
   const approval = command.validationApproval;
   if (approval !== undefined && (!approval || approval.generation !== validationGeneration
@@ -623,7 +623,7 @@ function runTransaction(initial: EditState, command: SpreadsheetEdit, { filePath
         flushCalculations(true);
         precedingReferences = 0;
       }
-      if (!replaying) checkCellConditions(working.ast,nested,working.handles ?? new Map(),commandIndex===0?options.cellLocator:undefined);
+      if (!replaying) checkCellConditions(working.ast,nested,working.handles ?? new Map<string, { sheetId: string; cell: string; }>(),commandIndex===0?options.cellLocator:undefined);
       if (readPolicy==='current') {
         // A filter can inherit a range from an earlier command. Pivot and
         // consolidation sources can belong to sheets other than the target.

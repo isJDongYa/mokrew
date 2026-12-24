@@ -1,12 +1,11 @@
 import { readSheetLayout } from './sheet-grid-results.js';
-import { readXmlMaps } from './workbook-package-results.js';
+import { readXmlExport, readXmlImport, readXmlMaps } from './workbook-package-results.js';
 import { numericTarget } from './sheet-value-entry.js';
 import { numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { decodeBase64, encodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { invoke } from '@mokrew/workbench/ui/panel-tools';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
-import type { WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
 
 import type { SheetSelection, SheetWorkbench, WorkbookContext } from './sheet-workbench.js';
 import type { createSheetSelectionActions } from './sheet-selection-actions.js';
@@ -58,7 +57,7 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
       await shared.commitInput(true);await shared.pending;
       await window.mokrew?.sheetWindow?.('open',tab);
     }:undefined,
-    localData:{scope,counts:()=>obj(shared.workbook.sources),file:readOfficeFile,current:()=>shared.document,locate:(sheet,ref)=>shared.grid?.locate(sheet,ref),authorized:new Map()},
+    localData:{scope,counts:()=>obj(shared.workbook.sources),file:readOfficeFile,current:()=>shared.document,locate:(sheet,ref)=>shared.grid?.locate(sheet,ref),authorized:new Map<string, string>()},
     sheetAttachment:downloadSheetAttachment,
     sheetCamera:addSheetCamera,
     placeSheetCamera:(selection,control)=>shared.grid?.beginCameraPlacement(selection,control,(target,reference)=>{
@@ -77,12 +76,12 @@ export function createWorkbookEditing(shared: WorkbookContext, view: OfficeView,
     xmlMap: {
       async sources() { return readXmlMaps((await shared.read({view:'xmlMap'})).content.maps) },
       async import(mapId,base64) {
-        return (await shared.read({view:'xmlMap',action:'import',mapId,base64})).content as {commands: WorkbookXmlValueCommand[]; matched: number};
+        return readXmlImport((await shared.read({view:'xmlMap',action:'import',mapId,base64})).content);
       },
       async export(mapId) {
         shared.commitInput();
         await shared.pending;
-        return (await shared.read({view:'xmlMap',action:'export',mapId})).content as {name: string; xml: string};
+        return readXmlExport((await shared.read({view:'xmlMap',action:'export',mapId})).content);
       },
     },
   };

@@ -26,7 +26,7 @@ export function scalarFormulaContext(root:Expression) {
     switch (node.kind) {
       case 'range': case 'axisRange':
         if (use==='value') {
-          (ranges ??= new Set()).add(node);
+          (ranges ??= new Set<Expression>()).add(node);
           if (reduced) arrayEntry=true;
         }
         return;
@@ -127,5 +127,5 @@ export function authoredArrayResult(root:Expression, dynamicContext:boolean):boo
   while (root.kind==='group') root=root.expression;
   // A dynamic anchor can own the result of a range, literal matrix or
   // array expression. Ordinary entries still require a spilling call.
-  return (dynamicContext || root.kind==='call' || root.kind==='invoke') && shape(root,new Map(),0)==='array';
+  return (dynamicContext || root.kind==='call' || root.kind==='invoke') && shape(root,new Map<string, Result>(),0)==='array';
 }

@@ -300,7 +300,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
     for (const path of calculated.changedParts) retainedParts.add(path);
   }
   let originalAst:SpreadsheetSnapshot|undefined=book.current;
-  let handles: import("./editor/handles.js").CellHandles = new Map();
+  let handles: import("./editor/handles.js").CellHandles = new Map<string, { sheetId: string; cell: string; }>();
   // Only retain an opaque ID, generation and cause for a bounded number of
   // expired observations. No deleted cell value or worksheet is retained.
   const expiredHandles = new Map<string,{reason:string;generation:number}>();
@@ -453,7 +453,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
     book.current = value.ast;
     sourceEntries = value.sourceEntries;
     recentCell = value.recentCell;
-    switchHandles(value.handles ?? new Map());
+    switchHandles(value.handles ?? new Map<string, { sheetId: string; cell: string; }>());
     pending = undefined;
   };
   const state = () => Object.freeze({
@@ -1537,13 +1537,13 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       displayWindow.clear();
       approvalKey.fill(0);
       pending = undefined;
-      handles = new Map();
+      handles = new Map<string, { sheetId: string; cell: string; }>();
       expiredHandles.clear();
       verified=observationConflict=undefined;
       publications.clear();
       audit.length = 0;
       originalAst = undefined;
-      originalEntries = new Map();
+      originalEntries = new Map<string, Uint8Array<ArrayBufferLike>>();
       originalBytes = undefined;
       physicalEntries = [];
       preserveCompatibility = entries=>entries;
@@ -1553,7 +1553,7 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       historyOffset = 0;
       historyBytes = 0;
       budget.reset();
-      sourceEntries = new Map();
+      sourceEntries = new Map<string, Uint8Array<ArrayBufferLike>>();
       packageSnapshot = undefined;
       rtd = undefined;
       rtdConnection = undefined;

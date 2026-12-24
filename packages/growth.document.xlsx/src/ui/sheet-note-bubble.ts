@@ -29,7 +29,7 @@ export function mountSheetNoteBubbles(grid:HTMLElement,options:{
 }) {
   const layer = element('div','worksheet-note-layer');
   grid.append(layer);
-  let notes:ReadonlyMap<string,SheetReviewHint> = new Map();
+  let notes:ReadonlyMap<string,SheetReviewHint> = new Map<string, SheetReviewHint>();
   let pinned:readonly string[] = [];
   let picked:NoteObject|undefined;
   const visibility=new Map<string,boolean>();

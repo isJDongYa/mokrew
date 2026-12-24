@@ -595,7 +595,7 @@ export function pivotSelections(entries:ReadonlyMap<string,Uint8Array>,inspectio
     const owners=new Map<string,Map<string,Report>>();
     for(const report of reports){
         if(report.sourcePart===inspection.parts.workbook)continue;
-        if(!owners.has(report.sourcePart))owners.set(report.sourcePart,new Map());
+        if(!owners.has(report.sourcePart))owners.set(report.sourcePart,new Map<string, Report>());
         owners.get(report.sourcePart)?.set(report.relationshipId,report);
     }
     const result: Array<{sourcePart:string;workbookViewId:number;relationshipId?:string;report?:string;properties:Declaration['attributes'];area?:Declaration}>=[];

@@ -77,7 +77,7 @@ export const pivotLocked=(protection?:{sheet?:boolean;pivotTables?:boolean})=>
 
 // A shared cache can rewrite several reports, including old output and
 // filter headers beyond the next report's extent. Check each target sheet.
-export function assertPivotWrites(ast:XlsxReadAst,sheet:Worksheet,writes:Iterable<{cell:string}>){
+export function assertPivotWrites(ast:XlsxReadAst,sheet:Worksheet,writes:Iterable<{cell:string}, void, void>){
   if(!sheet.protection?.sheet)return;
   if(pivotLocked(sheet.protection))
     throw Object.assign(new Error('工作表受保护，无法修改数据透视表。'),{code:'XLSX_PROTECTED'});

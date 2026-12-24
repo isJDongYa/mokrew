@@ -296,7 +296,7 @@ export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRan
     if (parent === target.root) insertOrdered(parent,element);
     else parent.children.push(element);
   }
-  if (changed.has(origin.name)) cleanRuleContainers(origin.root,origin === target ? moved : new Set());
+  if (changed.has(origin.name)) cleanRuleContainers(origin.root,origin === target ? moved : new Set<OoxmlXmlElement>());
   if (target !== origin && changed.has(target.name)) cleanRuleContainers(target.root,moved);
   return changed;
 }
@@ -355,5 +355,5 @@ export function shiftXlsxRuleScopes(root: Element, shift: BandedShift): void {
     if (!remaining.length) parent.children.splice(parent.children.indexOf(element),1);
     else if (rangeText(remaining)!==rangeText(ranges)) setRanges(element,remaining);
   }
-  cleanRuleContainers(root,new Set());
+  cleanRuleContainers(root,new Set<OoxmlXmlElement>());
 }

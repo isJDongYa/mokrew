@@ -32,7 +32,7 @@ const contentOf = (element: XmlElement): string => element.children.map(child =>
 function child(parent: XmlElement, name: string, namespace?: string): XmlElement | undefined {
   return childOoxmlElements(parent, namespace, name)[0];
 }
-function* descendants(parent: XmlElement): Generator<XmlElement> {
+function* descendants(parent: XmlElement): Generator<XmlElement, void, void> {
   yield parent;
   for (const node of parent.children) if (xmlElement(node)) yield* descendants(node);
 }

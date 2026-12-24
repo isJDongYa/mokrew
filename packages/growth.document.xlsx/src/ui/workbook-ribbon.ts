@@ -1,3 +1,4 @@
+import { readSolverPlan } from './sheet-action-results.js';
 import { isStringList, booleanFields, textFields, optionalText } from './sheet-inputs.js';
 import { workbookFinalized } from './workbook-view.js';
 import { itemAt, numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
@@ -18,7 +19,7 @@ import { openSheetPivotDetails } from './sheet-pivot-details.js';
 import { openSheetPivot } from './sheet-pivot-tool.js';
 import { openSheetRecordForm } from './sheet-record-form.js';
 import { openRecordTools } from './sheet-record-tools.js';
-import { openSheetSolver, type SheetSolverPlan } from './sheet-solver.js';
+import { openSheetSolver } from './sheet-solver.js';
 import { openTableRecommendations } from './sheet-table-recommendations.js';
 import { openSheetWhatIf } from './sheet-what-if.js';
 import { openSheetWorkbookSplit } from './sheet-workbook-split.js';
@@ -174,7 +175,7 @@ export function createWorkbookRibbon(shared: WorkbookContext, sheetHost: SheetWo
             const projection=await shared.read({view:'solver',sheetId:selection.sheet,...criteria},signal);
             if (!current || shared.document?.id!==current.id || shared.document.revision!==current.revision || projection.document.revision!==current.revision) throw new Error(local(
               ['工作簿已更改，请重新求解。','The workbook changed. Run Solver again.']));
-            return {...projection.content,id:current.id,revision:current.revision} as SheetSolverPlan;
+            return readSolverPlan({...projection.content,id:current.id,revision:current.revision});
           },async plan=>{
             shared.commitInput();
             await shared.pending;

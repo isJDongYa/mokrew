@@ -232,7 +232,7 @@ export function inspectXmlMapBindings(entries:Entries,model:MapGraph,inspection:
     return [{kind:'xml-map',readOnly:true,unresolved:true}];
   }
 }
-function discover(entries:Entries,sheets:Iterable<readonly [string,{name:string;partPath:string}]>,
+function discover(entries:Entries,sheets:Iterable<readonly [string,{name:string;partPath:string}], void, void>,
   model:MapGraph=readXlsxPackageGraph(entries),{parts,profile}:MapInspection=inspectXlsxPackage(entries,model)):XmlMap[] {
   const ns = profile.spreadsheetml;
   const links = (owner: string, role: string): string[] =>

@@ -75,8 +75,9 @@ type NamespaceScan = {
     hasFilters?: boolean;
     filterBranches?: FilterBranches;
 };
-const usedNamespaces = new WeakMap<object, NamespaceScan>();
-const pythonSources = new WeakSet();
+type NamespaceSource = Uint8Array | ReturnType<typeof parseOoxmlXml>;
+const usedNamespaces = new WeakMap<NamespaceSource, NamespaceScan>();
+const pythonSources = new WeakSet<NamespaceSource>();
 export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: XlsxPackageInspection, sheets: readonly XlsxWorkbookSheetModel[],
     advancedData: import('./advancedData.js').PivotCatalog, workbookRoot: OoxmlXmlElement) {
     const packageModel = readXlsxPackageGraph(entries);
@@ -115,7 +116,7 @@ export function inspectXlsxExtensions(entries: OoxmlArchiveEntries, inspection: 
             collect(partPath, prior);
             continue;
         }
-        const local: NamespaceScan = {names:new Set(),ids:[]};
+        const local: NamespaceScan = {names:new Set<string>(),ids:[]};
         const document = source instanceof Uint8Array ? parseOoxmlXml(decodeOoxmlXmlSource(source), partPath) : source;
         visitOoxmlElements(document, (element) => {
             if(isExtendedFilterNode(element)) local.hasFilters=true;

@@ -14,7 +14,7 @@ type Issue = { kind: string; cycle?: readonly string[] };
 function attachment(model: Graph, workbook: string, seeds: ReadonlySet<string>) {
   const neighbors = new Map<string, Set<string>>();
   const connect = (a: string, b: string) => {
-    if (!neighbors.has(a)) neighbors.set(a, new Set());
+    if (!neighbors.has(a)) neighbors.set(a, new Set<string>());
     neighbors.get(a)?.add(b);
   };
   const roots = new Map<string, string>();

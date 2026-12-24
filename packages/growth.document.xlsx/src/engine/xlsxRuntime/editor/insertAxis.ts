@@ -95,7 +95,7 @@ function transformGeometry(sheet: Sheet, transform: Transform, cells: readonly X
     }
     columnRanges = Object.freeze(normalizeColumns(effective).map((range,index) =>
       Object.freeze({...range,id:sheet.id+':column-range:'+index})));
-    layout.columns = new Map();
+    layout.columns = new Map<number, XlsxWorksheetColumnRangeModel & { column: number; }>();
     for (const range of columnRanges) {
       for (let column=range.min;column<=range.max;column++) layout.columns.set(column,Object.freeze({...range,column}));
     }

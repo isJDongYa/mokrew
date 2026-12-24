@@ -16,7 +16,7 @@ export function xlsxArchiveView(resources: ReadonlyMap<string, Uint8Array>, xmlP
     }
     return bytes;
   };
-  const entries = function* (): Generator<[string, Uint8Array], undefined> {
+  const entries = function* (): Generator<[string, Uint8Array], undefined, void> {
     for (const path of paths) {
       const bytes=read(path);
       if (bytes) yield [path,bytes];
@@ -29,7 +29,7 @@ export function xlsxArchiveView(resources: ReadonlyMap<string, Uint8Array>, xmlP
     get: read,
     keys: () => paths.values(),
     entries,
-    *values(): Generator<Uint8Array, undefined> {
+    *values(): Generator<Uint8Array, undefined, void> {
       for (const [,bytes] of entries()) yield bytes;
       return undefined;
     },
