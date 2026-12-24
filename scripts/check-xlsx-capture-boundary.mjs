@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // X02–04 and X23. Check the shipped XLSX controls and Electron bridge.
 // Local OCR takes an already supplied PNG, and camera links target a worksheet.
 import assert from 'node:assert/strict';

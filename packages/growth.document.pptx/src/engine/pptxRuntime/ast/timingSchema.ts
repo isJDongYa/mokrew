@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // PresentationML child declarations in ECMA-376 Part 1 Annex A.3.
 // Strict and Transitional use the same child types for these two roots.
 export const pptxTimingChildTypes: Readonly<Record<string, Readonly<Record<string, string>>>> = {

@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // Unlocked D013 derivative used in the native and on-paper RV-10 tests.
 export const boundaryName='docx-06-content-controls.docx';
 export const boundaryLevels=['inline','block','row','cell'];

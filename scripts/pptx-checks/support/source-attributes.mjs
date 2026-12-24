@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // Match the paged listing, exact AST query, original XML token and encoded offsets.
 import assert from 'node:assert/strict';
 import { installed } from '../../document-check.mjs';

@@ -28,7 +28,7 @@
   "packages/growth.document.pdf/assets/standard-fonts/texgyretermes-bolditalic.otf": "1bf6af99cb0e26c12951317032d79b96ae009551e59ccf02a5b24f325ecfec87",
   "packages/growth.document.pdf/assets/standard-fonts/texgyretermes-italic.otf": "6dd103a1672e50568cd2f8a706ccd48443d44d7d073a59d2286f4e6f746575d6",
   "packages/growth.document.pdf/assets/standard-fonts/texgyretermes-regular.otf": "cc3fe7c707b81428d23d54df3eadd9228a2bf6a4d43125d94df56f5f63134659",
-  "packages/growth.document.pdf/src/engine/pdfRuntime/document/pdfStructureInclusionRules.ts": "f4ca11dad75da480c5ab605162090715a7fffaaa304de6e2477dd7ec32a933c5",
+  "packages/growth.document.pdf/src/engine/pdfRuntime/document/pdfStructureInclusionRules.ts": "6ccc13546aa4606d83e36606dead7d3cfebb8a3f506b15c438d7ee7997b5f3d8",
   "packages/growth.document.pdf/src/engine/pdfRuntime/font/pdfStandardEncodingTables.ts": "0fdfb899be44265d575f66a42e0d3a2b13a9c5e26ecfd37c08165273eb9190b0",
   "packages/growth.document.xlsx/assets/ooxml-styles/SOURCES.md": "f85788c5432115a90d173ed356a5b1c9e508ed6558e4a0f989919522abd4218b",
   "packages/growth.document.xlsx/assets/ooxml-styles/presetCellStyles.xml": "7e59ed2e98bfdc7d43f9f0c44239c006d23047b7d61bc22640397954bd8255eb",
@@ -43,5 +43,5 @@
   "packages/growth.web/assets/editor-fonts/SarasaUiSC-Regular.woff2": "10a892de52ea556edadad33c11586123b2a13d5b6a688bd7ce04d3ceeca23748",
   "packages/growth.web/assets/mokrew-wordmark.svg": "3abc2dcebd2e44f8f8acc6e1fe81e85a2390c59635c3b9bba20be5eb6a207b8f",
   "packages/growth.web/assets/mokrew.svg": "186a60654d472331e3e7d10f1275f1e31c21375561cf3076b68ce8b137422ef1",
-  "scripts/file-type-icons.mjs": "249adf580510c944ba5c5e6468c8e6baac29e0af0645899098f71d5b398784db"
+  "scripts/file-type-icons.mjs": "83828e86fe432fab5a7911013470d8450f95a2f4f5cfa9c4d912b933feebbb5c"
 }

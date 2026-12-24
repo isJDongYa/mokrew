@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // Pair committed core edits with closed native files. The supplied external
 // rounds have their own provenance; they do not inherit the current build.
 import assert from 'node:assert/strict';

@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { createXlsxDocumentSession as open, xlsxPart, xlsxSchemaCheck, xlsxReference } from '../xlsx-session.mjs';
 // MS-XLSX §§2.4.9,13,37,49–51,56,65. Host elements are different from the
 // standalone view/cache documents covered by the two binding suites.

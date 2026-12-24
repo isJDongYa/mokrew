@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 type Location={components?:number;operator:string;operatorIndex:number;nodeId?:string;stream?:number[];intent:string};
 type Fallback={reason:string;alternate?:string;intent?:string;rejectedAlternate?:string;ref?:{objectNumber:number;generationNumber:number}};
 export type ColorFallbackEvent={alternate?:string;derivedFromOperands?:boolean;message?:string;colorOperators:Location[];affected:Location[];truncated?:boolean};

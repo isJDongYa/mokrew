@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import {tag,attr,code} from './drawing-text-cases.mjs';
 const root='lockedCanvas',group=root+'.grpSp[0]',shape=root+'.sp[2]',item=shape+'.nvSpPr[0].cNvPr[0]';
 const pic=root+'.pic[0]',connector=root+'.cxnSp[0]',frame=root+'.graphicFrame[0]';

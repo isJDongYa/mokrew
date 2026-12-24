@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { wordPermissionOrder, wordPublicRanges, wordReadOnlyPermission } from '@mokrew/docx-shared/permissions';
 import type { WordRevisionRange } from '@mokrew/docx-shared/revision-selection';
 import { paragraphStyleCreator, wordStyleSetStorage, type WordStyleSource } from './word-style-controls.js';

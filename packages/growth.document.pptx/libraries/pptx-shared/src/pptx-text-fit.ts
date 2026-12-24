@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 /** Fit in shape-local units. A saved fontScale is a seed, never a ceiling.
  * Callers provide a complete line/column reflow for every distinct probe. */
 export function solvePptxTextFit<T>(initial: number, measure: (scale:number) => T,

@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { cloneWordElement } from '../../word-dom.js';
 import { object, records as items, itemAt } from '@mokrew/contracts/field-values';
 import { balanceDocxColumns, docxOrphanLines, docxConstraintOrigins, docxFloatFeedback, sameDocxFloatPositions, docxContinuationLimit, type DocxLayoutProfile, exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys, docxCheckpointIdentity, resumeDocxPageCheckpoint, saveDocxPageCheckpoint, type DocxTableCursor } from '@mokrew/docx-shared/reflow';

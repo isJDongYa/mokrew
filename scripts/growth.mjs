@@ -1,4 +1,14 @@
 #!/usr/bin/env node
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { buildSync } from 'esbuild';
 import { cpSync, lstatSync, readdirSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,6 +16,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectPackage, GrowthCatalogue } from '@mokrew/growth/catalogue';
 import { composition } from '@mokrew/trait';
+import { withHeader } from './license-headers.mjs';
 import { metadata } from './license-policy.mjs';
 import { stagePackage, stageLicenses, bundleVendors } from './stage-licenses.mjs';
 import { synchronize } from './sync-licenses.mjs';
@@ -44,8 +55,10 @@ const vendors = new Set();
 const included = new Map();
 const inline = new Set();
 function bundleBrowser(source, destination) {
-  const { metafile } = buildSync({ absWorkingDir:root, metafile:true, entryPoints: [source], outfile: destination, bundle: true, format: 'esm',
-    platform: 'browser', target: 'es2024', legalComments: 'inline' });
+  const { metafile, outputFiles } = buildSync({ absWorkingDir:root, write:false, metafile:true, entryPoints: [source], outfile: destination, bundle: true, format: 'esm',
+    platform: 'browser', target: 'es2024', legalComments: 'eof' });
+  mkdirSync(dirname(destination), { recursive: true });
+  writeFileSync(destination, withHeader(destination, outputFiles[0].text));
   bundleVendors(metafile,vendors);
   for (const file of Object.keys(metafile.inputs)) {
     const path = file.replaceAll('\\','/');

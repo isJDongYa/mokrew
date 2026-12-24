@@ -1,9 +1,20 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import test from 'node:test';
+import { stripHeader } from '../scripts/license-headers.mjs';
 import { digest, read, root, text } from '../scripts/license-policy.mjs';
 import { collectDistribution, inventoryFile, noticesFile, sbomFile, validateRegistry,
   verifyDistribution, verifyMermaid, writeDistribution } from '../scripts/third-party.mjs';
@@ -61,7 +72,7 @@ test('Windows QPDF has an exact closure and node-pty requires its own winpty gra
   writeDistribution(stage,record,data,output);
   assert.throws(()=>verifyDistribution(path=>text(join(stage,path)),record),/winpty/u);
 });
-test('standalone PowerPoint includes both browser bundles and fails on a lost QR notice even after repacking',t=>{
+test('standalone PowerPoint rejects lost Mokrew and third-party notices after repacking',t=>{
   const stage=temp(t);
   const path=join(stage,'slides.growth');
   execFileSync(process.execPath,['scripts/growth.mjs','pack','packages/growth.document.pptx',path],{cwd:root});
@@ -74,14 +85,24 @@ test('standalone PowerPoint includes both browser bundles and fails on a lost QR
   assert.ok(inventory.npm.some(item=>item.name==='opencc-js' && item.version==='1.4.2'));
   const verify=()=>execFileSync(process.execPath,['scripts/license-audit.mjs','verify',path],{cwd:root,stdio:'pipe'});
   verify();
+  function repack() {
+    archive.files=[...files];
+    archive.digest=packageEvidence(archive.files.map(([name,value])=>[name,digest(Buffer.from(value,'base64'))]));
+    writeFileSync(path,JSON.stringify(archive));
+  }
+  const entry='dist/ui/workspace.js';
+  const original=files.get(entry);
+  const code=Buffer.from(original,'base64').toString();
+  files.set(entry,Buffer.from(stripHeader(entry,code)).toString('base64'));
+  repack();
+  assert.throws(verify,/Mokrew license header/u);
+  files.set(entry,original);
   const altered=body.replaceAll('Ryan Day','removed');
   files.set(noticesFile,Buffer.from(altered).toString('base64'));
   const record=JSON.parse(Buffer.from(files.get('LICENSES/release.json'),'base64'));
   record.materials[noticesFile]=digest(altered);
   files.set('LICENSES/release.json',Buffer.from(JSON.stringify(record)).toString('base64'));
-  archive.files=[...files];
-  archive.digest=packageEvidence(archive.files.map(([name,value])=>[name,digest(Buffer.from(value,'base64'))]));
-  writeFileSync(path,JSON.stringify(archive));
+  repack();
   assert.throws(verify,/qrcode|QRCode/u);
 });
 test('an installed independent Growth exposes only verified license documents',t=>{

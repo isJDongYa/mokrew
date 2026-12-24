@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { withHarborModels, xlsxLocalCubeFixtures } from '../xlsx-local-cube-fixture.mjs';
 import { fixtureFiles, fixtureTools } from '../document-service-fixture.mjs';
 // 02 fn12. ECMA-376 Part 1 §§18.17.7.65–71 and MS-OI29500 §§2.1.914–916.

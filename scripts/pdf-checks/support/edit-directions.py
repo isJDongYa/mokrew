@@ -1,3 +1,11 @@
+# Mokrew
+# Copyright (c) 2026 Chen Jiandong
+# SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+#
+# Licensed under the Mokrew License 1.0.
+# Free for personal, non-commercial use. Commercial use requires prior authorization.
+# Third-party materials retain their own terms.
+# https://github.com/isJDongYa/mokrew/blob/main/LICENSE
 """Only stream 7, the word in operator 19, its displaced suffix and revision bookkeeping may change."""
 from pathlib import Path
 import sys,json,hashlib,re

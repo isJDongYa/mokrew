@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { ModelLimitError, type ProviderEndpoint, type ProviderModels } from '@mokrew/contracts/model-providers';
 import type { Model, ModelSelection, ThinkingCapability } from '@mokrew/contracts/schema';
 import { decodeJson, obj, str } from '@mokrew/contracts/json-values';

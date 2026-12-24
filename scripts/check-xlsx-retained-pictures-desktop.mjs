@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // MOKREW_XLSX_SCENARIO=retainedPictures MOKREW_XLSX_SCENARIO_ONLY=1
 // Use the workbook and image from the XLSX fixture directory under MOKREW_TEST1_DIR.
 import assert from 'node:assert/strict';

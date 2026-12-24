@@ -90,6 +90,10 @@ npm run license:issuer -- issue mokrew-2026 /private/order.mokrew-order /private
 
 根目录 LICENSE 和 LICENSE.zh-CN 为唯一维护源。新增官方包须在 policy.json 中登记。外部 Growth 由作者决定许可，不纳入官方同步。仅复制白名单中的空白附件。签署文件、订单和私钥一律不得放入发行材料。
 
+新增自有源码后运行 `npm run license:sync` 写入英文许可头。同步会保留解释器指令、编码和换行符，并跳过第三方材料与不支持注释的格式。`npm run license:check` 检查源码，`npm run license:verify -- <路径>` 检查构建目录、桌面应用、Growth 或 npm 归档中的声明。完整条款以随包提供的 LICENSE 和 LICENSE.zh-CN 为准。
+
+Run `npm run license:sync` after adding first-party source files. It preserves interpreter directives, encoding declarations and line endings, and skips third-party materials and formats that do not support comments. Use `npm run license:check` for sources and `npm run license:verify -- <path>` for a built Tree, app, Growth or npm archive. The bundled LICENSE and LICENSE.zh-CN contain the full terms.
+
 ```sh
 npm run license:sync
 npm run license:check

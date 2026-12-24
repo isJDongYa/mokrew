@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { lineMarker, svg } from '@mokrew/document/ui/office-svg';
 import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { pptxBayer as bayer, pptxHatchPaths as hatchPaths } from '@mokrew/pptx-shared/pptx-table-style';

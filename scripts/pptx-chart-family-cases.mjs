@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 export const data = (name, values, categories = ['A','B','C','D']) => ({ name, values, categories });
 const two = [data('East', [2,-3,0,8]), data('West', [5,6,7,8])];
 const positive = [data('North', [4,5,8,1]), data('South', [3,1,7,5])];

@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // ISO/IEC 29500-1 and -4:2026, pml.xsd. Both schemas add these defaults.
 // Resolve on the typed, MCE-selected AST only. They must never become
 // authored attributes merely because the file was inspected or saved.

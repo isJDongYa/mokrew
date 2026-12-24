@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import type { BoundWorksheet, OfficeSpreadsheetSheet, ParseDiagnostic, SpreadsheetSnapshot, XlsxSharedStringItemModel } from '../spreadsheet/spreadsheetTypes.js';
 import { missingArrayDiagnostic, missingArrayProblem } from '../spreadsheet/missingArray.js';
 import { XLSX_WORKBOOK_AST_KIND, createXlsxNodeMeta, freezeXlsxTree } from '../ast/workbookAst.js';

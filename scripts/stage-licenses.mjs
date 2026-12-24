@@ -1,8 +1,19 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
 import { attachments, digest, legalFiles, notice, packageNotices, policy, project, read, cleanRevision, root, sourceUrl, termsId, text } from './license-policy.mjs';
 import { collectDistribution, distributionFiles, noticeFile, noticesFile as thirdParty, readBundle,
   validateRegistry, verifyDistribution, writeDistribution } from './third-party.mjs';
+import { checkHeader, verifyPackageHeaders } from './license-headers.mjs';
 import { runtimeDependencies } from './package-runtime.mjs';
 
 const copy = (dir, dest, file) => cpSync(join(dir,file), join(dest,file));
@@ -107,6 +118,7 @@ export function verifyLicenses(directory,packages) {
     const manifest = read(join(folder,'package.json'));
     if (manifest.license !== (policy.exceptions[name] ?? 'SEE LICENSE IN LICENSE')) throw new Error('发行包许可声明缺失 '+name);
     if (!policy.exceptions[name]) {
+      verifyPackageHeaders(name,folder);
       for (const file of languagesForRoot()) check(folder,file);
       if (!text(join(folder,'NOTICE')).includes(policy.repository)) throw new Error('缺少组件声明 '+name);
     }
@@ -114,6 +126,8 @@ export function verifyLicenses(directory,packages) {
   }
 }
 export function verifyTreeLicenses(directory,lock) {
+  for (const name of ['cli','desktop']) if (lock.launchers[name]) checkHeader(name+'.js',text(join(directory,name+'.js')));
+  if (existsSync(join(directory,'cli-registration.mjs'))) checkHeader('cli-registration.mjs',text(join(directory,'cli-registration.mjs')));
   verifyLicenses(directory,new Map(Object.keys(lock.packages).map(n=>[n,join(directory,'node_modules',n)])));
   const record = read(join(directory,'LICENSES/release.json'));
   if (text(join(directory,'NOTICE')) !== notice(project,root,record.commit)) throw new Error('发行声明与当前许可不一致，请重新构建');

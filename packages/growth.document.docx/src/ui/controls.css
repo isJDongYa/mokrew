@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 .word-find-outline { position: fixed; inset: 0; pointer-events: none; z-index: 2 }
 .word-find-outline > span { position: fixed; border: 1px solid var(--word-find-current); border-radius: 2px }
 .word-inspector-number { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) minmax(45px, 72px) auto; gap: 4px; }

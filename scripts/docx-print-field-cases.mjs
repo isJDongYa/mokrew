@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 export const printFieldFixtures = ['docx-101-riverside-printer-directives.docx', 'docx-101-riverside-ordinary-layout.docx'];
 export const printInstructions = [
   { raw: "  PRINT  \\p page \"(proof-page \\\"tag\\\" <i>sample</i>) pop\n% continuation\"  \\p \"row\" \"(proof-row \\\\order) pop\"  ", result: 'stale-page-output', operands: [

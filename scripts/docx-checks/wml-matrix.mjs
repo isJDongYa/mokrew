@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { buildId, installed } from '../document-check.mjs';
 // Usage: node scripts/docx-checks/wml-matrix.mjs "$MOKREW_TEST1_DIR" "$out" "$iso" roots
 // Parent uses the shipped ECMA schemas. A separate process uses the two

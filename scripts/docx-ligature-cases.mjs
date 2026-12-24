@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import {unzipSync,strFromU8,strToU8,zipSync} from 'fflate';
 import assert from 'node:assert/strict';
 export const filename='docx-94-canal-shift-smartart-hierarchy.docx',main='word/document.xml';

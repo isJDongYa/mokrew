@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { isObject, isList } from '@mokrew/contracts/field-values';
 import type { ContextOptions, HistorySummary, ImagePart, MediaCapabilities, MediaInput, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
 import { defaultPromptId, sessionPermissionMode } from '@mokrew/contracts/schema';

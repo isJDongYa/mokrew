@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { pptxDictionary } from './dictionary.js';
 export type PptxMediaAsset = Readonly<{ mimeType: string; dataBase64: string }>;
 export type PptxMediaLink = Readonly<{ relationshipId: string; resourceId: string }>;

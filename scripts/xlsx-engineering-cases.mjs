@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 const radices = [
   ['V057', [['BIN2DEC(111)', 7], ['BIN2DEC(11111111)', 255], ['BIN2DEC(1111111110)', -2], ['BIN2DEC(1000000000)', -512]]],
   ['V058', [['BIN2HEX(1)', '1'], ['BIN2HEX(1,4)', '0001'], ['BIN2HEX(111111)', '3F'], ['BIN2HEX(1111000000)', 'FFFFFFFFC0'], ['BIN2HEX(1000000000,3)', 'FFFFFFFE00']]],

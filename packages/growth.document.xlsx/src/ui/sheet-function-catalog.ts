@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { XLSX_FORMULA_FUNCTION_CATALOG } from '@mokrew/document/xlsx/formula-language';
 const english=new Map<string,string>(XLSX_FORMULA_FUNCTION_CATALOG.map(fn=>[fn.name,fn.summary]));
 

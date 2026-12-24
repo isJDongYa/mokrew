@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -9,6 +19,7 @@ import { transformSync } from 'esbuild';
 import { cliNames, commandFile } from './cli-registration.mjs';
 import { registerDevelopmentCommands, stageLocalLaunchers } from './local-launchers.mjs';
 import { verifyTreeLicenses } from './stage-licenses.mjs';
+import { nativeNotice, withHeader } from './license-headers.mjs';
 import { revision, validatePolicy } from './license-policy.mjs';
 import { nativeTarget } from './native-target.mjs';
 import { createInstaller } from './release-installers.mjs';
@@ -77,6 +88,9 @@ async function finishMacApp(app, program) {
   macInfo(info, 'CFBundleVersion', version);
   run('/usr/bin/plutil', ['-replace', 'NSMicrophoneUsageDescription', '-string', '仅在选择录制讲解声音时使用麦克风。', info]);
   const plist = JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', info]));
+  const key = 'NSHumanReadableCopyright';
+  run('/usr/bin/plutil', [Object.hasOwn(plist, key) ? '-replace' : '-insert', key, '-string',
+    [nativeNotice, plist[key]].filter(Boolean).join(' '), info]);
   const associationOption = Object.hasOwn(plist, 'CFBundleDocumentTypes') ? '-replace' : '-insert';
   run('/usr/bin/plutil', [associationOption, 'CFBundleDocumentTypes', '-json', JSON.stringify(associations.macDocumentTypes), info]);
   if (identity) {
@@ -106,7 +120,7 @@ function addCommands(app) {
         String.raw`"%~dp0..\mokrew.exe" "%~dp0..\resources\app\cli.js" %*`, 'exit /b %errorlevel%', ''].join('\r\n')
       : ['#!/bin/sh', 'set -eu', 'root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)',
         'export ELECTRON_RUN_AS_NODE=1', `exec "$root/${unix}" "$root/${program}" "$@"`, ''].join('\n');
-    writeFileSync(join(directory, commandFile(name)), source, { mode: 0o755 });
+    writeFileSync(join(directory, commandFile(name)), withHeader(windows ? 'cli.cmd' : 'cli.sh', source), { mode: 0o755 });
   }
 }
 
@@ -146,10 +160,11 @@ async function stageProgram(program) {
     if (entry.isDirectory()) chmodSync(join(entry.parentPath, entry.name), 0o755);
   }
   const registration = readFileSync(join(root, 'scripts/cli-registration.mjs'), 'utf8');
-  writeFileSync(join(program, 'cli-registration.mjs'), transformSync(registration, {
+  const compiled = transformSync(registration, {
     format: 'esm', minifySyntax: true, treeShaking: true, target: 'node24',
     define: { 'process.platform': JSON.stringify(target.platform) },
-  }).code);
+  }).code;
+  writeFileSync(join(program, 'cli-registration.mjs'), withHeader('cli-registration.mjs', compiled));
 
   const dependencies = join(program, 'node_modules');
   const packages = read(join(root, 'package-lock.json')).packages;

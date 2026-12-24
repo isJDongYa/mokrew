@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { isList } from '@mokrew/contracts/field-values';
 export const pptxSeriesColors = Object.freeze(['4279B5','D27645','408370','8A63A1','B79C46','6890A1']);
 export const chartTypes = ['bar', 'line', 'pie', 'scatter', 'area', 'doughnut', 'radar', 'bubble', 'surface', 'stock'] as const;

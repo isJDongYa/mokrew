@@ -1,7 +1,18 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { existsSync, lstatSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { declaration, languages, license, local, metadata, notice, packages, packageNotices, policy, root, text, validatePolicy } from './license-policy.mjs';
+import { sourceHeaders } from './license-headers.mjs';
 
 // Only classify packages explicitly listed by the owner. Never rewrite an arbitrary Growth.
 export function synchronize(write = false) {
@@ -50,6 +61,6 @@ export function synchronize(write = false) {
   }
   compare(lockPath,JSON.stringify(lock,null,2)+'\n');
   if (!write && changes.length) throw new Error('许可不同步，请运行 npm run license:sync\n'+changes.join('\n'));
-  return changes.length;
+  return changes.length + sourceHeaders(write);
 }
 if (import.meta.main) console.log('许可同步完成，更新 ' + synchronize(true) + ' 个文件。')

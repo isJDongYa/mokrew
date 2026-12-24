@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -5,6 +15,8 @@ import { parseArgs } from 'node:util';
 import { zipSync } from 'fflate';
 import { attachments, digest, legalFiles, policy, read, root, termsId, text } from './license-policy.mjs';
 import { distributionFiles, inventoryFile, sbomFile, validateRegistry, verifyDistribution } from './third-party.mjs';
+import { cliNames } from './cli-registration.mjs';
+import { checkHeader, isOwnedCode, nativeNotice } from './license-headers.mjs';
 import { verifyTreeLicenses } from './stage-licenses.mjs';
 import { verifyPlatformContents } from './package-runtime.mjs';
 
@@ -16,6 +28,38 @@ const out=resolve(values.output??'dist/compliance');
 const targets=inputs.length ? inputs : [values.tree??'dist/tree'];
 validateRegistry();
 
+function checkArchiveHeaders(owner, files, get) {
+  for (const path of files) {
+    const dependency = /^node_modules\/(@mokrew\/[^/]+)\/(.+)$/u.exec(path);
+    const name = dependency?.[1] ?? owner;
+    const member = dependency?.[2] ?? path;
+    if (isOwnedCode(name, member)) checkHeader(path, get(path));
+  }
+}
+
+async function checkDesktop(program, platform) {
+  const mac = platform === 'darwin';
+  const base = join(program, '../..');
+  const bin = join(base, mac ? 'Resources/bin' : 'bin');
+  for (const command of cliNames) {
+    const file = join(bin, command + (platform === 'win32' ? '.cmd' : ''));
+    checkHeader(file, text(file));
+  }
+  if (mac && process.platform === 'darwin') {
+    const value = execFileSync('/usr/bin/plutil', ['-extract', 'NSHumanReadableCopyright', 'raw',
+      '-o', '-', join(base, 'Info.plist')], { encoding: 'utf8' });
+    if (!value.includes(nativeNotice)) throw new Error('macOS 应用缺少版权信息');
+  }
+  if (platform === 'win32') {
+    const { NtExecutable, NtExecutableResource, Resource } = await import('resedit');
+    const exe = NtExecutable.from(readFileSync(join(base, 'mokrew.exe')), { ignoreCert: true });
+    const entries = NtExecutableResource.from(exe).entries;
+    const versions = Resource.VersionInfo.fromEntries(entries);
+    if (!versions.some(info => info.getAllLanguagesForStringValues().some(language =>
+      info.getStringValues(language).LegalCopyright?.includes(nativeNotice)))) throw new Error('Windows 应用缺少版权信息');
+  }
+}
+
 async function open(path) {
   if (lstatSync(path).isDirectory()) {
     const program=['Contents/Resources/app','resources/app','.'].map(p=>join(path,p)).find(p=>existsSync(join(p,'tree-lock.json')));
@@ -24,7 +68,9 @@ async function open(path) {
     verifyTreeLicenses(program,lock);
     if (values.installed || program!==path || existsSync(join(program,'node_modules/node-pty'))) {
       verifyPlatformContents(program,lock.target);
+      if (!existsSync(join(program,'cli-registration.mjs'))) throw new Error('安装包缺少 CLI 注册脚本');
       if (lock.launchers.desktop) {
+        await checkDesktop(program,lock.target.platform);
         for (const file of ['LICENSE','LICENSES.chromium.html']) {
           const staged=readFileSync(join(program,'..',file));
           if (digest(staged)!==digest(readFileSync(join(root,'node_modules/electron/dist',file))))
@@ -53,21 +99,26 @@ async function open(path) {
       hashes.push([name,digest(bytes)]);
     }
     if (packageEvidence(hashes)!==archive.digest) throw new Error('Growth 归档摘要不符 '+path);
-    return (name,binary=false)=>{
+    const get=(name,binary=false)=>{
       if (!content.has(name)) throw new Error('Growth 缺少 '+name);
       return binary ? content.get(name) : content.get(name).toString('utf8');
     };
+    checkArchiveHeaders(JSON.parse(get('package.json')).name,content.keys(),get);
+    return get;
   }
   if (path.endsWith('.tgz')) {
     // Only read known entries to stdout. Never extract an archive into the workspace.
     const names=new Set(execFileSync('tar',['-tzf',path],{encoding:'utf8',maxBuffer:16e6}).trim().split(/\r?\n/u));
     const cache=new Map();
-    return (name,binary=false)=>{
+    const get=(name,binary=false)=>{
       const key='package/'+name;
       if (!names.has(key) || !/^[\w@./-]+$/u.test(name) || name.includes('..')) throw new Error('npm 归档缺少 '+name);
       if (!cache.has(key)) cache.set(key,execFileSync('tar',['-xOzf',path,key],{maxBuffer:64e6}));
       return binary ? cache.get(key) : cache.get(key).toString('utf8');
     };
+    const files=[...names].filter(key=>key.startsWith('package/')).map(key=>key.slice('package/'.length));
+    checkArchiveHeaders(JSON.parse(get('package.json')).name,files,get);
+    return get;
   }
   throw new Error('需要 Tree、已安装程序、.growth 或 npm .tgz 文件');
 }

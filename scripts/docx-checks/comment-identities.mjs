@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { installed, buildId, documentCheck } from '../document-check.mjs';
 const checkFiles = documentCheck('docx', 'comment-identities');
 // WM-24/MX-043/046/047/048/049. All fixtures are read-only; malformed cases

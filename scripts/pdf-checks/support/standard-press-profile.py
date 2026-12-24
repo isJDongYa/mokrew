@@ -1,3 +1,11 @@
+# Mokrew
+# Copyright (c) 2026 Chen Jiandong
+# SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+#
+# Licensed under the Mokrew License 1.0.
+# Free for personal, non-commercial use. Commercial use requires prior authorization.
+# Third-party materials retain their own terms.
+# https://github.com/isJDongYa/mokrew/blob/main/LICENSE
 """Build four- and five-channel print test profiles with the verifier's Little CMS."""
 import ctypes as c
 from ctypes.util import find_library

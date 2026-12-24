@@ -1,3 +1,11 @@
+# Mokrew
+# Copyright (c) 2026 Chen Jiandong
+# SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+#
+# Licensed under the Mokrew License 1.0.
+# Free for personal, non-commercial use. Commercial use requires prior authorization.
+# Third-party materials retain their own terms.
+# https://github.com/isJDongYa/mokrew/blob/main/LICENSE
 """Repaint physical files, without access to the application's page model."""
 import sys,hashlib,json
 from pathlib import Path

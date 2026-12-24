@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import type { OfficeDisplay } from '@mokrew/document/ui/office-workbench';
 import type { SlideEditorDocument as View, SlideEditorCursor, SlideEditorHost, SlidePanelState } from './slide-editor-host.js';
 import { element } from '@mokrew/workbench/ui/elements';

@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // ECMA-376 Part 1 §18.3.1.63. Dimensions are in millimetres, in the order
 // given by the paper code (Ledger and rotated stock can already be wide).
 type Stock = readonly [id: number, name: string, width: number, height: number];

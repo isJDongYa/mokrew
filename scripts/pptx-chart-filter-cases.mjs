@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 export function chartFilterCase(kind){
   const chartType=kind==='horizontal'?'bar':kind;
   const options=kind==='horizontal'?{direction:'bar'}:kind==='bubble'?{bubbleScale:145}:kind==='radar'?{radarStyle:'marker'}:{};

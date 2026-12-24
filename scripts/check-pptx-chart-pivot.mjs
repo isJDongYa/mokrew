@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { tree } from './document-check.mjs';
 // MS-XLSX §§2.3.3, 2.3.4 and MS-ODRAWXML §§2.6, 2.7, 2.22.
 // Build an offline non-worksheet PivotTable. The embedded worksheet is only the

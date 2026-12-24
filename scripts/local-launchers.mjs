@@ -1,5 +1,16 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { withHeader } from './license-headers.mjs';
 import { commandMarker, registerEntries, windowsCommand } from './cli-registration.mjs';
 
 const developmentCommands = ['mokrewd', 'mkd'];
@@ -68,7 +79,7 @@ export function stageLocalLaunchers(directory, bundle, platform) {
     const file = join(directory, `start-mokrew${suffix}.${extension}`);
     const content = platform === 'win32' ? windowsLauncher(bundle, development, onboarding)
       : shellLauncher(bundle, platform, development, onboarding);
-    writeFileSync(file, content, { mode: 0o755 });
+    writeFileSync(file, withHeader(file, content), { mode: 0o755 });
     return file;
   });
 }

@@ -1,8 +1,19 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
+import { nativeNotice, withHeader } from './license-headers.mjs';
 import { cliNames } from './cli-registration.mjs';
 import { validateTarget } from './native-target.mjs';
 import { linuxIcons, windowsIcon } from './app-icons.mjs';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, lstatSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 function run(program, args) {
@@ -45,10 +56,14 @@ export function createInstaller({ app, stage, target, version, identity, notaryP
   mkdirSync(join(payload, 'opt'), { recursive: true });
   renameSync(app, program);
   chmodSync(join(program, 'chrome-sandbox'), 0o4755);
+  const docs = join(payload, 'usr/share/doc/mokrew');
+  mkdirSync(docs, { recursive: true });
+  const licenseFiles = ['NOTICE', 'LICENSE'].map(file => readFileSync(join(program, 'resources/app', file), 'utf8'));
+  writeFileSync(join(docs, 'copyright'), licenseFiles.join('\n'));
   const bin = join(payload, 'usr/bin');
   mkdirSync(bin, { recursive: true });
   for (const name of cliNames) {
-    writeFileSync(join(bin, name), `#!/bin/sh\nexec /opt/mokrew/bin/${name} "$@"\n`, { mode: 0o755 });
+    writeFileSync(join(bin, name), withHeader('cli.sh', `#!/bin/sh\nexec /opt/mokrew/bin/${name} "$@"\n`), { mode: 0o755 });
   }
   const applications = join(payload, 'usr/share/applications');
   linuxIcons(join(payload, 'usr/share/icons/hicolor'));
@@ -101,6 +116,11 @@ function windowsInstaller(app, output, version, windowsOpenWithExtensions) {
   registration_done:`;
   return String.raw`Unicode True
 Name "Mokrew"
+VIProductVersion "${version}.0"
+VIAddVersionKey "ProductName" "Mokrew"
+VIAddVersionKey "FileDescription" "Mokrew Installer"
+VIAddVersionKey "FileVersion" "${version}"
+VIAddVersionKey "LegalCopyright" "${nativeNotice}"
 Icon "mokrew.ico"
 UninstallIcon "mokrew.ico"
 OutFile "${output}"

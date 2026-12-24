@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // Analytic values and domain boundaries, independent of the formula evaluator.
 // tiny positive reference values use relative error only. No stored-file oracle.
 const n='#NUM!',v='#VALUE!',d='#DIV/0!',a='#N/A';

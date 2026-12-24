@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // K231 / K278. Pass MOKREW_PPTX_VENDOR_EDITS to check-pptx-interop-evidence.
 // Each entry identifies two pinned generations and a change performed by a
 // real editor. The return trip uses the same Session and Editor as the client.

@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { itemAt } from '@mokrew/contracts/field-values';
 type Operands = ReadonlyArray<string | number | boolean | null | undefined>;
 type Result = { kind: 'text'; value: string } | { kind: 'number'; value: number } | { kind: 'error'; code: '#VALUE!' };

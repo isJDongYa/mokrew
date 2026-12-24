@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import assert from 'node:assert/strict';
 import {register,attachments,metadata,withMedia,attributes,printer,printerMime,wave,alias,movie} from './docx-shared-resources.mjs';
 import {setup} from './check-docx-region-transfer-desktop.mjs';

@@ -1,8 +1,19 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, Image } from '@napi-rs/canvas';
 import { Data, NtExecutable, NtExecutableResource, Resource } from 'resedit';
+import { nativeNotice } from './license-headers.mjs';
 
 // The browser favicon is also the source artwork for every native size.
 const source = new URL('../packages/growth.web/assets/mokrew.svg', import.meta.url);
@@ -47,6 +58,15 @@ export function setWindowsIcon(executable) {
   if (!group) throw new Error('Electron 缺少应用图标资源');
   const icons = windowsIcon().icons.map(item => item.data);
   Resource.IconGroupEntry.replaceIconsForResource(resources.entries, group.id, group.lang, icons);
+  const versions = Resource.VersionInfo.fromEntries(resources.entries);
+  if (!versions.length) throw new Error('Electron 缺少版本资源');
+  for (const info of versions) {
+    for (const language of info.getAllLanguagesForStringValues()) {
+      const original = info.getStringValues(language).LegalCopyright;
+      info.setStringValue(language, 'LegalCopyright', [nativeNotice, original].filter(Boolean).join(' '));
+    }
+    info.outputToResourceEntries(resources.entries);
+  }
   resources.outputResource(exe);
   writeFileSync(executable, Buffer.from(exe.generate()));
 }

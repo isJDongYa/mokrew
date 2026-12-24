@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // Compare a frozen reference set with the corresponding coreMatrix exports.
 // node scripts/docx-reference-report.mjs <matrix output> <reference root> <drawing inputs> <out> <target> <version>
 // Reference root contains the input documents and their local PDF exports

@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import assert from 'node:assert/strict';
 import {open,act,roundtrip,edit,main,nodes,at,attr,tree,sha,record,sample} from './fixture.mjs';
 const diagram=ast=>ast.word.blocks.flatMap(b=>b.runs?.map(r=>r.image)??[b]).find(d=>d?.diagram);

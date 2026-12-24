@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { records as list, object as obj, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { SelectionHistory } from '@mokrew/document/ui/selection-history';
 import type { createPdfNavigation } from './pdf-navigation.js';

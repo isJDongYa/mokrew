@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // The value space is xsd:unsignedInt. Keep the lexical ID for lossless replay,
 // but compare numeric aliases (+1, 01, 1) when deciding whether an ID is free.
 const integer = /^[+-]?\d+$/u;

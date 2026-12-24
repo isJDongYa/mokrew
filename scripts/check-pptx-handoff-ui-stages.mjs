@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // Run isolated Mokrew UI sequences or re-audit already captured files.
 // Usage: MOKREW_TEST1_DIR=... MOKREW_DOCUMENT_TREE=... node <script> <new-output-dir>
 //        node <script> <capture-root> --audit <reference-root>

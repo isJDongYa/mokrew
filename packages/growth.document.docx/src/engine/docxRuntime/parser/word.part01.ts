@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { itemAt } from '@mokrew/contracts/field-values';
 import type { CommentRange, WordPackage, ParseContext, ParseLocation, SourceNodes, SourceLocation, FieldScan, ScannedField, WordField, LegacyRevision, Revision, WordBlock, WordRun, WordRelationships, ParagraphInput, InlineLiteral } from './model.js';
 import type { AddResource, ParagraphProperties, RunProperties, CellProperties, ListAbstract, ListContext, ListInstance, ListLevel, ListPicture, StyleProperties, TableProperties, TableStyle, WordDiagnostic, WordStyle, WordTheme } from './model.js';

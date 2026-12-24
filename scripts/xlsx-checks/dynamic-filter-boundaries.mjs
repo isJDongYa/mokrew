@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { xlsxSchemaCheck } from '../xlsx-session.mjs';
 // CT_DynamicFilter, ECMA-376-1 §18.3.2.5 and ECMA-376-4 §15.4.2.1.
 // A passing suite does not decide the conflicting Strict average-filter text.

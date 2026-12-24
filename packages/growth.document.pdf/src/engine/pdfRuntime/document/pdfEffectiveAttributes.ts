@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // ISO 32000 clauses 14.7.5 and 14.8.5. Preserve raw attribute objects
 // separately. Class membership is local even when a property is inherited.
 type Attr={owner?:string;values:Record<string,unknown>;resolvedValues?:Record<string,unknown>;revision?:number;ref?:string};

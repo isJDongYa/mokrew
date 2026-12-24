@@ -1,3 +1,11 @@
+# Mokrew
+# Copyright (c) 2026 Chen Jiandong
+# SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+#
+# Licensed under the Mokrew License 1.0.
+# Free for personal, non-commercial use. Commercial use requires prior authorization.
+# Third-party materials retain their own terms.
+# https://github.com/isJDongYa/mokrew/blob/main/LICENSE
 """Check P130/P131 transforms and line stations on disk, without importing the editor."""
 from copy import deepcopy
 from math import dist

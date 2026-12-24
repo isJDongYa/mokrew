@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { createXlsxDocumentSession as open, xlsxPart, xlsxSchemaCheck, xlsxReference } from '../xlsx-session.mjs';
 // [MS-XLSX] §§2.2.4.6, 2.2.4.10, 2.4.20, 2.4.22, 2.6.33, 2.6.35.
 // Probe published declarations independently. Build mutations only on in-memory copies.

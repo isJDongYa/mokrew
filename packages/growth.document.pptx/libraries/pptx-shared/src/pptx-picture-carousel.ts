@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // All offsets use slide dimensions, the native p:animMotion path coordinate space.
 type Size = Readonly<{width: number; height: number}>;
 export const pictureCarouselSpeeds = { verySlow: 6000, slow: 4200, normal: 3000, fast: 1800 } as const;

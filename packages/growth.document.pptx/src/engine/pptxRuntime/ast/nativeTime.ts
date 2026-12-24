@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 const milliseconds = { h: 3_600_000, min: 60_000, s: 1_000, ms: 1, 'µs': .001, ns: .000001 } as const;
 
 /** Decode an MS-PPTX ST_UniversalTimeOffset, whose implicit unit is the millisecond. */

@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { prepareRuntimeAssets } from './runtime-assets.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -14,6 +24,7 @@ import { workspacePackages } from './workspace-packages.mjs';
 import { browserImportMap, browserMaterials } from './browser-materials.mjs';
 import { bundleNotice, verifyMermaid } from './third-party.mjs';
 import { stageLicenses, stagePackage } from './stage-licenses.mjs';
+import { stripHeader, withHeader } from './license-headers.mjs';
 import { metadata } from './license-policy.mjs';
 import { synchronize } from './sync-licenses.mjs';
 import { runtimeModules } from './runtime-modules.mjs';
@@ -103,24 +114,25 @@ function readStyles(directory, name) {
   const css = readFileSync(path, 'utf8');
   const { warnings } = transformSync(css, { loader: 'css', sourcefile: path });
   if (warnings.length) throw new Error(warnings.map(item => item.text).join('\n'));
-  return css;
+  return stripHeader(path, css);
 }
 
 function bundleStyles(directory, name) {
   const css = readStyles(directory, name);
-  writeFileSync(join(directory, 'dist', 'ui', name + '.js'), 'export default ' + JSON.stringify(css) + ';\n', { flag: 'wx' });
+  writeFileSync(join(directory, 'dist', 'ui', name + '.js'), withHeader(name + '.js', 'export default ' + JSON.stringify(css) + ';\n'), { flag: 'wx' });
 }
 
 function bundleWebEngine(directory, name) {
   if (!/^[a-z][a-z0-9-]+$/u.test(name)) throw new Error('无效的客户端编译入口 ' + name);
   const outfile = join(directory, 'dist', 'ui', name + '.js');
-  const { metafile } = buildSync({
-    absWorkingDir: base, entryPoints: [outfile], allowOverwrite: true,
+  const { metafile, outputFiles } = buildSync({
+    absWorkingDir: base, entryPoints: [outfile], write: false,
     outfile, bundle: true, platform: 'browser', format: 'esm', target: 'es2024',
     minify: true, metafile: true, legalComments: 'eof',
     // Only inline external libraries. Preserve the emitted links to workspace and sibling modules.
     external: ['@mokrew/*', slash(join(directory, 'dist')) + '/*'],
   });
+  writeFileSync(outfile, withHeader(outfile, outputFiles[0].text));
   rmSync(outfile + '.map', { force: true });
   const modules = new Set();
   const nodeModules = sep + 'node_modules' + sep;
@@ -148,9 +160,9 @@ function bindPlatform(name, directory) {
     const code = name === '@mokrew/growth.computer'
       ? buildSync({ absWorkingDir: dirname(path), stdin: { contents: source, sourcefile: entry, resolveDir: dirname(path) },
         platform: 'node', packages: 'external', bundle: true, format: 'esm', target: 'node24',
-        define, minifySyntax: true, write: false }).outputFiles[0].text
+        define, minifySyntax: true, legalComments: 'inline', write: false }).outputFiles[0].text
       : transformSync(source, { format: 'esm', target: 'node24', define, minifySyntax: true, treeShaking: true }).code;
-    writeFileSync(path, code);
+    writeFileSync(path, withHeader(path, code));
     rmSync(path + '.map', { force: true });
   }
   if (name === '@mokrew/growth.computer') for (const entry of ['wayland.js', 'wayland.js.map']) {
@@ -272,7 +284,7 @@ try {
   write('package.json', JSON.stringify({ name: root.name, version: root.version, ...metadata(root), private: true, type: 'module', main: assembly.launchers.desktop ? 'desktop.js' : 'cli.js',
     engines: root.engines, bin: Object.fromEntries(Object.entries(root.bin).map(([name, path]) => [name, './' + basename(path)])) }, null, 2) + '\n');
   for (const name of ['cli', 'desktop'].filter(name => assembly.launchers[name])) {
-    write(name + '.js', [
+    write(name + '.js', withHeader(name + '.js', [
       '#!/usr/bin/env node',
       "import { pathToFileURL } from 'node:url';",
       'try {',
@@ -284,7 +296,7 @@ try {
       '  process.exitCode = 1;',
       '}',
       '',
-    ].join('\n'));
+    ].join('\n')));
   }
   const { componentDeclaration, componentEntries } = await import('@mokrew/growth/manifest');
   const components = [];
@@ -408,7 +420,7 @@ try {
       throw error;
     }
   } finally { rmSync(previous, { recursive: true, force: true, maxRetries: 5 }) }
-  if (assembly.output === 'tree') writeFileSync(join(dist, 'cli.js'), "#!/usr/bin/env node\nimport './tree/cli.js';\n", { mode: 0o755 });
+  if (assembly.output === 'tree') writeFileSync(join(dist, 'cli.js'), withHeader('cli.js', "#!/usr/bin/env node\nimport './tree/cli.js';\n"), { mode: 0o755 });
   if (assembly.output === 'tree') rmSync(join(dist, 'tui.js'), { force: true });
   console.log('Built ' + compiled.size + ' packages and locked ' + components.length + ' components in dist/' + assembly.output + '.');
 } finally { if (existsSync(stage)) rmSync(stage, { recursive: true, force: true }) }

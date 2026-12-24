@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -5,9 +15,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { NtExecutable, NtExecutableResource, Resource } from 'resedit';
-import { iconPng, macIcon } from '../scripts/app-icons.mjs';
+import { iconPng, macIcon, setWindowsIcon, windowsIcon } from '../scripts/app-icons.mjs';
 import { createInstaller } from '../scripts/release-installers.mjs';
 import { fileAssociations } from '../scripts/file-associations.mjs';
+import { checkHeader, nativeNotice, stripHeader } from '../scripts/license-headers.mjs';
 import { cliNames } from '../scripts/cli-registration.mjs';
 
 const version = '0.5.0';
@@ -25,6 +36,8 @@ function sample(t, platform, formats) {
     ...(platform === 'linux' ? ['chrome-sandbox', 'mokrew'] : ['mokrew.exe'])]) {
     writeFileSync(join(app, file), 'fixture', { mode: 0o755 });
   }
+  mkdirSync(join(app, 'resources/app'), { recursive: true });
+  for (const file of ['NOTICE', 'LICENSE']) writeFileSync(join(app, 'resources/app', file), file + '\n');
   return { app, stage, version, target: { platform, arch: 'x64' }, associations: fileAssociations({ browser: true, formats }) };
 }
 
@@ -48,6 +61,23 @@ test('macOS app icon includes standard and Retina renditions', { skip: process.p
   }
 });
 
+test('Windows application resources keep the original copyright alongside Mokrew', t => {
+  const { app } = sample(t, 'win32', []);
+  const file = join(app, 'mokrew.exe');
+  const image = NtExecutable.createEmpty();
+  const resources = NtExecutableResource.from(image);
+  const lang = { lang: 1033, codepage: 1200 };
+  Resource.IconGroupEntry.replaceIconsForResource(resources.entries, 1, lang.lang, [windowsIcon().icons[0].data]);
+  Resource.VersionInfo.create(lang.lang, {}, [{ ...lang, values: { LegalCopyright: 'Upstream' } }])
+    .outputToResourceEntries(resources.entries);
+  resources.outputResource(image);
+  writeFileSync(file, Buffer.from(image.generate()));
+  setWindowsIcon(file);
+  const installed = NtExecutableResource.from(NtExecutable.from(readFileSync(file)));
+  const [info] = Resource.VersionInfo.fromEntries(installed.entries);
+  assert.equal(info.getStringValues(lang).LegalCopyright, nativeNotice + ' Upstream');
+});
+
 test('NSIS compiles per-installation associations, update and removal with a spaced build path', {
   skip: !hasTool(process.env.MOKREW_MAKENSIS || 'makensis', '-VERSION'),
 }, t => {
@@ -55,6 +85,9 @@ test('NSIS compiles per-installation associations, update and removal with a spa
     const source = sample(t, 'win32', formats);
     const installer = createInstaller(source);
     const { entries } = NtExecutableResource.from(NtExecutable.from(readFileSync(installer)));
+    const [versionInfo] = Resource.VersionInfo.fromEntries(entries);
+    const [language] = versionInfo.getAllLanguagesForStringValues();
+    assert.equal(versionInfo.getStringValues(language).LegalCopyright, nativeNotice);
     const [group] = Resource.IconGroupEntry.fromEntries(entries);
     const icons = group.getIconItemsFromEntries(entries);
     for (const size of [16, 20, 24, 32, 40, 48, 64, 128, 256]) {
@@ -85,6 +118,7 @@ test('Debian archive carries executable launchers, owned sandbox and only select
     assert.match(read('--contents', file), /^-rwsr-xr-x root\/root\s+.*\.\/opt\/mokrew\/chrome-sandbox$/mu);
     const root = join(source.stage, 'inspect');
     read('--extract', file, root);
+    assert.equal(readFileSync(join(root, 'usr/share/doc/mokrew/copyright'), 'utf8'), 'NOTICE\n\nLICENSE\n');
     const desktop = readFileSync(join(root, 'usr/share/applications/mokrew.desktop'), 'utf8');
     assert.ok(desktop.includes('Exec=/opt/mokrew/mokrew -- %F\n'));
     assert.match(desktop, /^Icon=mokrew$/mu);
@@ -96,7 +130,8 @@ test('Debian archive carries executable launchers, owned sandbox and only select
     assert.equal(desktop.includes('application/pdf;'), formats.includes('pdf'));
     for (const name of cliNames) {
       const launcher = readFileSync(join(root, 'usr/bin', name), 'utf8');
-      assert.equal(launcher, '#!/bin/sh\nexec /opt/mokrew/bin/' + name + ' "$@"\n');
+      checkHeader('cli.sh', launcher);
+      assert.equal(stripHeader('cli.sh', launcher), '#!/bin/sh\nexec /opt/mokrew/bin/' + name + ' "$@"\n');
     }
   }
 });

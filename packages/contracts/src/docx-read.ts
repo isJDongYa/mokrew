@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 export const docxObjectScopes = ['charts', 'controls', 'styles', 'diagrams', 'comments', 'fields', 'bibliography'] as const;
 export const docxReadScopes = ['overview', 'outline', 'body', 'section', 'paragraph', 'table', 'cell', 'search', 'package',
   ...docxObjectScopes, 'stories', 'bookmarks', 'drawings', 'equations', 'revisions', 'resources', 'fonts', 'digest', 'page', 'selection', 'readingOrder'] as const;

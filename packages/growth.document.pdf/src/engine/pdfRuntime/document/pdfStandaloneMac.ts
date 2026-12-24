@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isPdfDict, type PdfDictValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { BaseBlock, Primitive, Constructed, Integer, ObjectIdentifier, OctetString, Sequence, Set as DerSet, fromBER } from 'asn1js';

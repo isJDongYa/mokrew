@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { hasOoxmlZipSignature, readOoxmlArchive, readOoxmlArchiveSteps, withOoxmlReadBudget, withOoxmlReadBudgetAsync, type OoxmlReadLimits } from '@mokrew/document/opc/opc/package';
 import type { PhysicalEntry } from '../presentation/packageInspection.js';
 import { inspectPptxPackageSteps } from '../presentation/package.js';

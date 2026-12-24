@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 export const matrixFormulaFixtures = ['xlsx-42-matrix-formula-results.xlsx'];
 export const matrixFormulaCases = [
   [127, 'INDEX(FREQUENCY({79,85,78,85,50,81,95,88,97},{70,79,89}),3,1)', 4],

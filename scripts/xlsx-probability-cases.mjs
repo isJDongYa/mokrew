@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 const densities = [
   ['V055', [['BETADIST(0.5,1,2)', .75], ['BETADIST(0.5,1,2,-4.5,7.3)', .66791152, 5e-9], ['BETADIST(0.5,1,2,,2.3)', .387523629, 5e-10]]],
   // The closed form for BETA(1,2) is 1-sqrt(1-p). The three V056 print values do not meet the numeric acceptance tolerance.

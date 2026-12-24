@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { choice, flag, list, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { fuzzyName } from '@mokrew/contracts/paths';
 import type { PathSuggestions } from '@mokrew/contracts/paths';

@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // Worksheet gallery order is stable across insertion, editing and keyboard navigation.
 export type ShapeTile = { index:number; label:string; english:string; geometry:string; marker?:'line'|'arrow'|'double' };
 export const worksheetShapeGroups:{caption:readonly [string,string];items:ShapeTile[]}[]=[

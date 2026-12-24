@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 // Run from the worktree using node_modules/.bin/electron scripts/check-xlsx-ranges-ui.mjs.
 // Load both the model and the controls from MOKREW_DOCUMENT_TREE. The renderer
 // can only request workbook views and submit commands to the test process.

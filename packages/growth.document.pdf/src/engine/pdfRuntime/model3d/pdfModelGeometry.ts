@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { itemAt, object, numbers, isList } from '@mokrew/contracts/field-values';
 // Geometry-only preview for local glTF 2.0 and STEP polyline artwork.

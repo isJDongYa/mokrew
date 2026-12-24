@@ -1,3 +1,13 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
 import {strFromU8,strToU8} from 'fflate';
 export const files=['docx-73-south-reach-cell-border-priorities.docx'];
 const stroke=(side,color,style='single',size=12)=>'<w:'+side+' w:val="'+style+'"'+(color?' w:sz="'+size+'" w:color="'+color+'"':'')+'/>';
