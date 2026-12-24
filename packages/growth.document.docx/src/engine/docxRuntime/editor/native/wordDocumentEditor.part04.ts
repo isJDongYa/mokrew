@@ -881,7 +881,7 @@ function trackedAnchors(paragraph: OoxmlXmlElement, oldNodes: Iterable<OoxmlXmlN
 // Split the source before wrapping deleted text. Splitting a finished
 // w:del or w:ins would duplicate its revision ID and swallow inner anchors.
 function anchoredSegments(context: WordAstContext, nodes: OoxmlXmlNode[], markers: ReturnType<typeof trackedAnchors>, start: number, wrap = (segment: OoxmlXmlNode[]) => segment) {
-    const result = [];
+    const result: OoxmlXmlElement['children'][number][] = [];
     for (const {offset,node} of markers) {
         const split = splitWordChildrenAtOffset(context, nodes, offset - start);
         result.push(...wrap(split.before),node);

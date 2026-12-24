@@ -63,7 +63,7 @@ function bookmarkCaption(context: WordAstContext, paragraph: OoxmlXmlElement, bo
     const allNames = new Set(existing.map(node => getOoxmlAttribute(node, context.wordNamespace, 'name')?.toLowerCase()));
     const ids = new Set([...existing, ...findOoxmlElements(context.root, context.wordNamespace, 'bookmarkEnd')]
         .map(node => getOoxmlAttribute(node, context.wordNamespace, 'id')));
-    let name;
+    let name: string;
     do { name = '_RefCaption' + randomWordId(); } while (allNames.has(name.toLowerCase()));
     const id = nextNumericId(ids, 0);
     if (bounds && 'from' in bounds) {

@@ -85,7 +85,7 @@ export function mountSlidePathPoints(app: Workbench, node: HTMLElement, vector: 
     const screen = (point: Point) => mapping && new DOMPoint(point.x, point.y).matrixTransform(mapping);
     const chosen = vertex && screen(vertex);
     const visible: DOMPoint[] = chosen ? [chosen] : [];
-    const lines = [];
+    const lines: SVGLineElement[] = [];
     const available = new Set<string>();
     if (path && vertex) for (const tangent of linkageFor(path, vertex)) {
       const at = screen(tangent);

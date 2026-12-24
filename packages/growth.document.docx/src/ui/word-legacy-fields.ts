@@ -64,7 +64,7 @@ export function wordLegacyFormTool(tools: OfficeTools, bodyFields: Fields[], edi
       text.value = isText ? value || stringValue(data.defaultValue) : '';
       const validate = () => {
         const stale = !isText && (!choice!.selectedOptions.length || choice!.selectedOptions[0]!.disabled);
-        const notes = [];
+        const notes: string[] = [];
         if (stale) notes.push(tools.label(['请重新选择有效项','Select an available entry']));
         if (isText && data.inputType==='number') notes.push(tools.label(['数字','Number']));
         if (isText && data.inputType==='date') notes.push('YYYY-MM-DD');

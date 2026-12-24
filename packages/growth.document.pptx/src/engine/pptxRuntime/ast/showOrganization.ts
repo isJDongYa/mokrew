@@ -99,7 +99,7 @@ function editSections(ast: PresentationSnapshot, command: PresentationEdit) {
     assertUniqueName(sections, name, 'section');
     let after = [...sections];
     let position = sections.length;
-    let slideIds;
+    let slideIds: string[];
     if (command.startSlideId !== undefined) {
       if (command.slideIds !== undefined) throw new TypeError('PPTX section creation accepts one slide range');
       const slides = ast.presentation.slides.map(({ id }: { id: string }) => id);

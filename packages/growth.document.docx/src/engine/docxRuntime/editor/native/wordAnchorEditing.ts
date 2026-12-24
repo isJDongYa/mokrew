@@ -51,7 +51,7 @@ function patchWordDrawingWrap(placement: OoxmlXmlElement, command: import('../..
     if (patch === undefined) continue;
     if (!patch || typeof patch !== 'object' || !Object.keys(patch).length || Object.keys(patch).some(k=>!wrapKeys.some(key=>key===k)))
       throw new TypeError('Invalid DOCX drawing ' + field);
-    let effect;
+    let effect: OoxmlXmlElement | undefined;
     if (field === 'effect') {
       effect = (wrap && childOoxmlElements(wrap, wp, 'effectExtent')[0]) ?? childOoxmlElements(placement, wp, 'effectExtent')[0];
       if (!effect) {

@@ -242,7 +242,7 @@ function mountWordGrammar(signal: AbortSignal, getParagraph: (id: string) => Fie
           const data = sample(id);
           if (!data) return [];
           if (!cache.has(data.key)) {
-            const group = needed.get(data.locale) ?? new Map();
+            const group = needed.get(data.locale) ?? new Map<string,string>();
             group.set(data.key, data.value);
             needed.set(data.locale, group);
           }

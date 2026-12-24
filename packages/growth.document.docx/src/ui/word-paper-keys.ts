@@ -212,7 +212,7 @@ export function bindWordPaperKeys(host: SelectionHost, selection: ReturnType<typ
       const wordParagraph = object.closest<HTMLElement>('[data-paragraph]');
       const paragraphId = wordParagraph?.dataset.paragraph;
       const offset = wordParagraph && object.parentNode
-        ? wordSourceOffset(wordParagraph, { node: object.parentNode, offset: Array.prototype.indexOf.call(object.parentNode.childNodes, object) }) : 0;
+        ? wordSourceOffset(wordParagraph, { node: object.parentNode, offset: Array.from(object.parentNode.childNodes).findIndex(child => child === object) }) : 0;
       const caret = paragraphId ? wordParagraphSelection(paragraphId, offset, offset) : undefined;
       const edit = { kind: 'word.deleteMath', mathId };
       if (caret) app.act(() => host.applySelection(edit, caret, caret));

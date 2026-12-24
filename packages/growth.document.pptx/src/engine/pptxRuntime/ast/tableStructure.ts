@@ -57,7 +57,7 @@ export function editPptxAstTableStructure(ast: PresentationSnapshot, command: Pr
   let columns = command.kind!.endsWith('TableColumn') ? identifyTracks(previousTable.columns) : [...previousTable.columns];
   let ranges: TableRange[] = mergeRanges;
   let structuralChange: TableChange;
-  let mergedText;
+  let mergedText: Readonly<{ row: number; column: number; donors: readonly Readonly<{ row: number; column: number }>[] }> | undefined;
 
   if (command.kind === 'presentation.moveTableRow' || command.kind === 'presentation.duplicateTableRow') {
     const copying = command.kind === 'presentation.duplicateTableRow';
@@ -429,7 +429,7 @@ function tableMergeRanges(table: PresentationTable) {
     || table.rows.some(row => row.cells.length !== table.columns.length)) {
     throw new Error('PPTX table grid and row cell counts are inconsistent');
   }
-  const ranges = [];
+  const ranges: { top: number; left: number; height: number; width: number; origin: PresentationCell }[] = [];
   for (let row = 0; row < table.rows.length; row += 1) {
     for (let column = 0; column < table.columns.length; column += 1) {
       const cell = tableItem(tableItem(table.rows,row).cells,column);

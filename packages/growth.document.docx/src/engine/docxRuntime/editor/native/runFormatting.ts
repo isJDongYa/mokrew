@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isList, object as parseFields } from '@mokrew/contracts/field-values';
 import type { WordRunPatch, WordDirectRunPatch } from '../../wordCommandInputs.js';
 import type { WordAstContext } from '../../wordTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
@@ -94,11 +94,15 @@ export function validateWordRunFormat(format: WordRunPatch | undefined, allowCha
     }
 }
 
-function validEastAsianLayout(value: WordRunPatch[keyof WordRunPatch]) {
-    return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length
-        && Object.entries({...value}).every(([property, setting]) => Object.hasOwn(eastAsianToggles, property) && typeof setting === 'boolean'
+function validEastAsianLayout(input: WordRunPatch[keyof WordRunPatch]) {
+    const value = parseFields(input);
+    const properties = Object.keys(value);
+    return properties.length > 0 && properties.every(property => {
+        const setting = value[property];
+        return Object.hasOwn(eastAsianToggles, property) && typeof setting === 'boolean'
             || property === 'combineBrackets' && typeof setting==='string' && eastAsianBrackets.has(setting)
-            || property === 'id' && Number.isSafeInteger(setting));
+            || property === 'id' && Number.isSafeInteger(setting);
+    });
 }
 
 function validLanguage(value: string) {
@@ -118,7 +122,7 @@ function unambiguousRunProperties(context: WordAstContext, run: OoxmlXmlElement,
     if (properties.length > 1) fail('');
     const direct = properties[0];
     if (!direct) return;
-    const seen = new Set();
+    const seen = new Set<string>();
     for (const { name } of childOoxmlElements(direct)) {
         const { namespaceUri, localName } = name;
         const prefix = namespaceUri === context.wordNamespace ? 'w'
@@ -320,7 +324,7 @@ function patchGlyphEffect(context: RunContext, properties: OoxmlXmlElement, name
         Object.entries(attrs).map(([key,value])=>({name:w14(key),value:String(value)})),children);
     const rgb = (color: string,transparency=0) => make('srgbClr',{val:normalizeColor(color)},
         transparency?[make('alpha',{val:Math.round((100-transparency)*1000)})]:[]);
-    let child;
+    let child: OoxmlXmlElement;
     if (name==='ligatures' && typeof effect==='string') {
         if (existing) {
             setOoxmlAttribute(existing,w14('val'),effect);

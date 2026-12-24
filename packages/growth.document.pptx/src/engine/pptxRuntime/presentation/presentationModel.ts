@@ -236,7 +236,7 @@ export function* parsePptxPresentationModelSteps(entries: OoxmlArchiveEntries, a
   // Workbook ASTs are deeply immutable. Scope reuse to one parse and the
   // original part path so that a later revision never inherits a stale book.
   const drawingParts: SlideInput['drawingParts'] = { chartWorkbooks: new Map(), diagrams: new Map() };
-  const slides = [];
+  const slides: ReturnType<typeof parseSlide>[] = [];
   for (const [index, record] of parts.slides.entries()) {
     if (selectedSlideIds && !selectedSlideIds.has(record.id)) continue;
     yield;
@@ -531,7 +531,7 @@ function resolveSlidePlaceholders(elements: readonly PresentationDrawing[], layo
 
 function inheritedSlideElements(layout: DesignPart | undefined, master: DesignPart | undefined, showMasterShapes: boolean) {
   const layoutElements = layout?.elements ?? [];
-  const inherited = [];
+  const inherited: (PresentationDrawing & {inheritedFrom: 'master' | 'layout'})[] = [];
   if (showMasterShapes && layout?.showMasterShapes !== false) {
     for (const element of master?.elements ?? []) {
       if (!element.placeholder) inherited.push(Object.freeze({ ...element, inheritedFrom: 'master' }));

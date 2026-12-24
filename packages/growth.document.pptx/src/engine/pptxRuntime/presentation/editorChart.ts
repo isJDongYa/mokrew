@@ -341,7 +341,7 @@ export function replaceChartCache(reference: OoxmlXmlElement | undefined, values
 }
 
 export function chartCacheElement(localName: string, values: readonly (number | string)[], dataKind: string, prefix: string, namespace: string) {
-  const children = [];
+  const children: OoxmlXmlElement[] = [];
   if (dataKind === 'number') children.push(ooxmlElement(ooxmlName(prefix, 'formatCode', namespace), [], [{ kind: 'text', value: 'General' }]));
   children.push(ooxmlElement(ooxmlName(prefix, 'ptCount', namespace), [{ name: ooxmlName('', 'val', ''), value: String(values.length) }]));
   children.push(...values.flatMap((value, index) => value === '' && dataKind === 'number' ? [] : ooxmlElement(ooxmlName(prefix, 'pt', namespace), [

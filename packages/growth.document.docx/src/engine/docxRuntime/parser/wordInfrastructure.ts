@@ -129,7 +129,7 @@ export function parseWordDocumentSettings(partPath: string, root: OoxmlXmlElemen
     const protection = directChild(root, 'documentProtection');
     const writeProtection = directChild(root, 'writeProtection');
     const mailMerge = directChild(root, 'mailMerge');
-    const diagnostics = [];
+    const diagnostics: { source?: string; part: string; code: string; role?:string; id?:string }[] = [];
     if (zoom && !zoomValid) diagnostics.push({ part: partPath, code: zoomToken === undefined
         ? 'missing-zoom-percent' : 'invalid-zoom-percent', ...optional('source', zoomToken) });
     // These are references, not preview resources. In particular the XSL
@@ -346,7 +346,7 @@ export function parseWordFontTable(root: OoxmlXmlElement, relationships: Readonl
         const characterSet=child('charset');
         const strict=ns===OOXML_NAMESPACE.strictWordprocessingml;
         if(strict&&attr(characterSet,'val')!==undefined)issue('font-charset-val-in-strict');
-        const slots=new Set();
+        const slots=new Set<string>();
         const embeddings=children.flatMap(element=>{
             const style=fontSlots.get(element.name.localName);
             if(!style)return [];

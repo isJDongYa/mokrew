@@ -67,7 +67,7 @@ const formulas:Record<string,Group[]>={
   括号:[
     ['方括号',['()','[]','{}','⟨⟩','⌊⌋','⌈⌉','||','‖‖','[)','(]','⟦⟧'].map(pair)],
     ['带分隔符的方括号',['()','[]','{}','⟨⟩'].flatMap(pair=>[2,3].map(n=>{
-      const text=pair[0]+Array(n).fill('□').join('|')+pair[1];return tile(text,text,fence(pair[0]!,pair[1]!,...Array(n).fill('')));
+      const text=pair[0]+Array<string>(n).fill('□').join('|')+pair[1];return tile(text,text,fence(pair[0]!,pair[1]!,...Array<string>(n).fill('')));
     }))],
     ['单方括号',[...'([{⟨)]}⟩'].map((s,i)=>tile('单'+s,i<4?s+'□':'□'+s,fence(i<4?s:'',i<4?'':s)))],
   ],

@@ -32,7 +32,7 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordC
         getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId')?.toUpperCase()));
     ensureIgnorableNamespace(context.root, 'w14', OOXML_NAMESPACE.word2010);
     const idFor = () => {
-        let id;
+        let id: string;
         do { id = randomWordId(); } while (paragraphUids.has(id));
         paragraphUids.add(id);
         return id;
@@ -41,7 +41,7 @@ export function writeWordHeadingContents(context: WordAstContext, command: WordC
         const attached = source.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && isWord(node, 'bookmarkStart')
             && /^_toc[a-z0-9_]+$/iu.test(getOoxmlAttribute(node, context.wordNamespace, 'name') ?? ''));
         if (attached) return getOoxmlAttribute(attached, context.wordNamespace, 'name');
-        let name;
+        let name: string;
         do { name = '_Toc' + randomWordId(); } while (occupiedNames.has(name.toLowerCase()));
         occupiedNames.add(name.toLowerCase());
         const numericId = nextNumericId(occupiedIds, 0);

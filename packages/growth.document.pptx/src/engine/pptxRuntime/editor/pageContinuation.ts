@@ -19,7 +19,7 @@ type Unit = { start: number; end: number; lines: number; top: number; bottom: nu
 export function continuationPolicy(slide: PresentationSlide, shape: PresentationDrawing) {
   const timing = !!(slide.activeTiming || slide.animations?.length);
   const policy = { notes: 'repeat', timing: timing ? 'review' : 'none', section: 'inherit', otherShapes: 'repeat' };
-  const conflicts = [];
+  const conflicts: { reason: string; slideId: string; shapeId: string }[] = [];
   if (timing) conflicts.push({ reason: 'timing-targets', slideId: slide.id, shapeId: shape.id });
   if (slide.comments?.length || slide.modernComments?.length) {
     conflicts.push({ reason: 'review-anchors', slideId: slide.id, shapeId: shape.id });
@@ -80,7 +80,8 @@ export function checkConstraints(targets: readonly PlanTarget[], constraints: Pl
   const { minFontSize, minScale, maxScale, maxLines, maxHeight } = constraints;
   if ([minFontSize, minScale, maxScale, maxLines, maxHeight].some(n => n !== undefined && (!Number.isFinite(n) || n <= 0))
       || minScale !== undefined && minScale > 1 || maxScale !== undefined && minScale !== undefined && maxScale < minScale || maxLines !== undefined && !Number.isInteger(maxLines)) throw new RangeError('排版约束值无效。');
-  const conflicts = [];
+  const conflicts: { reason: string; measured: LayoutBox | undefined; alternatives: string[]; slideId: string;
+    shapeId: string; type: string; slotIndex?: number }[] = [];
   for (const target of targets) {
     if (target.type !== 'shape') continue;
     const found = layout.changes.find(item => item.slideId === target.slideId &&

@@ -365,7 +365,8 @@ function showTableShift(tools:OfficeTools,target:WordSelection,anchor:HTMLElemen
 }
 
 function cellAlignmentChoices(tableId:unknown,cells:Fields[],enabled:boolean) {
-  const result=[];
+  const result: { caption: Caption; vertical: 'top' | 'center' | 'bottom'; glyph: string; selected: boolean; command?: {
+    kind:string; commands: Fields[] } }[]=[];
   const paragraphs=cells.flatMap(cell=>records(cell.blocks).filter(p=>p.type==='paragraph'));
   for (const [v,zhV] of [['top','顶端'],['center','垂直居中'],['bottom','底端']] as const) {
     for (const [h,zhH] of [['left','左对齐'],['center','居中'],['right','右对齐']] as const) {

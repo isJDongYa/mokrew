@@ -31,8 +31,8 @@ export function editPptxTransitionSound(ast: PresentationSnapshot, command: Pres
     return undefined;
   }
 
-  let replacement;
-  let asset;
+  let replacement: OoxmlXmlElement | undefined;
+  let asset: Readonly<{ partPath: string; dataBase64: string; mimeType: "audio/wav" }> | undefined;
   let relationships: OoxmlPackageRelationship[] = [];
   if (action?.kind === 'start') {
     ({ asset, relationships, replacement } = startSound(ast, slide, previous, action));

@@ -164,7 +164,7 @@ export function applyWordDocumentCommand(entries: OoxmlDraftEntries, command: Wo
         ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
     const trackChanges = wordTrackChangesEnabled(partChanges, partPath);
     const selectors = trackChanges ? undefined : editTableSelectors(context as Parameters<typeof editTableSelectors>[0], command as Parameters<typeof editTableSelectors>[1]);
-    let split;
+    let split: void | OoxmlXmlElement = undefined;
     if (isWordShapeGroupCommand(command)) {
         if (trackChanges) throw new Error('请先关闭修订再组合图形');
         writeWordShapeGrouping(context as Parameters<typeof writeWordShapeGrouping>[0], command);
@@ -845,8 +845,8 @@ function insertWordContentControl(entries: OoxmlDraftEntries, documentPart: stri
         used.add(id);
         return wrapWordControls(context, command, id, used);
     }
-    let kind;
-    let content;
+    let kind: OoxmlXmlElement;
+    let content: OoxmlXmlElement[] | undefined;
     if (command.multiline !== undefined && (typeof command.multiline !== 'boolean' || command.controlType !== 'text'))
         throw new TypeError('Only plain text controls have a multiLine flag');
     if (command.controlType === 'text') {
@@ -1379,7 +1379,7 @@ function updateWordContentControlValue(entries: OoxmlDraftEntries, pkg: OfficePa
     const fallback = contentControlPlaceholder(entries,pkg,mainContext,target,properties) ??
         (!storedValue && type==='date' && command.emptyPrompt && !directWordChild(properties,'placeholder')
             ? contentControlPlaceholder(entries,pkg,mainContext,target,properties,validateControlPrompt(command.emptyPrompt)) : undefined);
-    let displayValue = storedValue, checkboxFont, selectedOption = false;
+    let displayValue = storedValue, checkboxFont: string | undefined, selectedOption = false;
     if (type === 'checkbox') {
         const checked = command.checked ?? parseContentControlBoolean(command.value);
         storedValue = checked ? 'true' : 'false';
@@ -1826,7 +1826,7 @@ function resolveRepeatingSectionBinding(pkg: ReturnType<typeof officePackageFrom
 }
 
 function renumberClonedContentControls(root: OoxmlXmlElement, clone: OoxmlXmlElement): void {
-    const used = new Set();
+    const used = new Set<number>();
     let next = 1;
     for (const sdt of descendantElementsByLocalName(root, 'sdt')) {
         const id = directWordChild(directWordChild(sdt, 'sdtPr') ?? sdt, 'id');

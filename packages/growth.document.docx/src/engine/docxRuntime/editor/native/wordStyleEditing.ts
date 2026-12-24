@@ -187,7 +187,7 @@ function allocateStyleId(name: string, parts: readonly StylePart[]) {
 function checkRelations(nodes: ReadonlyMap<string, OoxmlXmlElement>, styles: Parameters<typeof effectiveWordStyleParent>[0], id: string, type: string, command: WordCommand<'word.createStyle' | 'word.updateStyle' | 'word.deleteStyle'>) {
     if (command.basedOn !== undefined && command.basedOn !== null) {
         if (!effectiveWordStyleParent(styles, id)) throw new TypeError('A DOCX parent style must have the same type');
-        const visited = new Set();
+        const visited = new Set<string>();
         for (let cursor: string | undefined = id; cursor !== undefined; cursor = effectiveWordStyleParent(styles, cursor)) {
             if (visited.has(cursor)) throw new Error('DOCX style inheritance cycle');
             visited.add(cursor);
@@ -216,7 +216,7 @@ function validateFormat(type: string, command: WordCommand<'word.createStyle' | 
             throw new TypeError('DOCX style cannot define paragraph properties');
         }
         const booleans = new Set(['bidi', 'keepWithNext', 'keepLines', 'widowControl', 'pageBreakBefore']);
-        for (const [key, value] of Object.entries(command.paragraphFormat)) {
+        for (const [key, value] of Object.entries({...command.paragraphFormat})) {
             if (!paragraphKeys.has(key)) throw new TypeError(`Unsupported DOCX style paragraph property: ${key}`);
             if (value === null) continue;
             if (key === 'alignment' && typeof value==='string' && ['left', 'right', 'center', 'justify', 'distribute', 'start', 'end'].includes(value)) continue;
@@ -330,7 +330,7 @@ export function ensureTableStyleBands(context: WordAstContext, table: OoxmlXmlEl
     if (!primary?.nodes.has(id)) return;
     const other = openStyles(context, true, false);
     const parts = other?.nodes.has(id) ? [primary, other] : [primary];
-    const pending = [];
+    const pending: ({part: StylePart; style: OoxmlXmlElement} & ReturnType<typeof defaults>[number])[] = [];
     for (const part of parts) {
         const style = part.nodes.get(id);
         if (!style) return;

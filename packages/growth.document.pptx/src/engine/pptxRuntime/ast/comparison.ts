@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { hasPptxStagedResources, readPptxResourceBytes } from './resourceBytes.js';
@@ -54,7 +54,7 @@ const text = (n: Identity) => n.text ?? n.rows?.flatMap(r => r.cells.map(c => c.
 const styleKeys = 'fontFamily resolvedFontFamily fontSize fontRoles textPaint color transparency bold italic underline strike baseline spacing language kerning capitalization';
 const semanticPaint = (value: unknown): unknown => {
   if (isList(value)) return value.map(semanticPaint);
-  if (!value || typeof value !== 'object') return value;
+  if (!isObject(value)) return value;
   const nested = 'textPaint' in value ? value.textPaint : undefined;
   const alias = ('scheme' in value ? value.scheme : undefined) ??
     (nested && typeof nested === 'object' && 'scheme' in nested ? nested.scheme : undefined);
@@ -252,7 +252,7 @@ function timing(slide: PresentationSlide) {
 type SnapshotValue = null | boolean | number | string | SnapshotValue[] | { [key:string]:SnapshotValue };
 function isSnapshotValue(value:unknown):value is SnapshotValue {
   if (value === null || typeof value === 'boolean' || typeof value === 'string' || typeof value === 'number') return true;
-  return typeof value === 'object' && Object.values(value).every(isSnapshotValue);
+  return isList(value) ? value.every(isSnapshotValue) : isObject(value) && Object.values(value).every(isSnapshotValue);
 }
 type Difference = Location & {
   kind:string; before:SnapshotValue; after:SnapshotValue;

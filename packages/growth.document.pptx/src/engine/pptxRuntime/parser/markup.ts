@@ -63,7 +63,7 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
   try {
     if (!bytes) throw new Error(`PPTX markup part is missing: ${partPath}`);
     const raw = decodeOoxmlXmlSource(bytes);
-    const attributeLocations = new WeakMap();
+    const attributeLocations: Parameters<typeof capturePptxOpaqueMarkup>[4] = new WeakMap();
     const inactive = new WeakSet<MarkupNode>();
     const choices = new WeakMap<MarkupNode, ChoiceInfo>();
     const saveInactive=inactivePptxBranches(inactive);

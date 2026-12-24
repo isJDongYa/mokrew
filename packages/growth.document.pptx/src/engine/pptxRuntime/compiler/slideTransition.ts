@@ -38,7 +38,7 @@ function planAudioRelationships(context: SlideEditContext, containers: OoxmlXmlE
   const relationships = new Map(context.slide.relationships.map((item) => [item.id, item]));
   const authored = new Map(markup.relationships.map(item => [item.id, item]));
   const assigned = new Map<string, string>();
-  const upsert = [];
+  const upsert: { id: string; type: string; targetMode: "Internal" | "External"; target: string }[] = [];
   let suffix = 1;
   for (const reference of pptxTransitionSoundReferences({ children: containers })) {
     const originalId = reference.value;

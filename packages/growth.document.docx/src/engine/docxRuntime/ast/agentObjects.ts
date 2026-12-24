@@ -24,7 +24,7 @@ type Diagram = {
   nodes: readonly { id: string; type: string }[];
   connections: readonly { type: string; sourceId: string; destinationId: string; sourceOrder?: number }[];
 };
-export type DocxAgentDrawing = { id?: string; drawingId?: string; partPath?: string; chart?: Chart; diagram?: Diagram };
+export type DocxAgentDrawing = { id?: string; resourceId?: string; drawingId?: string; partPath?: string; chart?: Chart; diagram?: Diagram };
 type Block = { id?: string; runs?: readonly { image?: DocxAgentDrawing; text?:string; fieldId?:string }[]; rows?: readonly { cells: readonly { blocks: readonly Block[] }[] }[] };
 type Control = Fields & { contentControlId: string; text: string; dataBinding?: Fields; listItems?: readonly Fields[] };
 type Style = Fields & { id: string; paragraphFormat?: Fields; runFormat?: Fields };
@@ -282,7 +282,9 @@ export function readDocxAgentObjects(word: DocxAgentObjectWord, scope: DocxObjec
         };
       });
       const end = Math.min(total, offset + limit);
-      const items = [];
+      const items: { index: number; category: ReturnType<typeof category>; value: ReturnType<typeof value>;
+        categoryLevels?: (string | number | undefined)[]; x: ReturnType<typeof x>; y: ReturnType<typeof y>;
+        bubbleSize: ReturnType<typeof size> }[] = [];
       for (let index = offset; index < end; index++) {
         items.push({ index, category: category(index), value: value(index),
           ...(levels ? { categoryLevels:levels.map(read=>read(index)) } : {}),

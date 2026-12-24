@@ -332,7 +332,8 @@ function parseModernCommentProperties(node: OoxmlXmlElement, authors: ModernComm
 }
 
 function parseModernCommentReactions(node: OoxmlXmlElement, authors: ModernCommentAuthors, label: string) {
-  const result = [];
+  const result: Readonly<{ type: string; authorId: string; authorName: string; authorInitials: string | undefined;
+    authorUserId: string; authorProviderId: string; createdAt: string }>[] = [];
   for (const reactions of modernReactionRoots(node)) {
     for (const reaction of elementChildrenInNamespace(reactions, 'rxn', PPTX_MODERN_REACTIONS_NAMESPACE)) {
       const type = reactionType(attribute(reaction, 'type'), `${label} reaction type`, Error);

@@ -59,7 +59,7 @@ export function* pptxSearchMatches(presentation: { slides: readonly Slide[] }, q
       // Literal queries are non-empty. Reuse this call's global expression
       // instead of cloning it per paragraph, preserving Unicode case folding.
       pattern.lastIndex = 0;
-      let hit;
+      let hit: RegExpExecArray | null;
       while ((hit = pattern.exec(value)) !== null) {
         const offset = hit.index;
         const length = hit[0].length;

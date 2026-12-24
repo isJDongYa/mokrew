@@ -67,7 +67,7 @@ function writeMediaShape(entries: Map<string, Uint8Array>, slideId: string, elem
   const upsert: OoxmlRelationshipMutation[] = [];
   const retire = new Set<string>();
   const displaced = new Set<string>();
-  let picture;
+  let picture: OoxmlXmlElement;
   if (edit.inserted !== undefined) {
     const shapeTree = firstDescendant(context.slideRoot, 'spTree');
     if (!shapeTree) throw new Error('PPTX slide has no native shape tree');
@@ -92,7 +92,7 @@ function writeMediaShape(entries: Map<string, Uint8Array>, slideId: string, elem
     }
   }
 
-  let previousPoster;
+  let previousPoster: string | undefined;
   if (Object.hasOwn(edit, 'poster')) {
     const blip = firstChild(firstChild(picture, 'blipFill'), 'blip');
     if (!blip) throw new Error(`PPTX media shape has no poster blip: ${element.id}`);
@@ -242,7 +242,7 @@ function writeAsset(context: SlideEditContext, assets: Readonly<Record<string, i
 
 export function discardUnreferencedPptxAssets(entries: Map<string, Uint8Array>, candidates: ReadonlySet<string>, { cleanupUnusedDefaults = false } = {}) {
   if (!candidates.size) return;
-  const referenced = new Set();
+  const referenced = new Set<string>();
   for (const set of parseOoxmlPackageModel(entries, { allowUnnamedCustomProperties: true, packIri: true }).relationshipSets) {
     for (const link of set.relationships) {
       if (link.targetMode === 'Internal' && link.resolvedTarget) {

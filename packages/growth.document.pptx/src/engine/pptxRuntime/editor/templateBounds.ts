@@ -41,7 +41,8 @@ export function checkTemplateBounds(presentation: PresentationSnapshot['presenta
     if (!fixed) throw new Error('找不到固定对象 ' + id);
     obstacles.push(extent(fixed));
   }
-  const conflicts = [];
+  const conflicts: { reason: string; bounds: Rect; safeArea: Rect; alternatives: string[]; slideId: string;
+    shapeId: string; type: string; slotIndex?: number }[] = [];
   for (const target of plan.targets) {
     const shape = nodes.get(target.shapeId);
     if (!shape) throw new Error('找不到模板对象 ' + target.shapeId);

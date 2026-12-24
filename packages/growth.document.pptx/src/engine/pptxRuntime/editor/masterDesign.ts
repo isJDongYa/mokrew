@@ -228,7 +228,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
       const bounds = command.bounds === undefined && !adding ? undefined : validateBounds(command.bounds);
       if (!bounds && type === undefined) throw new TypeError('PPTX placeholder update requires a type or bounds');
       const reserved = ast.masterDesignIdentities[layout.partPath];
-      let elements;
+      let elements: typeof layout.elements;
       let masterDesignIdentities = ast.masterDesignIdentities;
       if (adding && type) {
         const drawingIds = [...(reserved?.shapeIds ?? []), ...layout.elements.map((shape: PresentationDrawing) => shape.id)].map(Number);
@@ -247,7 +247,7 @@ export function editPptxAstMasterDesign(ast: PresentationSnapshot, command: Pres
           indices: Object.freeze([...new Set([...(reserved?.indices ?? []), index])]),
         }) });
       } else {
-        let target;
+        let target: PresentationDrawing | undefined;
         elements = updateShapeTree(layout.elements, shape => {
           if (shape.id !== command.shapeId || !shape.placeholder) return shape;
           target = shape;
@@ -309,7 +309,7 @@ export function newPptxDesignPlan(ast: PresentationSnapshot) {
     part(folder: string, stem: string) {
       const root = posix.dirname(ast.source.presentationPart);
       let suffix = 1;
-      let part;
+      let part: string;
       do { part = posix.join(root, folder, stem + suffix++ + '.xml') }
       while (reserved.has(key(part)) || reserved.has(key(relationshipPart(part))));
       parts.push(part);

@@ -58,7 +58,7 @@ export function applySlideRunStyle(segment: HTMLElement, run: Fields, defaults: 
   }
   if (typeof style.bold === 'boolean') segment.style.fontWeight = style.bold ? 'bold' : 'normal';
   if (typeof style.italic === 'boolean') segment.style.fontStyle = style.italic ? 'italic' : 'normal';
-  const decorations = [];
+  const decorations: string[] = [];
   if (style.underline && style.underline !== 'none') decorations.push('underline');
   if (style.strike === 'sngStrike' || style.strike === 'dblStrike') decorations.push('line-through');
   if (decorations.length) segment.style.textDecorationLine = decorations.join(' ');

@@ -197,7 +197,7 @@ export function wordContextMenu(event: MouseEvent, target: Element, ctx: Context
       const expectedHref = link.dataset.wordDirectLink;
       if (canChange && word.trackChanges !== true && owner && paragraphId && expectedHref && link.parentNode) {
         const offset = wordSourceOffset(owner, { node: link.parentNode,
-          offset: Array.prototype.indexOf.call(link.parentNode.childNodes, link) });
+          offset: Array.from(link.parentNode.childNodes).findIndex(child => child === link) });
         const revision = ctx.revision();
         const edit = async (href: string | null) => {
           if (ctx.revision() !== revision || !ctx.editable()) throw new Error(local(['链接位置已更改，请重新选择。', 'The link changed. Select it again.']));

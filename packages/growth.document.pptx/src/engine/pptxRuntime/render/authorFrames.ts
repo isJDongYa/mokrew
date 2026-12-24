@@ -74,7 +74,7 @@ export function createFrameProjection() {
         for (const shape of candidates) {
           const {width,height}=shape.bounds;
           if (!shape.text || !shape.textBody || !(width>0 && height>0) || page.remaining<shape.text.length) continue;
-          let box;
+          let box: ReturnType<typeof measurePptxText> | undefined;
           try {
             box=measurePptxText(context,page,{x:0,y:0,width,height},shape.textBody);
           } catch(error) {

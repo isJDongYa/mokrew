@@ -102,7 +102,7 @@ export function createDocxDocumentSession(filePath: string, input: Uint8Array, o
   signal?.throwIfAborted();
   const { entries, compressed, bytes } = readSource(input, {signal, archiveLimits:settings.archiveLimits});
   signal?.throwIfAborted();
-  let ast;
+  let ast: ReturnType<typeof parseDocxDocumentAst>;
   try { ast = parseDocxDocumentAst(entries, filePath, { signal }) }
   catch (error) {
     signal?.throwIfAborted();
@@ -330,7 +330,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
       // Run only the typed edits produced by the planner. Keep the draft private
       // until every imported reference has been validated against its new owner.
       const batch: WordCommand<'document.batch'> = { kind: 'document.batch', commands };
-      const steps = [];
+      const steps: DocxChange[] = [];
       for (const child of validateDocumentBatch(batch)) {
         const prior = working.ast.word;
         assertWordReadOnlyRangeEdit(prior, child);
@@ -579,7 +579,7 @@ function sessionFromAst(filePath: string, initialAst: WordSessionSnapshot, sourc
     const { expectedRevision, sessionId: owner, requestId, signal } = context;
     signal?.throwIfAborted();
     if (owner !== undefined && owner !== sessionId) throw Object.assign(new Error('DOCX session mismatch'), {code:'docx-session-mismatch'});
-    let digest;
+    let digest: string | undefined;
     if (requestId !== undefined) {
       if (derived || typeof requestId !== 'string' || !requestId || requestId.length > 256) throw new TypeError('Invalid DOCX request ID');
       digest = sha256Hex(Buffer.from(JSON.stringify([expectedRevision, command, context.typingGroup,context.typingCount,context.wordParagraphUpdate])));
@@ -1137,7 +1137,7 @@ function originalReviewAnchors(source: WordSessionSnapshot['word'], original: Wo
   }
   const first = near.findIndex(Boolean);
   if (first > 0) near.fill(near[first], 0, first);
-  const anchors = [];
+  const anchors: { id: string; paragraphId: string }[] = [];
   for (const change of source.revisions) {
     const pos = (change.paragraphId === undefined ? undefined : start.get(change.paragraphId)) ?? start.get(change.id);
     const paragraphId = pos !== undefined && near[pos];

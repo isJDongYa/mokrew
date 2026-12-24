@@ -345,7 +345,7 @@ function tightPictureOutline(image:HTMLImageElement|undefined|null,picture:Field
     const points=edge('left').concat(edge('right').reverse());
     return [...points,points[0]!];
   };
-  let points;
+  let points: { x: number; y: number }[] | undefined;
   try{points=measure()}catch{ /* Unavailable alpha: keep rectangular wrapping. */ }
   outlineCache.set(image,{src:image.currentSrc,key,points});
   return points;

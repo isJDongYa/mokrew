@@ -1,4 +1,4 @@
-import type { ParseContext, ParseLocation, PageStory, StoryReference, StoryPart, WordDiagnostic, ScannedField, WordField } from './model.js';
+import type { WordTable, WordParagraph, WordChunk, WordDrawing, ParseContext, ParseLocation, PageStory, StoryReference, StoryPart, WordDiagnostic, ScannedField, WordField } from './model.js';
 import type { ParagraphProperties } from './model.js';
 import type { OfficePackage, OoxmlXmlElement, OoxmlXmlNode, OoxmlXmlParent, Relationship } from '@mokrew/document/opc/ooxml/index';
 import { bindingChecksumNamespace } from '../wordBindingChecksum.js';
@@ -139,8 +139,8 @@ function onOffElement(element: OoxmlXmlElement | undefined) {
 }
 
 function parseWordBody(body: OoxmlXmlElement | undefined, relationships: ReadonlyMap<string, Relationship>, context: ParseContext) {
-    const blocks = [];
-    const ranges = [];
+    const blocks: (WordParagraph | WordTable | WordDrawing | WordChunk)[] = [];
+    const ranges: { section: OoxmlXmlElement | undefined; startBlockIndex: number; endBlockIndex: number }[] = [];
     let startBlockIndex = 0;
     let hasBodySectionProperties = false;
     for (const node of body!.children) {
@@ -207,8 +207,8 @@ function parseStoryReferences(section: OoxmlXmlElement, localName: string, relat
         ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;
     const refs = directWordChildren(section, localName);
     const variants = refs.map((node: OoxmlXmlElement) => getOoxmlAttribute(node, ns, 'type'));
-    const seen = new Set();
-    const duplicate = new Set();
+    const seen = new Set<string | undefined>();
+    const duplicate = new Set<string | undefined>();
     for (const variant of variants) {
         if (seen.has(variant)) duplicate.add(variant);
         seen.add(variant);
@@ -437,16 +437,16 @@ function parseCommentTasks(pkg: unknown, relationships: ReadonlyMap<string, Rela
             ? { ...event, undone: true }
             : event);
         let commentDurableId = taskCommentDurableId(childOoxmlElements(task).find(({ name }) => name.localName === 'Anchor'));
-        let title;
+        let title: string | undefined;
         let assignees: NonNullable<ReturnType<typeof parseTaskUser>>[] = [];
-        let startDate;
-        let dueDate;
+        let startDate: string | undefined;
+        let dueDate: string | undefined;
         let percentComplete = 0;
         let priority = 5;
         let deleted = false;
-        let createdBy;
-        let lastChangedBy;
-        let lastChangedAt;
+        let createdBy: { userId: string; userName: string; userProvider: string } | undefined;
+        let lastChangedBy: { userId: string; userName: string; userProvider: string } | undefined;
+        let lastChangedAt: string | undefined;
         for (const event of projectedEvents) {
             if ('undone' in event && event.undone || event.type === 'undo')
                 continue;
@@ -572,7 +572,7 @@ const TASK_EVENT_TYPE_BY_ELEMENT = new Map([
 ]);
 
 function resolveUndoneTaskEventIds(events: ReturnType<typeof parseCommentTaskEvent>) {
-    const undone = new Set();
+    const undone = new Set<string>();
     for (let index = events.length - 1; index >= 0; index -= 1) {
         const event = events[index];
         if (!event || undone.has(event.id) || event.type !== 'undo' || !event.targetEventId)

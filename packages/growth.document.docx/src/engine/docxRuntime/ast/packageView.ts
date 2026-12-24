@@ -74,9 +74,10 @@ function referenceReport(ast: DocxPackageView, part: string, xml?: DocxXmlPart) 
 
 type XmlNode = { kind: string; name?: { qualifiedName: string; namespaceUri: string }; children?: XmlNode[] };
 
+type OpaqueNode = { kind:'opaque-xml'; name:string; namespace:string; path:readonly number[]; sourceSpan?: { start:number; end:number } };
 function *opaqueNodes(part: DocxXmlPart) {
   const locations = docxXmlPartLocations(part);
-  function *walk(node: XmlNode, path: readonly number[]): Generator<unknown> {
+  function *walk(node: XmlNode, path: readonly number[]): Generator<OpaqueNode> {
     if (node.kind === 'element' && node.name && !knownNamespaces.has(node.name.namespaceUri)) {
       yield { kind: 'opaque-xml', name: node.name.qualifiedName, namespace: node.name.namespaceUri,
         path, sourceSpan: locations?.get(node) };
@@ -124,7 +125,7 @@ export function readDocxPackageView(ast: DocxPackageView, id: string | undefined
     ...(ast.container?.propertyParts?.core===part.path ? {
       coreProperties:ast.container.properties?.core,coreDiagnostics:ast.container.coreDiagnostics ?? [],
     } : {}) };
-  const items = [];
+  const items: OpaqueNode[] = [];
   let index = 0;
   for (const node of xml ? opaqueNodes(xml) : []) {
     if (index++ < offset) continue;

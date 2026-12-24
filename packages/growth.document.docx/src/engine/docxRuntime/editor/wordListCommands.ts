@@ -37,7 +37,7 @@ export function applyWordListCommand(ast: WordSessionSnapshot, command: WordComm
   const level = firstParagraph.numberingLevel ?? 0;
   let edits: WordNumberingChange[];
   let create:WordListInstance | undefined;
-  let restarted;
+  let restarted: DocxParagraph[] | undefined;
   if (action === 'set') {
     if (!command.listType || !['bullet', 'number', 'none'].includes(command.listType)) throw new TypeError('Unknown DOCX list type');
     if (command.listType === 'none') {

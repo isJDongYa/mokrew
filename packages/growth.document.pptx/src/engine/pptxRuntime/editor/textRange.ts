@@ -1,3 +1,4 @@
+import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
 import { isList } from '@mokrew/contracts/field-values';
 import type {
   PresentationDrawing, PresentationEdit, PresentationNamespaces, PresentationSlide,
@@ -181,7 +182,7 @@ function replaceTextRange(map: TextMap, range: Range, command: PresentationEdit,
   if (native.slice(from,to+1).some(child=>child.kind==='element' && !selected.some(run=>run.node===child)))
     throw new Error('PPTX selection contains protected markup');
   if (command.expected===command.text) return;
-  const replacement=[];
+  const replacement: OoxmlXmlElement[]=[];
   if (range.start>first.start) replacement.push(runSlice(first.node,first.content.slice(0,range.start-first.start)));
   if (command.text) {
     const inserted=runSlice(first.node,command.text);
@@ -386,7 +387,7 @@ function setParagraphProperties(map: Pick<TextMap, 'paragraphs'>, range: Range |
     if (typeof change[key] !== 'boolean') throw new TypeError('PPTX paragraph ' + key + ' must be a boolean');
     attrs.push([name, change[key] ? '1' : '0']);
   }
-  let tabs;
+  let tabs: readonly { position?: number; alignment?: string }[] | undefined;
   if ('tabStops' in change) {
     tabs = validateParagraphs([{ runs: [], tabStops: change.tabStops }])[0]?.tabStops;
     if (!tabs || tabs.some((tab) => tab.position === undefined) ||
@@ -451,7 +452,7 @@ function textToken(command: PresentationEdit, context: TextContext, template?: T
   if (values.kind === 'symbol' && [...pptxGraphemes.segment(values.text)].length !== 1) {
     throw new RangeError('A PPTX symbol must be a single displayed character');
   }
-  const attributes = [];
+  const attributes: { name: OoxmlQualifiedName; value: string }[] = [];
   if (values.kind !== 'symbol') {
     const digest = createHash('sha256').update(JSON.stringify([
       context.partPath, context.body, command.shapeId, command.range, values.text,
@@ -498,7 +499,7 @@ function paragraphBoundary(map: TextMap, range: Range, command: PresentationEdit
     }
   }
   const pPr = firstChild(parent,'pPr'), end = firstChild(parent,'endParaRPr');
-  const first = [], last = [];
+  const first: OoxmlXmlElement[] = [], last: OoxmlXmlElement[] = [];
   for (const run of row.runs) {
     if (run.end <= range.start) first.push(run.node);
     else if (run.start >= range.start) last.push(run.node);
@@ -663,7 +664,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
   const beforeMarkup = cloneOoxmlNode(body);
   const context = { inspection: { profile }, partPath: slide.partPath, body,
     slideNumber:String((ast.presentation.properties.firstSlideNumber ?? 1)+slideIndex) };
-  let links;
+  let links: typeof ast.textLinks | undefined;
   if (command.kind === 'presentation.setTextHyperlink') {
     if (element.textBody!?.paragraphs.some((p) => p.runs.some((run) => run.math || run.fieldType || run.fieldId))) {
       throw new Error('Select ordinary text without equations or fields to change a hyperlink');
@@ -682,7 +683,7 @@ export function editPptxAstTextRange(ast: PresentationSnapshot, command: Present
     resourceEntries!, paint, profile);
   const formatting = picture.prepared === style?.textPaint ? style : { ...style, textPaint: picture.prepared };
   const mathEdit = command.kind === 'presentation.setMathSlot';
-  let mathFallback;
+  let mathFallback: OoxmlXmlElement | undefined;
   let changedParagraphs = false;
   if (mathEdit) {
     const {paragraph,equation,address,expected,text} = command;

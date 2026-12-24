@@ -37,7 +37,7 @@ export function wordSourceOffset(paragraph: HTMLElement, point: Point): number {
 
 function edge(node: Node, after: boolean): Point {
   const parent = node.parentNode!;
-  return { node: parent, offset: Array.prototype.indexOf.call(parent.childNodes, node) + Number(after) };
+  return { node: parent, offset: Array.from(parent.childNodes).findIndex(child => child === node) + Number(after) };
 }
 
 export function wordInlinePictureBoundary(paragraph: HTMLElement, point: Point, offset: number): WordInlinePictureBoundary | undefined {

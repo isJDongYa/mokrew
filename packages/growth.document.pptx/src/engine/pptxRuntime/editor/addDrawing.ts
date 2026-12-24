@@ -70,7 +70,7 @@ export function addPptxAstDrawing(ast: PresentationSnapshot, command: Presentati
   const { entries, relationshipMap, contentTypes } = preparePptxTextPictures(ast, slide, sourcePart, sourceEntries, undefined, profile);
   const resources = new Set(ast.resourcePaths);
   const mimeTypes = { ...ast.resourceMimeTypes };
-  let textBody;
+  let textBody: PresentationSnapshot['textBodiesBySlide'][string]['boxes'][string] | undefined;
   const [drawing] = parsePptxShapeTree({
     entries, shapeTree: { children: [projectedMarkup] }, relationships: [...relationshipMap.values()],
     packageModel: { contentTypes, relationshipSets: ast.source.relationshipSets }, theme: slide.theme,

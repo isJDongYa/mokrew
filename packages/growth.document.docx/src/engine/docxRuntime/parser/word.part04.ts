@@ -387,7 +387,7 @@ function nextListMarker(context: ListContext, numberingId: string, level: number
         };
     }
     if (definition.format === 'none') return undefined;
-    let chapterNumber;
+    let chapterNumber: string | undefined;
     const text = definition.format === 'bullet' ? definition.levelText : definition.levelText.replace(/%([1-9])/gu, (_match: unknown, number: string) => {
         const referencedLevel = Number(number) - 1;
         if (referencedLevel > level) return '';
@@ -405,7 +405,7 @@ function nextListMarker(context: ListContext, numberingId: string, level: number
     if (!text) return undefined;
     // Build each context from the numbering definitions, including ancestors
     // omitted by a level's display pattern. Keep punctuation and numeral styles.
-    const referenceNumbers = [];
+    const referenceNumbers: string[] = [];
     if (definition.format !== 'bullet') {
         const parts: {text:string;index:number}[] = [];
         for (let index = 0; index <= level; index++) {
@@ -510,7 +510,7 @@ function directWordChildren(parent: OoxmlXmlElement | undefined, localName: stri
 }
 
 function descendantsByLocalName(parent: OoxmlXmlElement, localName: string): OoxmlXmlElement[] {
-    const output = [];
+    const output: OoxmlXmlElement[] = [];
     for (const child of parent.children) {
         if (child.kind !== 'element')
             continue;
@@ -650,7 +650,7 @@ function directVmlChildren(parent: OoxmlXmlElement, localName?: string) {
 }
 
 function topLevelVmlDrawables(parent: OoxmlXmlElement): OoxmlXmlElement[] {
-    const output = [];
+    const output: OoxmlXmlElement[] = [];
     for (const child of parent.children) {
         if (child.kind !== 'element')
             continue;

@@ -107,7 +107,7 @@ export function validatePptxPackageForSave(entries: OoxmlArchiveEntries, slideBi
 function validateRelationshipTargets(entries: OoxmlArchiveEntries, inspection: PptxPackageInspection, opening: boolean) {
   // A single resave can leave many slide-specific relationships dangling.
   // Report a bounded list, preserving the first location used by existing readers.
-  const missing = [];
+  const missing: { sourcePart: string; partPath: string; relationshipId: string; target: string; resolvedTarget: string }[] = [];
   let count = 0;
   for (const set of inspection.packageModel.relationshipSets) {
     for (const relationship of set.relationships) {

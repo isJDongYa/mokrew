@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isObject } from '@mokrew/contracts/field-values';
 import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
@@ -125,11 +125,11 @@ function editPictureFillProperties(fill: ShapePictureFill, input: NonNullable<Co
     const crop=input.crop;
     const keys={left:'l', top:'t', right:'r', bottom:'b'} as const;
     const current = {...(fill.sourceBounds ?? emptyPictureFillBounds)};
-    if (!crop || typeof crop !== 'object' || isList(crop) || !Object.keys(crop).length)
+    if (!isObject(crop) || !Object.keys(crop).length)
       throw new TypeError('PPTX picture fill crop must specify at least one edge');
     for (const [edge,value] of Object.entries(crop)) {
-      if (!Object.hasOwn(keys,edge)) throw new TypeError('Unknown PPTX picture fill crop edge');
-      current[keys[edge as keyof typeof keys]]=percent(value);
+      if (edge !== 'left' && edge !== 'top' && edge !== 'right' && edge !== 'bottom') throw new TypeError('Unknown PPTX picture fill crop edge');
+      current[keys[edge]]=percent(value);
     }
     if (current.l + current.r >= 100 || current.t + current.b >= 100)
       throw new RangeError('PPTX picture fill crop removes the whole image');

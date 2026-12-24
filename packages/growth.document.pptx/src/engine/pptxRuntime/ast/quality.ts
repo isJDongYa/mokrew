@@ -201,7 +201,7 @@ export function comparePptxQuality(before: QualitySnapshot, after: QualitySnapsh
       ratio, lowerFraction, upperFraction, count, targetSlideId };
   }
   const remaining = new Map(first.issues.items.map(issue => [key(issue), evidence(issue)]));
-  const introduced = [], changed = [];
+  const introduced: ReturnType<typeof evidence>[] = [], changed: {before: ReturnType<typeof evidence>; after: ReturnType<typeof evidence>}[] = [];
   for (const issue of last.issues.items) {
     const id = key(issue), previous = remaining.get(id), current = evidence(issue);
     remaining.delete(id);

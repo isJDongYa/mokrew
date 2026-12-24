@@ -30,7 +30,7 @@ export function normalizePptxTablePaint(command: PresentationEdit, colors: Reado
   if (command.border !== undefined) {
     const { target, line, range } = requiredObject(command.border, 'table border');
     if (typeof target !== 'string') throw new TypeError('Invalid PPTX table border target');
-    let region;
+    let region: Readonly<{ firstRow: number; lastRow: number; firstColumn: number; lastColumn: number }> | undefined;
     if (range !== undefined) {
       const {firstRow,lastRow,firstColumn,lastColumn} = requiredObject(range, 'table border range');
       if (typeof firstRow !== 'number' || typeof lastRow !== 'number' || typeof firstColumn !== 'number' || typeof lastColumn !== 'number')
@@ -65,7 +65,7 @@ export function pptxTablePaintRegion(matrix: TableMatrix, row: number, column: n
   const height = Math.max(1, origin.rowSpan ?? 1);
   const width = Math.max(1, origin.columnSpan ?? 1);
   if (row + height > matrix.length) throw new Error('PPTX table merge extends beyond available rows');
-  const cells = [];
+  const cells: { row: number; column: number; sides: string[] }[] = [];
   for (let dr = 0; dr < height; dr++) {
     for (let dc = 0; dc < width; dc++) {
       const cell = matrix[row + dr]?.[column + dc];

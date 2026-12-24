@@ -181,8 +181,8 @@ export function planPptxEdit(before: PresentationSnapshot, after: PresentationSn
   // ID and part-path checks below. Never retain the list across operations.
   const affectedSlideIds: string[] | undefined = inPlace && collectAffectedSlides ? [] : undefined;
   const previous = inPlace ? undefined : new Map(old.slides.map((s: PresentationSlide) => [s.id, s]));
-  const touched = [];
-  const ids = new Set(), paths = new Set();
+  const touched: PresentationSlide[] = [];
+  const ids = new Set<string>(), paths = new Set<string>();
   const kind = command.kind;
   const diagramPicture = kind==='presentation.replaceImage' && command.nodeId!==undefined;
   const last = after.structuralEdits !== before.structuralEdits ? after.structuralEdits.at(-1) : undefined;

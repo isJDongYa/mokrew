@@ -48,7 +48,7 @@ export function writeWordLinkedFieldCache(entries: OoxmlDraftEntries, path: stri
     if (context.wordPrefix !== 'w') ensureNamespace(run, 'w', context.wordNamespace);
     return [run];
   };
-  let removed;
+  let removed: OoxmlXmlNode[];
   if (field!.kind === 'simple') {
     removed = field!.field.children;
     if (removed.some(node => node.kind === 'element' && !isWord(node, 'r'))) throw new Error('Unsupported content in the DOCX linked field result');

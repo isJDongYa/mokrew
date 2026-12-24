@@ -47,7 +47,7 @@ function sitesOn(shape: Shape) {
 export function closestWordConnection(frame: HTMLElement, at: Position) {
   const paper = graphOn(frame);
   if (!paper) return;
-  let closest;
+  let closest: { local: Position | undefined; targetId: string; index: number; x: number; y: number; label: string } | undefined;
   let distance = 12;
   for (const node of paper.querySelectorAll<HTMLElement>('[data-word-native-shape]:not([data-word-connector]):not([hidden])')) {
     const shape = shapes.get(node);

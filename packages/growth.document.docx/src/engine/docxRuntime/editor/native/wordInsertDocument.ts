@@ -218,7 +218,7 @@ export function insertWordDocument(entries: OoxmlDraftEntries,dest: string,conte
     const prior = relationIds.get(key);
     if (prior) return prior;
     const relation=relationships.get(owner)?.find(item=>item.id===old);
-    let address;
+    let address: string;
     if(append && relation?.targetMode==='Internal' && (relation.type===rel+'/header'||relation.type===rel+'/footer')){
       address=story(relation.type.slice(rel.length+1),relation.resolvedTarget);
     } else if (ink) {

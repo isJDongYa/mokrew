@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { strings, isList } from '@mokrew/contracts/field-values';
 import { recognitionPng, type imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import { docxPolicy } from './engine/docxRuntime/compatibility/profile.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
@@ -160,8 +160,8 @@ export function create(device?: DocumentDevice, {maxUndoEntries=100, maxUndoReso
           return { ...comparison, hasRevisions };
         }
         const ids = request.ids;
-        if (!isList(ids) || !ids.length || ids.length > 10_000 || new Set(ids).size !== ids.length
-          || ids.some(id => typeof id !== 'string' || !edits.has(id))) throw new Error('请选择可以合并的 DOCX 差异');
+        if (!strings(ids) || !ids.length || ids.length > 10_000 || new Set(ids).size !== ids.length
+          || ids.some(id => !edits.has(id))) throw new Error('请选择可以合并的 DOCX 差异');
         const selected = new Set(ids);
         return { kind: 'word.applyComparisonEdits', edits: [...edits].filter(([id]) => selected.has(id)).map(([, edit]) => edit),
           revisionAuthor: request.revisionAuthor };

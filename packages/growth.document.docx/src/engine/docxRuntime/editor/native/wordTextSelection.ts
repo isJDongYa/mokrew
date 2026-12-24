@@ -77,8 +77,8 @@ function textChildren(paragraph: OoxmlXmlElement, allowAnnotations = false, pres
 function splitCommentReferenceRuns(node: OoxmlXmlNode) {
   if (node.kind !== 'element' || !isWord(node, 'r') || !directWordChild(node, 'commentReference')) return [node];
   const props = directWordChild(node, 'rPr');
-  const result = [];
-  let text = [];
+  const result: OoxmlXmlElement[] = [];
+  let text: OoxmlXmlElement['children'][number][] = [];
   const copyWith = (children: OoxmlXmlNode[]) => cloneWordElement(node, [...(props ? [cloneOoxmlNode(props)] : []), ...children]);
   for (const child of node.children) {
     if (child === props) continue;
@@ -140,7 +140,7 @@ function split(context: WordAstContext, paragraph: OoxmlXmlElement, start: numbe
   start = validatedTextOffset(start, length, 'startOffset');
   end = validatedTextOffset(end, length, 'endOffset');
   if (end < start) throw new RangeError('Word text selection ends before it begins');
-  let link;
+  let link: { node: OoxmlXmlElement; left: boolean; right: boolean } | undefined;
   if (preserveObjects || allowLinks || keepAnchors) {
     let cursor = 0;
     let fieldDepth = 0;
@@ -191,8 +191,8 @@ function split(context: WordAstContext, paragraph: OoxmlXmlElement, start: numbe
 }
 
 function keepSplitAnnotations(context: WordAstContext, range: ReturnType<typeof split>, replacing = false) {
-  const before = [];
-  const after = [];
+  const before: { node: OoxmlXmlElement; offset: number }[] = [];
+  const after: { node: OoxmlXmlElement; offset: number }[] = [];
   for (const { node, offset } of range.annotations) {
     // The end boundary of a replaced span belongs after its replacement. A split
     // or an insertion at the end of a bookmark keeps the previous boundary.
@@ -201,7 +201,7 @@ function keepSplitAnnotations(context: WordAstContext, range: ReturnType<typeof 
     else before.push({ node, offset: Math.min(offset, range.start) });
   }
   function restore(content: OoxmlXmlNode[], markers: TextMarker[]) {
-    const output = [];
+    const output: OoxmlXmlElement['children'][number][] = [];
     let previous = 0;
     for (const { node, offset } of markers) {
       const parts = splitWordChildrenAtOffset(context, content, offset - previous);
@@ -334,7 +334,7 @@ function phoneticGuide(context: WordAstContext, source: OoxmlXmlElement, props: 
   const {startOffset:start,endOffset:end}=command;
   // A reading is not a second editable interval. Address it by the complete
   // base range and leave all of its authored base runs in place.
-  let offset=0, existing;
+  let offset=0, existing: { run: OoxmlXmlElement; ruby: OoxmlXmlElement; base: OoxmlXmlElement } | undefined;
   for(const run of childOoxmlElements(source)){
     const next=offset+wordVisibleTextLength(run);
     const ruby=isWord(run,'r') && directWordChild(run,'ruby');

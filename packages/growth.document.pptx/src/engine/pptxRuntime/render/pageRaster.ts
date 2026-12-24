@@ -435,7 +435,7 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
             break;
           }
           commandsRemaining -= commands;
-          let d;
+          let d: InstanceType<typeof Path2D>;
           try { d = new Path2D(data || undefined); }
           catch { problem(target, 'invalid-geometry'); continue }
           if (path === paths[0] && data) clipPath = d;
@@ -514,7 +514,8 @@ export function* renderPageSteps(source: Source, slide: PresentationSlide, optio
   };
   // A flattened preview may omit an authored effect. Bind each such note
   // to a clamped pixel rectangle, including the painted effect footprint.
-  const appearanceCrops = [];
+  const appearanceCrops: { shapeId: string; inherited: boolean; groupPath: string[]; reason: string; coverage: string;
+    pixels: { x: number; y: number; width: number; height: number } | undefined }[] = [];
   const extents = new Map(visualExtents.map(item => [item.layer,item.polygon]));
   for (const drawing of surfaces) {
     for (const reason of ['effects','fill','text-warp','text-3d','drawing-3d','ink','reflection-transform']) {

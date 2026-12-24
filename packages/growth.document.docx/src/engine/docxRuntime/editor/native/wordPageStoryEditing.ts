@@ -76,7 +76,7 @@ export function writeWordPageStory(entries: OoxmlDraftEntries, documentPartPath:
   if (command.action === 'deletePageNumbers' && command.scope === 'document') {
     // A single part may back multiple sections or variants. Update it in
     // place exactly once so inherited stories and shared references stay linked.
-    const seen = new Set();
+    const seen = new Set<string>();
     let removed = 0;
     for (const owner of sections) for (const kind of storyKinds) for (const variant of storyTypes) {
       const ref = storyReference(owner, context, kind, variant);
@@ -240,7 +240,7 @@ function retireStoryImages(parts: WordPartChanges, path: string, root: OoxmlXmlE
   const model = parts.sourcePackage;
   const owner = model.relationshipSets.find((set) => set.sourcePart === path);
   if (!owner) return;
-  const ids = new Set();
+  const ids = new Set<string | undefined>();
   visit(root, node => {
     const { namespaceUri, localName } = node.name;
     if ((localName === 'blip' && ([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml] as readonly string[]).includes(namespaceUri))
@@ -285,7 +285,7 @@ export function writeWordSectionWatermarks(entries: OoxmlDraftEntries, documentP
     const id = reference && relationshipId(reference,context);
     return id && relationshipTargetById(context.partChanges,documentPartPath,id);
   };
-  const updated = new Set();
+  const updated = new Set<string>();
   for (const [index,section] of sections.entries()) {
     if (chosen !== undefined && index !== chosen) continue;
     const types = ['default',...((on(directWordChild(section,'titlePg')) || resolve(index,'first')) ? ['first'] : []),
@@ -423,8 +423,8 @@ function removePageNumbers(root: OoxmlXmlElement, context: WordAstContext, inspe
   const isPage = (value: string | undefined) => /^\s*PAGE(?:\s|$)/iu.test(value ?? '');
   const locked = (node: OoxmlXmlElement) => ['1','true','on'].includes(attr(node,'fldLock')!);
   function visit(parent: OoxmlXmlElement) {
-    let depth = 0, pending, instruction = '', safe = true;
-    const drop = new Set();
+    let depth = 0, pending: OoxmlXmlElement[] | undefined, instruction = '', safe = true;
+    const drop = new Set<OoxmlXmlNode>();
     for (const node of childOoxmlElements(parent)) {
       if (!depth && isWord(node,'fldSimple')) {
         if (isPage(attr(node,'instr')) && !locked(node)) { drop.add(node); removed++ }

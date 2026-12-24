@@ -146,7 +146,7 @@ export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: Presentatio
   if (!tree || !common) throw new Error('PPTX clipboard source has no drawing tree');
   // Inactive AlternateContent branches may repeat the same cNvPr id.
   // Keep the native drawing for the branch that owns the selected AST node.
-  const active = new WeakSet();
+  const active = new WeakSet<OoxmlXmlElement>();
   processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES, {
     ignorePreservation: true, onElement(source) { active.add(source); },
   });
@@ -154,11 +154,11 @@ export function capturePptxShapes(entries: OoxmlArchiveEntries, ast: Presentatio
   if (shapeIds.some(id => !available.some(shape => shapeIdentity(shape) === id))) {
     throw new Error('PPTX clipboard selection no longer contains every selected drawing');
   }
-  const copied = [];
+  const copied: OoxmlXmlElement[] = [];
   for (const node of available) {
     const id = shapeIdentity(node);
     if (!id || !requested.has(id)) continue;
-    const ancestors = [];
+    const ancestors: OoxmlXmlElement[] = [];
     let parent = findParent(slideRoot, node);
     while (parent && parent !== slideRoot) {
       ancestors.push(parent);

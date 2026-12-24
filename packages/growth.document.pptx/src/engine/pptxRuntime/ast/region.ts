@@ -100,7 +100,7 @@ export function inspectPptxRegion(slide: Slide, size: Size, value: unknown, offs
   hits.sort((a, b) => b.layer - a.layer);
   let tested = 0;
   const items = hits.slice(offset, offset + limit).map((hit, i) => {
-    const framesAbove = [];
+    const framesAbove: { shapeId: string; cellId: string | undefined; layer: number }[] = [];
     let truncated = false;
     for (let j = 0; j < offset + i; j++) {
       if (tested++ >= 100_000 || framesAbove.length >= 16) { truncated = true; break }

@@ -30,7 +30,7 @@ export function editDocumentDefaults<T extends Snapshot>(ast:T, command:{recentC
   const previous: T["presentation"] = ast.presentation;
   let recentColors = previous.recentColors, tableStyles = previous.tableStyles;
   let declaredConformance = previous.declaredConformance;
-  const changed = [];
+  const changed: string[] = [];
   if (command.recentColors === undefined && command.defaultTableStyleId === undefined && command.declaredConformance === undefined) {
     throw new TypeError('Choose at least one PPTX document default');
   }

@@ -1,3 +1,4 @@
+import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
 import { isList } from '@mokrew/contracts/field-values';
 import type { EditParagraph, TextStyle, TextSettings } from '../presentationTypes.js';
 import type { PresentationEdit, PresentationNamespaces, PresentationSlide } from '../presentationTypes.js';
@@ -350,7 +351,7 @@ function replaceTextBodyParagraphs(textBody: OoxmlXmlElement, paragraphs: readon
 }
 
 function paragraphElement(paragraph: EditParagraph, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
-  const properties = [];
+  const properties: { name: OoxmlQualifiedName; value: string }[] = [];
   if (paragraph.alignment !== undefined) properties.push({ name: ooxmlName('', 'algn', ''), value: paragraphAlignment(paragraph.alignment) });
   if (paragraph.level !== undefined) properties.push({ name: ooxmlName('', 'lvl', ''), value: String(nonnegativeInteger(paragraph.level, 'paragraph level')) });
   for (const [field, attributeName] of [['marginLeft', 'marL'], ['marginRight', 'marR'], ['indent', 'indent'], ['defaultTabSize', 'defTabSz']] as const) {
@@ -383,7 +384,7 @@ function paragraphElement(paragraph: EditParagraph, profile: Pick<PresentationNa
     tabStopListElement(paragraph.tabStops, profile),
     textCharacterPropertiesElement('defRPr', explicitParagraphFonts(paragraph), profile),
   ].filter(node => node !== undefined);
-  const children = [];
+  const children: OoxmlXmlElement[] = [];
   if (properties.length > 0 || paragraphPropertyChildren.length > 0) children.push(ooxmlElement(ooxmlName('a', 'pPr', profile.drawingml), properties, paragraphPropertyChildren));
   for (const run of paragraph.runs) {
     if (run.break === true) {
@@ -416,7 +417,7 @@ function explicitParagraphFonts({ defaultRunProperties: style, defaultRunSources
 function textCharacterPropertiesElement(localName: string, value: TextStyle | undefined, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>, { always = false, hyperlink = false } = {}) {
   if (value === undefined) return undefined;
   if (!value || typeof value !== 'object' || isList(value)) throw new TypeError(`PPTX ${localName} must be an object`);
-  const attributes = [];
+  const attributes: { name: OoxmlQualifiedName; value: string }[] = [];
   if (value.bold !== undefined) attributes.push({ name: ooxmlName('', 'b', ''), value: requiredBoolean(value.bold, `${localName}.bold`) ? '1' : '0' });
   if (value.italic !== undefined) attributes.push({ name: ooxmlName('', 'i', ''), value: requiredBoolean(value.italic, `${localName}.italic`) ? '1' : '0' });
   if (value.underline !== undefined) attributes.push({ name: ooxmlName('', 'u', ''), value: ({ none: 'none', single: 'sng', double: 'dbl', heavy: 'heavy' })[value.underline as 'none'|'single'|'double'|'heavy'] ?? (() => { throw new TypeError(`Unsupported PPTX underline: ${value.underline}`); })() });
@@ -432,7 +433,7 @@ function textCharacterPropertiesElement(localName: string, value: TextStyle | un
   }
   if (value.spacing !== undefined) attributes.push({ name: ooxmlName('', 'spc', ''), value: String(Math.round(finite(value.spacing, `${localName}.spacing`) * 100)) });
   if (value.kerning !== undefined) attributes.push({ name: ooxmlName('', 'kern', ''), value: String(Math.round(nonnegativeFinite(value.kerning, `${localName}.kerning`) * 100)) });
-  const children = [];
+  const children: OoxmlXmlElement[] = [];
   const outline = textOutlineElement(value.textOutline, profile);
   const paint = textPaintElement(value.textPaint, profile);
   if (outline) children.push(outline);
@@ -508,7 +509,7 @@ function tabStopListElement(tabStops: TextSettings['tabStops'], profile: Pick<Pr
   const alignments = { left: 'l', center: 'ctr', right: 'r', decimal: 'dec' };
   const sorted = [...tabStops].sort((left, right) => (left.position ?? 0) - (right.position ?? 0));
   return ooxmlElement(ooxmlName('a', 'tabLst', profile.drawingml), [], sorted.map((tab, index) => {
-    const attributes = [];
+    const attributes: { name: OoxmlQualifiedName; value: string }[] = [];
     if (tab.position !== undefined) attributes.push({
       name: ooxmlName('', 'pos', ''),
       value: String(textCoordinate32(tab.position, `paragraph tab stop ${index} position`)),
@@ -533,7 +534,7 @@ function highlightElement(color: string, profile: Pick<PresentationNamespaces, '
 function runHyperlinkElement(run: TextStyle, profile: Pick<PresentationNamespaces, 'drawingml' | 'presentationml' | 'relationshipAttributes'>) {
   const hyperlinkRelationshipId = run.hyperlink?.relationshipId;
   if (hyperlinkRelationshipId == null && run.action == null && run.tooltip == null) return undefined;
-  const attributes = [];
+  const attributes: { name: OoxmlQualifiedName; value: string }[] = [];
   if (hyperlinkRelationshipId != null) attributes.push(
     { name: ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), value: profile.relationshipAttributes }, {
     name: ooxmlName('r', 'id', profile.relationshipAttributes),
@@ -734,7 +735,7 @@ function solidFillElement(color: string, transparency: number | undefined, profi
   if (scheme !== undefined && !/^(?:(?:bg|dk|lt|tx)[12]|accent[1-6]|hlink|folHlink|phClr)$/u.test(scheme)) {
     throw new TypeError('Invalid DrawingML theme color');
   }
-  const srgbChildren = [];
+  const srgbChildren: OoxmlXmlElement[] = [];
   if (transparency !== undefined) {
     const value = 100 - percentageNumber(transparency, 'transparency');
     const opacity = profile.drawingml === OOXML_NAMESPACE.strictDrawingml
@@ -890,7 +891,7 @@ function validateParagraphs(value: PresentationEdit['paragraphs']) {
     for (const field of ['eastAsianLineBreak', 'latinLineBreak', 'hangingPunctuation'] as const) {
       if (paragraph[field] !== undefined) requiredBoolean(paragraph[field], `paragraph ${field}`);
     }
-    let tabStops;
+    let tabStops: { alignment?: string; position?: number }[] | undefined;
     if (paragraph.tabStops !== undefined) {
       if (!isList(paragraph.tabStops)) throw new TypeError(`PPTX paragraph ${paragraphIndex} tab stops must be an array`);
       if (paragraph.tabStops.length > 32) throw new RangeError(`PPTX paragraph ${paragraphIndex} cannot contain more than 32 tab stops`);

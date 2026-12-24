@@ -54,7 +54,7 @@ function stagePictureSources(ast: PresentationSnapshot, command: PresentationEdi
   const preserveOriginal = !insertion && command.compressionEditData === 'retain' && !!current?.pictureSources?.original;
   const sources = prepareSources(ast, id, asset, command, sourceEntries);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
-  let syntax;
+  let syntax: Readonly<OoxmlXmlElement> | undefined;
   let picture: { -readonly [K in keyof PresentationDrawing]: PresentationDrawing[K] };
   if (insertion) {
     const slot = placement!.bounds;
@@ -192,7 +192,7 @@ function prepareSources(ast: PresentationSnapshot, id: string, asset: PictureInp
       const path = part.partPath;
       if (part.contentType !== mimeType || part.bytes !== byteLength || !path.startsWith(directory+'/')) continue;
       const activeType = ast.resourceMimeTypes[path];
-      let prior;
+      let prior: Uint8Array<ArrayBufferLike> | undefined;
       if (activeType === undefined) {
         // Reimporting actual bytes can reclaim a retired source part. Its old
         // resource ID is not a read capability, and its relationship stays retired.
@@ -274,7 +274,9 @@ export function pictureReplacementEdits(ast: PresentationSnapshot, { slideId, sh
     throw new Error('无法确定替换图像的原始比例。');
   }
   const ref = { slideId, shapeId };
-  const edits = [];
+  const edits: ({ fillMode: string; slideId: string | undefined; shapeId: string | undefined; kind: string } | { crop: {
+    left: number; top: number; right: number; bottom: number }; slideId: string | undefined; shapeId: string | undefined;
+    kind: string })[] = [];
   if (image.fillMode !== 'stretch') edits.push({ kind:'presentation.setImageFillMode', ...ref, fillMode:'stretch' });
   const crop = { left:0, top:0, right:0, bottom:0 };
   const aspect = (bounds.width / bounds.height) / (naturalSize.width / naturalSize.height);

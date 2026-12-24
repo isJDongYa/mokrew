@@ -108,7 +108,8 @@ function textLeaf(source: OoxmlXmlElement, previous: DocxParagraph, command: Wor
     || /[\x00-\x1f\u00ad\u2011\ufffe\uffff]/u.test(text)
     || !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start
     || end > previous.text.length || (command.expectedLength !== undefined && command.expectedLength !== previous.text.length)) return;
-  let offset = 0, runIndex = 0, aligned = true, hit;
+  let offset = 0, runIndex = 0, aligned = true, hit: { path: number[]; result: string; unchanged: boolean;
+    runIndex: number; offset: number; limit: number } | undefined;
   for (const [i, run] of source.children.entries()) {
     if (run.kind !== 'element' || run.name.localName === 'pPr') continue;
     if (run.name.localName !== 'r') return;

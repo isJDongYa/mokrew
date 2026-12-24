@@ -19,7 +19,7 @@ export function planSourceChange(model:WordBibliography, command:Record<string,u
   if(typeof key!=='string'||typeof value!=='string'||!value.trim()||value.length>4096||/[\u0000-\u001f\ufffe\uffff]/u.test(value))
     throw new Error('Expected a nonempty bibliography value');
   const next={...original,values:{...original.values},authors:original.authors.map(person=>({...person}))};
-  let prior;
+  let prior: string | undefined;
   if(key==='Corporate'){
     prior=original.corporateAuthor;
     next.corporateAuthor=value;

@@ -91,7 +91,7 @@ function index() {
         const path = join(root,item.name);
         if (item.isDirectory()) { scan(path,depth+1); continue }
         if (!item.isFile() || !/\.(?:otf|ttf|ttc|otc)$/iu.test(item.name)) continue;
-        let fd;
+        let fd: number | undefined;
         try {
           fd = openSync(path,'r');
           const header = read(fd,0,12);
@@ -117,7 +117,7 @@ export function localFont(family:string, variant:string):Result | undefined {
   const cost = (c:Candidate) => Math.abs(c.weight-weight) + (c.italic === italic ? 0 : 1000);
   const selected = matches.reduce((best,c)=>cost(c)<cost(best)?c:best);
   const { file, face, offset } = selected;
-  let fd;
+  let fd: number | undefined;
   try {
     const stat = statSync(file);
     if (!stat.isFile() || stat.size > 256*1024*1024) return;

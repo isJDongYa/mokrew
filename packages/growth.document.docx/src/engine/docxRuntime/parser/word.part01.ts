@@ -661,7 +661,7 @@ function parseRevisionSummaries(body: OoxmlXmlElement, sourceNodes: SourceNodes,
 
 function deduplicateWordStructuralRevisionSummaries(revisions: Revision[]) {
     const structural = new Set(['row-insert', 'row-delete', 'cell-insert', 'cell-delete']);
-    const seen = new Set();
+    const seen = new Set<string>();
     return revisions.filter((revision) => {
         if (!structural.has(revision.type))
             return true;
@@ -674,8 +674,8 @@ function deduplicateWordStructuralRevisionSummaries(revisions: Revision[]) {
 }
 
 function collapseWordMoveRevisionSummaries(revisions: Revision[]) {
-    const output = [];
-    const handledMoves = new Set();
+    const output: Revision[] = [];
+    const handledMoves = new Set<string>();
     for (const revision of revisions) {
         if (!revision.moveName) {
             output.push(revision);
@@ -819,8 +819,8 @@ function parseStyles(document: OoxmlXmlDocument | undefined, themeFonts: WordThe
     const defaultParagraph = parseParagraphProperties(directWordChild(directWordChild(defaults, 'pPrDefault'), 'pPr'));
     const defaultRun = parseRunProperties(directWordChild(directWordChild(defaults, 'rPrDefault'), 'rPr'), themeFonts);
     const raw = new Map<string, WordStyle>();
-    const duplicates = new Set();
-    let defaultParagraphStyleId;
+    const duplicates = new Set<string>();
+    let defaultParagraphStyleId: string | undefined;
     for (const style of directWordChildren(root, 'style')) {
         const id = wordAttribute(style, 'styleId');
         const type = wordAttribute(style, 'type');
@@ -878,7 +878,7 @@ function parseStyles(document: OoxmlXmlDocument | undefined, themeFonts: WordThe
     const parent = (id: string) => cyclic.has(id) ? undefined : effectiveWordStyleParent(graph, id);
     const resolved = new Map<string, WordStyle>();
     for (const id of raw.keys()) {
-        const unresolved = [];
+        const unresolved: string[] = [];
         for (let current: string | undefined = id; current !== undefined && !resolved.has(current); current = parent(current)) unresolved.push(current);
         for (const current of unresolved.reverse()) {
             const own = raw.get(current);
@@ -1235,7 +1235,7 @@ function parseNumbering(document: OoxmlXmlDocument | undefined, relationships: R
             continue;
         }
         if (!abstract) diagnostics.push({code:'numbering-missing-abstract',part:partPath,id,abstractId});
-        const overrides = [];
+        const overrides: { index:number; startOverride?:number; level?:ReturnType<typeof parseNumberingLevel> }[] = [];
         for (const override of directWordChildren(num, 'lvlOverride')) {
             const index = numberingLevelIndex(override);
             if (index === undefined) continue;

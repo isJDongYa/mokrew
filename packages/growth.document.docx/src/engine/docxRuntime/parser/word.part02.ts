@@ -202,7 +202,7 @@ function parseRun(run: OoxmlXmlParent, state: InlineState, context: InlineContex
             ...(state.revision ? { revision: state.revision } : {}),
         });
     };
-    let customMarkNode;
+    let customMarkNode: OoxmlXmlElement | undefined;
     // A bracketed automatic mark is one editable object of source length two.
     // Keep its native brackets, without counting either as another note.
     const marked=run.children.length>=3 && run.children.some(child=>child.kind==='element' &&
@@ -481,7 +481,7 @@ function withoutBoxContents(node: OoxmlXmlElement): OoxmlXmlElement {
 }
 
 function parseRunImages(run: OoxmlXmlElement, relationships: ReadonlyMap<string, Relationship>, context: ParseContext, sourcePartPath = context.storyOwner ?? context.documentPart): WordDrawing[] {
-    const output = [];
+    const output: (WordDrawing & { ink?: ReturnType<typeof parseWordInkContent> })[] = [];
     const source = run;
     if (isWord(run, 'drawing') && descendantsByLocalName(run, 'txbxContent').length)
         run = withoutBoxContents(run);

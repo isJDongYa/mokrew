@@ -946,7 +946,7 @@ function deleteWordCommentTaskMetadata(documentPartPath: string, parts: WordPart
     if (!commentsIds)
         return;
     const durableIds = new Set<string>();
-    const removedParagraphs = new Set();
+    const removedParagraphs = new Set<string>();
     commentsIds.root.children = commentsIds.root.children.filter((node) => {
         if (node.kind !== 'element' || node.name.namespaceUri !== OOXML_NAMESPACE.word2016Cid || node.name.localName !== 'commentId')
             return true;
@@ -1132,7 +1132,7 @@ function taskUserAttributes(user: WordCommentTaskUserEdit): OoxmlXmlAttribute[] 
 function validateCommentTaskUser(user: WordCommentTaskUserEdit, field: string): void {
     if (!user || typeof user !== 'object')
         throw new TypeError(`DOCX comment task ${field} is required`);
-    for (const [name, value] of Object.entries(user)) {
+    for (const [name, value] of Object.entries({...user})) {
         if (typeof value !== 'string' || !value.trim() || value.length > 1_024) {
             throw new TypeError(`DOCX comment task ${field}.${name} must contain between 1 and 1,024 characters`);
         }

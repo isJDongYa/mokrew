@@ -116,7 +116,7 @@ function addDetachedDiagramParts(model: Parameters<typeof pptxRelationshipsFor>[
       } else if (type.endsWith('/image')) dependencies.add(resolvedTarget);
     }
   }
-  let previous;
+  let previous: number;
   do {
     previous = removed.size;
     for (const target of dependencies) {

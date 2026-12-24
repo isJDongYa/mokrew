@@ -205,7 +205,7 @@ function paintPalette(model: OoxmlXmlElement, drawing: OoxmlXmlElement | undefin
     const source = points.get(attribute(props,'presAssocID')) ?? view;
     const authored = firstChild(source,'spPr');
     const cached = firstChild(shape,'spPr');
-    const direct = new Set();
+    const direct = new Set<OoxmlXmlElement>();
     for (const key of ['solidFill','ln']) {
       if (firstChild(authored,key)) for (const item of allDescendants(firstChild(cached,key))) direct.add(item);
     }

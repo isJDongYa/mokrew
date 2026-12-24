@@ -104,7 +104,7 @@ export function docxClipboardFragment(ast:WordSessionSnapshot,range:unknown,reso
     paragraphs.push({runs,paragraphStyle,numberingId:block.numberingId,numberingLevel:block.numberingLevel,
       listValue:block.listMarker?.kind==='text' ? block.listMarker.fieldCounters[block.numberingLevel??0] : undefined,numberingDefinition:block.numberingDefinition});
   }
-  const marks=[];
+  const marks: { name: string; begin: number; finish: number; start: number; end: number }[]=[];
   for(const b of bookmarks){
     const begin=indices.get(b.startParagraphId),finish=indices.get(b.endParagraphId??b.startParagraphId);
     if(begin===undefined||finish===undefined||begin===0&&b.startOffset<start.offset||

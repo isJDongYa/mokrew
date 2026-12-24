@@ -447,11 +447,11 @@ function chartLabels(host: OoxmlXmlElement) {
         return data;
     };
     const dataLabels = settings(labels);
-    const points = [];
+    const points: ({ index: number; textSource?: {value: string} } & ReturnType<typeof settings>)[] = [];
     for (const item of childElements(labels, 'dLbl')) {
         if (item.name.namespaceUri !== host.name.namespaceUri) continue;
         const index = numberValue(child(item, 'idx'));
-        if (!Number.isSafeInteger(index) || index! < 0) continue;
+        if (index === undefined || !Number.isSafeInteger(index) || index < 0) continue;
         const source = child(item, 'tx');
         const value = drawingText(child(source, 'rich')) || textValue(child(child(child(source, 'strRef'), 'strCache'), 'pt'));
         points.push({ index, ...settings(item), ...(value ? { textSource: { value } } : {}) });

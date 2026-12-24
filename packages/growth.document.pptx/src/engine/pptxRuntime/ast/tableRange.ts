@@ -16,7 +16,7 @@ export function pastePptxAstTableRange(ast: PresentationSnapshot, command: Prese
     || start.column + values[0]!.length > table.columns.length) {
     throw new RangeError('PPTX pasted table range is outside the table');
   }
-  const targets = [];
+  const targets: { cell: PresentationCell; row: number; column: number; value: string }[] = [];
   for (const [rowOffset, rowValues] of values.entries()) {
     for (const [columnOffset, value] of rowValues.entries()) {
       const cell = tableItem(tableItem(table.rows,start.row + rowOffset).cells,start.column + columnOffset);

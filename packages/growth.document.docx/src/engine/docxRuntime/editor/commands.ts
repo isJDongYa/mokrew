@@ -365,7 +365,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
         throw new Error('DOCX content control content is locked');
     }
     let ancestor=control;
-    const seen=new Set();
+    const seen=new Set<typeof ancestor>();
     while (ancestor.parentContentControlId) {
       if (seen.has(ancestor)) throw new Error('Ambiguous control hierarchy');
       seen.add(ancestor);
@@ -380,7 +380,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
       throw new TypeError('DOCX comparison requires selected edits');
     }
     const changedNodeIds = new Set<string>();
-    const structuralChanges = [];
+    const structuralChanges: { kind: 'insert' | 'replace' | 'remove'; nodeId: string }[] = [];
     for (const edit of command.edits) {
       if (!edit || !['text', 'run-format', 'paragraph-format', 'insert-paragraph', 'delete-paragraph', 'move-paragraph'].includes(edit.kind)) {
         throw new TypeError('Invalid DOCX comparison edit');
@@ -413,7 +413,7 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
     let comment = comments.find(item => item.id === id);
     if (!comment) throw new Error(`DOCX comment was not found: ${id}`);
     if (command.kind === 'word.deleteComment') return reparseWordChange(ast, command, `docx:comment:${id}`, 'remove');
-    const visited = new Set();
+    const visited = new Set<string>();
     while (comment.replyToCommentId) {
       if (visited.has(comment.id)) throw new Error('DOCX comment thread contains a cycle');
       visited.add(comment.id);
@@ -956,8 +956,8 @@ export function prepareDocxCommand(ast: WordSessionSnapshot, command: WordDocume
       : undefined;
   if (!edits) return undefined;
   const blocks = ast.word.blocks;
-  const inverseCommands = [];
-  const changedNodeIds = [];
+  const inverseCommands: Readonly<{ kind: "word.setParagraph"; paragraphId: string; runs: WordRun[]; paragraphFormat: ParagraphProperties }>[] = [];
+  const changedNodeIds: string[] = [];
   for (const edit of edits) {
     const found = findParagraph(blocks, edit.paragraphId);
     if (!found) throw new Error(`DOCX paragraph was not found: ${edit.paragraphId}`);
@@ -1108,7 +1108,7 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
   let instruction = table?.instruction ?? ('TOC \\o "1-' + maxDepth + '" \\h \\z \\u');
   if (optionsDraft) {
     if (!Number.isInteger(maxDepth) || maxDepth<1 || maxDepth>9) throw new RangeError('Invalid DOCX heading level');
-    const mapping = [];
+    const mapping: (string | number)[] = [];
     for (const {styleId,level} of optionsDraft.styles ?? []) {
       const style = ast.word.styles.find(style =>style.type==='paragraph' && style.id===styleId);
       const name = style?.name ?? style?.id;
@@ -1159,7 +1159,8 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
   const sequenceWrites = sequence.length ? evaluateWordFieldResults(ast, { fieldIds: sequence.map(field => field.id) }).writes : [];
   const refreshed = new Map(sequenceWrites.map(write => [write.paragraphId + ':' + write.ordinal, write.result]));
   const results = new Map(sequence.map(field => [field.id, refreshed.get(field.paragraphId + ':' + field.ordinal)]));
-  const rows = [];
+  const rows: ({ referenced: true; text: string; level: number; page: string | undefined } | { paragraphId: string;
+    level: number; text: string; page: string | undefined })[] = [];
   const entries = new Map<string,Extract<ReturnType<typeof readWordReferenceEntry>,{kind:'contents'}>[]>();
   if(options.entryId)for(const field of ast.word.fields){
     if(field.sourcePartPath!==ast.container.documentPart)continue;
@@ -1208,7 +1209,7 @@ function editWordHeadingContents(ast: WordSessionSnapshot, command: WordCommand<
 // A field result is inline. Project only the source text and explicit run
 // formatting, never relationship IDs, drawing references or nested fields.
 function glossaryFieldRuns(entry: WordSessionSnapshot['word']['glossary'][number]|undefined, result: string) {
-  const runs = [];
+  const runs: { text: string }[] = [];
   const keys = ['fontFamily','fontSize','bold','italic','underline','strike','color','highlight','superscript','subscript'];
   for (const paragraph of entry?.blocks ?? []) {
     if (paragraph.type !== 'paragraph') return;
@@ -1526,7 +1527,7 @@ function setLastRenderedPageBreaks(ast: WordSessionSnapshot, command: WordComman
   const paragraphList = allParagraphs(ast.word.blocks);
   if (paragraphList.some(({ runs }) => runs.some(protectedPaginationRun))) return undefined;
   const requested = new Map<string,number[]>();
-  const seen = new Set();
+  const seen = new Set<string>();
   for (const item of command.breaks) {
     const paragraph = paragraphList.find(({ id }: { id: string }) => sameWordId(id, item?.paragraphId));
     if (!paragraph) throw new Error(`DOCX paragraph was not found: ${item?.paragraphId}`);
@@ -1570,7 +1571,7 @@ function protectedPaginationRun(run: WordRun) {
 }
 
 function collectLastRenderedPageBreaks(blocks: readonly DocxBlock[]) {
-  const output = [];
+  const output: Readonly<{ paragraphId: string; offset: number }>[] = [];
   for (const paragraph of allParagraphs(blocks)) {
     let offset = 0;
     for (const run of paragraph.runs) {
@@ -1584,7 +1585,7 @@ function collectLastRenderedPageBreaks(blocks: readonly DocxBlock[]) {
 function replaceText(ast: WordSessionSnapshot, command: WordCommand<'word.replaceText'>) {
   if (typeof command.search !== 'string' || command.search.length === 0) throw new TypeError('DOCX replacement search must be non-empty text');
   if (typeof command.replacement !== 'string') throw new TypeError('DOCX replacement value must be text');
-  const edits = [];
+  const edits: { paragraphId: string; runs: ReturnType<typeof distributeWordRunText> }[] = [];
   for (const paragraph of allParagraphs(ast.word.blocks)) {
     const editableRuns = paragraph.runs.filter(({ revision }) => !revision);
     const source = editableRuns.map(({ text = '' }) => text).join('');
@@ -1605,7 +1606,7 @@ function replaceText(ast: WordSessionSnapshot, command: WordCommand<'word.replac
 }
 
 function allParagraphs(blocks: readonly DocxBlock[]): DocxParagraph[] {
-  const output = [];
+  const output: DocxParagraph[] = [];
   for (const block of blocks) {
     if (block.type === 'paragraph') output.push(block);
     else if (block.type === 'table') {
@@ -1707,7 +1708,7 @@ function preserveRevisionRuns(existingRuns: readonly WordRun[], editableRuns: re
     buckets.set(editableIndex, bucket);
   }
   if (!buckets.size) return editableRuns;
-  const result = [];
+  const result: (WordTextRunEdit | WordRun | undefined)[] = [];
   for (let index = 0; index <= editableRuns.length; index += 1) {
     result.push(...(buckets.get(Math.min(index, editableRuns.length)) ?? []));
     if (index < editableRuns.length) result.push(editableRuns[index]);

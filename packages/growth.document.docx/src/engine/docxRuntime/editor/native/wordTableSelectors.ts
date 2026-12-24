@@ -54,7 +54,7 @@ function selections(context: Context, table: Element) {
     const props = child(table,'tblPr');
     const surface = mergeTableSurface(resolved.table,parseTableSurface(props!));
     const multi = context.partChanges.tableSettings?.officeSettings?.differentiateMultirowTableHeaders;
-    const controls = new Map();
+    const controls = new Map<Parameters<typeof tableRegionGrid>[0], Parameters<typeof tableRegionGrid>[0][]>();
     const {rows,rowGrids,columnCount,styledHeaders,look} = tableRegionGrid(table,child(table,'tblGrid'),resolved,surface,multi,controls);
     const [horizontal,vertical] = selectorBands(props,parents);
     for (const [index,row] of rows.entries()) {

@@ -1,3 +1,4 @@
+import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
 import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
@@ -72,7 +73,7 @@ export function applyPptxShowPropertiesEdit(entries: Map<string, Uint8Array>, co
   show.children = show.children.filter((child) => child.kind !== 'element'
     || child.name.namespaceUri !== profile.presentationml
     || !['present', 'browse', 'kiosk', 'sldAll', 'sldRg', 'custShow'].includes(child.name.localName));
-  const modeAttributes = [];
+  const modeAttributes: { name: OoxmlQualifiedName; value: string }[] = [];
   if (mode === 'browse') modeAttributes.push({
     name: ooxmlName('', 'showScrollbar', ''),
     value: requiredBoolean(command.showScrollbar, 'showScrollbar') ? '1' : '0',

@@ -115,7 +115,7 @@ function validatedWordHyperlink(value: string): string {
     if (/^\.\.?\//u.test(href)) {
         const suffix = href.replace(/^(?:\.\.\/)+|^\.\//u, '');
         for (const component of suffix.split('/')) {
-            let decoded;
+            let decoded: string;
             try { decoded = decodeURIComponent(component); } catch { throw new TypeError('Invalid DOCX file link encoding'); }
             if (!decoded || decoded === '.' || decoded === '..' || /[\\/:?#\x00-\x1f\x7f]/u.test(component)
                 || /[\\/:\x00-\x1f\x7f]/u.test(decoded))
@@ -983,7 +983,7 @@ function insertWordTableRow(context: WordAstContext, table: OoxmlXmlElement, row
     const widths = childOoxmlElements(grid).filter((element) => isWord(element, 'gridCol'))
         .map((column) => getOoxmlAttribute(column, context.wordNamespace, 'w') ?? '2400');
     const sourceRow = rows[referenceIndex];
-    const added = [];
+    const added: OoxmlXmlElement[] = [];
     for (let column = 0; column < widths.length;) {
         const previous = tableCellAtGridColumn(rows[index - 1], column, widths.length);
         const next = tableCellAtGridColumn(rows[index], column, widths.length);
@@ -1034,7 +1034,7 @@ function deleteWordTableRow(context: WordAstView, table: OoxmlXmlElement, rowInd
     const rows = wordTableMembers(table, 'tr', controls);
     // Only cells receiving the old master or losing a merge flag are written.
     // An unrelated control in either neighbouring row remains untouched.
-    const checked = new Set();
+    const checked = new Set<OoxmlXmlElement>();
     const checkNeighbour = (row: OoxmlXmlElement, cell: OoxmlXmlElement) => {
         if (!context.partChanges) return;
         if (!checked.has(row)) {
@@ -1049,7 +1049,7 @@ function deleteWordTableRow(context: WordAstView, table: OoxmlXmlElement, rowInd
     const index = validatedStructureIndex(rowIndex, rows.length, false, 'rowIndex');
     const grid = ensureWordTableGrid(context, table);
     const columns = childOoxmlElements(grid).filter(element => isWord(element, 'gridCol')).length;
-    const transferred = new Set();
+    const transferred = new Set<OoxmlXmlElement>();
     const shape = wordTableRowGrid(rows[index], columns);
     let column = shape.before;
     for (const cell of shape.cells) {

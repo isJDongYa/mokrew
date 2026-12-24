@@ -328,7 +328,7 @@ function createTrackBehaviors(context: AnimationContext, animation: AnimationBeh
   const namespace=context.inspection.profile.presentationml;
   const p=(key: string,attrs: Record<string, string | number>={},children: OoxmlXmlNode[]=[])=>ooxmlElement(ooxmlName(context.slideRoot.name.prefix,key,namespace),
     Object.entries(attrs).map(([key,value])=>({name:ooxmlName('',key,''),value:String(value)})),children);
-  const nodes=[];
+  const nodes: OoxmlXmlElement[]=[];
   const common=(key: string)=>{
     const clock=nodes.length?cloneOoxmlNode(time):time;
     if(nodes.length)setOoxmlAttribute(clock,ooxmlName('','id',''),nextId());
@@ -861,7 +861,7 @@ function splitMainAtClick(timing: OoxmlXmlElement, root: OoxmlXmlElement, sequen
 function joinAdjacentMainSequences(timing: OoxmlXmlElement | undefined) {
   const root = firstDescendant(timing,'childTnLst');
   if (!root) return;
-  let previous;
+  let previous: OoxmlXmlElement | undefined;
   const linked = new Set(descendants(timing!,'tn').map(n => attribute(n,'val')));
   for (const sequence of elementChildren(root)) {
     const list = plainNavigation(sequence);

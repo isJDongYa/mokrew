@@ -224,7 +224,7 @@ function projectionContext(ast: PresentationSnapshot, slide: PresentationSlide, 
   return {
     entries, relationshipMap: new Map(relationships.map(item => [item.id, item])),
     packageModel: { relationshipSets: ast.source.relationshipSets,
-      contentTypes: { ...ast.source.contentTypes, overrides, overrideKeys: new Map() } },
+      contentTypes: { ...ast.source.contentTypes, overrides, overrideKeys: new Map<string,string>() } },
     addResource: (part: string) => part, theme: slide.theme,
   };
 }

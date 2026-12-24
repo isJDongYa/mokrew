@@ -235,8 +235,8 @@ function parseLocationPath(expression: string): XPathStep[] {
             index += descendant ? 2 : 1;
         }
         const start = index;
-        let test, predicateStart;
-        const predicates = [];
+        let test: string | undefined, predicateStart: number | undefined;
+        const predicates: string[] = [];
         const invalid = () => new WordXmlPathError('Invalid DOCX custom XML XPath step: ' + expression.slice(start));
         let quote = '';
         while (index < expression.length) {

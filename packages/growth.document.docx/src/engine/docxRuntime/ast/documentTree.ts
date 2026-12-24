@@ -73,7 +73,7 @@ export function findParagraphLocation(blocks: Blocks, paragraphId: string | unde
   if (address === null) throw Object.assign(new Error('Ambiguous DOCX paragraph ID'),{code:'docx-ambiguous-reference'});
   if (!address) return;
   let container = blocks;
-  let tableId, rowId, cellId;
+  let tableId: string | undefined, rowId: string | undefined, cellId: string | undefined;
   for (const [t,r,c] of address.parents) {
     const table = container[t];
     if (table?.type !== 'table') return;

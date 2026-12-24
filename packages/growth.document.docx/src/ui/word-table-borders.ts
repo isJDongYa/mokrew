@@ -293,7 +293,7 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
 }
 
 function remainingEdge(edge: Edge): { from: number; to: number }[] {
-  const gaps = [];
+  const gaps: { from: number; to: number }[] = [];
   let next = edge.first;
   for (const { from, to } of edge.segments) {
     if (from > next) gaps.push({ from: next, to: from });

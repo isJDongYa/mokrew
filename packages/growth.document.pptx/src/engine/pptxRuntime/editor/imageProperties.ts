@@ -51,7 +51,7 @@ export function editPptxAstImageProperties(ast: PresentationSnapshot, command: P
   const previous = image[property];
   const changedValue = JSON.stringify(previous) !== JSON.stringify(value);
   const unlockedFrame = !image.locks?.noMove && !image.locks?.noResize;
-  let frame;
+  let frame: PresentationDrawing['bounds'] | undefined;
   if (property === 'crop' && command.frame !== undefined) {
     if (!unlockedFrame) throw new Error(`PPTX crop frame is locked for shape ${image.id}`);
     frame = localDrawingBounds(image, command.frame);

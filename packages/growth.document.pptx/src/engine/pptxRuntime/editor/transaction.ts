@@ -219,7 +219,7 @@ function visibilityPart(before: PresentationSnapshot, after: PresentationSnapsho
   if (before.source !== after.source || before.presentation.conformance !== after.presentation.conformance ||
       before.resourcePaths !== after.resourcePaths || before.retiredIdentities !== after.retiredIdentities ||
       old.length !== next.length || !Object.isFrozen(old) || !Object.isFrozen(next)) return;
-  let part;
+  let part: string | undefined;
   for (let i = 0; i < old.length; i++) {
     const previous = old[i], page = next[i];
     if (previous === page) continue;
@@ -262,7 +262,7 @@ function applyOne(working: Draft, command: PresentationEdit, options: Transactio
   if (command.kind === 'presentation.processPictures') {
     const planned = planPptxPictureBatch(working.ast, working.sourceEntries, {...command,slideId:command.slideId,shapeIds:command.shapeIds});
     let current: Draft = working;
-    const changes = [];
+    const changes: Change[] = [];
     for (const edit of planned) {
       const next = applyOne(current, edit, options);
       current = next;
@@ -275,7 +275,7 @@ function applyOne(working: Draft, command: PresentationEdit, options: Transactio
     : command.kind === 'presentation.translateShapes' ? pptxNestedShapeTranslation(working.ast, {slideId,shapeIds,deltaX,deltaY}) : undefined;
   if (moves) {
     let current: Draft = working;
-    const changes = [];
+    const changes: Change[] = [];
     for (const move of moves) {
       const next = applyOne(current, move, options);
       current = next;
@@ -285,7 +285,7 @@ function applyOne(working: Draft, command: PresentationEdit, options: Transactio
   }
   if (command.kind === 'presentation.duplicateShapes') {
     let current: Draft = working;
-    const changes = [];
+    const changes: Change[] = [];
     const placements = pptxShapeCopyPlacements(working.ast, {slideId,shapeIds,dx,dy});
     if (!command.slideId) throw new TypeError('PPTX drawing copy requires a slide ID');
     const copyPlan = planPptxDrawingCopies(working.ast, command.slideId, placements.map(item => item.shapeId));

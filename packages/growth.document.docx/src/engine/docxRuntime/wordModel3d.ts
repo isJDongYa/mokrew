@@ -88,7 +88,7 @@ function modelClips(bytes:Uint8Array) {
     }
     i+=8+length;
   }
-  let model;
+  let model: Json;
   try {
     const decoded:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes.subarray(20,20+size)));
     if (!record(decoded)) return;

@@ -131,7 +131,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       const axes = chartAxes(plotArea, plot);
       const axisIds = elementChildren(plot,'axId');
       const kind = bar ? 'barChart' : target + 'Chart';
-      const children = [];
+      const children: OoxmlXmlElement[] = [];
       if (bar) children.push(val('barDir',target === 'horizontal' ? 'bar' : 'col'));
       if (bar || target === 'line' || target === 'area') children.push(val('grouping',bar ? 'clustered' : 'standard'));
       if (target === 'radar') children.push(val('radarStyle','standard'));
@@ -280,7 +280,7 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
     }
     case 'chartElementPosition': {
       const { element, position } = edit;
-      let target;
+      let target: OoxmlXmlElement | undefined;
       let before = TITLE_LAYOUT_BEFORE;
       switch (element.kind) {
         case 'title': target = firstChild(chart, 'title'); break;

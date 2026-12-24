@@ -245,7 +245,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
           : ['Arial','Liberation Sans','DejaVu Sans','Arial Unicode MS','Apple Symbols','Noto Sans Symbols 2'];
         const candidates = [requested,...(/\p{Extended_Pictographic}/u.test(text) ?
           ['Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji'] : []),...common];
-        let unverified;
+        let unverified: string | undefined;
         family = 'sans-serif';
         for (const name of candidates) {
           if (!page.typefaces.has(name)) continue;

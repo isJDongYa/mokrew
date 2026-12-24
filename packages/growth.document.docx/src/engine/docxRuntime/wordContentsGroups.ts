@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 import { wordFieldText, wordFieldValue, type WordFieldElement } from './wordFieldNodes.js';
 import { parseWordFieldInstruction } from '@mokrew/docx-shared/field-syntax';
@@ -124,7 +125,8 @@ export function contentsOwners(body:WordFieldElement) {
   const elements=(p:WordFieldElement|undefined)=>p?.children.filter(isElement)??[];
   const find=(n:WordFieldElement|undefined,k:string)=>elements(n).find(e=>isWord(e,k));
   const value=(n:WordFieldElement|undefined)=>n?wordFieldValue(n,'val'):undefined;
-  const output=[];
+  const output: { control: OoxmlXmlElement; content: OoxmlXmlElement; paragraphs: OoxmlXmlElement[];
+    rows: OoxmlXmlElement[]; manual: boolean; page: boolean; tail: boolean; locked: boolean }[]=[];
   for(const control of elements(body)){
     if(!isWord(control,'sdt'))continue;
     const props=find(control,'sdtPr'),content=find(control,'sdtContent');

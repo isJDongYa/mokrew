@@ -158,7 +158,7 @@ function setTableCellGridSpan(context: WordAstView, cell: OoxmlXmlElement, span:
 // either end the new band is a sibling and keeps its own metadata.
 export function insertWordTableMember(parent: OoxmlXmlElement, members: readonly OoxmlXmlElement[], index: number, node: OoxmlXmlElement) {
     const path = (member: OoxmlXmlNode) => {
-        const chain = [];
+        const chain: OoxmlXmlElement['children'][number][] = [];
         while (member && member !== parent) {
             chain.unshift(member);
             member = findParent(parent, member) as OoxmlXmlNode;
@@ -206,12 +206,12 @@ function insertWordTableCellAtGridColumn(context: WordAstContext, row: OoxmlXmlE
 
 // Only inspect material that is actually leaving the table. A vertical
 // merge start can move into its successor and must keep all of its anchors.
-export function collectWordTableRemoval(context: WordAstView, node: OoxmlXmlElement, preserved = new Set()) {
+export function collectWordTableRemoval(context: WordAstView, node: OoxmlXmlElement, preserved = new Set<OoxmlXmlElement>()) {
     collectWordRemoval(context, node, 'table', preserved);
 }
 
 // Repeated items and table members must not strand a field, comment or bookmark.
-export function collectWordRemoval(context: WordAstView, node: OoxmlXmlElement | undefined, boundary: string, preserved = new Set()) {
+export function collectWordRemoval(context: WordAstView, node: OoxmlXmlElement | undefined, boundary: string, preserved = new Set<OoxmlXmlElement>()) {
     if (!context.partChanges) return;
     let depth = 0;
     const walk = (current: OoxmlXmlElement) => {
@@ -629,7 +629,7 @@ function sectionBreakAtWordCaret(context: WordAstContext, paragraph: OoxmlXmlEle
 // A range can enclose all removed blocks without either marker being inside.
 // Check the open ranges at both edges in the main story before touching it.
 export function assertWordBlockRemoval(body: Pick<OoxmlXmlElement,'children'>, start: number, end: number, target: string) {
-    const anchors = new Set();
+    const anchors = new Set<string>();
     let depth = 0;
     const crosses = () => { throw new Error('A range crosses the ' + target + ' boundary'); };
     const inspect = (node: OoxmlXmlNode | undefined, removing: boolean) => {
@@ -1526,7 +1526,7 @@ function patchWordImageProperties(entries: OoxmlDraftEntries, documentPartPath: 
     }
     const standalone = data?.children
         .find((node): node is OoxmlXmlElement => node.kind === 'element' && ['wsp', 'sp'].includes(node.name.localName));
-    const operations=[];
+    const operations: string[]=[];
     if(command.width!==undefined||command.height!==undefined)operations.push('noResize');
     if(command.rotation!==undefined)operations.push('noRot');
     const axisEdit = (['horizontalOffset','verticalOffset','horizontalRelativeFrom','verticalRelativeFrom',
@@ -1712,7 +1712,7 @@ function repairWordChartAxisIds(chart: OoxmlXmlElement, namespace: string) {
         return id;
     }
     const axes = new Map<number,number>();
-    const references = [];
+    const references: number[] = [];
     for (const part of children(area)) {
         const ids = children(part, 'axId');
         if (['catAx', 'valAx', 'dateAx', 'serAx'].includes(part.name.localName)) {
@@ -2089,7 +2089,7 @@ function editWordChartLevel(staged: ReturnType<typeof linkedChartBook>, root: Oo
     const cell=sheetColumn(column)+row;
     const prior=staged.sheet(range.sheet)(row,column,staged.pending[range.sheet.toLowerCase()+'!'+cell])?.value;
     if (prior!==expected) throw new Error('Stale or non-text category cell '+cell);
-    const aliases=new Set(), nodes=[];
+    const aliases=new Set<OoxmlXmlElement | undefined>(), nodes: (OoxmlXmlElement | undefined)[]=[];
     for (const plot of plots) for (const ser of children(plot,'ser')) {
         const ref=children(children(ser,'cat')[0],'multiLvlStrRef')[0];
         if (!ref) continue;
@@ -2182,7 +2182,7 @@ function patchWordEmbeddedChartSeries(partChanges: WordPartChanges, part: string
         if(!range?.sheet || (range.end.column!==range.start.column && range.end.row!==range.start.row) ||
             range.end.column-range.start.column+range.end.row-range.start.row+1!==count)
             throw new Error('Editing categories requires a local one-dimensional text range');
-        const matching=new Set();
+        const matching=new Set<OoxmlXmlElement | undefined>();
         for(const group of plots)for(const ser of childOoxmlElements(group).filter(n=>n.name.localName==='ser')){
             const cat=directDrawingChild(ser,'cat');
             const ref=cat && directDrawingChild(cat,'strRef');

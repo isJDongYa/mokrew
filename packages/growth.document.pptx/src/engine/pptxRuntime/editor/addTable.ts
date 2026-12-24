@@ -15,7 +15,7 @@ export function addPptxAstTable(ast: PresentationSnapshot, command: Presentation
   const parentNodeId = `pptx:slide:${slide.id}`;
   const nodeId = `pptx:shape:${slide.id}:${id}`;
   const scheme = command.headerScheme;
-  let headerFill;
+  let headerFill: Readonly<{ kind: "solid"; scheme: string; color: string }> | undefined;
   if (scheme !== undefined) {
     if (typeof scheme !== 'string' || !/^accent[1-6]$/u.test(scheme)) throw new TypeError('Invalid PPTX table header accent');
     const color = pptxTableThemeColors(slide.theme)[scheme];

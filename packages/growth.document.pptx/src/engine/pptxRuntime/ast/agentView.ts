@@ -792,7 +792,8 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
     const selectedPage = page === undefined ? undefined : integer(page, 1, '页码无效。', 1);
     if (selectedPage !== undefined && (selectedPage > presentation.slides.length ||
         fallbackPage !== undefined && selectedPage !== fallbackPage)) throw new RangeError('搜索页码越界或不匹配。');
-    const items = [];
+    const items: { target: string; paragraph?: number; cell?: string; name: string; shape: string; inherited: boolean;
+      slideId?: string; nodeId?: string; page: number; slide: string; offset: number; length: number; excerpt: string }[] = [];
     let index = 0;
     for (const match of pptxSearchMatches(presentation, query, selectedPage, true)) {
       if (index++ < offset) continue;
@@ -1010,7 +1011,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
       return { sheet: sheet.name, reference, value: cell.value, formula: cell.formula,
         writable: !sheet.protected && !book.signed && !cell.formula };
     };
-    let sourceCell;
+    let sourceCell: { sheet: string; reference: string; value: string | number | undefined; formula: boolean; writable: boolean } | undefined;
     if (options.address !== undefined) {
       const address = options.address;
       if (typeof address !== 'string' || address.length > 447) throw new TypeError('需要本地工作表名称和单元格地址。');

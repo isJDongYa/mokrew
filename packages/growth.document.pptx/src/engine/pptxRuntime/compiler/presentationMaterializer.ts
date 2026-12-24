@@ -85,7 +85,7 @@ function materializeStructure(ast: PresentationSnapshot, sourceEntries: OoxmlArc
   const dirtyNodeIds = new Set<string>(ast.dirtyNodeIds);
   const copiedAssets = new Set(Object.keys(ast.transitionSoundAssets ?? {}));
   const retiredTransitionParts = new Set<string>();
-  const retiredDesignParts = [];
+  const retiredDesignParts: (typeof ast.structuralEdits)[number][] = [];
   for (const edit of ast.structuralEdits) {
     if (edit.kind === 'pptx.masterDesign') {
       if (isPptxMasterDesignDeletion(edit)) retiredDesignParts.push(edit);
@@ -295,7 +295,7 @@ function materializeSlide(entries: Map<string, Uint8Array>, ast: SlideChangeSnap
   if (dirtyNodeIds.has(slideNodeId) && fields.has('transition')) writePptxSlideTransition(entries, slide, retiredTransitionParts);
   if (fields.has('animations')) writePptxTiming(entries, slide);
   const direct = new Map(flattenElements(slide.directElements ?? []).map((element) => [element.id, element]));
-  const revisions = new Map();
+  const revisions = new Map<string,number>();
   for (const element of flattenElements(slide.elements)) {
     materializeElement(entries, ast, slide, element, dirtyNodeIds, direct.get(element.id) ?? element, bindings);
     if (element.modificationId !== undefined && ast.dirtyFields?.[`pptx:shape:${slide.id}:${element.id}`]?.includes('modificationId')) {

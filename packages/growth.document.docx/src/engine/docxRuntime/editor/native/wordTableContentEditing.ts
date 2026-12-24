@@ -113,7 +113,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
     const separator = requiredSeparator(command.separator);
     const parent = findParent(context.root, table);
     if (!parent) throw new Error('DOCX table parent was not found');
-    const result = [];
+    const result: OoxmlXmlElement[] = [];
     for (const row of cells) {
         const paragraphs = row.map(cell => childOoxmlElements(cell).filter(node => !isWord(node, 'tcPr')));
         paragraphs.flat().forEach(assertPlainParagraph as (paragraph: OoxmlXmlElement) => void);
@@ -121,7 +121,7 @@ export function writeWordTableContentEdit(context: WordAstContext, command: Word
             result.push(...paragraphs.flat());
             continue;
         }
-        const runs = [];
+        const runs: OoxmlXmlElement['children'][number][] = [];
         for (const [index, group] of paragraphs.entries()) {
             if (index) runs.push(...createParagraph(context, [{ text: separator }]).children);
             for (const [part, block] of group.entries()) {
@@ -232,9 +232,9 @@ function assertSortableRows(rows: OoxmlXmlElement[]) {
 function assertPlainParagraph(paragraph: OoxmlXmlElement, bookmarkNamespace?: string) {
     // Sorting moves whole paragraphs. Only ranges closed within that same
     // paragraph can travel safely, never an endpoint of a spanning bookmark.
-    const bookmarks = new Set();
+    const bookmarks = new Set<OoxmlXmlElement>();
     if (typeof bookmarkNamespace==='string') {
-        const starts = new Set(),seen = new Set();
+        const starts = new Set<string>(),seen = new Set<string>();
         for (const mark of childOoxmlElements(paragraph)) {
             const first=isWord(mark,'bookmarkStart');
             if (!first&&!isWord(mark,'bookmarkEnd')) continue;

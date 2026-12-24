@@ -135,7 +135,7 @@ export function paintSlideText(page: SlideTextPage, drawing: TextShape) {
       return;
     }
     paragraphTabs.clear();
-    const lines = [];
+    const lines: HTMLDivElement[] = [];
     let textOffset = 0;
     const showPlaceholderMarkers = !textPlaceholder || textBox.hasAttribute('data-slide-inline-editor')
       || source.some(paragraph => {
@@ -348,7 +348,7 @@ export function paintSlideTable(page: SlideTextPage, drawing: Shape & { inherite
       const cellParagraphs = canEditCell ? slideEditableParagraphs(paragraphs, plain) : paragraphs;
       const renderCell = (source: Fields[]) => {
         const tabs: SlideTabLayout[] = [];
-        const lines = [];
+        const lines: HTMLDivElement[] = [];
         let offset = 0;
         for (const paragraph of source) {
           const line = element('div', 'slide-table-paragraph');

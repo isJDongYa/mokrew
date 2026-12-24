@@ -179,7 +179,10 @@ export function currentDocxLayout(ast: DocxReadAst, key?: string,viewId?:string)
 function pageStories(ast:DocxReadAst,page:Page,layout?:Layout,physical?:number) {
   const section = ast.word.sections.find(candidate=>candidate.id===page.sectionId);
   if (!section || !page.storyType) return {};
-  const stories = [];
+  const stories: { references?: { sectionId: string; slot: string; inherited: boolean }[] | undefined; shared?: boolean;
+    scope?: string; pageInstance?: { physical: number | undefined; viewId: string | undefined; layoutId: string;
+    storyId: string } | undefined; kind: 'header' | 'footer'; sourceSectionId: string | undefined; storyId: string;
+    partPath: string; inherited: boolean; slot: string }[] = [];
   for (const kind of ['header','footer'] as const) {
     const value = (kind === 'header' ? section.headers : section.footers)?.find(item=>item.type===page.storyType);
     if (!value) continue;
@@ -228,7 +231,8 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
   if (!selected && (!Number.isSafeInteger(page) || page < 1 || page > layout.pages.length))
     throw Object.assign(new RangeError('Word 物理页码超出范围'),{code:'docx-page-out-of-range'});
   const pages = selected ? layout.pages : [layout.pages[page - 1]!];
-  const items = [];
+  const items: { physical: number; label: string; repeated: boolean | undefined; tableId?: string; rowId?: string;
+    cellId?: string; paragraphId: string; startOffset: number; endOffset: number; text: string }[] = [];
   let active = !selected, finished = false, count = 0, nextOffset: number | undefined;
   outer: for (const [i, sheet] of pages.entries()) {
     for (const span of sheet.spans) {
@@ -303,7 +307,8 @@ export function readDocxPageFields(ast:DocxReadAst,layout:Layout,physical:number
   }
   const properties=ast.container.properties as {extended?:{Pages?:number}}|undefined;
   const stable=layout.complete;
-  const items=[];
+  const items: { storyId?: string; slot?: string; sourceSectionId?: string; reason: string; candidate?: string; id: string;
+    sourcePartPath: string; paragraphId: string; instruction: string; cached: string; locked: boolean }[]=[];
   let total=0;
   for(const field of ast.word.fields??[]) {
     if (id!==undefined && id!==field.id) continue;

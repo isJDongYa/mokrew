@@ -103,7 +103,7 @@ export function openPictureExport(app: Workbench, anchor: HTMLElement, mode: Pic
     const settings = refresh();
     if (!settings) return;
     submit.disabled = cancel.disabled = local.disabled = true;
-    run([...order],{...settings,local:event.submitter===local}).then(close, failure => {
+    run([...order],{...settings,local:event.submitter===local}).then(close, (failure:unknown) => {
       error.textContent = String(failure);
       error.hidden = false;
       submit.disabled = cancel.disabled = local.disabled = false;

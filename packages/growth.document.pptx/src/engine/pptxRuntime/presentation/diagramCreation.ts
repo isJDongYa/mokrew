@@ -103,7 +103,7 @@ function makeDiagramParts({ profile, a, d, s }: {profile:Profile; a:Make; d:Make
   for (const [index, card] of (outline || composite ? [] : selection.cards).entries()) {
     const semantic = newId(), label = newId(), parent = newId(), sibling = newId(), relationship = newId();
     const x = Math.round(spacing * (index + .035));
-    const properties = [];
+    const properties: OoxmlXmlElement[] = [];
     if (picture) {
       if (!('picture' in card)) throw new Error('Missing PPTX diagram picture');
       const pictureId = newId();

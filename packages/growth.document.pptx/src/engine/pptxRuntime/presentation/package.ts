@@ -91,7 +91,7 @@ export function inspectPptxPackage(entries: OoxmlArchiveEntries, inspectSlide?: 
 // still available. Locate it without rereading the archive, resolving a
 // target, or including external addresses in diagnostic text.
 function* readPptxPackageModel(entries: OoxmlArchiveEntries) {
-  let partPath, document: ReturnType<typeof parseOoxmlXml> | undefined;
+  let partPath: string | undefined, document: ReturnType<typeof parseOoxmlXml> | undefined;
   const readXmlPart = (path: string) => {
     partPath = path;
     document = parseOoxmlXml(readArchiveText(entries, path), path);
@@ -137,7 +137,7 @@ export function* inspectPptxPackageSteps(entries: OoxmlArchiveEntries, inspectSl
   assertRelationshipFamily(presentationRelationships, profile, presentationPart);
 
   const slideList = firstOoxmlElement(root, profile.presentationml, 'sldIdLst');
-  const slides = [];
+  const slides: ReturnType<typeof declaredPresentationPart>[] = [];
   const declarations = childOoxmlElements(slideList ?? root, profile.presentationml, 'sldId');
   for (const [index, element] of declarations.entries()) {
     yield;
@@ -202,7 +202,7 @@ export function* inspectPptxPackageSteps(entries: OoxmlArchiveEntries, inspectSl
   // theme. Reuse only the successful root check in this read-only inspection.
   // Each source relationship still needs its own multiplicity and target check.
   const verifiedDependencies: VerifiedDependencies = new Map();
-  const inspectedSlides = [];
+  const inspectedSlides: ReturnType<typeof inspectSlideDependencies>[] = [];
   for (const slide of slides) {
     yield;
     inspectedSlides.push(inspectSlideDependencies(verifiedDependencies, entries, packageModel, slide, profile));
@@ -247,7 +247,7 @@ export function* inspectPptxPackageSteps(entries: OoxmlArchiveEntries, inspectSl
     ...inspectedHandoutMasters.flatMap(({ theme }) => theme ? [theme] : []),
   ]);
   const knownThemes = new Set(themes.map(theme => theme.partPath));
-  const detachedThemes = [];
+  const detachedThemes: Readonly<{ partPath: string }>[] = [];
   for (const partPath of entries.keys()) {
     if (knownThemes.has(partPath) || ooxmlContentTypeForPart(packageModel.contentTypes, partPath)
       !== 'application/vnd.openxmlformats-officedocument.theme+xml') continue;
@@ -348,8 +348,8 @@ function inspectSlideDependencies(verifiedDependencies: VerifiedDependencies, en
     label: `slide layout for ${slide.partPath}`,
     rootLocalName: 'sldLayout',
   });
-  let master;
-  let theme;
+  let master: Readonly<{ relationshipId: string; partPath: string }> | undefined;
+  let theme: Readonly<{ relationshipId: string; partPath: string }> | undefined;
   if (layout) {
     const layoutRelationships = relationshipsFor(packageModel, layout.partPath);
     assertRelationshipFamily(layoutRelationships, profile, layout.partPath);

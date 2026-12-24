@@ -56,7 +56,9 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
     const sourceBytes = original.get(part);
     if (sourceBytes && Buffer.compare(bytes, sourceBytes) === 0) continue;
     const raw = decodeOoxmlXmlSource(bytes);
-    const locations = new WeakMap(), attributeLocations = new WeakMap(), inactive = new WeakSet();
+    const locations: Parameters<typeof capturePptxOpaqueMarkup>[3] = new WeakMap();
+    const attributeLocations: Parameters<typeof capturePptxOpaqueMarkup>[4] = new WeakMap();
+    const inactive: Parameters<typeof capturePptxOpaqueMarkup>[5] = new WeakSet();
     const document = parseOoxmlXml(raw, part, { locations, attributeLocations });
     processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES, { onAlternate: inactivePptxBranches(inactive) });
     const byKey = new Map<string, PptxOpaqueMarkup[]>();

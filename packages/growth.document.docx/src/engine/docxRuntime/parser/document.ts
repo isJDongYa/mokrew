@@ -40,7 +40,7 @@ export function parseDocxDocumentAst(entries: DocxArchiveReader, filePath: strin
         part = readDocxXmlPart(path, archive, maxSourceCharacters);
       } catch (error) {
         if (source && error instanceof Error) {
-          const failures = retainedErrors.get(source) ?? new Map();
+          const failures = retainedErrors.get(source) ?? new Map<string,string>();
           failures.set(path,error.message);
           retainedErrors.set(source,failures);
         }

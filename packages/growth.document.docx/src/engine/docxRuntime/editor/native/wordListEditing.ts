@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import type { WordAstContext, WordCommand, WordListInstance } from '../../wordTypes.js';
 import { newWordPart } from '../../ast/wordNodes.js';
 import path from 'node:path';
@@ -53,7 +54,7 @@ function appendNumberingInstance(context: WordAstContext, create: WordListInstan
   const abstractIds = new Set(items.filter(node => isWord(node, 'abstractNum')).map(node => getOoxmlAttribute(node, wordNamespace, 'abstractNumId')));
   const instances = new Map(items.filter(node => isWord(node, 'num')).map(node => [getOoxmlAttribute(node, wordNamespace, 'numId'), node]));
   const id = nextNumericId(new Set(instances.keys()), 1);
-  let instance;
+  let instance: OoxmlXmlElement;
   if (create.source !== undefined) {
     const previous = instances.get(create.source);
     if (!previous) throw new Error('DOCX numbering instance could not be found');

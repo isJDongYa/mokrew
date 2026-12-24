@@ -57,7 +57,7 @@ export function patchWordPageBackground(context: WordAstContext, color: string|n
         if (!probe?.width || !probe.height || probe.mimeType !== picture.mimeType)
             throw new Error('DOCX page background media type does not match image');
     }
-    let replaced;
+    let replaced: string | undefined;
     if (old && getOoxmlAttribute(old,undefined,'id') === '_mokrew_page_gradient') removeNode(existing,old);
     else if (old && picture !== undefined) replaced = replacePageDrawing(existing, old);
     else if (options.gradient && old) throw new Error('The DOCX page already contains a native drawing');
@@ -113,7 +113,7 @@ export function patchWordPageBackground(context: WordAstContext, color: string|n
 }
 
 function sectionAt(context: WordAstContext, id: string) {
-    const sections = [];
+    const sections: OoxmlXmlElement[] = [];
     for (const node of childOoxmlElements(context.body)) {
         const paragraph = isWord(node, 'p') ? directWordChild(node, 'pPr') : undefined;
         const current = paragraph && directWordChild(paragraph, 'sectPr');

@@ -1,3 +1,4 @@
+import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { isList } from '@mokrew/contracts/field-values';
 import type { DocxBlock } from './ast/documentAst.js';
 import type { WordAstContext, WordSessionSnapshot } from './wordTypes.js';
@@ -152,9 +153,9 @@ function refreshMergeBody(record: FlattenedRecord, filePath: string, document: O
 }
 
 function joinWordMergeRecipients(records: Iterable<WordMergeRecord>, filePath: string, clock: { now(): Date } | undefined) {
-  let root;
-  let output;
-  let terminal;
+  let root: ReturnType<typeof parsedBody> | undefined;
+  let output: ReturnType<typeof flattenWordMailMergeRecord> | undefined;
+  let terminal: OoxmlXmlElement | undefined;
   let count = 0;
   for (const record of records) {
     const flattened = flattenWordMailMergeRecord(record, filePath, clock);
@@ -210,7 +211,7 @@ function reindexMergeRecipient(context: Pick<WordAstContext, 'wordNamespace' | '
   visitOoxmlElements(copy, node => {
     const name = node.name.localName;
     if ((isWord(node, 'p') || isWord(node, 'tr')) && getOoxmlAttribute(node, OOXML_NAMESPACE.word2010, 'paraId')) {
-      let id;
+      let id: string;
       do {
         const value = deterministicWordIdentifier(path, `merge-paragraph-${number}`, index++, 8, 0);
         id = (parseInt(value,16) & 0x7fffffff).toString(16).toUpperCase().padStart(8,'0');
@@ -220,7 +221,7 @@ function reindexMergeRecipient(context: Pick<WordAstContext, 'wordNamespace' | '
       setOoxmlAttribute(node, ooxmlName('w14', 'textId', OOXML_NAMESPACE.word2010), undefined);
     }
     if (getOoxmlAttribute(node, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')) {
-      let key;
+      let key: string;
       do {
         key = deterministicWordIdentifier(path, `merge-${name}-${number}`, index++, name === 'p' ? 8 : 32, 0);
       } while (name === 'p' && paragraphIds.has(key.toUpperCase()));
@@ -318,7 +319,7 @@ function previewMergeEmails(records: Iterable<WordMergeRecord>, source: MergeTab
     if (block.type === 'table') return block.rows.map(row => row.cells.map(cell => bodyText(cell.blocks).join('\n')).join('\t'));
     return [];
   });
-  const messages = [];
+  const messages: { record: number; to: string; subject: string; valid: boolean; body: string }[] = [];
   for (const record of records) {
     const to = String(source.records[record.merge.record]?.[column] ?? '').trim();
     messages.push({ record: record.merge.record, to, subject: line, valid: /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(to),

@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import type { WordCommand, WordPartChanges } from '../../wordTypes.js';
 import { editThemeDrawingOptions } from '../../wordDrawingOptions.js';
 import { wordNodes } from '../../ast/wordNodes.js';
@@ -88,7 +89,7 @@ function replaceEffects(elements:WordThemeElement, key:EffectStyle) {
   setOoxmlAttribute(matrix,raw('name'),preset.name);
 }
 
-const keys = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [];
+const keys = (value: unknown) => isObject(value) ? Object.entries(value) : [];
 const fontFace = (value: unknown) => typeof value === 'string' && value.length <= 64 && !/[\u0000-\u001f\u007f]/u.test(value);
 export function wordThemeRequest(command: WordCommand<'word.setDocumentTheme'>) {
   if (command.removeObsoleteId !== undefined && (typeof command.removeObsoleteId !== 'string' ||

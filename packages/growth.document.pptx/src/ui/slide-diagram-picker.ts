@@ -159,7 +159,7 @@ export function openSlideDiagramPicker(tools:OfficeTools, anchor:HTMLElement, pi
     for(const entry of choices) {
       const tile=button(title(entry.title),()=>choose(entry),undefined,'pptx-diagram-tile');
       tile.dataset.diagramTemplate=entry.kind;
-      tile.prepend(preview(entry.kind,Array(entry.count).fill(''),accent));
+      tile.prepend(preview(entry.kind,Array<string>(entry.count).fill(''),accent));
       tiles.append(tile);
     }
     choose(choices[0]!);

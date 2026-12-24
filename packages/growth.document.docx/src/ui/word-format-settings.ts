@@ -104,8 +104,9 @@ export function wordFontSettings(view:WordWorkbench, selection:ReturnType<typeof
     for (const [key,zh,en] of [['glyphShadow','阴影','Shadow'],['glyphReflection','倒影','Reflection'],['glyphGlow','发光','Glow']] as const) {
       const current=read(key);
       glyphFields.push(flag(key,[zh,en],uniform(key)?!!current:undefined));
-      for (const [prop,defaultValue] of Object.entries(glyphDefaults[key])) {
-        const name=properties[prop]!;
+      for (const [prop,defaultValue] of Object.entries<string | number>(glyphDefaults[key])) {
+        const name=properties[prop];
+        if (!name) continue;
         const title:Caption=[zh+name[0],en+' '+name[1].toLowerCase()];
         const value=object(current)[prop]??defaultValue;
         const percent=prop==='alpha'||prop==='extent';

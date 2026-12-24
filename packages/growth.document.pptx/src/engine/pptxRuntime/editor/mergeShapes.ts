@@ -219,7 +219,10 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
     kind: 'mergeShapeGeometry', slideId: slide.id, shapeId, sourceIds: Object.freeze([...ids]), bounds, geometry: source,
   });
   let next = Object.freeze({ ...ast, shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, writer]) });
-  const changes = [];
+  type Endpoints = Pick<import('../presentationTypes.js').PresentationDrawing,'startConnection' | 'endConnection'>;
+  const changes: (Readonly<{ kind: 'insert'; nodeId: string; parentNodeId: string | undefined; position: number;
+    copiedFromNodeId: string }> | Readonly<{ before: Endpoints; after: Endpoints; kind: string; nodeId: string;
+    property: string }> | Readonly<{ kind: string; nodeId: string; parentNodeId: string; position: number }>)[] = [];
   const changedNodeIds = new Set<string>();
   for (const shapeId of ids.slice(1)) {
     const result = deletePptxAstShape(next, { kind: 'presentation.deleteShape', slideId: slide.id, shapeId });

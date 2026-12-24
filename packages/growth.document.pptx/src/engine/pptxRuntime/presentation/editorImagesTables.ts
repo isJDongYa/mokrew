@@ -1,7 +1,7 @@
+import type { OoxmlQualifiedName } from '@mokrew/document/opc/ooxml/index';
 import { isList } from '@mokrew/contracts/field-values';
 import type { PresentationEdit, PresentationNamespaces } from '../presentationTypes.js';
 import type { OoxmlXmlElement, OoxmlXmlNode } from '@mokrew/document/opc/ooxml/index';
-import type { OoxmlElementSource } from '@mokrew/document/opc/ooxml/index';
 import { picturePlacementElement } from './pictureFillMarkup.js';
 import { reconcilePptxTextRelationships } from './editorTextTransition.js';
 import { preparePptxPictureFill } from '../compiler/shapePictureFill.js';
@@ -45,12 +45,13 @@ export function applyPptxImageCropEdit(entries: Map<string, Uint8Array>, command
     const previous = { left: percent('l'), top: percent('t'), right: percent('r'), bottom: percent('b') };
     const source = explicitShapeTransform(picture);
     const transform = ensureTransform(picture, context.inspection.profile);
-    const truthy = (key: string) => ['1', 'true', 'on'].includes(attribute(transform, key)!);
+    const truthy = (key: string) => ['1', 'true', 'on'].includes(attribute(transform, key) ?? '');
     const shape = { bounds: source, rotation: source.rotation, flipHorizontal: truthy('flipH'), flipVertical: truthy('flipV') };
     const frame = command.frame === undefined ? cropDrawingFrame(shape, previous, crop) : localDrawingBounds(shape, command.frame);
     const offset = firstChild(transform, 'off'), extent = firstChild(transform, 'ext');
-    for (const [element, fields] of [[offset, { x: frame.x, y: frame.y }], [extent, { cx: frame.width, cy: frame.height }]]) {
-      for (const [name, value] of Object.entries(fields!)) setOoxmlAttribute(element as OoxmlElementSource, ooxmlName('', name, ''), String(value));
+    if (!offset || !extent) throw new Error('PPTX crop needs a complete picture transform');
+    for (const [element, fields] of [[offset, { x: frame.x, y: frame.y }], [extent, { cx: frame.width, cy: frame.height }]] as const) {
+      for (const [name, value] of Object.entries(fields)) setOoxmlAttribute(element, ooxmlName('', name, ''), String(value));
     }
   }
   if (Object.values(crop).every((value) => value === 0)) {
@@ -209,7 +210,7 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
   const matrix = tableCellMatrix(table);
   if (!cells) throw new TypeError('Missing PPTX table paint cells');
   const previousIds = new Set<string>(), relationships: Parameters<typeof preparePptxPictureFill>[4] = [];
-  let picture;
+  let picture: OoxmlXmlElement | undefined;
   const borderNames = Object.values(PPTX_TABLE_CELL_LINES);
   const name = (local: string) => ooxmlName('a', local, drawing);
   const prop = (key: string, value: string) => ({ name: ooxmlName('', key, ''), value });
@@ -273,7 +274,7 @@ export function writePptxTableCellPaint(entries: Map<string, Uint8Array>, edit: 
       remove(properties, [local]);
       if (!line) continue;
       const children = [fillElement(line)];
-      const attributes = [];
+      const attributes: { name: OoxmlQualifiedName; value: string }[] = [];
       if (typeof line === 'object' && 'kind' in line && line.kind === 'solid') {
         if (!('width' in line) || typeof line.width !== 'number' || !('dash' in line) || typeof line.dash !== 'string') {
           throw new Error('Invalid PPTX table border');

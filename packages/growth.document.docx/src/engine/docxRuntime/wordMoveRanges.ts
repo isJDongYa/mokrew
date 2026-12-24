@@ -55,12 +55,12 @@ export function completeWordMovePairs(ranges: WordMoveRange[]) {
     for (const range of ranges) for (const id of new Set(range.revisionIds)) {
         memberships.set(id, (memberships.get(id) ?? 0) + 1);
     }
-    const pairs = [];
+    const pairs: [WordMoveRange, WordMoveRange][] = [];
     for (const group of groups.values()) {
         const [first, second] = group;
         if (group.length === 2 && first && second && first.kind !== second.kind && first.endIndex < second.startIndex
             && group.every((range) => range.members.length && range.revisionIds.every((id: string) => memberships.get(id) === 1))) {
-            pairs.push(group);
+            pairs.push([first, second]);
         }
     }
     return pairs;

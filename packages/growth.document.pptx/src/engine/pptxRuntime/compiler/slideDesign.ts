@@ -77,7 +77,7 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
   }
   function allocatePart(folder: string, stem: string) {
     let suffix = 1;
-    let part;
+    let part: string | undefined;
     do { part = path.join(path.dirname(mainPart), folder, stem + suffix++ + '.xml') }
     while (occupiedParts.has(partKey(part)) || occupiedParts.has(partKey(relationshipPart(part))));
     if (plan) {
@@ -107,7 +107,7 @@ export function writePptxSlideDesign(previous: Map<string, Uint8Array>, ast: Pre
     mainChanged = true;
   }
   function allocatedIds() {
-    const used = new Set();
+    const used = new Set<number>();
     for (const node of elements(masterList, 'sldMasterId')) used.add(Number(attributes(node, 'id')));
     for (const master of inspection.parts.slideMasters) {
       const list = child(root(load(master.partPath)), 'sldLayoutIdLst');

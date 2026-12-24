@@ -230,7 +230,7 @@ function editWordDiagramLabels(root: OoxmlXmlElement, edits: WordCommand<'word.u
         if (points.has(id)) throw new Error('DOCX diagram model id is not unique');
         points.set(id, point);
     }
-    const editedIds = new Set();
+    const editedIds = new Set<string>();
     for (const edit of edits) {
         if (!edit.id || edit.id.length > 512 || editedIds.has(edit.id)) {
             throw new TypeError(`DOCX diagram node id is invalid or duplicated: ${edit.id}`);
@@ -590,7 +590,7 @@ export function deleteWordDrawingPlacement(documentPartPath: string, context: Wo
     const placement = matches[0]!;
     const drawing = findParent(context.root, placement);
     if (!drawing || !isWord(drawing, 'drawing')) throw new Error(`DOCX drawing parent does not exist: ${drawingId}`);
-    const relations = new Set();
+    const relations = new Set<string>();
     visit(placement, node => {
         for (const { name, value } of node.attributes) {
             if (name.namespaceUri === OOXML_NAMESPACE.relationshipAttributes || name.namespaceUri === OOXML_NAMESPACE.strictRelationshipAttributes) {
@@ -672,7 +672,7 @@ function validateInkTraces(traces: readonly WordInkTraceEdit[]) {
     if (!isList || traces.length < 1 || traces.length > 100_000) {
         throw new TypeError('DOCX ink must contain between 1 and 100000 traces');
     }
-    const ids = new Set();
+    const ids = new Set<string>();
     let pointCount = 0;
     for (const [index,trace] of traces.entries()) {
         const id = trace.id ?? ('trace'+(index+1));
@@ -687,7 +687,7 @@ function validateInkTraces(traces: readonly WordInkTraceEdit[]) {
         for (const point of trace.points) {
             if (!Number.isFinite(point.x) || !Number.isFinite(point.y) || point.pressure !== undefined && (point.pressure < 0 || point.pressure > 1))
                 throw new TypeError('Invalid DOCX ink coordinates or pressure');
-            for (const [name, value] of Object.entries(point)) {
+            for (const [name, value] of Object.entries({...point})) {
                 if (value !== undefined && (!Number.isFinite(value) || Math.abs(value) > 1_000_000_000)) {
                     throw new TypeError(`DOCX ink point ${name} is invalid`);
                 }

@@ -37,7 +37,7 @@ export function exportPptxPictureSelection(ast: Snapshot, sourceEntries: Readonl
   const rewrite = request.adjustment === undefined ? undefined : pictureRewrite(request.adjustment);
   if (rewrite && format !== 'image/png') throw new TypeError('Adjusted picture exports require PNG');
   const output = new Map<string, Uint8Array>();
-  const members = [];
+  const members: { correction?: number; filename: string; mime: string; shapeId: string; resourceId: string; slideId?: string }[] = [];
   let budget = PPTX_PICTURE_PAYLOAD_LIMIT;
   for (const [index, picture] of pictures.entries()) {
     const { part, mime: originalMime } = pptxSelectedPictureSource(picture);

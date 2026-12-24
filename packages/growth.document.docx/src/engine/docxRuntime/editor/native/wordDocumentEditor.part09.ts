@@ -126,7 +126,7 @@ function replaceChartCachePoints(cache: OoxmlXmlElement, values: readonly (numbe
 }
 
 function resizeChartFormula(formula: string, length: number): string {
-    return formula.replace(/(\$?[A-Z]{1,3}\$?)(\d+):(\$?[A-Z]{1,3}\$?)(\d+)$/u, (_match, startColumn, startRow, endColumn) => (`${startColumn}${startRow}:${endColumn}${Number(startRow) + length - 1}`));
+    return formula.replace(/(\$?[A-Z]{1,3}\$?)(\d+):(\$?[A-Z]{1,3}\$?)(\d+)$/u, (_match, startColumn: string, startRow: string, endColumn: string) => (`${startColumn}${startRow}:${endColumn}${Number(startRow) + length - 1}`));
 }
 
 function validateDrawingText(value: string, label: string): void {
@@ -466,7 +466,7 @@ export function reusableWordPicture(entries: OoxmlEntrySource & {matchResource?(
         const content = entries.get(file);
         return content?.byteLength === bytes.byteLength && Buffer.compare(content,bytes) === 0;
     });
-    let types;
+    let types: OoxmlXmlNode | undefined;
     for (const file of entries.keys()) {
         if (path.posix.dirname(file) !== directory || !/^[a-z0-9_][a-z0-9_.-]*[.](png|gif|jpe?g|svg)$/iu.test(path.posix.basename(file))) continue;
         if (!matches(file)) continue;

@@ -79,7 +79,7 @@ export function compressPresentation(draft: Draft, settings: Settings, original:
       const { resource, mime, shape, slideId } = task;
       const source = readPptxResourceBytes(draft.ast, draft.sourceEntries, resource);
       if (!source) { retained++; continue }
-      let bitmap;
+      let bitmap: ReturnType<typeof decodePptxStaticPicture>;
       try { bitmap = decodePptxStaticPicture(source, mime) } catch { retained++; continue }
       const originalResource = shape.pictureSources?.original?.resourceId;
       const removeCrop = discard && Object.values(shape.crop ?? {}).some(Number);

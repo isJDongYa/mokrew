@@ -93,7 +93,7 @@ function removeUnreferencedMergeLinks(settings: WordSettingsPart, context: WordA
     const odso = directWordChild(merge, 'odso');
     const links = [...childOoxmlElements(merge), ...(odso ? childOoxmlElements(odso) : [])];
     const namespace = wordRelationshipNamespace(context);
-    const ids = new Map();
+    const ids = new Map<string,'data' | 'header' | 'recipients'>();
     for (const node of links) {
         const role = isWord(node, 'dataSource') || isWord(node, 'src') ? 'data'
             : isWord(node, 'headerSource') ? 'header' : isWord(node, 'recipientData') ? 'recipients' : undefined;
@@ -118,7 +118,7 @@ function writeWordRecipientPart(settings: WordSettingsPart, context: WordAstCont
     const references = childOoxmlElements(odso, context.wordNamespace, 'recipientData');
     if (references.length > 1) throw new Error('Ambiguous DOCX recipient data references');
     const previous = references[0];
-    let previousType;
+    let previousType: string | undefined;
     const namespace = wordRelationshipNamespace(context);
     if (previous) {
         const oldId = getOoxmlAttribute(previous, namespace, 'id');

@@ -265,8 +265,14 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
     throw new RangeError('Word 段落读取偏移超出范围或位于字符中间');
   }
   let endOffset = graphemePageEnd(text,offset,offset+limit);
-  const runs = [];
-  const objects = [];
+  type RunSummary = Pick<Run,'text'> & Partial<Pick<Run,
+    'directFormat' | 'fontReferences' | 'language' | 'fieldId' | 'noteReference' | 'break' | 'symbol' | 'revision'>> & {
+    runIndex?: number; startOffset: number; endOffset: number; drawingId?: string; ruby?: ReturnType<typeof rubySummary>;
+    formatSources?: ReturnType<typeof wordFormatSources> };
+  const runs: RunSummary[] = [];
+  const objects: { offset: number; runIndex: number; kind: 'drawing' | 'note' | 'field' | 'equation' |
+    'lastRenderedPageBreak'; drawingId?: string; resourceId?: DocxAgentDrawing['resourceId'];
+    noteReference?: Run['noteReference']; fieldId?: Run['fieldId'] }[] = [];
   let cursor = 0;
   let objectsTruncated = false;
   for (const [index,run] of paragraph.runs.entries()) {
@@ -275,7 +281,7 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number, expl
     if (!run.text.length && start>=offset && (start<endOffset || start===endOffset && endOffset===text.length)
       && (run.image || run.noteReference || run.math || run.equation || run.fieldId)) {
       if(objects.length<64) objects.push({ offset:start, runIndex:index, drawingId:run.image?.drawingId,
-        resourceId:(run.image as Fields | undefined)?.resourceId, noteReference:run.noteReference, fieldId:run.fieldId,
+        resourceId:run.image?.resourceId, noteReference:run.noteReference, fieldId:run.fieldId,
         kind:run.image?'drawing':run.noteReference?'note':run.fieldId?'field':'equation' });
       else objectsTruncated = true;
     }
@@ -592,7 +598,10 @@ const digests = new WeakMap<DocxReadAst, Fields>();
 function digest(ast: DocxReadAst,signal?:AbortSignal) {
   const prior = digests.get(ast);
   if (prior) return prior;
-  const paragraphs = [], formatting = [], structure = [];
+  const paragraphs: [string | undefined, string][] = [];
+  const formatting: [Paragraph['styleId'], Paragraph['paragraphFormat'],
+    [number, Fields, Run['directFormat'], Run['fontReferences'], Run['language']][]][] = [];
+  const structure: [string | undefined, string, boolean, boolean, (number | string | undefined)[] | undefined][] = [];
   for (const entry of walkSelected(ast,'*')) {
     const { storyId, tableId, cellId } = entry.location;
     const item = entry.kind === 'cell' ? [entry.node.gridColumnIndex,entry.node.colSpan,entry.node.verticalMerge]
@@ -606,7 +615,7 @@ function digest(ast: DocxReadAst,signal?:AbortSignal) {
       pickProperties(run, textProperties), run.directFormat, run.fontReferences, run.language])]);
   }
   const hash = (value: unknown) => sha256Hex(JSON.stringify(value,
-    (name, item) => ['meta','sourceSpan'].includes(name) ? undefined : item));
+    (name, item: unknown) => ['meta','sourceSpan'].includes(name) ? undefined : item));
   const { styleSheet, ...word } = ast.word as Fields;
   let styleHash = '';
   if (styleSheet && typeof styleSheet === 'object') {
@@ -708,7 +717,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
       const styles=word.styleSheet?.styles??[];
       const path=(id:unknown)=>{
         const seen=new Set<string>();
-        const chain=[];
+        const chain: { id: string; name: string; basedOn: string | undefined }[]=[];
         while(typeof id==='string' && id){
           if(seen.has(id))return {chain,unresolved:'cycle',id};
           seen.add(id);

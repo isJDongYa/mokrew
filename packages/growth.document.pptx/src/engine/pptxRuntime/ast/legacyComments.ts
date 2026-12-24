@@ -77,8 +77,8 @@ function editComment(ast: PresentationSnapshot, command: PresentationEdit, slide
   const position = positions[0];
   const previous = position === undefined ? undefined : slide.comments[position];
   if (position === undefined || !previous) throw new Error('Missing PPTX comment: ' + commentId);
-  let comments;
-  let inverse;
+  let comments: PresentationSlide['comments'][number][];
+  let inverse: ReturnType<typeof snapshotInverse> | PresentationEdit;
   let edit = Object.freeze({ ...command, authorId: previous.authorId });
   if (command.kind === 'presentation.deleteComment') {
     comments = slide.comments.filter((_: unknown, index: number) => index !== position);

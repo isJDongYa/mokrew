@@ -275,11 +275,11 @@ function deleteWordField(context: WordAstContext, fieldId: string, target = requ
     const begin = paragraph.children.indexOf(first), end = paragraph.children.indexOf(last);
     if (begin < 0 || end < begin) unsafe();
     let phase = 'before';
-    const replacement = [];
+    const replacement: OoxmlXmlElement['children'][number][] = [];
     for (const run of paragraph.children.slice(begin,end+1)) {
         if (run.kind !== 'element') { replacement.push(run); continue; }
         if (!isWord(run,'r')) unsafe();
-        const children = [];
+        const children: OoxmlXmlElement['children'][number][] = [];
         for (const child of run.children) {
             if (child === start) { phase = 'instruction'; continue; }
             if (child === target.separate) { phase = 'result'; continue; }
@@ -727,7 +727,7 @@ function refreshEquationNumbers(context: WordAstContext) {
 function insertWordMath(context: WordAstContext, command: Extract<WordDocumentEditCommand, { kind: 'word.insertMath' | 'word.moveMath' }>): void {
     const moving=command.kind==='word.moveMath';
     const paragraph = requireParagraph(context, moving ? command.destination : command.paragraphId);
-    let native,number,offsetAfterMove=command.offset;
+    let native: OoxmlXmlElement | undefined,number: OoxmlXmlElement | undefined,offsetAfterMove=command.offset;
     if(moving){
         const source=requireParagraph(context,command.paragraphId);
         native=editableWordMathRoot(context,command.paragraphId,command.ordinal);
@@ -1237,7 +1237,7 @@ function findRelatedWordPart(partChanges: WordPartChanges, sourcePartPath: strin
         return undefined;
     const document = partChanges.inspect(relationshipsPath);
     const root = document.children.find((node): node is OoxmlXmlElement => node.kind === 'element' && node.name.localName === 'Relationships');
-    let missingPart;
+    let missingPart: string | undefined;
     for (const element of root ? childOoxmlElements(root) : []) {
         if (element.name.localName !== 'Relationship' || getOoxmlAttribute(element, undefined, 'TargetMode') === 'External'
             || !relationshipType.test(getOoxmlAttribute(element, undefined, 'Type') ?? '')) continue;
@@ -1344,8 +1344,8 @@ function checkInlineMoveRanges(context: WordAstContext, paragraph: OoxmlXmlEleme
 // selection boundary and at the destination, starts belong to the right.
 // Keep collapsed markers paired, and preserve their original document order.
 function alignMoveEdge(context: WordAstContext, left: OoxmlXmlNode[], right: OoxmlXmlNode[], fixed: Set<OoxmlXmlElement>) {
-    const transferred = [];
-    const closed = new Set();
+    const transferred: OoxmlXmlElement['children'][number][] = [];
+    const closed = new Set<string>();
     for (let i = left.length - 1; i >= 0 && !wordVisibleTextLength(left[i]!); i--) {
         const node = left[i]!;
         if (node.kind !== 'element') continue;

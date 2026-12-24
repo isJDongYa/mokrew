@@ -7,7 +7,7 @@ const gridLimit = 1000;
 // Keep the enclosing controls so a format change can respect content locks.
 export function wordTableMembers(parent: OoxmlXmlElement, kind: string, wrappers?: Map<OoxmlXmlElement, OoxmlXmlElement[]>, controls: OoxmlXmlElement[] = []): OoxmlXmlElement[] {
   const ns = parent.name.namespaceUri;
-  const members = [];
+  const members: OoxmlXmlElement[] = [];
   for (const node of childOoxmlElements(parent)) {
     if (node.name.namespaceUri !== ns) continue;
     if (node.name.localName === kind) {

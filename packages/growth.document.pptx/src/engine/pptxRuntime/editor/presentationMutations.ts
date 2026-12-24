@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import type { PresentationParagraph } from '../presentation/drawingModel.js';
 import { type PresentationCell, type EditParagraph, type PresentationRow, isPresentationTable } from '../presentationTypes.js';
 import { tableItem } from '../ast/tableStructure.js';
@@ -82,7 +82,7 @@ import { replacePptxParagraphText } from '../ast/replaceTextRuns.js';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
 import { resolveSlideGeometry as resolveDrawingShapeGeometry } from '../presentation/slideGeometry.js';
 import { normalizeSlideBackground } from '../presentation/slideBackground.js';
-import { normalizePictureFillPlacement } from '../ast/pictureFills.js';
+import { normalizePictureFillPlacement, type ShapePictureFill, type PictureFillAsset } from '../ast/pictureFills.js';
 import { stagePptxPictureFill } from './shapePictureFill.js';
 import { editPptxAstModernComment } from './modernComments.js';
 import { assertPptxPresentationAst } from '../ast/model.js';
@@ -760,7 +760,7 @@ function setDrawingExtension(ast: PresentationSnapshot, command: PresentationEdi
   if (partPath) {
     const links=ast.source.relationshipSets.flatMap((owner)=>owner.relationships)
       .filter((link)=>link.resolvedTarget===partPath&&link.targetMode==='Internal');
-    const hosts=[];
+    const hosts: PresentationDrawing[]=[];
     function visit(elements: readonly PresentationDrawing[]) {
       for (const element of elements) {
         if (element.partPath===partPath||element.userShapes?.partPath===partPath) hosts.push(element);
@@ -795,9 +795,10 @@ function setDrawingExtension(ast: PresentationSnapshot, command: PresentationEdi
 
 function setShapeMetadata(ast: PresentationSnapshot, command: PresentationEdit) {
   const target = shapeContext(ast, command.slideId, command.shapeId);
-  let field;
-  let value;
-  let previous;
+  let field: string;
+  type Metadata = string | boolean | NonNullable<PresentationDrawing['locks']>;
+  let value: Metadata;
+  let previous: Metadata | undefined;
   if (command.kind === 'presentation.setShapeHidden') {
     if (typeof command.hidden !== 'boolean') throw new TypeError('hidden must be a boolean');
     field = 'hidden'; value = command.hidden; previous = target.element.hidden === true;
@@ -836,17 +837,17 @@ function setShapesHidden(ast: PresentationSnapshot, command: PresentationEdit) {
     throw new TypeError('PPTX shapeIds must contain unique shape identities');
   }
   let next = ast;
-  const changes = [];
+  const changes: Extract<ReturnType<typeof setShapeMetadata>,{structuralChanges:readonly object[]}>[] = [];
   for (const shapeId of command.shapeIds) {
     const result = setShapeMetadata(next, { ...command, kind: 'presentation.setShapeHidden', shapeId });
     next = result.ast;
-    if (result.changed) changes.push(result);
+    if (result.changed && 'structuralChanges' in result) changes.push(result);
   }
   if (changes.length === 0) return noChange(ast);
   return Object.freeze({
     ast: next,
     changed: true,
-    changedNodeIds: Object.freeze(changes.flatMap(({ changedNodeIds }) => changedNodeIds)),
+    changedNodeIds: Object.freeze(changes.flatMap<string>(({ changedNodeIds }) => changedNodeIds)),
     structuralChanges: Object.freeze(changes.flatMap(({ structuralChanges }) => structuralChanges)),
     inverse: Object.freeze({ kind: 'document.batch', commands: Object.freeze(changes.map(({ inverse }) => inverse).reverse()) }),
   });
@@ -887,7 +888,7 @@ function setTableCellCharacters(ast: PresentationSnapshot, target: ReturnType<ty
   const { replacements } = command;
   if (!isList(replacements) || !replacements.length) throw new TypeError('PPTX text replacements must be an array');
   const paragraphs = [...(previous.textBody?.paragraphs ?? [])];
-  const updated = new Set();
+  const updated = new Set<string>();
   let changed = false;
   for (const { paragraphIndex, runIndex, expected, text } of replacements) {
     if (!Number.isSafeInteger(paragraphIndex) || paragraphIndex < 0 || !Number.isSafeInteger(runIndex) || runIndex < 0
@@ -1019,7 +1020,7 @@ function setTablePaint(ast: PresentationSnapshot, command: PresentationEdit) {
     slots = new Map(pptxTablePaintRegion(element.rows.map(row => row.cells), cell.row, cell.column)
       .map(slot => [tableItem(tableItem(element.rows, slot.row).cells, slot.column).id, slot]));
   }
-  let image;
+  let image: { fill: ShapePictureFill; asset?: PictureFillAsset } | undefined;
   if (!clear) {
     const cell = findTableCell(element, command.cellId);
     if (!cell) throw new Error(`PPTX table cell was not found: ${command.cellId}`);
@@ -1035,7 +1036,7 @@ function setTablePaint(ast: PresentationSnapshot, command: PresentationEdit) {
       command.borderSegment === true, element.rightToLeft === true, paint.border?.range)
       .map(slot => [tableItem(tableItem(element.rows, slot.row).cells, slot.column).id, slot]));
   }
-  const same = (prior: unknown, next: Record<string, unknown> | undefined) => prior === next || prior && next && Object.keys(prior).length === Object.keys(next).length
+  const same = (prior: unknown, next: Record<string, unknown> | undefined) => prior === next || isObject(prior) && next && Object.keys(prior).length === Object.keys(next).length
     && Object.entries(prior).every(([key, value]) => next[key] === value);
   const dirtyCells: string[] = [];
   const cellPatches: TableCellPatch[] = [];
@@ -1264,7 +1265,7 @@ function setEmbeddedWorkbookCells(ast: PresentationSnapshot, command: Presentati
       for (let n = 1; reserved.has(preview); ++n) preview = posix.join(folder, 'embedded-preview-' + n + '.png');
     }
   }
-  const changes = new Map();
+  const changes = new Map<string,typeof child.changes[number]>();
   for (const item of [...(prior?.changes ?? []), ...child.changes]) {
     const key = item.sheet + '!' + item.cell;
     changes.delete(key);
@@ -1306,7 +1307,9 @@ function setLiteralPlotValues(ast: PresentationSnapshot, target: ShapeTarget, co
     throw new Error('PPTX literal plot edits accept only series indices and values');
   }
   const changes = validateChartSeries(command.series);
-  const series = [...plot.series], edits = [], inverse = [];
+  const series = [...plot.series];
+  const edits: Readonly<{ index: number; points: readonly Readonly<{ index: number; before: number; value: number }>[] }>[] = [];
+  const inverse: Readonly<{ index: number; values: readonly (string | number)[] }>[] = [];
   const logarithmic = chart.axes?.some(axis=>typeof axis.id === 'string' && plot.axisIds.includes(axis.id) && axis.type==='value' && axis.logBase);
   for (const change of changes) {
     const position = series.findIndex(s=>s.index===change.index);
@@ -1315,7 +1318,7 @@ function setLiteralPlotValues(ast: PresentationSnapshot, target: ShapeTarget, co
       throw new Error('PPTX literal plot series index or point count is invalid');
     }
     const values = Object.freeze(change.values);
-    const patches = [];
+    const patches: Readonly<{ index: number; before: number; value: number }>[] = [];
     for (const [index,value] of values.entries()) {
       const before = previous.values[index];
       if (value===before) continue;
@@ -1375,7 +1378,7 @@ function editSharedChartOwners(ast: PresentationSnapshot, target: ShapeTarget, c
       throw new Error('The shared workbook also has an unsupported owner');
     }
   }
-  const peers = [];
+  const peers: { slideIndex: number; slide: PresentationSlide; element: PresentationDrawing; nodeId: string }[] = [];
   for (const owner of owners) {
     const primary = owner.slideId === command.slideId && owner.shapeId === command.shapeId;
     const context = primary ? target : shapeContext(ast, owner.slideId, owner.shapeId);
@@ -1477,7 +1480,9 @@ function editChartOwner(ast: PresentationSnapshot, target: ShapeTarget, command:
     }
   }
   const series = [...original];
-  const submitted = [], inverseSeries = [];
+  const submitted: Readonly<{ index: number; name?: string; categories?: readonly string[]; values?: readonly (string |
+    number)[]; xValues?: readonly (string | number)[]; bubbleSizes?: readonly (string | number)[] }>[] = [];
+  const inverseSeries: NonNullable<PresentationEdit['series']>[number][] = [];
   for (const item of validated) {
     const position = positions.get(item.index);
     const previous = position === undefined ? undefined : original[position];
@@ -1899,7 +1904,8 @@ function setNotesText(ast: PresentationSnapshot, command: PresentationEdit, char
   if (slide.notes?.bodyIssue) throw new Error('Cannot edit speaker notes: ' + slide.notes.bodyIssue + ' in ' + slide.notes.partPath);
   const previousParagraphs = slide.notes?.paragraphs ?? notesParagraphs(slide.notes);
   const plain = command.paragraphTexts !== undefined;
-  let paragraphs, paragraphOrigins;
+  let paragraphs: readonly (Readonly<{text:string; runs:readonly Readonly<{text:string}>[]}> | undefined)[],
+    paragraphOrigins: readonly (number | null)[] | undefined;
   if (plain) {
     const values = command.paragraphTexts ?? [];
     if (!isList(command.paragraphTexts) || !values.length || values.some(value => typeof value !== 'string')) {

@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import type { DocumentContent, DocumentContainer } from './wordPackage.js';
 import type { WordBlock, WordParagraph, WordTable, WordCell, WordRow, WordDrawing, WordChunk } from './wordModel.js';
 import type { WordSessionSnapshot } from '../wordTypes.js';
@@ -101,7 +101,7 @@ export function freezeDocxTree<T>(value: T): T {
     const descriptors: Record<string, TypedPropertyDescriptor<unknown>> = Object.getOwnPropertyDescriptors(value);
     for (const descriptor of Object.values(descriptors)) freezeDocxTree(descriptor.value);
   } else {
-    const nestedValues: readonly unknown[] = Object.values(value);
+    const nestedValues = isList(value) ? value : isObject(value) ? Object.values(value) : [];
     for (const nested of nestedValues) freezeDocxTree(nested);
   }
   return Object.freeze(value);

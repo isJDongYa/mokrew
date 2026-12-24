@@ -114,7 +114,9 @@ function packDependencies(sourceName: string, items: Candidate[], request: Reque
   const candidates = new Map(items.map(item => [item.asset.id,item]));
   const seen = new Set<string>(), names = new Set<string>();
   const archive = new Map<string,Uint8Array>();
-  const manifest = [];
+  const manifest: { sourcePart: string; path: string; mimeType: string; category: 'font' | 'image' | 'caption' | 'audio' |
+    'video'; sha256: string; licensePath: string | undefined; permissionConfirmed: boolean; embeddedFontNotice: {
+    copyright: string | undefined; license: string | undefined; licenseUrl: string | undefined } | undefined }[] = [];
   let total = 0;
   for (const reference of selected) {
     const item = reference && candidates.get(reference.id);
