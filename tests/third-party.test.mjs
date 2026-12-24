@@ -30,6 +30,14 @@ const temp=t=>{
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   return dir;
 };
+test('the browser bundle embeds OpenCC but leaves its sibling PPTX review module external', () => {
+  const ui = 'node_modules/@mokrew/growth.document.pptx/dist/ui/';
+  const bundle = get(ui + 'slide-chinese-engine.js');
+  assert.match(bundle, /from\s*["']\.\/slide-review-text\.js["']/u);
+  assert.doesNotMatch(bundle, /from\s*["']opencc-js["']/u);
+  assert.ok(get(ui + 'slide-review-text.js').length > 0);
+});
+
 test('third-party materials match the prebuilt graph, platform and source pins',()=>{
   validateRegistry();
   verifyMermaid(join(root,'node_modules/mermaid'));

@@ -130,7 +130,8 @@ function bundleWebEngine(directory, name) {
     outfile, bundle: true, platform: 'browser', format: 'esm', target: 'es2024',
     minify: true, metafile: true, legalComments: 'eof',
     // Only inline external libraries. Preserve the emitted links to workspace and sibling modules.
-    external: ['@mokrew/*', slash(join(directory, 'dist')) + '/*'],
+    // esbuild treats a drive-prefixed glob as a package name. Anchor it to absWorkingDir.
+    external: ['@mokrew/*', './' + slash(relative(base, join(directory, 'dist'))) + '/*'],
   });
   writeFileSync(outfile, withHeader(outfile, outputFiles[0].text));
   rmSync(outfile + '.map', { force: true });
