@@ -1,4 +1,5 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { text, finite, shape, optional, list } from '@mokrew/contracts/response-checks';
+import { numbers, itemAt, isList } from '@mokrew/contracts/field-values';
 import type { OcrLine } from '@mokrew/document/canvas/image-recognition';
 
 type Box = OcrLine['rect'];
@@ -8,6 +9,17 @@ type PdfText = {
   advances?: [string, number, number][];
   verticalGlyphs?: { start:number; end:number; points:number[] }[];
 };
+
+function validAdvance(value: unknown): value is [string, number, number] {
+  return isList(value) && value.length===3 && text(value[0]) && finite(value[1]) && finite(value[2]);
+}
+
+const isPdfText = shape<PdfText>({
+  text: optional(text), source: optional(text), fontSize: optional(finite), height: optional(finite),
+  x: optional(finite), y: optional(finite), width: optional(finite), transform: optional(numbers),
+  advances: optional(list(validAdvance)),
+  verticalGlyphs: optional(list(shape({ start: finite, end: finite, points: numbers }))),
+});
 
 const segmenter=new Intl.Segmenter(undefined,{granularity:'word'});
 const normalize=(text:string)=>text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu,'');
@@ -47,7 +59,7 @@ function textBounds(item:PdfText, start:number, end:number):Box|undefined {
 }
 
 export function pdfOcrCoverage(page:Record<string,unknown>) {
-  const textItems=isList(page.textItems) ? page.textItems as PdfText[] : [];
+  const textItems=isList(page.textItems) ? page.textItems.filter(isPdfText) : [];
   const native=textItems.filter(item=>item.source!=='ocr' && item.text?.trim());
   const recognized=textItems.filter(item=>item.source==='ocr');
   const boxes=recognized.flatMap(item=>{
@@ -94,7 +106,7 @@ export function removeRecognizedNativeText(lines:OcrLine[], native:PdfText[]) {
     for (let index=0;index<=words.length;index++) {
       if (index<words.length && !duplicate[index]) continue;
       if (index>start) {
-        const first=words[start]!, last=words[index-1]!;
+        const first=itemAt(words, start), last=itemAt(words, index-1);
         const content=text.slice(start===0 ? 0 : first.start,index===words.length ? text.length : last.end).trim();
         if (content) {
           const original=text.indexOf(content,start===0 ? 0:first.start);

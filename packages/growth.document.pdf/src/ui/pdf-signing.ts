@@ -77,7 +77,7 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
   const where = select(local('签名域', 'Signature field'), targets.fields.map(item => [item.id, item.label]));
   const kind = select(local('签名类型', 'Signature type'), [
     ['approval', local('批准签名', 'Approval signature')],
-    ...(targets.canCertify ? [['certification', local('认证签名', 'Certification signature')] as [string, string]] : []),
+    ...(targets.canCertify ? [['certification', local('认证签名', 'Certification signature')] as const] : []),
   ]);
   const permission = select(local('认证权限', 'Certification permissions'), [
     ['1', local('禁止修改文档', 'Prohibit document changes')],
@@ -196,7 +196,7 @@ export async function openPdfSigning(app: Workbench, scope: Record<string, unkno
     field(local('证书名称', 'Certificate name'), label), certActions, confirm, hint);
   listing.addEventListener('change', () => { selectedCertificate = listing.value; paint() });
 
-  function select(label: string, options: [string, string][]) {
+  function select(label: string, options: readonly (readonly [string, string])[]) {
     const control = element('select');
     control.setAttribute('aria-label', label);
     for (const [value, caption] of options) control.add(new Option(caption, value));

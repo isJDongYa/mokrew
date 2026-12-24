@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {button, element, field, input, textButton} from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type {ScanExport} from './pdf-scan-panel.js';
@@ -8,7 +9,8 @@ function borderColour(image: HTMLImageElement): string {
   const canvas=element('canvas');
   const w=canvas.width=Math.min(image.naturalWidth,256);
   const h=canvas.height=Math.min(image.naturalHeight,256);
-  const ctx=canvas.getContext('2d')!;
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return '#ffffff';
   ctx.fillStyle='#fff';
   ctx.fillRect(0,0,w,h);
   ctx.drawImage(image,0,0,w,h);
@@ -17,8 +19,8 @@ function borderColour(image: HTMLImageElement): string {
   for(let i=0;i<w;i++)edge.push(i,(h-1)*w+i);
   for(let j=1;j<h-1;j++)edge.push(j*w,(j+1)*w-1);
   return '#'+[0,1,2].map(k=>{
-    const channel=edge.map(i=>data[i*4+k]!).sort((a,b)=>a-b);
-    return channel[Math.floor(channel.length/2)]!.toString(16).padStart(2,'0');
+    const channel=edge.map(i=>itemAt(data, i*4+k)).sort((a,b)=>a-b);
+    return itemAt(channel, Math.floor(channel.length/2)).toString(16).padStart(2,'0');
   }).join('');
 }
 

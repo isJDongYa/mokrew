@@ -1,4 +1,4 @@
-import { finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
+import { itemAt, finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { type PdfValue, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
 import { readPdfAgentAst } from './engine/pdfRuntime/document/pdfAgentAst.js';
@@ -55,7 +55,7 @@ export async function pdfComparisonPlan(ast:Ast, options:Parameters<typeof readP
   for(let page=start;page>0&&page<=end;page++){
     if((page-start)%4===3)await new Promise<void>(resolve=>setImmediate(resolve));
     signal.throwIfAborted();
-    const entry=ast.pages[page-1]!;
+    const entry=itemAt(ast.pages, page-1);
     const handle={documentId:ast.documentId,revision:ast.revision,nodeId:entry.meta.nodeId};
     const collect=(scope:'text'|'objects'|'annotations')=>{
       let offset=0;
@@ -123,13 +123,13 @@ function anchors(pairs:Array<[number,number]>) {
     let lo=0,hi=tails.length;
     while(lo<hi){
       const mid=(hi+lo)>>>1;
-      if(pairs[tails[mid]!]![1]<j)lo=mid+1;else hi=mid;
+      if(itemAt(pairs,itemAt(tails, mid))[1]<j)lo=mid+1;else hi=mid;
     }
-    prev[k]=lo?tails[lo-1]!:-1;
+    prev[k]=lo?itemAt(tails, lo-1):-1;
     tails[lo]=k;
   });
   const fixed=new Set<number>();
-  for(let k=tails.at(-1)??-1;k>=0;k=prev[k]!)fixed.add(pairs[k]![0]);
+  for(let k=tails.at(-1)??-1;k>=0;k=itemAt(prev, k))fixed.add(itemAt(pairs, k)[0]);
   return fixed;
 }
 
@@ -144,7 +144,7 @@ export function alignPdfPages(a:ComparisonPlan,b:ComparisonPlan) {
   }
   for(const [i,p] of left.entries()){
     const bucket=buckets.get(p.content);
-    if(bucket&&bucket.index<bucket.values.length)pair(i,bucket.values[bucket.index++]!);
+    if(bucket&&bucket.index<bucket.values.length)pair(i,itemAt(bucket.values, bucket.index++));
   }
   // Anchor changed spans against exact neighbours before inspecting their
   // text, dimensions and drawing operations. Never match over a used page.
@@ -158,16 +158,16 @@ export function alignPdfPages(a:ComparisonPlan,b:ComparisonPlan) {
     let cursor=0;
     for(let i=l+1;i<endL;i++){
       if(matches.has(i)||cursor>=candidates.length)continue;
-      const p=left[i]!,terms=new Set(p.words);
+      const p=itemAt(left, i),terms=new Set(p.words);
       let best=cursor,score=0;
       for(let k=cursor;k<Math.min(cursor+24,candidates.length);k++){
-        const q=right[candidates[k]!]!;
+        const q=itemAt(right,itemAt(candidates, k));
         const weight=Number(p.appearance===q.appearance)*4+Number(p.text===q.text&&terms.size>0)*4+
           Number(p.size===q.size)+2*q.words.filter(word=>terms.has(word)).length/Math.max(1,terms.size+q.words.length);
         if(weight>score){best=k;score=weight}
       }
       if(endL-i>candidates.length-cursor && score<=1)continue;
-      pair(i,candidates[best]!);cursor=best+1;
+      pair(i,itemAt(candidates, best));cursor=best+1;
     }
     l=endL;r=endR;
   }

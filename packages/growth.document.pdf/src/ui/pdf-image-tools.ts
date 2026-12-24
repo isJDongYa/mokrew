@@ -58,7 +58,7 @@ export function mountPdfImageTools(stage:HTMLElement,frame:HTMLElement,signal:Ab
   root.setAttribute('role','toolbar');
   root.setAttribute('aria-label',label(['图片快捷工具','Image shortcuts']));
   if(actions.crop) root.append(button(label(['裁剪','Crop']),actions.crop));
-  if(actions.replace)root.append(button(label(['替换','Replace']),e=>actions.replace?.(e.currentTarget as HTMLElement)));
+  if(actions.replace)root.append(button(label(['替换','Replace']),e=>{if(e.currentTarget instanceof HTMLElement)actions.replace?.(e.currentTarget)}));
   root.append(button(label(['退出','Exit']),actions.exit));
   for(const event of ['pointerdown','pointerup','click','dblclick'])root.addEventListener(event,e=>e.stopPropagation());
   stage.append(root);

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { PdfHitShape } from './pdf-path-hit.js';
 
@@ -19,7 +20,7 @@ export function mountPdfVectorEditor(shape:PdfHitShape,options:{signal:AbortSign
   const parts:Part[]=[];
   const points:{offset:number;control:boolean}[]=[];
   for (let index=0; index<encoded.length;) {
-    const opcode=encoded[index++]!;
+    const opcode=itemAt(encoded, index++);
     const operator=(['M','L','C','Z'] as const)[opcode];
     if (!operator) return;
     const count=operator==='Z'?0:operator==='C'?3:1;
@@ -50,7 +51,7 @@ export function mountPdfVectorEditor(shape:PdfHitShape,options:{signal:AbortSign
     return handle;
   });
   function paint(values:number[]):void {
-    const project=(offset:number)=>options.project(mapped.transformPoint({x:values[offset]!,y:values[offset+1]!}));
+    const project=(offset:number)=>options.project(mapped.transformPoint({x:itemAt(values, offset),y:itemAt(values, offset+1)}));
     const coords=(offset:number)=>{const p=project(offset);return `${1000*p.x} ${1000*p.y}`};
     outline.setAttribute('d',parts.map(part=>part.operator+Array.from({length:part.count},(_,i)=>coords(part.offset+i*2)).join(' ')).join(' '));
     let before=0;
@@ -61,7 +62,7 @@ export function mountPdfVectorEditor(shape:PdfHitShape,options:{signal:AbortSign
     }).join(' '));
     for (const [index,{offset}] of points.entries()) {
       const p=project(offset);
-      handles[index]!.style.left=p.x*100+'%';handles[index]!.style.top=p.y*100+'%';
+      itemAt(handles, index).style.left=p.x*100+'%';itemAt(handles, index).style.top=p.y*100+'%';
     }
   }
   let active:AbortController|undefined;
@@ -73,7 +74,7 @@ export function mountPdfVectorEditor(shape:PdfHitShape,options:{signal:AbortSign
     const owner=new AbortController();active=owner;
     const signal=AbortSignal.any([owner.signal,options.signal]);
     const original=inverse.transformPoint(options.locate(event.clientX,event.clientY));
-    const {offset}=points[index]!;
+    const {offset}=itemAt(points, index);
     const next=[...coordinates];
     let moved=false;
     let cancelled=false;
@@ -81,8 +82,8 @@ export function mountPdfVectorEditor(shape:PdfHitShape,options:{signal:AbortSign
     const move=(pointer:PointerEvent)=>{
       if (cancelled || event.pointerId!==pointer.pointerId || !moved && Math.hypot(pointer.clientX-event.clientX,pointer.clientY-event.clientY)<3) return;
       const current=inverse.transformPoint(options.locate(pointer.clientX,pointer.clientY));
-      next[offset]=coordinates[offset]!+current.x-original.x;
-      next[offset+1]=coordinates[offset+1]!+current.y-original.y;
+      next[offset]=itemAt(coordinates, offset)+current.x-original.x;
+      next[offset+1]=itemAt(coordinates, offset+1)+current.y-original.y;
       moved=true;paint(next);
     };
     handle.setPointerCapture(event.pointerId);

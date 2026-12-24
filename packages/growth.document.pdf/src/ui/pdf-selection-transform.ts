@@ -1,6 +1,6 @@
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
-import { numeric, object } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { menuRect } from '@mokrew/workbench/workbench';
 
@@ -112,7 +112,7 @@ function placementTransform(position: Placement, painted: DOMMatrix, crop: Retur
   const parent = painted.multiply(original.inverse());
   const pageToParent = parent.inverse();
   const visibleWidth = 1-crop.left-crop.right, visibleHeight = 1-crop.top-crop.bottom;
-  const localGrip = ([u,v]: Grip) => ({ x:crop.left + u * visibleWidth, y:crop.bottom + v * visibleHeight });
+  const localGrip = ([u,v]: readonly [number,number]) => ({ x:crop.left + u * visibleWidth, y:crop.bottom + v * visibleHeight });
   const root = element('div',className);
   root.toggleAttribute('data-pdf-placement-preview',Boolean(band.persistentPreview));
   const svg = document.createElementNS(svgNamespace,'svg');
@@ -171,7 +171,7 @@ function placementTransform(position: Placement, painted: DOMMatrix, crop: Retur
     const y=matrix.b*horizontal + matrix.d*vertical;
     const angle = Math.atan2(-y,x) * 180 / Math.PI + band.viewRotation();
     const direction = ((Math.round(angle / 45) % 4) + 4) % 4;
-    handle.style.cursor = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'][direction]!;
+    handle.style.cursor = itemAt(['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'], direction);
   }
   if (className==='pdf-image-transform' && band.pageWidth && handles.length) {
     // A fitted spread can make eight fixed-size hit areas cover a whole
@@ -181,7 +181,7 @@ function placementTransform(position: Placement, painted: DOMMatrix, crop: Retur
     points.push(painted.transformPoint(localGrip([.5,.5])));
     let gap=Infinity;
     for (const [index,point] of points.entries()) for (let i=0;i<index;i++) {
-      const other=points[i]!;
+      const other=itemAt(points, i);
       gap=Math.min(gap,Math.max(Math.abs(point.x-other.x),Math.abs(point.y-other.y)));
     }
     root.style.setProperty('--pdf-image-grip-gap',gap*100/band.pageWidth+'cqw');
@@ -192,7 +192,7 @@ function placementTransform(position: Placement, painted: DOMMatrix, crop: Retur
     const coordinates = corners.map(corner=>band.onPaper(matrix.transformPoint(localGrip(corner))));
     boundary.setAttribute('points',coordinates.map(point=>`${point.x*1000},${point.y*1000}`).join(' '));
     for (const [index,handle] of handles.entries()) {
-      const grip=grips[index]!;
+      const grip=itemAt(grips, index);
       const point = band.onPaper(matrix.transformPoint(localGrip(grip)));
       handle.style.left = point.x*100+'%';
       handle.style.top = point.y*100+'%';
@@ -302,7 +302,7 @@ function placementTransform(position: Placement, painted: DOMMatrix, crop: Retur
         width = position.width * scale;
         height = position.height * scale;
       }
-      const opposite = localGrip(next.altKey ? [.5,.5] : [(1-u) as Anchor, (1-v) as Anchor]);
+      const opposite = localGrip(next.altKey ? [.5,.5] : [(1-u), (1-v)]);
       const anchor = original.transformPoint(opposite);
       const offset = pdfImagePlacementMatrix({ ...position,x:0,y:0,width,height }).transformPoint(opposite);
       return { ...position, x:anchor.x-offset.x, y:anchor.y-offset.y, width, height };
@@ -372,7 +372,7 @@ function placementTransform(position: Placement, painted: DOMMatrix, crop: Retur
         next.stopPropagation();
       }
       const result = commit && canDrop(next) ? placement(next) : undefined;
-      if (result && Object.keys(position).some(key=>position[key as keyof Placement] !== result[key as keyof Placement])) {
+      if (result && (['x','y','width','height','rotation','flipX','skewX'] as const).some(key=>position[key] !== result?.[key])) {
         settling=true;
         root.dataset.pdfTransformPending='';
         paint(parent.multiply(pdfImagePlacementMatrix(result)),true);

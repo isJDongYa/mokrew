@@ -42,7 +42,7 @@ export function watermarkStyleControls(tools:OfficeTools,settings:HTMLElement,in
   preset?.addEventListener('change',()=>{
     const saved=custom().find(item=>preset.value==='saved:'+item.name);
     name.value=saved?.name??'';
-    if(saved)for(const {id,control} of inputs)if(keys.includes(id))control.value=saved.values[id]!;
+    if(saved)for(const {id,control} of inputs)if(keys.includes(id) && saved.values[id]!==undefined)control.value=saved.values[id];
   });
   for(const {id,control} of inputs)if(keys.includes(id)&&preset)control.addEventListener('input',()=>{preset.value=''});
   const save=button(label(image?['保存图片及样式','Save image and style']:['保存水印样式','Save watermark style']),()=>{

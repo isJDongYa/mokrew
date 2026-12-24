@@ -1,4 +1,4 @@
-import { records as list, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, records as list, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { pdfSelectionCaption } from './pdf-selection.js';
 import { openPdfHelp } from './pdf-local-help.js';
@@ -10,9 +10,12 @@ import type { PdfSession } from './pdf-workspace.js';
 export function createPdfTools(session: PdfSession) {
   const { app, documentRoot, host, ribbon, selectionStatus, syncRibbon, scheduleRibbon, showReviewAnnotation } = session;
   const local = (caption: Caption) => officeLabel(app, caption);
-  const mode = {
+  const mode: {
+    filling:boolean; returnToFill:boolean; linkEditing:boolean; textOnly:boolean;
+    annotationOrigin?:string; widgetFocus?:string;
+  } = {
     filling: false, returnToFill: false, linkEditing: false, textOnly: false,
-    annotationOrigin: undefined as string | undefined, widgetFocus: undefined as string | undefined,
+    annotationOrigin: undefined, widgetFocus: undefined,
   };
   function setPdfLinkEditing(active:boolean): void {
     mode.linkEditing=active;
@@ -29,7 +32,7 @@ export function createPdfTools(session: PdfSession) {
     syncRibbon();
   }
   async function applyEdits(edits: Fields[]) {
-    if (edits.length) await session.apply(edits.length === 1 ? edits[0]! : {operation: 'batch', edits});
+    if (edits.length) await session.apply(edits.length === 1 ? itemAt(edits, 0) : {operation: 'batch', edits});
   }
   function applyPdfBrush(value:PdfSelection){
     const sampled=pdfTextBrush;

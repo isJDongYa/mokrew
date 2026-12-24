@@ -54,9 +54,13 @@ function readPageHints(bytes: Buffer<ArrayBuffer>, pageCount: number, adjustOffs
     const sharedIdBits = reader.get(16);
     const numeratorBits = reader.get(16);
     const sharedDenominator = reader.get(16);
-    const pages: {objectCount?:number; byteLength?:number; contentOffset?:number; contentLength?:number; shared:{group:number;numerator:number}[]}[] = Array.from({ length: pageCount }, () => ({shared:[]}));
-    reader.row(pages, objectBits, (page, delta) => { page.objectCount = minObjects + delta; });
-    reader.row(pages, pageLengthBits, (page, delta) => { page.byteLength = minPageLength + delta; });
+    type ReferenceHint = { group: number; numerator: number };
+    const pages = Array.from({ length: pageCount }, () => ({
+        objectCount: minObjects, byteLength: minPageLength, shared: Array<ReferenceHint>(),
+        contentOffset: minContentOffset, contentLength: minContentLength,
+    }));
+    reader.row(pages, objectBits, (page, delta) => { page.objectCount += delta; });
+    reader.row(pages, pageLengthBits, (page, delta) => { page.byteLength += delta; });
     let totalReferences = 0;
     reader.row(pages, sharedCountBits, (page, count) => {
         totalReferences += count;
@@ -67,8 +71,8 @@ function readPageHints(bytes: Buffer<ArrayBuffer>, pageCount: number, adjustOffs
         for (const page of pages) for (const shared of page.shared) shared[field] = reader.get(width);
         reader.align();
     }
-    reader.row(pages, contentOffsetBits, (page, delta) => { page.contentOffset = minContentOffset + delta; });
-    reader.row(pages, contentLengthBits, (page, delta) => { page.contentLength = minContentLength + delta; });
+    reader.row(pages, contentOffsetBits, (page, delta) => { page.contentOffset += delta; });
+    reader.row(pages, contentLengthBits, (page, delta) => { page.contentLength += delta; });
     return { firstPageOffset, pages, sharedDenominator };
 }
 

@@ -1,4 +1,5 @@
-import { finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
+import { itemAt } from '@mokrew/contracts/field-values';
+import { choice, finite, list, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { scanPageLayout } from '@mokrew/contracts/scan-layout';
 import type { ScanPdfOptions } from '@mokrew/contracts/document-engine';
 import { toolOwnerArgs } from '@mokrew/workbench/workbench';
@@ -12,6 +13,8 @@ const readScan = reader(shape({id: text, name: text}), 'document.open');
 const readScanId = reader(shape({id: text}), 'document.scanCreate');
 const readSources = reader(list(shape({name: text, path: text, version: text, width: finite, height: finite, thumbnail: text})), 'document.scanSources');
 
+const validPaper=choice('image','a4','letter');
+const validOrientation=choice('auto','portrait','landscape');
 type ScanSource = { name: string; path: string; version: string; width: number; height: number; thumbnail: string };
 
 export function openPdfScanComposer(app: Workbench, workspace: string | undefined, owner: ToolOwner) {
@@ -75,14 +78,15 @@ export function openPdfScanComposer(app: Workbench, workspace: string | undefine
     dialog.append(heading, controls, list, footer);
 
     function options(): ScanPdfOptions {
-      return { paper: paper.value as ScanPdfOptions['paper'], orientation: orientation.value as ScanPdfOptions['orientation'],
+      if(!validPaper(paper.value)||!validOrientation(orientation.value))throw new TypeError('无效的扫描页面选项。');
+      return { paper: paper.value, orientation: orientation.value,
         dpi: dpi.valueAsNumber, margin: margin.valueAsNumber };
     }
 
     function move(index: number, delta: number) {
       const next = index + delta;
       if (next < 0 || next >= sources.length) return;
-      [sources[index], sources[next]] = [sources[next]!, sources[index]!];
+      [sources[index], sources[next]] = [itemAt(sources, next), itemAt(sources, index)];
       paint();
       list.children[next]?.querySelector<HTMLElement>('button:not(:disabled)')?.focus();
     }

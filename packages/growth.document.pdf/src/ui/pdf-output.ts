@@ -1,17 +1,17 @@
+import { readScanExport, readTextSelection, readSelectedPages, readAnnotationRows } from './pdf-responses.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import type { OutputHost } from '@mokrew/document/ui/document-output';
 import { capturePdfSource } from './pdf-output-source.js';
 import { downloadFile } from '@mokrew/workbench/ui/download';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { showPdfAnnotationExport, type PdfAnnotationImportPreview } from './pdf-annotation-import.js';
+import { showPdfAnnotationExport } from './pdf-annotation-import.js';
 import { createPdfCopies } from './pdf-copies.js';
 import { createPdfProduction } from './pdf-production.js';
 import { pdfTableReview } from './pdf-table-service.js';
 import { showPdfVisualErase } from './pdf-visual-erase.js';
-import { showPdfTextExport, type TextSelection } from './pdf-text-output.js';
+import { showPdfTextExport } from './pdf-text-output.js';
 import { showPdfPageCapture, showPdfImageOutput } from './pdf-image-output.js';
-import type { ScanExport } from './pdf-scan-panel.js';
 
 export type PdfOutputHost = OutputHost & {
   readonly page: number;
@@ -28,7 +28,7 @@ export function createPdfOutput(host: OutputControls) {
   function renderer(template: string) {
     const source = capturePdfSource(host);
     const generate = async (options: Fields, signal: AbortSignal) => {
-      return await source.read({ view: 'scan-export', mode: 'page', template, ...options }, signal) as ScanExport;
+      return readScanExport(await source.read({ view: 'scan-export', mode: 'page', template, ...options }, signal));
     };
     return { ...source, generate };
   }
@@ -50,7 +50,7 @@ export function createPdfOutput(host: OutputControls) {
     const source = capturePdfSource(host);
     showPdfTextExport(app, host.document.name, pages.length ? pages : [host.page], number(host.snapshot.pageCount),
       source.signal, async (params, signal) => {
-        return await source.read({ view: 'text', textFormat: 'structured', ...params }, signal) as TextSelection;
+        return readTextSelection(await source.read({ view: 'text', textFormat: 'structured', ...params }, signal));
       }, downloadFile);
   }
 
@@ -114,7 +114,7 @@ export function createPdfOutput(host: OutputControls) {
       if(kind==='structured') body=new Blob([JSON.stringify(content)],{type:'application/json'});
       else {
         const byPage=new Map(list(content.pages).map(page=>[number(page.page),text(page.text)]));
-        const values=(content.selected as number[]).map(page=>byPage.get(page)??local([`[第 ${page} 页无法读取]`,`[Page ${page} unreadable]`]));
+        const values=readSelectedPages(content.selected).map(page=>byPage.get(page)??local([`[第 ${page} 页无法读取]`,`[Page ${page} unreadable]`]));
         body=new Blob([values.join('\n\n')],{type:'text/plain'});
       }
     } else {
@@ -123,7 +123,7 @@ export function createPdfOutput(host: OutputControls) {
       suffix=kind==='annotation-data'?'-annotations.xfdf':'.xfdf';
       if(kind==='annotation-data' && !await showPdfAnnotationExport(app,
         range==='filtered'?{author:text(author),query:text(query)}:range==='all'?'all':options.annotationIds?'selected':'pages',
-        filename+suffix,content.rows as PdfAnnotationImportPreview['rows'],source.signal))return;
+        filename+suffix,readAnnotationRows(content.rows),source.signal))return;
       body=new Blob([text(content.xfdf)],{type:'application/xfdf'});
     }
     source.check();
@@ -147,8 +147,8 @@ export function createPdfOutput(host: OutputControls) {
     app.act(async () => {
       if (!host.document || !host.signal || !image.resourceId || obj(host.snapshot.pdfAccess).copy === false) return;
       const source = capturePdfSource(host, ['请重新选择图片。', 'Select the image again.']);
-      const data = await source.read({ view: 'scan-export', mode: 'original', resourceId: image.resourceId,
-        pageNumbers: [page], template: '{name}-p{page}-original' }) as ScanExport;
+      const data = readScanExport(await source.read({ view: 'scan-export', mode: 'original', resourceId: image.resourceId,
+        pageNumbers: [page], template: '{name}-p{page}-original' }));
       if(data.entries.length!==1||!data.mimeType.startsWith('image/'))throw new Error(local(['无法单独导出。','Cannot extract a single image.']));
       const description=data.width+' × '+data.height+' px · '+local(['选中原图 · 包含裁剪范围外的原始像素，不含页面文字、框线或控制柄。','Original image with uncropped pixels. Excludes page text, outlines and handles.']);
       const node=element('img');node.src='data:'+data.mimeType+';base64,'+data.base64;node.alt=text(image.name);

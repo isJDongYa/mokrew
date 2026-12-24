@@ -34,7 +34,7 @@ export interface PdfPreviewImage {
 export interface PdfConformanceDiagnostic {
   code: string;
   severity: PdfConformanceDiagnosticSeverity;
-  source: string;
+  source?: string;
   message: string;
   conformanceId?: string;
   standardClauses?: string[];
@@ -105,7 +105,7 @@ export type PdfShading = {
     patternPaint?: { ctm?: number[]; alpha?: number; background?: [number, number, number]; matrix?: [number, number, number, number, number, number] };
     bbox?: [number, number, number, number];
   } & (
-  | { kind: 'function'; rgba: string; interpolate: boolean; domain: [number, number, number, number]; matrix: [number, number, number, number, number, number]; width: number; height: number; data: string }
+  | { kind: 'function'; rgba: string; interpolate: boolean; domain: [number, number, number, number]; matrix: [number, number, number, number, number, number]; width: number; height: number; data?: string }
   | {
     kind: 'axial';
     coords: [number, number, number, number];

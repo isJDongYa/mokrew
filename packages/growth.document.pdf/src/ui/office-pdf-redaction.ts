@@ -1,7 +1,7 @@
 import { isBox } from '@mokrew/contracts/pdf-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
-import { numbers, isList, numeric, object, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numbers, numeric, object, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeView } from '@mokrew/document/ui/office-workbench';
@@ -10,7 +10,6 @@ import { pdfPageRange } from '@mokrew/document/ui/page-range';
 import type { PdfReviewTools } from './office-pdf-annotations.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
-type Box = [number, number, number, number];
 type Point = { x: number; y: number };
 type Appearance = { before: string; preview: string; page: number };
 export type PdfRedactionMark = { id: string; annotationId: string; page: number; index: number; rect?: number[] };
@@ -22,7 +21,10 @@ export function rememberPdfRedactedCopy(app:Workbench,filename:string,proof:PdfR
   if (!outputs) { outputs=new Map(); redactedCopies.set(app,outputs) }
   outputs.delete(filename);
   outputs.set(filename,proof);
-  if (outputs.size>16) outputs.delete(outputs.keys().next().value!);
+  if (outputs.size>16) {
+    const first=outputs.keys().next();
+    if(!first.done)outputs.delete(first.value);
+  }
 }
 
 export function pdfRedactedCopyProof(app:Workbench,filename:string):PdfRedactedCopyProof|undefined {
@@ -50,7 +52,7 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, sizes:
   const { tools } = view;
   const selected = object(target.annotation);
   const annotationId = selected.subtype === 'Redact' && typeof selected.ref === 'string' ? stringValue(selected.id) : '';
-  const rect = isList(selected.rect) && selected.rect.length === 4 && selected.rect.every(Number.isFinite) ? selected.rect as Box : undefined;
+  const rect = isBox(selected.rect) ? selected.rect : undefined;
   const writable = Boolean(annotationId) && !(numeric(selected.flags) & (64 | 128));
   const version=review?.redactionVersion?.();
   const checkVersion=()=>{
@@ -63,7 +65,7 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, sizes:
   });
   const quads = selectedQuads(target);
   const points: Point[] = [];
-  if (quads) for (let index = 0; index < quads.length; index += 2) points.push({ x: quads[index]!, y: quads[index + 1]! });
+  if (quads) for (let index = 0; index < quads.length; index += 2) points.push({ x: itemAt(quads, index), y: itemAt(quads, index + 1) });
   const text = tools.command(['标记待遮盖文字', 'Mark selected text for redaction'], 'highlighter',
     quads ? create(target.page, bounds(points), quads) : undefined);
   const area = tools.action(['标记待遮盖区域', 'Mark area for redaction'], 'scan', () => {
@@ -87,8 +89,8 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, sizes:
   };
   const readAppearance=(values:Record<string,string>)=>{
     checkVersion();
-    const fillColor=rgb(values.fill!);
-    const light=fillColor[0]!*0.299+fillColor[1]!*0.587+fillColor[2]!*0.114>0.5;
+    const fillColor=rgb(values.fill??'');
+    const light=itemAt(fillColor, 0)*0.299+itemAt(fillColor, 1)*0.587+itemAt(fillColor, 2)*0.114>0.5;
     const overlayText=values.caption?.trim()||null;
     return {fillColor,overlayText,repeatOverlayText:!!overlayText&&values.repeat==='repeat',
       defaultAppearance:overlayText?'/Helv 12 Tf '+(light?'0':'1')+' g':null,justification:overlayText?1:null};
@@ -107,7 +109,7 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, sizes:
         throw new Error(tools.label(['整页尺寸不可用，请重新打开文档。','The page size is unavailable. Reopen the document.']));
       return create(n,{x:box[0],y:box[1],width:box[2]-box[0],height:box[3]-box[1],...style});
     });
-    return edits.length===1 ? edits[0]! : {operation:'batch',edits};
+    return edits.length===1 ? itemAt(edits, 0) : {operation:'batch',edits};
   }:undefined,'position');
   const style=tools.form(['设置遮盖外观','Set redaction appearance'],'paint-bucket',appearance(selected),
     version&&writable ? values=>position('updateRedactAnnotation',target.page,{annotationId,...readAppearance(values)}) : undefined,'position');
@@ -118,7 +120,7 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, sizes:
   const move = tools.action(['移动遮盖范围', 'Move redaction mark'], 'move', () => {
     if (!rect || !writable) return;
     review?.draw?.('redaction-move', ({ page, points }) => {
-      const first = points[0]!, last = points.at(-1)!;
+      const first = itemAt(points, 0), last = itemAt(points, points.length-1);
       tools.app.act(() => tools.dispatch(position('moveAnnotation', page, {
         annotationId, x: rect[0] + last.x - first.x, y: rect[1] + last.y - first.y,
       })));
@@ -237,7 +239,8 @@ export function showPdfRedactedCopy(app: Workbench, marks: PdfRedactionMark[], s
       '所选范围触及连字。无法单独移除连字中的一个字符，确认后会移除完整字形并下载副本。',
       'The selection touches a ligature. Its letters cannot be separated. Confirm to remove the entire glyph and download the copy.')));
     for (const r of rows){
-      const mark=owners.get(stringValue(r.id))!;
+      const mark=owners.get(stringValue(r.id));
+      if(!mark)continue;
       const group=element('fieldset');
       const label=local('第 '+mark.page+' 页 · 标记 '+mark.index+' · 区域 '+numeric(r.area),
         'Page '+mark.page+' · Mark '+mark.index+' · Area '+numeric(r.area));

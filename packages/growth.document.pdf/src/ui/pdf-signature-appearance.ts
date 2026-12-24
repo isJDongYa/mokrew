@@ -22,7 +22,8 @@ export function showPdfSignatureAppearance(app:Workbench,kind:'draw'|'type',sign
   let ready=false;
   const use=button(local('在页上预览','Preview on the page'),()=>app.act(async()=>{
     if (!ready) return;
-    const base64=canvas.toDataURL('image/png').split(',')[1]!;
+    const base64=canvas.toDataURL('image/png').split(',')[1];
+    if(!base64)throw new Error('无法导出签名图像。');
     dialog.close();
     await place({mime:'image/png',base64});
   }),'signature','primary-button');

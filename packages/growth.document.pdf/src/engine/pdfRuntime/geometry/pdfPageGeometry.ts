@@ -1,5 +1,11 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
+import { reader, shape, optional, finite } from '@mokrew/contracts/response-checks';
 import type { PdfMatrix, PdfPageGeometryInput } from '../pdfTypes.js';
 import { invertPdfMatrix,multiplyPdfMatrix } from './pdfGeometry.js';
+
+export const readPdfPageGeometry = reader(shape<PdfPageGeometryInput>({
+    cropBox: isBox, userUnit: optional(finite), rotation: optional(finite),
+}), 'PDF page geometry');
 
 export function pdfPageBoxSize(box: readonly number[]): { width: number; height: number } {
     const [x1 = 0, y1 = 0, x2 = 612, y2 = 792] = box;

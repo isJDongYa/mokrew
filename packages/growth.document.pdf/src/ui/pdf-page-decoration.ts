@@ -1,6 +1,6 @@
 import {watermarkStyleControls,type WatermarkImage} from './pdf-watermark-styles.js';
 import { element, field, input } from '@mokrew/workbench/ui/elements';
-import { isList, numeric, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numeric, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeField, OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -52,7 +52,7 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
     const unit = numeric(page.userUnit) || 1;
     const crop = page.cropBox;
     if (!isList(crop) || crop.length !== 4) throw new Error('PDF page has no visible bounds');
-    const [left, bottom, right, top] = crop.map(numeric) as [number, number, number, number];
+    const [left, bottom, right, top] = [numeric(crop[0]),numeric(crop[1]),numeric(crop[2]),numeric(crop[3])];
     const width = numeric(page.width), height = numeric(page.height);
     const length = measure?.measureText(value).width ?? value.length * fontSize * .55;
     const radians=angle*Math.PI/180;
@@ -82,7 +82,7 @@ export function pdfDecorationCommands(snapshot: Fields, kind: PdfDecoration, opt
       color, rotationDegrees: (rotation + angle) % 360, ...(opacity===1 ? {} : {opacity}) }];
   });
   if(!commands.length)throw new Error('No page in the selected range matches this parity');
-  return commands.length === 1 ? commands[0]! : { operation:'batch',edits:commands };
+  return commands.length === 1 ? itemAt(commands, 0) : { operation:'batch',edits:commands };
 }
 
 export function showPdfDecorationForm(tools:OfficeTools, anchor:HTMLElement | DOMRect,

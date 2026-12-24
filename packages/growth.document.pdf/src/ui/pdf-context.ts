@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { object, isList } from '@mokrew/contracts/field-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -16,10 +16,10 @@ export function placePdfTextTools(toolbar:HTMLElement,viewport:HTMLElement,rects
   const view=toolbar.getBoundingClientRect();
   const x=Math.max(bounds.left+5,Math.min(first.left,bounds.right-view.width-7));
   const sideY=Math.max(bounds.top+5,Math.min(first.top,bounds.bottom-view.height-5));
-  const placements=[[x,first.top-view.height-8],[first.right+8,sideY],[first.left-view.width-8,sideY],[x,first.bottom+8]];
-  const position=placements.find(([left,top])=>left!>=bounds.left+4 && top!>=bounds.top+4
-    && left!+view.width<=bounds.right-4 && top!+view.height<=bounds.bottom-4
-    && !selected.some(rect=>rect.left<left!+view.width && rect.right>left! && rect.bottom>top! && rect.top<top!+view.height));
+  const placements:[number,number][]=[[x,first.top-view.height-8],[first.right+8,sideY],[first.left-view.width-8,sideY],[x,first.bottom+8]];
+  const position=placements.find(([left,top])=>left>=bounds.left+4 && top>=bounds.top+4
+    && left+view.width<=bounds.right-4 && top+view.height<=bounds.bottom-4
+    && !selected.some(rect=>rect.left<left+view.width && rect.right>left && rect.bottom>top && rect.top<top+view.height));
   if (!position) return false;
   toolbar.style.left=position[0]+'px';
   toolbar.style.top=position[1]+'px';
@@ -27,7 +27,7 @@ export function placePdfTextTools(toolbar:HTMLElement,viewport:HTMLElement,rects
 }
 
 function pdfPictureCaption(image:Fields,label:Label):string {
-  const position=(image.editablePlacement??{}) as Fields;
+  const position=object(image.editablePlacement);
   const opacity=Math.round(Number(image.opacity??1)*100);
   const angle=Number(Number(position.rotation??0).toFixed(2));
   return [angle+'°',position.flipX?label(['已水平翻转','Flipped horizontally']):label(['未翻转','Unflipped']),
@@ -35,7 +35,7 @@ function pdfPictureCaption(image:Fields,label:Label):string {
 }
 
 export function pdfRunCaption(run:Fields, label:Label):string {
-  const style=(run.editorAppearance ?? {}) as Fields;
+  const style=object(run.editorAppearance);
   const color=isList(style.color) && style.color.length===3
     ? '#'+style.color.map(c=>Math.round(Math.min(1,Math.max(0,Number(c)))*255).toString(16).padStart(2,'0')).join('').toUpperCase() : '';
   return [String(style.fontName ?? run.fontName ?? '').replace(/^[A-Z]{6}\+/u,''),

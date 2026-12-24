@@ -1,3 +1,4 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -27,7 +28,8 @@ export function pdfTableEditor(tools:OfficeTools,pageNumber:number,box:number[],
     settings.append(field(text,node));
     return node;
   }
-  const [left,bottom,right,top]=box as [number,number,number,number];
+  if(!isBox(box))return;
+  const [left,bottom,right,top]=box;
   const rows=number(['行数','Rows'],2,1,32,true);
   const columns=number(['列数','Columns'],3,1,16,true);
   const x=number(['左侧 X（pt）','Left X (pt)'],Math.max(left,Math.min(point.x,right-216)),left,right);
@@ -126,7 +128,8 @@ export function pdfTableEditor(tools:OfficeTools,pageNumber:number,box:number[],
       shape:'rectangle',x,y,width,height,fillColor:[.12,.15,.19]});
     for(let i=0;i<=n;i++)rule(a,b-i*h-(i===n?0:line),m*w,line);
     for(let j=0;j<=m;j++)rule(a+j*w-(j===m?line:0),b-n*h,line,n*h);
-    const measure=element('canvas').getContext('2d')!;
+    const measure=element('canvas').getContext('2d');
+    if(!measure)return;
     measure.font=font+'px Helvetica, Arial, sans-serif';
     for(let i=0;i<n;i++)for(let j=0;j<m;j++){
       const key=(i+1)+','+(j+1),text=values.get(key);

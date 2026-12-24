@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { record } from '@mokrew/contracts/schema';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 
@@ -34,13 +35,13 @@ function imageBackground(data: Uint8ClampedArray, width: number, height: number)
   for (let y = 0; y < height; y += step) {
     for (const x of [inset, Math.max(0,width-inset-1)]) {
       const at = (y*width+x)*4;
-      if (data[at+3]! < 250) continue;
-      corner.push([data[at]!,data[at+1]!,data[at+2]!]);
+      if (itemAt(data, at+3) < 250) continue;
+      corner.push([itemAt(data, at),itemAt(data, at+1),itemAt(data, at+2)]);
     }
   }
-  corner.sort((a,b)=>luma(a[0]!,a[1]!,a[2]!)-luma(b[0]!,b[1]!,b[2]!));
+  corner.sort((a,b)=>luma(itemAt(a, 0),itemAt(a, 1),itemAt(a, 2))-luma(itemAt(b, 0),itemAt(b, 1),itemAt(b, 2)));
   const color = corner[Math.floor(corner.length*.83)];
-  return color ? [color[0]!,color[1]!,color[2]!] : [255,255,255];
+  return color ? [itemAt(color, 0),itemAt(color, 1),itemAt(color, 2)] : [255,255,255];
 }
 
 // Estimate the local paper tone from the upper quartile of low-chroma
@@ -57,19 +58,19 @@ function clearPaper(data:Uint8ClampedArray,width:number,height:number,signal:Abo
       for(let y=row*step;y<Math.min((row+1)*step,height);y+=2) {
         for(let x=col*step;x<Math.min((col+1)*step,width);x+=2) {
           const i=(y*width+x)*4;
-          const r=data[i]!,g=data[i+1]!,b=data[i+2]!;
+          const r=itemAt(data, i),g=itemAt(data, i+1),b=itemAt(data, i+2);
           total++;
           if(data[i+3]!==255 || Math.max(r,g,b)-Math.min(r,g,b)>22)continue;
           const tone=Math.round(luma(r,g,b));
           if(tone<145)continue;
-          histogram[tone]!++;
+          histogram[tone]=itemAt(histogram, tone)+1;
           count++;
         }
       }
       if(count<total*.45)continue;
       let above=0;
       for(let tone=255;tone>=145;tone--) {
-        above+=histogram[tone]!;
+        above+=itemAt(histogram, tone);
         if(above>=count*.25) {paper[row*cols+col]=tone;break}
       }
     }
@@ -79,12 +80,12 @@ function clearPaper(data:Uint8ClampedArray,width:number,height:number,signal:Abo
     const v=Math.max(0,(y+.5)/step-.5),top=Math.floor(v),bottom=Math.min(rows-1,top+1),fy=v-top;
     for(let x=0;x<width;x++) {
       const i=(y*width+x)*4;
-      const r=data[i]!,g=data[i+1]!,b=data[i+2]!;
+      const r=itemAt(data, i),g=itemAt(data, i+1),b=itemAt(data, i+2);
       const chroma=Math.max(r,g,b)-Math.min(r,g,b);
       if(data[i+3]!==255||chroma>22)continue;
       const u=Math.max(0,(x+.5)/step-.5),left=Math.floor(u),right=Math.min(cols-1,left+1),fx=u-left;
-      const local=(1-fy)*((1-fx)*paper[top*cols+left]!+fx*paper[top*cols+right]!)
-        +fy*((1-fx)*paper[bottom*cols+left]!+fx*paper[bottom*cols+right]!);
+      const local=(1-fy)*((1-fx)*itemAt(paper, top*cols+left)+fx*itemAt(paper, top*cols+right))
+        +fy*((1-fx)*itemAt(paper, bottom*cols+left)+fx*itemAt(paper, bottom*cols+right));
       if(local<145)continue;
       // Fade only close to the estimated tone. Preserve ink and colored stamps.
       const blend=Math.min(1,(luma(r,g,b)-local+25)/22,(23-chroma)/9);
@@ -108,28 +109,28 @@ function eraseInk(data: Uint8ClampedArray, width: number, height: number, ink: E
     for (let x=left; x<right; x++) {
       if (region && !region.contains((x + .5) / width, (y + .5) / height)) continue;
       const p=y*width+x, at=p*4;
-      const r=data[at]!,g=data[at+1]!,b=data[at+2]!;
+      const r=itemAt(data, at),g=itemAt(data, at+1),b=itemAt(data, at+2);
       const delta = ink==='blue' ? b-Math.max(r,g) : ink==='red' ? r-Math.max(g,b) : g-Math.max(r,b);
-      if (data[at+3]!>=96 && (ink==='dark' ? luma(r,g,b)<145 : delta>=18 && Math.min(r,g,b)<220)) mask[p]=1;
+      if (itemAt(data, at+3)>=96 && (ink==='dark' ? luma(r,g,b)<145 : delta>=18 && Math.min(r,g,b)<220)) mask[p]=1;
     }
   }
   const filtered=new Uint8ClampedArray(data);
   for (let y=top; y<bottom; y++) for (let x=left; x<right; x++) {
     const p=y*width+x;
     if (!mask[p]) continue;
-    const pigment=[0,0,0];
+    const pigment:[number, number, number]=[0,0,0];
     let count=0;
     for (const [dx,dy] of [[-5,0],[5,0],[0,-5],[0,5],[-8,-6],[8,-6],[-8,6],[8,6]] as const) {
       const xx=x+dx, yy=y+dy;
       if (xx<0||xx>=width||yy<0||yy>=height) continue;
       const sample=yy*width+xx, offset=sample*4;
-      if (mask[sample] || data[offset+3]!<250 || luma(data[offset]!,data[offset+1]!,data[offset+2]!)<175) continue;
-      pigment[0]!+=data[offset]!;
-      pigment[1]!+=data[offset+1]!;
-      pigment[2]!+=data[offset+2]!;
+      if (mask[sample] || itemAt(data, offset+3)<250 || luma(itemAt(data, offset),itemAt(data, offset+1),itemAt(data, offset+2))<175) continue;
+      pigment[0]+=itemAt(data, offset);
+      pigment[1]+=itemAt(data, offset+1);
+      pigment[2]+=itemAt(data, offset+2);
       count++;
     }
-    for (let color=0;color<3;color++) filtered[p*4+color]=count ? pigment[color]!/count : background[color]!;
+    for (let color=0;color<3;color++) filtered[p*4+color]=count ? itemAt(pigment, color)/count : itemAt(background, color);
     removed++;
   }
   data.set(filtered);

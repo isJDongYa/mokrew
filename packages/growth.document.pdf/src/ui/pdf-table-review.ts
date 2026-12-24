@@ -1,3 +1,6 @@
+import { reader, shape, finite, text, flag, list } from '@mokrew/contracts/response-checks';
+import { isBox } from '@mokrew/contracts/pdf-values';
+import { numbers, strings, itemAt } from '@mokrew/contracts/field-values';
 import {button,element,field,input} from '@mokrew/workbench/ui/elements';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -7,6 +10,12 @@ type Cell={id:string;row:number;column:number;rowSpan:number;columnSpan:number;t
   editable:boolean;rect:Rect;parts:Rect[];confidence:string};
 type Grid={id:string;resizable:boolean;rows:number;columns:number;xs:number[];ys:number[];estimated:boolean;cells:Cell[]};
 type Review={documentId:string;revision:number;tables:Grid[];width:number;height:number;image:string;warnings:string[]};
+const cell=shape<Cell>({id:text,row:finite,column:finite,rowSpan:finite,columnSpan:finite,text,
+  editable:flag,rect:isBox,parts:list(isBox),confidence:text});
+const grid=shape<Grid>({id:text,resizable:flag,rows:finite,columns:finite,xs:numbers,ys:numbers,estimated:flag,cells:list(cell)});
+const readReview=reader(shape<Review>({documentId:text,revision:finite,tables:list(grid),width:finite,height:finite,
+  image:text,warnings:strings}),'PDF table review');
+
 export type TableReviewService={
   signal:AbortSignal;
   read(page:number,signal:AbortSignal):Promise<{version:number;content:Fields}>;
@@ -21,7 +30,7 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
   const {signal}=service;
   const {version,content}=await service.read(page,signal);
   if(signal.aborted)return;
-  const {width,height,tables,image,documentId,revision,warnings}=content as Review;
+  const {width,height,tables,image,documentId,revision,warnings}=readReview(content);
   const dialog=element('dialog','pdf-table-editor pdf-table-review');
   const title=t('识别并编辑表格','Review and edit table');
   dialog.setAttribute('aria-label',title);
@@ -51,7 +60,7 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
   const output=button(t('导出选中表格为 XLSX','Export selected table to XLSX'),async()=>{
     if (busy || signal.aborted || output.disabled || !service.exportTable) return;
     busy=true;update();
-    try {await service.exportTable(page,tables[tableIndex]!.id,version,signal)}
+    try {await service.exportTable(page,itemAt(tables, tableIndex).id,version,signal)}
     catch(error){
       busy=false;update();
       alert.textContent=error instanceof Error?error.message:String(error);
@@ -63,7 +72,7 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
     if(busy||resize.disabled||signal.aborted)return;
     busy=true;update();
     try {
-      await service.resize(page,tables[tableIndex]!.id,[...drafts[tableIndex]!],version,signal);
+      await service.resize(page,itemAt(tables, tableIndex).id,[...itemAt(drafts, tableIndex)],version,signal);
       if(dialog.open)dialog.close();
     } catch(error){
       busy=false;update();
@@ -95,12 +104,12 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
     item.style.height=pct((endY-y)/height);
   };
   const update=()=>{
-    const table=tables[tableIndex]!;
-    const blocked=table.cells.some(cell=>targets.get(cell)!.dataset.conflict==='true');
+    const table=itemAt(tables, tableIndex);
+    const blocked=table.cells.some(cell=>targets.get(cell)?.dataset.conflict==='true');
     const editable=!!selected?.editable&&!blocked&&!warnings.length;
     edit.disabled=busy||!editable;
     confirmed.disabled=busy||!editable;
-    const changed=table.xs.some((x,i)=>drafts[tableIndex]![i]!==x);
+    const changed=table.xs.some((x,i)=>itemAt(drafts, tableIndex)[i]!==x);
     const textChanged=edit.value!==(selected?.text??'');
     const draft=changed||textChanged;
     resize.hidden=!table.resizable;
@@ -117,33 +126,34 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
       :selected&&!editable?t('表头、合并格、表单和非独立正文仅供核对。','Headers, merged cells, widgets and composite text are read-only.'):'';
   };
   function render(index:number,divider?:number){
-    const table=tables[index]!,edges=drafts[index]!;
+    const table=itemAt(tables, index),edges=itemAt(drafts, index);
     for(const cell of table.cells){
       const start=cell.column-1,end=start+cell.columnSpan;
       if(divider!==undefined&&divider!==start&&divider!==end)continue;
-      const left=edges[start]!,right=edges[end]!;
-      const node=targets.get(cell)!;
+      const left=edges[start],right=edges[end];
+      const node=targets.get(cell);
+      if(!node||left===undefined||right===undefined)continue;
       place(node,left,cell.rect[1],right,cell.rect[3]);
       node.dataset.conflict=String(cell.parts.some(rect=>rect[0]<=left||rect[2]>=right));
     }
-    for(const [i,handle] of grips[index]!.entries()){
-      const x=edges[i+1]!;
+    for(const [i,handle] of itemAt(grips, index).entries()){
+      const x=itemAt(edges, i+1);
       const adjacent=table.cells.filter(c=>c.column===i+2);
-      const top=adjacent.length?Math.max(...adjacent.map(c=>c.rect[3])):table.ys[0]!;
-      const bottom=adjacent.length?Math.min(...adjacent.map(c=>c.rect[1])):table.ys.at(-1)!;
+      const top=adjacent.length?Math.max(...adjacent.map(c=>c.rect[3])):itemAt(table.ys, 0);
+      const bottom=adjacent.length?Math.min(...adjacent.map(c=>c.rect[1])):itemAt(table.ys, table.ys.length-1);
       handle.style.left=pct(x/width);
       handle.style.top=pct((height-top)/height);
       handle.style.height=pct((top-bottom)/height);
       handle.setAttribute('aria-valuenow',String(x));
-      handle.setAttribute('aria-valuemin',String(edges[i]!+1));
-      handle.setAttribute('aria-valuemax',String(edges[i+2]!-1));
+      handle.setAttribute('aria-valuemin',String(itemAt(edges, i)+1));
+      handle.setAttribute('aria-valuemax',String(itemAt(edges, i+2)-1));
     }
   }
   function choose(index:number,cell?:Cell){
     if(busy)return;
     tableIndex=index;
     select.value=String(index);
-    const table=tables[index]!;
+    const table=itemAt(tables, index);
     prompt.textContent=table.resizable
       ?t('拖动列线后应用整列宽度。原生单元格底色联动，文字位置和跨列标题保持。','Drag a divider and apply the new widths. Cell backgrounds move together. Text and spanning headers stay in place.')
       :t('选择单元格。拖动列线或用方向键核对边界，原页的框线保持不变。','Select a cell. Drag dividers or use arrow keys to review boundaries. Printed lines stay in place.');
@@ -162,7 +172,7 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
     update();
   }
   function reset(){
-    drafts[tableIndex]=[...tables[tableIndex]!.xs];
+    drafts[tableIndex]=[...itemAt(tables, tableIndex).xs];
     render(tableIndex);
     position.textContent='';
     confirmed.checked=false;
@@ -170,8 +180,8 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
   }
   function move(index:number,divider:number,requested:number){
     if(busy||index!==tableIndex)return;
-    const edges=drafts[index]!;
-    const x=Math.max(edges[divider-1]!+1,Math.min(edges[divider+1]!-1,Math.round(requested*10)/10));
+    const edges=itemAt(drafts, index);
+    const x=Math.max(itemAt(edges, divider-1)+1,Math.min(itemAt(edges, divider+1)-1,Math.round(requested*10)/10));
     edges[divider]=x;
     render(index,divider);
     position.textContent=t('第 '+divider+' 条列线','Divider '+divider)+' · '+x.toFixed(1)+' pt';
@@ -208,7 +218,7 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
       grip.addEventListener('keydown',event=>{
         if(!['ArrowLeft','ArrowRight'].includes(event.key))return;
         event.preventDefault();
-        move(index,divider,drafts[index]![divider]!+(event.key==='ArrowLeft'?-1:1)*(event.shiftKey?5:1));
+        move(index,divider,itemAt(itemAt(drafts, index), divider)+(event.key==='ArrowLeft'?-1:1)*(event.shiftKey?5:1));
       });
       handles.push(grip);paper.append(grip);
     }
@@ -222,8 +232,8 @@ export async function showPdfTableReview(tools:OfficeTools,page:number,service:T
     if(busy||submit.disabled||!selected||signal.aborted)return;
     const cell=selected;
     const change={operation:'replaceTableCellText',pageNumber:page,documentId,revision,
-      tableId:tables[tableIndex]!.id,cellId:cell.id,tableRow:cell.row,tableColumn:cell.column,
-      columnEdges:[...drafts[tableIndex]!],confirmInferred:true,confirmBoundaries:true,text:edit.value};
+      tableId:itemAt(tables, tableIndex).id,cellId:cell.id,tableRow:cell.row,tableColumn:cell.column,
+      columnEdges:[...itemAt(drafts, tableIndex)],confirmInferred:true,confirmBoundaries:true,text:edit.value};
     busy=true;
     update();
     try{

@@ -1,7 +1,8 @@
+import { readCleanup, readAppearance, readRedactions } from './pdf-responses.js';
 import { object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { showPdfRedactionPreview, showPdfRedactedCopy, rememberPdfRedactedCopy, type PdfRedactionMark } from './office-pdf-redaction.js';
+import { showPdfRedactionPreview, showPdfRedactedCopy, rememberPdfRedactedCopy } from './office-pdf-redaction.js';
 import { showPdfCleanCopy, isPdfCleanCopyOptions } from './pdf-clean-copy.js';
 import { showPdfConformanceCopy } from './pdf-conformance-copy.js';
 import { showPdfFastWebCopy } from './pdf-fast-web-copy.js';
@@ -53,7 +54,7 @@ export function createPdfCopies(host: CopyHost) {
     const copy = copyTarget(host, ['请重新检查 PDF 的资源清理范围', 'Review the PDF resource cleanup again']);
     const plan = await copy.read({ view: 'resource-cleanup-options' });
     const filename = copy.stem + '-resource-clean.pdf';
-    showPdfResourceCleanup(app, plan as Parameters<typeof showPdfResourceCleanup>[1], copy.signal, async cancel => {
+    showPdfResourceCleanup(app, readCleanup(plan), copy.signal, async cancel => {
       const result = await copy.read({ view: 'resource-cleanup-copy' }, cancel);
       copy.download(filename, text(result.base64));
     }, filename);
@@ -86,14 +87,14 @@ export function createPdfCopies(host: CopyHost) {
   async function previewRedaction(page: number, annotationId: string) {
     const source = capturePdfSource(host);
     const content = await source.read({ view: 'redaction-preview', page, annotationId });
-    showPdfRedactionPreview(app, content as Parameters<typeof showPdfRedactionPreview>[1], source.signal);
+    showPdfRedactionPreview(app, readAppearance(content), source.signal);
   }
 
   async function applyRedaction(page: number, annotationId: string) {
     const changed: Caption = ['请重新选择 PDF 遮盖标记', 'Choose the PDF redaction marks again'];
     const copy = copyTarget(host, changed);
     const options = await copy.read({ view: 'text-redaction-options' });
-    const { marks, hasLayers } = options as { marks: PdfRedactionMark[]; hasLayers?: boolean };
+    const { marks, hasLayers } = readRedactions(options);
     const filename = copy.stem + '-redacted.pdf';
     showPdfRedactedCopy(app, marks, { page, annotationId },
       { name: copy.name, revision: copy.revision, filename, hasLayers }, copy.signal, async (markIds, cancel) => {

@@ -234,7 +234,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
           wrapper.append(element('span','muted',local('建议核对 ','Check ')+ranges));
         }
         if(!originalText.has(line))originalText.set(line,line.text);
-        const original=originalText.get(line)!;
+        const original=originalText.get(line);
         if(line.sensitive){
           const check=element('input');
           check.type='checkbox';
@@ -363,9 +363,10 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
       active?.abort();active=new AbortController();
       editableMode=editable;
       const signal=AbortSignal.any([lifetime.signal,active.signal]);
-      const item=pages[page.selectedIndex]!;
+      const item=pages[page.selectedIndex], selected=page.selectedOptions[0];
+      if(!item||!selected)return;
       layer.setAttribute('aria-pressed',String(!editable));content.setAttribute('aria-pressed',String(editable));
-      description.textContent=page.selectedOptions[0]!.text+' · '+(editable
+      description.textContent=selected.text+' · '+(editable
         ?local('覆盖图像中的识别区域，正文可再编辑。','Covers the recognized image areas with editable text.')
         :local('保留原图，添加可搜索、可复制的隐藏文字，不改纸面外观。','Preserve the image. Add searchable, selectable hidden text.'));
       paper.hidden=true;feedback.textContent=local('正在渲染预览','Rendering preview');

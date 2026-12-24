@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -82,7 +83,7 @@ export function showPdfPageImportPreview(app:Workbench,name:string,signal:AbortS
   }
   function reorder(index:number,step:number) {
     if (!merge || busy) return;
-    const item=merge.items.splice(index,1)[0]!;
+    const item=itemAt(merge.items.splice(index,1), 0);
     if (step) merge.items.splice(index+step,0,item);
     reload();
   }

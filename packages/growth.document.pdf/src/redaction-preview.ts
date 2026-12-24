@@ -1,4 +1,5 @@
-import { isBox } from '@mokrew/contracts/pdf-values';
+import { itemAt } from '@mokrew/contracts/field-values';
+import { isMatrix, isBox } from '@mokrew/contracts/pdf-values';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { deflateSync } from 'node:zlib';
 
@@ -26,9 +27,9 @@ export function redactionLabelWriter(canvas:Awaited<ReturnType<CanvasEnvironment
     const data=ctx.getImageData(0,0,width,height).data;
     const rgb=Buffer.alloc(width*height*3);
     for(let pixel=0;pixel<width*height;pixel++){
-      rgb[3*pixel]=data[4*pixel]!;
-      rgb[3*pixel+1]=data[4*pixel+1]!;
-      rgb[3*pixel+2]=data[4*pixel+2]!;
+      rgb[3*pixel]=itemAt(data, 4*pixel);
+      rgb[3*pixel+1]=itemAt(data, 4*pixel+1);
+      rgb[3*pixel+2]=itemAt(data, 4*pixel+2);
     }
     return {width,height,bytes:deflateSync(rgb),matrix:[w,0,0,h,x,y]};
   };
@@ -52,7 +53,8 @@ function appearance(value: unknown) {
 
 export function paintRedactionLabel(canvas: Canvas, page: { width: number; height: number },
   matrix: readonly number[], polygons: Point[][], label: Label): void {
-  const [a, b, c, d, e, f] = matrix as [number, number, number, number, number, number];
+  if (!isMatrix(matrix)) return;
+  const [a, b, c, d, e, f] = matrix;
   const scaleX = canvas.width / page.width;
   const scaleY = canvas.height / page.height;
   const context = canvas.getContext('2d');

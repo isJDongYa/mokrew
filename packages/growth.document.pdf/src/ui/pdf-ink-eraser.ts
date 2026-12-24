@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { isList, numbers, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, isList, numbers, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { pdfEditableAnnotation } from './office-pdf-annotations.js';
 
@@ -15,7 +15,7 @@ function cutInk(paths:number[][],centers:Point[],radius:number):{paths:number[][
     let retained:number[]=[];
     const flush=()=>{if(retained.length>=4) output.push(retained);retained=[]};
     for (let i=0;i<path.length-2;i+=2) {
-      const x=path[i]!,y=path[i+1]!,dx=path[i+2]!-x,dy=path[i+3]!-y;
+      const x=itemAt(path, i),y=itemAt(path, i+1),dx=itemAt(path, i+2)-x,dy=itemAt(path, i+3)-y;
       const a=dx*dx+dy*dy;
       if (!a) continue;
       const hits:Range[]=[];
@@ -88,7 +88,7 @@ export function mountPdfInkEraser(viewport:HTMLElement,lifetime:AbortSignal,stra
       const line=document.createElementNS(svg,'polyline');
       const points: string[]=[];
       for (let i=0;i<coords.length;i+=2) {
-        const mapped=target.toPaper({x:coords[i]!,y:coords[i+1]!});points.push(`${mapped.x*1000},${mapped.y*1000}`);
+        const mapped=target.toPaper({x:itemAt(coords, i),y:itemAt(coords, i+1)});points.push(`${mapped.x*1000},${mapped.y*1000}`);
       }
       line.setAttribute('points',points.join(' '));
       return line;
@@ -116,9 +116,10 @@ export function mountPdfInkEraser(viewport:HTMLElement,lifetime:AbortSignal,stra
     stop(event);
     const target=locate(event);
     if (target?.page===current.page) add(target.coordinates,target.radius);
+    const {page}=current;
     const edits=affected(current,centers).map(({item,kept})=>strategy==='path' && kept.length
-      ? {operation:'updateInkAnnotation',annotationId:stringValue(item.id),pageNumber:current!.page,inkList:kept}
-      : {operation:'deleteAnnotation',annotationId:stringValue(item.id),pageNumber:current!.page});
+      ? {operation:'updateInkAnnotation',annotationId:stringValue(item.id),pageNumber:page,inkList:kept}
+      : {operation:'deleteAnnotation',annotationId:stringValue(item.id),pageNumber:page});
     cancel();
     commit(edits);
   },{capture:true,signal});

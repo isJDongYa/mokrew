@@ -1,4 +1,4 @@
-import { isObject, isList } from '@mokrew/contracts/field-values';
+import { object, isObject, isList } from '@mokrew/contracts/field-values';
 type Row=Record<string,unknown>;
 const rows=(v:unknown):Row[]=>isList(v) ? v.filter(isObject) : [];
 const pick=(v:Row,names:string)=>Object.fromEntries(names.split(' ').flatMap(k=>v[k]===undefined?[]:[[k,v[k]]]));
@@ -8,15 +8,15 @@ const pick=(v:Row,names:string)=>Object.fromEntries(names.split(' ').flatMap(k=>
 export function assistivePage(snapshot:Row) {
   const page=rows(snapshot.pages)[0];
   if(!page || page.unreadableContent) throw new Error('无法辅助阅读所选 PDF 页面。');
-  const pageId=String((page.astSelection as Row)?.nodeId??'').replace(/^pdf:page:/u,'');
+  const pageId=String(object(page.astSelection).nodeId??'').replace(/^pdf:page:/u,'');
   const items=rows(page.textItems);
   const markedContent=rows(page.markedContent).map(item=>pick(item,'elementIds'));
   const marked=new Set(markedContent.flatMap(item=>isList(item.elementIds)?item.elementIds:[]));
-  const elements=rows((snapshot.logicalStructure as Row|undefined)?.elements);
+  const elements=rows(object(snapshot.logicalStructure).elements);
   const byId=new Map(elements.map(node=>[node.id,node]));
   const kept=new Set<unknown>();
   const blankCells=new Set(elements.filter(element=>pageId && element.pageRef===pageId && !rows(element.kids).length &&
-    ['TH','TD'].includes(String((element.effectiveRole as Row)?.role??element.type))).map(element=>element.id));
+    ['TH','TD'].includes(String(object(element.effectiveRole).role??element.type))).map(element=>element.id));
   for(let id of [...items.map(item=>item.structureElementId),...marked,...blankCells]) {
     while(id && !kept.has(id) && byId.has(id)) {
       kept.add(id);
@@ -38,24 +38,24 @@ export function assistivePage(snapshot:Row) {
   }
   const textItems=items.map(item=>({
     ...pick(item,'structureElementId actualText text y readingLine'),
-    readingRank:textRanks.get(item.structureElementId)?.get((item.semanticTag as Row)?.mcid),
+    readingRank:textRanks.get(item.structureElementId)?.get(object(item.semanticTag).mcid),
   }));
   // Join only this page's OBJR children. Never expose the raw action, a URI,
   // a file name or a script through the assistive reading projection.
   const links=new Map(rows(page.annotations).filter(item=>item.subtype==='Link' && item.ref && !(Number(item.flags)&35))
     .map(item=>[item.ref,item]));
   function localTarget(node:Row) {
-    if ((node.effectiveRole as Row)?.role!=='Link') return;
+    if (object(node.effectiveRole).role!=='Link') return;
     let target:{page:number; id?:string}|undefined;
     for (const child of rows(node.kids)) {
       if (child.kind!=='object' || child.pageRef && pageId && child.pageRef!==pageId) continue;
       const link=links.get(child.ref);
       if (!link) continue;
-      if (link.action && (link.action as Row).type!=='GoTo') return;
-      const destination=link.destination as Row|undefined;
+      if (link.action && object(link.action).type!=='GoTo') return;
+      const destination=object(link.destination);
       const page=destination?.pageNumber;
       if (typeof page!=='number' || !Number.isSafeInteger(page) || page<1) return;
-      const structure=destination?.structureDestination as Row|undefined;
+      const structure=object(destination.structureDestination);
       const ref=structure?.elementRef;
       const id=typeof ref==='string' && structure?.pageNumber===page && byId.has('struct:'+ref)
         ? 'struct:'+ref : undefined;
@@ -71,7 +71,7 @@ export function assistivePage(snapshot:Row) {
     ...pick(item,'id structureId treeParentId effectiveRole type effectiveLanguage language'),
     ...(marked.has(item.id)?pick(item,'alternateDescription actualText'):{}),
     attributes:rows(item.effectiveAttributes??item.attributes).map(attr=>({
-      owner:attr.owner,values:pick((attr.values as Row)??{},'ListNumbering TextPosition WritingMode Checked checked Role Desc Summary Short Scope Headers RowSpan ColSpan'),
+      owner:attr.owner,values:pick(object(attr.values),'ListNumbering TextPosition WritingMode Checked checked Role Desc Summary Short Scope Headers RowSpan ColSpan'),
     })),
   }));
   const annotations=rows(page.annotations).filter(item=>item.subtype==='Widget' && !(Number(item.flags)&35))

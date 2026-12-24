@@ -1,4 +1,4 @@
-import { numbers } from '@mokrew/contracts/field-values';
+import { object, numbers } from '@mokrew/contracts/field-values';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -113,7 +113,7 @@ export function pdfCommentPopups(app:Workbench,viewport:HTMLElement,signal:Abort
       const anchor=rect(parent.rect), box=item===parent ? undefined : rect(item.rect);
       if (!anchor || item!==parent && !box) continue;
       const id=stringValue(item.id);
-      const presentation=(item===parent ? parent : item.popupPresentation ?? {}) as Fields;
+      const presentation=item===parent ? parent : object(item.popupPresentation);
       const label=stringValue(presentation.title) || local('批注','Comment');
       const note=element('section','pdf-popup-note');
       note.hidden=true;

@@ -1,4 +1,4 @@
-import { finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
+import { itemAt, finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -54,7 +54,7 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
       grouped.set(key,group);
     }
     return [...grouped.values()].map(group=>{
-      const {page,target}=group[0]!;
+      const {page,target}=itemAt(group, 0);
       return {operation:'replaceText',pageNumber:page,target,flow:flow.value,
         replacements:group.map(({start,end})=>({start,end,text:replacement.value}))};
     });

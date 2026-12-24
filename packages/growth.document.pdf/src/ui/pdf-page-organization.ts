@@ -1,4 +1,4 @@
-import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { button, element, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
@@ -98,7 +98,7 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
     const group=selection??[...order];
     const positions=new Map<number,number>();
     for(const [i,page] of group.entries()){
-      const next=group[group.length-i-1]!;
+      const next=itemAt(group, group.length-i-1);
       order[page-1]=next;
       positions.set(page,next);
     }
@@ -137,7 +137,7 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
     const others = pdfPagesExceptSelection(selected);
     const pageNumbers = [...others.slice(0, position - 1), ...selected, ...others.slice(position - 1)];
     if (!selected.length || pageNumbers.every((page, index) => page === index + 1)) return;
-    const active = selected.includes(host.page) ? host.page : selected[0]!;
+    const active = selected.includes(host.page) ? host.page : itemAt(selected, 0);
     const page = pageNumbers.indexOf(active) + 1;
     const location = active === host.page ? host.reader?.location() : undefined;
     await host.apply({ operation: 'keepPages', pageNumbers }, {
@@ -147,7 +147,8 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
   const pdfMovePages = button(local(['移动选中页', 'Move selected pages']), event => {
     const selected = selectedPdfPages();
     const others = pdfPagesExceptSelection();
-    const anchor = event.currentTarget as HTMLElement;
+    const anchor = event.currentTarget;
+    if(!(anchor instanceof HTMLElement))return;
     app.form(anchor, [{ id: 'position', label: local(['移动后起始页码', 'Starting page after move']), type: 'number', value: String(selected[0]) }], async values => {
       const position = Number(values.position);
       if (!Number.isInteger(position) || position < 1 || position > others.length + 1) {
@@ -159,7 +160,7 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
   const pdfCopyPages = button(local(['复制选中页', 'Duplicate selected pages']), () => app.act(async () => {
     const selected = selectedPdfPages();
     if (!selected.length) return;
-    const firstPosition = selected.at(-1)! + 1;
+    const firstPosition = itemAt(selected, selected.length-1) + 1;
     const commands = selected.map((pageNumber, index) => ({ operation: 'duplicatePage', pageNumber, position: firstPosition + index }));
     await host.apply({ operation: 'batch', edits: commands }, firstPosition);
   }), 'copy-plus');
@@ -177,7 +178,8 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
     const selection=selectedPdfPages();
     const original=host.document;
     if (!selection.length || original?.mode!=='edit') return;
-    const anchor=event.currentTarget as HTMLElement;
+    const anchor=event.currentTarget;
+    if(!(anchor instanceof HTMLElement))return;
     const scope = element('div', 'pdf-delete-pages-summary',
       local(['永久旋转 ', 'Rotate permanently ']) + selection.map(pdfPageCaption).join('、'));
     app.popups.menu(anchor,([[-90,['逆时针旋转 90°','Rotate 90° counterclockwise'],'rotate-ccw'],
@@ -217,7 +219,7 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
     }],{toolbar:summary});
   }
   const pdfDeletePages=button(local(['删除选中页','Delete selected pages']),event=>
-    confirmPdfPageDeletion(event.currentTarget as HTMLElement,selectedPdfPages()),'trash-2');
+    event.currentTarget instanceof HTMLElement && confirmPdfPageDeletion(event.currentTarget,selectedPdfPages()),'trash-2');
   navContent.addEventListener('keydown',event=>{
     if (!host.document || event.isComposing || !(event.target instanceof HTMLElement)
       || !event.target.matches('[data-office-pdf-page]')) return;
@@ -272,10 +274,10 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
     const source = pdfOutputSource();
     if (source) exportPdfPageRanges(source, anchor, split, pdfPageCaption);
   }
-  const pdfExtractPages = button(local(['抽取选中页', 'Extract selected pages']), event => exportSelection(event.currentTarget as HTMLElement,false), 'file-output');
-  const pdfSplitPages = button(local(['按范围拆分', 'Split by range']), event => exportSelection(event.currentTarget as HTMLElement,true), 'split');
+  const pdfExtractPages = button(local(['抽取选中页', 'Extract selected pages']), event => event.currentTarget instanceof HTMLElement && exportSelection(event.currentTarget,false), 'file-output');
+  const pdfSplitPages = button(local(['按范围拆分', 'Split by range']), event => event.currentTarget instanceof HTMLElement && exportSelection(event.currentTarget,true), 'split');
   const reverseSelection=button(local(['选中页逆序','Reverse selected pages']),event=>
-    reversePdfPages(event.currentTarget as HTMLElement,selectedPdfPages()),'list-end');
+    event.currentTarget instanceof HTMLElement && reversePdfPages(event.currentTarget,selectedPdfPages()),'list-end');
   pdfOrganizeActions.append(pdfMovePages,pdfCopyPages,reverseSelection,pdfRotatePages,pdfDeletePages,pdfExtractPages,pdfSplitPages);
   let pdfWide: {section?:PdfNavigationSection;organizing:boolean;scroll:number}|undefined;
   const gridTools=element('div','pdf-grid-tools');
@@ -291,8 +293,8 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
   function rangeText(pages:number[]):string {
     const spans:string[]=[];
     for(let i=0;i<pages.length;i++) {
-      const first=pages[i]!;
-      while(i+1<pages.length && pages[i+1]===pages[i]!+1)i++;
+      const first=pages[i];
+      while(i+1<pages.length && pages[i+1]===itemAt(pages, i)+1)i++;
       spans.push(first===pages[i]?String(first):first+'-'+pages[i]);
     }
     return spans.join(',');
@@ -384,7 +386,7 @@ export function createPdfPageOrganization(host: OrganizationHost, pane: Pane) {
     if (all) pdfDeletePages.setAttribute('aria-description',keepOnePage);
     else pdfDeletePages.removeAttribute('aria-description');
     pdfSplitPages.disabled=number(host.snapshot.pageCount)<2;
-    pdfSplitPages.title=pdfSplitPages.disabled?local(['拆分文件至少需要两页。','Splitting files needs at least two pages.']):pdfSplitPages.getAttribute('aria-label')!;
+    pdfSplitPages.title=pdfSplitPages.disabled?local(['拆分文件至少需要两页。','Splitting files needs at least two pages.']):pdfSplitPages.getAttribute('aria-label')??'';
     pdfCopyPages.disabled = !canAssemble || !selected.length;
     reverseSelection.disabled = !canAssemble || selected.length<2;
     pdfRotatePages.disabled=gridLeft.disabled=gridRight.disabled=pdfCopyPages.disabled;

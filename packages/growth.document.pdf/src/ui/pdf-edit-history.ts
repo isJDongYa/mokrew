@@ -35,9 +35,9 @@ export function createPdfEditHistory(session: PdfSession, pages: Pages) {
   let editTarget: { revision: number; target: PdfSelection } | undefined;
   let focus: { page: number; revision: number; caret: number; owner: Element | null } | undefined;
 
-  function capture() {
+  function capture(): ReturnType<Pages['capture']> & {target:PdfSelection;location?:PdfViewLocation;caret?:number} {
     return { target: session.selection, location: session.reader?.location(), ...pages.capture(),
-      caret: undefined as number | undefined };
+      caret: undefined };
   }
 
   function begin(data: Fields, destination?: PdfPageDestination) {

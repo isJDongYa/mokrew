@@ -1,4 +1,5 @@
-import { isList, object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { isBox } from '@mokrew/contracts/pdf-values';
+import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { pdfNativeEditNotice } from './pdf-inline-text.js';
 import { element } from '@mokrew/workbench/ui/elements';
@@ -51,8 +52,8 @@ export function createPdfContentEditing(session: PdfSession) {
     if (signal.aborted || session.reader!==reader) return;
     if (signatureAppearance) {session.activate('edit');reader.refreshTool()}
     const pageBox=list(session.snapshot.pageSizes)[session.page-1]?.cropBox;
-    const [left,bottom,right,top]=isList(pageBox) ? pageBox as number[] : [0,0,612,792];
-    const ratio=Math.min(180/img.naturalWidth,(right!-left!)*.7/img.naturalWidth,(top!-bottom!)*.7/img.naturalHeight);
+    const [left,bottom,right,top]=isBox(pageBox) ? pageBox : [0,0,612,792] as const;
+    const ratio=Math.min(180/img.naturalWidth,(right-left)*.7/img.naturalWidth,(top-bottom)*.7/img.naturalHeight);
     const width=img.naturalWidth*ratio,height=img.naturalHeight*ratio;
     const caption:Caption=signatureAppearance ? ['待放置签名外观','Signature appearance placement'] : ['待放置图片','Image placement'];
     reader.beginPagePlacement('image-point',caption,placement=>{

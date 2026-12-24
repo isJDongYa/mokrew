@@ -1,4 +1,4 @@
-import { numbers, isList } from '@mokrew/contracts/field-values';
+import { itemAt, numbers, isList } from '@mokrew/contracts/field-values';
 import { isPair } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
@@ -68,11 +68,12 @@ const mediaPreferenceCaptions = {
 type PdfMediaPreference = keyof typeof mediaPreferenceCaptions;
 type PdfPlaybackPreferences = Partial<Record<PdfMediaPreference,boolean>>;
 const pdfPlaybackPreferences = new WeakMap<Workbench,PdfPlaybackPreferences>();
-const mediaPreferenceNames=Object.keys(mediaPreferenceCaptions) as PdfMediaPreference[];
+const mediaPreferenceNames=Object.keys(mediaPreferenceCaptions)
+  .filter((key):key is PdfMediaPreference=>Object.hasOwn(mediaPreferenceCaptions,key));
 type RenditionEnvironment = { language:string; preferences:PdfPlaybackPreferences; bitrate?:number };
 
 function browserDownlink(): number | undefined {
-  const value=(navigator as Navigator & {connection?:{downlink?:number}}).connection?.downlink;
+  const value='connection' in navigator ? object(navigator.connection).downlink : undefined;
   return typeof value==='number' && Number.isFinite(value) && value>0 ? value*1_000_000 : undefined;
 }
 
@@ -414,7 +415,7 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
       modelPreview.append(image,element('figcaption','',label));
       if (views.setInitial) {
         const control=button(local('设为初始视图','Use as initial view'),()=>app.act(async()=>{
-          await views.setInitial!(annotationId,page,viewRef);
+          await views.setInitial?.(annotationId,page,viewRef);
           dialog.close();
         }),'check');
         modelPreview.append(control);
@@ -445,8 +446,8 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
     }
     const code = Number.isInteger(floating.position) && Number(floating.position)>=0 && Number(floating.position)<=8
       ? Number(floating.position) : 4;
-    const x = ['start','center','end'][code%3]!;
-    const y = ['start','center','end'][Math.floor(code/3)]!;
+    const x = itemAt(['start','center','end'], code%3);
+    const y = itemAt(['start','center','end'], Math.floor(code/3));
     const horizontal = Math.max(12, numeric(floating.offsetX)+12);
     const vertical = Math.max(12, numeric(floating.offsetY)+12);
     Object.assign(panel.style,{position:'fixed',inset:'0',display:'grid',zIndex:'1',pointerEvents:'none',
@@ -534,7 +535,7 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
       const surface=mediaSurface(object(asset.presentation),asset,slot);
       if (surface!==slot) {
         if (mime.startsWith('video/') && asset.fit!==3) {
-          Object.assign(media.style,{width:'100%',height:'100%',objectFit:({0:'contain',1:'cover',2:'fill',4:'none'} as Record<number,string>)[numeric(asset.fit)] ?? 'contain'});
+          Object.assign(media.style,{width:'100%',height:'100%',objectFit:({0:'contain',1:'cover',2:'fill',4:'none'})[numeric(asset.fit)] ?? 'contain'});
         } else if (!mime.startsWith('video/')) media.style.maxWidth='100%';
       }
       surface.append(media);

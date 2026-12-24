@@ -1,7 +1,7 @@
 import { element } from '@mokrew/workbench/ui/elements';
 import { downloadFile, safeFilename } from '@mokrew/workbench/ui/download';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
-import { numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
+import { itemAt, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { officeArchive } from '@mokrew/document/ui/office-print';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -77,7 +77,7 @@ export function exportPdfPageRanges(source: PageSource, anchor: HTMLElement, spl
       if (result.document.revision !== source.revision || source.current() !== source.revision) {
         throw new Error(local(['PDF 已修改，请重新选择页码', 'The PDF changed. Select the page range again.']));
       }
-      const name = split ? names[index]! : prefix + '-pages.pdf';
+      const name = split ? itemAt(names, index) : prefix + '-pages.pdf';
       const bytes = decodeBase64(text(result.content.base64));
       files[name] = bytes;
       if (!split) downloadFile(new Blob([bytes],{type:'application/pdf'}),name);
@@ -87,14 +87,16 @@ export function exportPdfPageRanges(source: PageSource, anchor: HTMLElement, spl
     const description=element('div','pdf-range-summary');
     description.setAttribute('aria-live','polite');
     const [range,names]=form.querySelectorAll('input');
+    const submit=form.querySelector('button');
+    if(!range||!submit)return;
     const display=()=>{
-      const result=plan(range!.value,names?.value??'');
+      const result=plan(range.value,names?.value??'');
       const rows=result.groups.map((group,i)=>(split ? result.names[i]+' · ' : '')+group.map(pdfPageCaption).join('、'));
       if (split) rows.unshift(local(['组内重复页只取一次，跨组重复页分别保留。','Repeated pages appear once per group and separately in different files.']));
       description.textContent=result.error || rows.join('\n');
-      form.querySelector('button')!.disabled=!!result.error;
+      submit.disabled=!!result.error;
     };
-    range!.after(description);
+    range.after(description);
     for (const input of [range,names]) for (const event of ['input','change']) input?.addEventListener(event,display);
     display();
   });
@@ -139,13 +141,15 @@ export function openPdfConversion(source: PageSource, format: 'docx' | 'pptx' | 
   },form=>{
     const summary=element('div','pdf-range-summary');
     summary.setAttribute('role','status');
-    const range=form.querySelector('input')!;
+    const range=form.querySelector('input');
+    const submit=form.querySelector('button');
+    if(!range||!submit)return;
     const update=()=>{
       const pages=pdfPageRange(range.value,total,80);
       range.setAttribute('aria-invalid',String(!pages.length));
       summary.textContent=pages.length?pdfRangeCaption(snapshot,pages):
         local(['请输入有效的物理页码，每次最多 80 页。','Enter valid physical page numbers, at most 80 at a time.']);
-      form.querySelector('button')!.disabled=!pages.length;
+      submit.disabled=!pages.length;
     };
     range.addEventListener('input',update);form.prepend(summary);update();
   });

@@ -1,5 +1,5 @@
 import { button, element, field } from '@mokrew/workbench/ui/elements';
-import { object, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, object, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { PdfObjectPick, PdfPickBox } from './pdf-object-picks.js';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -26,7 +26,7 @@ export function pdfObjectClipOverlay(item:PdfObjectPick,width:number,height:numb
   for (const clip of item.clips) {
     const geometry: string[]=[];
     for (let index=0;index<clip.points.length;) {
-      const op=clip.points[index++]!;
+      const op=itemAt(clip.points, index++);
       const length=op===3 ? 0 : op===2 ? 6 : 2;
       geometry.push(commands[op]+clip.points.slice(index,index+length).join(' '));
       index+=length;

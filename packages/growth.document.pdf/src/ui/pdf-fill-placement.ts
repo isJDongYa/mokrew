@@ -1,5 +1,5 @@
 import { element } from '@mokrew/workbench/ui/elements';
-import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
+import { itemAt, numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -25,7 +25,7 @@ export function showPdfFillPlacement(app:Workbench,position:PdfPagePlacement,sna
   const current=new Date();
   const today=[current.getFullYear(),current.getMonth()+1,current.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
   const fixed=stringValue(target?.dateFormat);
-  if(!target)fields.push({id:'destination',label:local('写入位置','Write to'),value:destinations[0]!.value,options:destinations});
+  if(!target)fields.push({id:'destination',label:local('写入位置','Write to'),value:itemAt(destinations, 0).value,options:destinations});
   fields.push({id:'text',label:date?local('本地日期','Local date'):local('填写文字','Text to fill'),
     type:date?'date':'text',value:date?today:stringValue(target?.value)});
   if(date)fields.push({id:'format',label:local('日期格式','Date format'),value:fixed||'yyyy-mm-dd',
@@ -52,7 +52,7 @@ export function showPdfFillPlacement(app:Workbench,position:PdfPagePlacement,sna
     summary.setAttribute('role','status');
     const update=()=>{
       const controls=[...form.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input,select')];
-      const settings=Object.fromEntries(fields.map((f,i)=>[f.id,controls[i]!.value]));
+      const settings=Object.fromEntries(fields.map((f,i)=>[f.id,itemAt(controls, i).value]));
       const destination=target ? local('写入字段 ','Write to field ')+target.name
         : destinations.find(entry=>entry.value===settings.destination)?.label;
       summary.textContent=local('第 ','Page ')+page+local(' 页','')+' · '+destination+'\n'+display(settings.text??'',settings.format);

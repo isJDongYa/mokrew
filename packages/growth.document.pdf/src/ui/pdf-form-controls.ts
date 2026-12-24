@@ -1,4 +1,4 @@
-import { isList, isObject } from '@mokrew/contracts/field-values';
+import { itemAt, isList, isObject } from '@mokrew/contracts/field-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { numeric, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -23,7 +23,7 @@ export function pdfFieldTypeCaption(field:Fields): Caption {
 function isoDate(value: string, format: string): string {
   if (!value) return '';
   const us = format !== 'yyyy-mm-dd' && /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/u.exec(value);
-  const iso = us ? us[3]+'-'+us[1]!.padStart(2,'0')+'-'+us[2]!.padStart(2,'0') : value;
+  const iso = us ? itemAt(us, 3)+'-'+itemAt(us, 1).padStart(2,'0')+'-'+itemAt(us, 2).padStart(2,'0') : value;
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(iso) || iso.startsWith('0000')) return '';
   const date=new Date(iso+'T00:00:00Z');
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10)===iso ? iso : '';
@@ -43,7 +43,8 @@ function limitText(control: TextControl, limit: number, overflow:()=>void): void
     else { control.value = last;queueMicrotask(overflow) }
   }
   control.addEventListener('beforeinput', event => {
-    const edit = event as InputEvent;
+    if (!(event instanceof InputEvent)) return;
+    const edit = event;
     if (edit.isComposing || edit.data === null || !edit.inputType.startsWith('insert')
       || control.selectionStart === null || control.selectionEnd === null) return;
     const start = control.selectionStart;
@@ -58,7 +59,7 @@ function limitText(control: TextControl, limit: number, overflow:()=>void): void
       control.dispatchEvent(new Event('input', { bubbles: true }));
     }
   });
-  control.addEventListener('input', event => { if (!(event as InputEvent).isComposing) restore() });
+  control.addEventListener('input', event => { if (!(event instanceof InputEvent && event.isComposing)) restore() });
   control.addEventListener('compositionend', restore);
 }
 
@@ -83,7 +84,7 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
   if (item.type === 'Btn' && (flags & (1 << 16))) return;
   const options = pdfFieldOptions(item);
   const checkbox = item.type === 'Btn' && !(flags & (1 << 15)) && options.filter(([value]) => value !== 'Off').length === 1;
-  const checkValue = checkbox ? options.find(([value]) => value !== 'Off')![0] : '';
+  const checkValue = checkbox ? options.find(([value]) => value !== 'Off')?.[0] ?? '' : '';
   const editable = editablePdfField(item);
   const choice = item.type === 'Ch';
   const duplicates = choice && new Set(options.map(([id]) => id)).size < options.length;
@@ -126,7 +127,7 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
   }
   const selectionKey = () => JSON.stringify([selected(), selectedIndexes()]);
   function showValue(next: FormValue, indexes?: number[]) {
-    if (checkbox || radioValue) (control as HTMLInputElement).checked = next === (radioValue ?? checkValue);
+    if ((checkbox || radioValue) && control instanceof HTMLInputElement) control.checked = next === (radioValue ?? checkValue);
     else if (control instanceof HTMLSelectElement) {
       const values = new Set(isList(next) ? next : next === null ? [] : [next]);
       control.selectedIndex = -1;
@@ -174,8 +175,8 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
     return false;
   }
   function selected(): FormValue {
-    if (radioValue) return (control as HTMLInputElement).checked ? radioValue : 'Off';
-    if (checkbox) return (control as HTMLInputElement).checked ? checkValue : 'Off';
+    if (radioValue && control instanceof HTMLInputElement) return control.checked ? radioValue : 'Off';
+    if (checkbox && control instanceof HTMLInputElement) return control.checked ? checkValue : 'Off';
     if (control instanceof HTMLSelectElement) {
       if (control.multiple) return [...control.selectedOptions].map(option => option.value);
       if (control.selectedOptions[0] === blank || control.selectedIndex < 0) return null;

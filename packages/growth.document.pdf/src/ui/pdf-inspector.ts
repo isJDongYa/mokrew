@@ -1,10 +1,11 @@
+import { readScanPreview, readScanPrepared, readScanExport, readOcrLanguages, readOcrResult, readOcrDrop } from './pdf-responses.js';
 import { numeric as number, object as obj, records as list, stringValue as text } from '@mokrew/contracts/field-values';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { mountPdfFormFields, orderPdfFormFields } from './pdf-form-controls.js';
 import { mountPdfObjectPanel } from './pdf-object-panel.js';
 import { mountPdfReview, type PdfReviewDisplay } from './pdf-review-panel.js';
-import { createPdfOcrPanel, type PdfOcrBox, type PdfOcrResult } from './pdf-ocr-panel.js';
-import { createPdfScanPanel, type ScanExport, type ScanPrepared, type ScanPreview } from './pdf-scan-panel.js';
+import { createPdfOcrPanel, type PdfOcrBox } from './pdf-ocr-panel.js';
+import { createPdfScanPanel } from './pdf-scan-panel.js';
 import { pdfSelectionCaption } from './pdf-selection.js';
 import type { createPdfObjectEditing } from './pdf-object-editing.js';
 import type { createPdfContentEditing } from './pdf-content-editing.js';
@@ -185,10 +186,10 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
         if (result.document.revision !== session.document?.revision || result.document.mode !== 'edit') {
           throw new Error(local(['PDF 已修改，请重新预览校正', 'The PDF changed. Preview the correction again.']));
         }
-        return result.content as ScanPreview;
+        return readScanPreview(result.content);
       },
       prepare: async (source, filter, signal) =>
-        (await session.read({ view: 'scan-prepare', page: source.page, region: source.region, image: source.image, filter }, signal)).content as ScanPrepared,
+        readScanPrepared((await session.read({ view: 'scan-prepare', page: source.page, region: source.region, image: source.image, filter }, signal)).content),
       apply: async (commands, revision) => {
         const state = await session.status(session.lifetime);
         if (revision !== state.revision || revision !== session.document?.revision || state.mode !== 'edit') {
@@ -198,7 +199,7 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
       },
       pageOutput:output.images,
       export: async (pageNumbers, imageGrouping, template, signal) =>
-        (await session.read({ view: 'scan-export', pageNumbers, mode:'original', imageGrouping, template }, signal)).content as ScanExport,
+        readScanExport((await session.read({ view: 'scan-export', pageNumbers, mode:'original', imageGrouping, template }, signal)).content),
     });
     if (section === 'ocr') ocr ??= createPdfOcrPanel(app, {
       selectRegion:()=>session.reader?.selectOcrRegion((page,[x,y,right,top])=>{
@@ -210,14 +211,14 @@ export function createPdfInspector(session: PdfSession, pane: InspectorPane, edi
         return { page:region ? session.selection.page : session.page,total:number(session.snapshot.pageCount),region,name:session.document?.name };
       },
       revision: () => session.document?.revision ?? -1,
-      languages: async signal => (await session.read({ view: 'ocr-languages' }, signal)).content as { available: boolean; languages: string[] },
+      languages: async signal => readOcrLanguages((await session.read({ view: 'ocr-languages' }, signal)).content),
       recognize: async (page, languages, signal, region, preprocess) =>
-        (await session.read({ view: 'ocr', page, languages, preprocess, ...(region ? { region } : {}) }, signal)).content as PdfOcrResult,
+        readOcrResult((await session.read({ view: 'ocr', page, languages, preprocess, ...(region ? { region } : {}) }, signal)).content),
       drop:async (page,candidateId,lineId,revision,signal)=>{
         const result=await session.read({view:'ocr-drop-candidate',page,candidateId,lineId},signal);
         if(revision!==result.document.revision || revision!==session.document?.revision)
           throw new Error(local(['PDF 已修改，请重新识别。','The PDF changed. Run recognition again.']));
-        return result.content as {candidateId?:string;total:number};
+        return readOcrDrop(result.content);
       },
       locate: (page,bounds,lowConfidence,overlaps) => session.reader?.showOcrRegion(page,bounds,lowConfidence,overlaps),
       clearRegion:()=>session.reader?.clearOcrRegion(),

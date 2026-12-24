@@ -1,4 +1,4 @@
-import { numbers } from '@mokrew/contracts/field-values';
+import { itemAt, numbers } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 
 type Point = { x:number; y:number };
@@ -19,7 +19,7 @@ export function hitPdfVertexPath(vertices:Point[], point:Point, tolerance:number
   let inside=false;
   for (const [index,a] of vertices.entries()) {
     if (!closed && index===vertices.length-1) return Math.hypot(point.x-a.x,point.y-a.y)<=tolerance;
-    const b=vertices[(index+1)%vertices.length]!;
+    const b=itemAt(vertices, (index+1)%vertices.length);
     const dx=b.x-a.x,dy=b.y-a.y;
     const length=dx*dx+dy*dy;
     const at=length ? Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/length)) : 0;
@@ -72,7 +72,7 @@ export function pdfAnnotationVertexHandles(vertices:Point[], options: {
     root.toggleAttribute('data-dragging',dragging);
     if (readout) {
       readout.hidden=!dragging;
-      if (dragging) readout.textContent=options.measure!(points).text;
+      if (dragging && options.measure) readout.textContent=options.measure(points).text;
     }
     for (const [index,{x,y}] of visible.entries()) {
       const grip=grips[index];
@@ -93,7 +93,7 @@ export function pdfAnnotationVertexHandles(vertices:Point[], options: {
     // point after the user has already seen its calibrated preview.
     const fromScreen=options.capturePageTransform();
     const first=fromScreen(event.clientX,event.clientY);
-    const initial=vertices[index]!;
+    const initial=itemAt(vertices, index);
     let moved=false;
     let cancelled=false;
     let draft=vertices;

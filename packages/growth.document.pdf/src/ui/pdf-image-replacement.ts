@@ -53,7 +53,8 @@ export function showPdfImageReplacement(app:Workbench,anchor:HTMLElement,file:Of
     rendering?.abort();
     const controller=rendering=new AbortController();
     const cancel=AbortSignal.any([controller.signal,signal]);
-    const fit=mode.value as PdfImageFit;
+    const fit=mode.value;
+    if(fit!=='preserve' && fit!=='contain' && fit!=='cover')return;
     ready=undefined;
     confirm.disabled=paper.hidden=true;
     status.textContent=local('正在生成页面预览…','Rendering the page preview…');

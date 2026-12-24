@@ -1,4 +1,5 @@
-import { isList, object as obj, records as list, numeric as number, type Fields } from '@mokrew/contracts/field-values';
+import { isBox } from '@mokrew/contracts/pdf-values';
+import { itemAt, object as obj, records as list, numeric as number, type Fields } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 import { button, cursor, element, type MenuAction } from '@mokrew/workbench/ui/elements';
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
@@ -82,12 +83,12 @@ export function createPdfTextClipboard(context: ClipboardHost, output: Pick<Retu
         throw new Error(local(['请先选中文字，或双击文字块定位输入。','Select text or double-click a text block to position the insertion point.']));
       }
       const bounds=list(context.snapshot.pageSizes)[page-1];
-      const box=isList(bounds?.cropBox) ? bounds.cropBox as number[] : [0,0,612,792];
-      const location=target.point ?? {x:box[0]!+28,y:box[3]!-44};
+      const box=isBox(bounds?.cropBox) ? bounds.cropBox : [0,0,612,792] as const;
+      const location=target.point ?? {x:itemAt(box, 0)+28,y:itemAt(box, 3)-44};
       const lines=plain.split('\n');
       const commands=lines.flatMap((line,index)=>line
         ? [{operation:'appendText',pageNumber:page,text:line,x:location.x,y:location.y-index*17,fontSize:12}] : []);
-      await apply(commands.length === 1 ? commands[0]! : { operation: 'batch', edits: commands });
+      await apply(commands.length === 1 ? itemAt(commands, 0) : { operation: 'batch', edits: commands });
     }
     return { name, signal, current, apply, cut, paste };
   }
@@ -184,7 +185,7 @@ export function createPdfTextClipboard(context: ClipboardHost, output: Pick<Retu
         if (pressed!==null) control.setAttribute('aria-pressed',pressed);
         control.disabled=source.disabled;
         control.title=source.title;
-        toolbar!.append(control);
+        toolbar?.append(control);
       };
       style('Toggle bold','bold');
       style('Toggle italic','italic');

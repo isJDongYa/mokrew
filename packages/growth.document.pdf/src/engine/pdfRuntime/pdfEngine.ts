@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import type { PdfEnvironment } from './pdfTypes.js';
 import type {
@@ -68,7 +68,7 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
         const rect=page[printBox];
         if(!['mediaBox','bleedBox','trimBox','artBox'].includes(printBox) || options.layers?.usage!=='Print' ||
             !isList(rect) || rect.length!==4 || !rect.every(Number.isFinite)
-            || rect[0]!>=rect[2]! || rect[1]!>=rect[3]!) throw new Error('无效的 PDF 打印区域');
+            || itemAt(rect, 0)>=itemAt(rect, 2) || itemAt(rect, 1)>=itemAt(rect, 3)) throw new Error('无效的 PDF 打印区域');
         return {...page,cropBox:rect};
     };
     const pageSizes = document.pages.map((original) => {
@@ -76,7 +76,7 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
         const astSelection = pageSelection(page);
         const size = pageSize(page);
         const presentation = extractPdfPagePresentation(document.model, page.dict, document.structure.namedDestinations,
-            page.inheritance.ancestors, document.version!);
+            page.inheritance.ancestors, document.version ?? undefined);
         return {
             pageNumber: page.pageNumber,
             width: size.width,
@@ -127,7 +127,7 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
         const records = blockRuns ? projectPdfTextBlocks(document.model,page,blockRuns,document.astRevision) : [];
         const textBlockKey = (nodeId: string, operand: number) => nodeId + ':' + operand;
         const textBlockIds = new Map(records.flatMap(block => block.members.map(member =>
-            [textBlockKey(member.nodeId,member.operand), { id:block.id,start:(member as typeof member & { start: number }).start,end:(member as typeof member & { end: number }).end }])));
+            [textBlockKey(member.nodeId,member.operand), { id:block.id,...('start' in member ? {start:member.start,end:member.end} : {}) }])));
         const textItems = records.length ? reading.items.map((item) => {
             const target = item.editTarget;
             const member = target?.nodeId && textBlockIds.get(textBlockKey(target.nodeId,target.textOperandIndex));
@@ -151,7 +151,7 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
             ...(blockRuns ? { textBlocks:records.map(({members,...block}) => block) } : {}),
             readingOrder: reading.readingOrder,
             images: interpretation.images,
-            annotations: (document.structure.pageAnnotations.get(page.pageNumber) ?? []).filter(({ id }) => !interpretation.hiddenAnnotations!.has(id)),
+            annotations: (document.structure.pageAnnotations.get(page.pageNumber) ?? []).filter(({ id }) => !interpretation.hiddenAnnotations?.has(id)),
             ...(measurements.length ? {measurements} : {}),
             fonts: interpretation.fonts,
             imageCount: interpretation.images.length,
@@ -173,7 +173,7 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
         format: 'pdf',
         parser: 'native',
         filePath,
-        version: document.version!,
+        version: document.version,
         astRevision: document.astRevision,
         pageCount: document.pages.length,
         pageOffset,
@@ -207,7 +207,7 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
             item.subtype === 'Link' && item.destination?.pageNumber
                 ? [{ from: item.pageNumber, to: item.destination.pageNumber }] : [])),
         annotationIndex: [...document.structure.pageAnnotations.values()].flat().filter(item =>
-            !['Widget', 'Popup', 'Link'].includes(item.subtype) && (item.screenVisible!==false && !(item.flags! & (2 | 32))
+            !['Widget', 'Popup', 'Link'].includes(item.subtype) && (item.screenVisible!==false && !((item.flags??0) & (2 | 32))
                 || item.inReplyToRef && item.stateModel === 'Review')),
         annotationTabOrders: document.structure.annotationTabOrders,
         acroForm: document.structure.acroForm,
@@ -224,7 +224,7 @@ function createDocumentSnapshot(filePath: string, document: RenderDocument, opti
         nameTrees: document.structure.nameTrees,
         optionalContent: document.structure.optionalContent,
         ...(document.structure.optionalContent ? {
-            layerVisibility: createPdfOptionalContentVisibilityContext(document, options.layers).groupVisibility!(),
+            layerVisibility: createPdfOptionalContentVisibilityContext(document, options.layers).groupVisibility(),
         } : {}),
         logicalStructure: document.structure.logicalStructure,
         viewerPreferences: document.structure.viewerPreferences,
@@ -406,7 +406,7 @@ class ParsedPdfPreviewDocumentSource {
         const objects = this.document.objects;
         const { data } = resolvePdfStreamStorage(objects,stream);
         const context = createPdfImageEncodingContext(objects,this.options.environmentBonds);
-        const filter = context.imageFilters!(stream.dict);
+        const filter = context.imageFilters(stream.dict);
         const finalFilter = nameValue(isList(filter) ? filter.at(-1) : filter) ?? '';
         const encoding = canonicalPdfStreamFilterName(finalFilter);
         const storedBytes = data.byteLength;
@@ -517,7 +517,7 @@ function readPdfImageResourceFromDocument(filePath: string, document: ParsedPdfD
         // Weak values keep ownership with the bounded resource cache or caller.
         const entries=stream.dict.entries;
         const independent=sharedImages && !inline && !resources?.entries?.ColorSpace
-            && !entries.SMask && !entries.Mask && isList(imageEncodingContext.resolve!(entries.ColorSpace));
+            && !entries.SMask && !entries.Mask && isList(imageEncodingContext.resolve(entries.ColorSpace));
         const prior=independent && sharedImages.get(stream)?.deref();
         imageBuffer = prior ? Buffer.from(prior) : encodePdfImageStreamAsPng(imageEncodingContext, stream);
         if (independent) sharedImages.set(stream,new WeakRef(imageBuffer));

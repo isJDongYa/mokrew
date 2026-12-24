@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { type PdfRefValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import { scanPageLayout } from '@mokrew/contracts/scan-layout';
 import type { ScanImage, ScanPdfEngine, ScanPdfOptions } from '@mokrew/contracts/document-engine';
@@ -78,7 +79,7 @@ function webpGeometry(data: Buffer): { width: number; height: number } {
     const start = offset + 8;
     if (start + size > end) break;
     if (size >= 10 && tag === 'VP8X') {
-      if (data[start]! & 2) throw new TypeError('Choose a still image instead of an animated WebP');
+      if (itemAt(data, start) & 2) throw new TypeError('Choose a still image instead of an animated WebP');
       return { width: data.readUIntLE(start + 4, 3) + 1, height: data.readUIntLE(start + 7, 3) + 1 };
     }
     if (size >= 10 && tag === 'VP8 ' && data.subarray(start + 3, start + 6).equals(Buffer.from([0x9d, 0x01, 0x2a]))) {
@@ -118,7 +119,9 @@ function orientPng(image: DecodedImage, drawing: Drawing, orientation: number) {
   };
   const surface = drawing.createCanvas(orientation >= 5 ? h : w, orientation >= 5 ? w : h);
   const context = surface.getContext('2d');
-  context.setTransform(...transforms[orientation]!);
+  const transform = transforms[orientation];
+  if (!transform) return image;
+  context.setTransform(...transform);
   context.drawImage(image, 0, 0);
   return surface;
 }

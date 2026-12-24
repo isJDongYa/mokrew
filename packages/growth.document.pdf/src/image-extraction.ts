@@ -1,4 +1,4 @@
-import { isList } from '@mokrew/contracts/field-values';
+import { itemAt, isList } from '@mokrew/contracts/field-values';
 import { isBox } from '@mokrew/contracts/pdf-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { createHash } from 'node:crypto';
@@ -79,7 +79,7 @@ export async function extractPdfImage(ast:Tree, filename:string, options:Options
       (background!=='white'&&background!=='transparent')) throw new Error('PDF 图像输出参数无效');
   const scale=dpi/72;
   const preview=await reader.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1});
-  const sheet=preview.pages[0]!;
+  const sheet=itemAt(preview.pages, 0);
   const {width,height}=sheet;
   const area=rect ?? [0,0,width,height];
   if (!isBox(area)||area[0]>=area[2]||area[1]>=area[3] ||
@@ -99,8 +99,8 @@ export async function extractPdfImage(ast:Tree, filename:string, options:Options
     return 'data:'+image.mimeType+';base64,'+image.buffer.toString('base64');
   });
   await renderPdfPageToCanvas({canvas,
-  page: prepared as typeof prepared & Parameters<typeof renderPdfPageToCanvas>[0]["page"],
-  renderResources: preview.renderResources as Parameters<typeof renderPdfPageToCanvas>[0]["renderResources"],scale,signal,rasterTile:tile,
+  page: prepared,
+  renderResources: preview.renderResources,scale,signal,rasterTile:tile,
     browserRuntime:{window:{Image, DOMException},document:{createElement:()=>createCanvas(1,1)}}});
   signal.throwIfAborted();
   if (background==='white') {

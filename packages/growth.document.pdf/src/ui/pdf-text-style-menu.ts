@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
@@ -84,7 +85,7 @@ export function openPdfTextStyleMenu(app:Workbench,anchor:HTMLElement,options:{l
       option.scrollIntoView({block:'nearest'});
     } else query.removeAttribute('aria-activedescendant');
     report.textContent='';
-    preview(shown[active] && options.parse(shown[active]!));
+    preview(shown[active] && options.parse(itemAt(shown, active)));
   }
   function draw():void {
     active=-1;

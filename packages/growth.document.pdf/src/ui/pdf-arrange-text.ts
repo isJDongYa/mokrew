@@ -1,3 +1,6 @@
+import { reader } from '@mokrew/contracts/response-checks';
+import { isBox } from '@mokrew/contracts/pdf-values';
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -7,8 +10,9 @@ type Box=[number,number,number,number];
 type Project=(x:number,y:number)=>Point;
 type Offset={dx:number;dy:number};
 
+const readBox=reader(isBox,'PDF text bounds');
 export function pdfGroupBox(blocks:readonly Fields[]):Box {
-  const boxes=blocks.map(item=>item.bounds as Box);
+  const boxes=blocks.map(item=>readBox(item.bounds));
   return [Math.min(...boxes.map(b=>b[0])),Math.min(...boxes.map(b=>b[1])),
     Math.max(...boxes.map(b=>b[2])),Math.max(...boxes.map(b=>b[3]))];
 }
@@ -18,7 +22,7 @@ export function pdfGroupBox(blocks:readonly Fields[]):Box {
 function plan(blocks:readonly Fields[],mode:string,toScreen:Project,fromScreen:Project) {
   const vertical=mode==='vertical'||mode==='bottom';
   const spans=blocks.map((item,index)=>{
-    const [l,b,r,t]=item.bounds as Box;
+    const [l,b,r,t]=readBox(item.bounds);
     const a=toScreen(l,b),z=toScreen(r,t);
     const first=vertical?a.y:a.x,last=vertical?z.y:z.x;
     return {index,start:Math.min(first,last),end:Math.max(first,last)};
@@ -75,19 +79,19 @@ export function mountPdfGroupTools(stage:HTMLElement,frame:HTMLElement,signal:Ab
     const clamp=(n:number,max:number)=>Math.max(4,Math.min(max-4,n));
     const x=clamp(edge.left-page.left,page.width-w);
     const y=clamp(edge.top-page.top,page.height-h);
-    const options=[[x,edge.top-page.top-h-23],[x,edge.bottom-page.top+15],
+    const options:[number,number][]=[[x,edge.top-page.top-h-23],[x,edge.bottom-page.top+15],
       [edge.right-page.left+12,y],[edge.left-page.left-w-12,y]];
     const occupied=Array.from(stage.querySelectorAll('.pdf-text span,.pdf-text-block-transform-handle'),n=>n.getBoundingClientRect());
     let score=Infinity,best=[x,edge.bottom-page.top+15];
-    for(const [left,top] of options as [number,number][]) {
+    for(const [left,top] of options) {
       if(left<0 || top<0 || left+w>page.width || top+h>page.height)continue;
       const overlaps=occupied.filter(r=>r.left<page.left+left+w && r.right>page.left+left
         && r.top<page.top+top+h && r.bottom>page.top+top).length;
       if(overlaps<score){score=overlaps;best=[left,top]}
       if(!score)break;
     }
-    strip.style.left=clamp(best[0]!,page.width-w)+'px';
-    strip.style.top=clamp(best[1]!,page.height-h)+'px';
+    strip.style.left=clamp(itemAt(best, 0),page.width-w)+'px';
+    strip.style.top=clamp(itemAt(best, 1),page.height-h)+'px';
   };
   const observer=new ResizeObserver(position);
   observer.observe(stage);

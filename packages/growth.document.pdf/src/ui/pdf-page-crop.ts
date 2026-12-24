@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 
@@ -56,7 +57,7 @@ export function showPdfPageCrop(options: {
   scope.setAttribute('aria-label',local(['应用范围','Apply to pages']));
   const scopeLabels: Caption[] = [['当前页','Current page'],['选定页','Selected pages'],['奇数页','Odd pages'],['偶数页','Even pages'],['全部页','All pages']];
   for (const [index, value] of scopes.entries()) {
-    const option = element('option','',local(scopeLabels[index]!));
+    const option = element('option','',local(itemAt(scopeLabels, index)));
     option.value = value;
     option.disabled = !options.pages(value).length;
     scope.append(option);
@@ -112,7 +113,7 @@ export function showPdfPageCrop(options: {
   viewport.addEventListener('scroll',placeToolbar,{signal,passive:true});
   signal.addEventListener('abort',()=>layout.disconnect(),{once:true});
 
-  function pages(): number[] { return options.pages(scope.value as PdfCropScope) }
+  function pages(): number[] { return options.pages(scopes.find(value=>value===scope.value)??'current') }
   function notice(): void {
     const active=pages(),total=active.length;
     const orientations=new Map<number,number>();
@@ -144,11 +145,11 @@ export function showPdfPageCrop(options: {
       handle.style.left = point.x*100+'%';
       handle.style.top = point.y*100+'%';
       const dir = ((Math.round(Math.atan2(point.y-viewCenter.y,point.x-viewCenter.x)*4/Math.PI)%4)+4)%4;
-      handle.style.cursor = ['ew-resize','nwse-resize','ns-resize','nesw-resize'][dir]!;
+      handle.style.cursor = itemAt(['ew-resize','nwse-resize','ns-resize','nesw-resize'], dir);
     }
     if (writeFields) {
       const values = [box[0]-bounds[0],box[1]-bounds[1],bounds[2]-box[2],bounds[3]-box[3]];
-      inputs.forEach((input,index)=>{ input.value = String(Math.round(values[index]!*unit*100)/100); });
+      inputs.forEach((input,index)=>{ input.value = String(Math.round(itemAt(values, index)*unit*100)/100); });
     }
     apply.disabled = applying || !pages().length;
     notice();
@@ -157,14 +158,14 @@ export function showPdfPageCrop(options: {
   function readMargins(): void {
     const offsets = inputs.map(input=>input.valueAsNumber/unit);
     const valid = offsets.every(offset=>Number.isFinite(offset) && offset>=0)
-      && (bounds[2]-bounds[0]-offsets[0]!-offsets[2]!)*unit>=1
-      && (bounds[3]-bounds[1]-offsets[1]!-offsets[3]!)*unit>=1;
+      && (bounds[2]-bounds[0]-itemAt(offsets, 0)-itemAt(offsets, 2))*unit>=1
+      && (bounds[3]-bounds[1]-itemAt(offsets, 1)-itemAt(offsets, 3))*unit>=1;
     if (!valid) {
       apply.disabled = true;
       status.textContent = local(['边距须为非负数，保留区域至少为 1 × 1 pt。','Use nonnegative margins and leave at least 1 × 1 pt.']);
       return;
     }
-    box = [bounds[0]+offsets[0]!,bounds[1]+offsets[1]!,bounds[2]-offsets[2]!,bounds[3]-offsets[3]!];
+    box = [bounds[0]+itemAt(offsets, 0),bounds[1]+itemAt(offsets, 1),bounds[2]-itemAt(offsets, 2),bounds[3]-itemAt(offsets, 3)];
     paint(false);
   }
   function resize(event:PointerEvent, handle:HTMLElement, edges:number[]): void {
@@ -172,7 +173,7 @@ export function showPdfPageCrop(options: {
     event.preventDefault();
     event.stopPropagation();
     const start = options.fromView(event.clientX,event.clientY);
-    const initial = [...box] as PdfCropBox;
+    const initial: PdfCropBox = [...box];
     const pointer = event.pointerId;
     const drag = new AbortController();
     handleDrag = drag;
@@ -184,9 +185,9 @@ export function showPdfPageCrop(options: {
       const delta = [point.x-start.x,point.y-start.y];
       const minimum = 1/unit;
       for (const edge of edges) {
-        const low = edge<2 ? bounds[edge]! : box[edge-2]!+minimum;
-        const high = edge<2 ? box[edge+2]!-minimum : bounds[edge]!;
-        box[edge as 0|1|2|3] = Math.max(low,Math.min(high,initial[edge]!+delta[edge%2]!));
+        const low = edge<2 ? itemAt(bounds, edge) : itemAt(box, edge-2)+minimum;
+        const high = edge<2 ? itemAt(box, edge+2)-minimum : itemAt(bounds, edge);
+        box[edge] = Math.max(low,Math.min(high,itemAt(initial, edge)+itemAt(delta, edge%2)));
       }
       if (frame) cancelAnimationFrame(frame);
       frame = requestAnimationFrame(()=>{ frame=0; paint(true); });

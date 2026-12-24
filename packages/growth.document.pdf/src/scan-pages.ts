@@ -1,4 +1,5 @@
-import { isList, numbers } from '@mokrew/contracts/field-values';
+import { type PdfMatrix } from './engine/pdfRuntime/pdfTypes.js';
+import { itemAt, isList, numbers } from '@mokrew/contracts/field-values';
 import { isMatrix, isBox } from '@mokrew/contracts/pdf-values';
 import type { Pdf2DocumentEditCommand } from './engine/pdfRuntime/pdfTypes.js';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
@@ -6,7 +7,7 @@ import { record } from '@mokrew/contracts/schema';
 import { crc32 } from 'node:zlib';
 import { zipSync } from 'fflate';
 import type { createPdfPreviewDocumentSourceFromModel } from './engine/pdfRuntime/pdfEngine.js';
-import { pdfPageUserSpaceTransform } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
+import { readPdfPageGeometry, pdfPageUserSpaceTransform } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
 import { transformPdfOcrBox } from './engine/pdfRuntime/editing/pdfOcrTextLayer.js';
 import { parsePdfImageResourceId, parsePdfInlineImageResourceId } from './engine/pdfRuntime/document/pdfResourceIds.js';
 import { isPdfDict, isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
@@ -16,7 +17,7 @@ import { adjustScan, editsScanPixels } from './scan-filters.js';
 import type { ScanFilter, ScanRect, ScanScope } from './scan-filters.js';
 
 export type ScanSource = ReturnType<typeof createPdfPreviewDocumentSourceFromModel>;
-type ImageResource = { resourceId: string; name: string; transform: number[]; width: number; height: number; inPageResources: boolean };
+type ImageResource = { resourceId: string; name: string; transform: PdfMatrix; width: number; height: number; inPageResources: boolean };
 type ImageFile = { bytes: Uint8Array; mimeType: string };
 type PageRaster = (content: Record<string, unknown>, resource: (id: string) => Promise<ImageFile | undefined>,
   signal: AbortSignal, maxDimension: number, maxScale: number, whitePaper?: boolean) =>
@@ -39,14 +40,14 @@ export async function scanPage(source: ScanSource, page: number) {
 function imageBox(matrix: number[]) {
   return transformPdfOcrBox([0,0,1,1],matrix);
 }
-function scopeInImage(region: unknown, page: Record<string,unknown>, matrix: number[]): ScanScope | undefined {
+function scopeInImage(region: unknown, page: Record<string,unknown>, matrix: PdfMatrix): ScanScope | undefined {
   if (region===undefined) return undefined;
   if (!isBox(region)||region[2]<=region[0]||region[3]<=region[1]) throw new TypeError('Invalid scan image selection');
-  const view = transformPdfOcrBox(region, pdfPageUserSpaceTransform(page as Parameters<typeof pdfPageUserSpaceTransform>[0] & Record<string, unknown>));
-  const [a,b,c,d,e,f]=matrix as [number,number,number,number,number,number];
+  const view = transformPdfOcrBox(region, pdfPageUserSpaceTransform(readPdfPageGeometry(page)));
+  const [a,b,c,d,e,f]=matrix;
   const determinant=a*d-b*c;
   if (!determinant) throw new RangeError('The scan image has no invertible placement');
-  const inverse=[d/determinant,-b/determinant,-c/determinant,a/determinant,(c*f-d*e)/determinant,(b*e-a*f)/determinant];
+  const inverse:PdfMatrix=[d/determinant,-b/determinant,-c/determinant,a/determinant,(c*f-d*e)/determinant,(b*e-a*f)/determinant];
   const [x0,y0,x1,y1]=transformPdfOcrBox(view,inverse);
   const bounds: ScanRect = [Math.max(0,x0), Math.max(0,1-y1), Math.min(1,x1), Math.min(1,1-y0)];
   if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) throw new RangeError('The selected area must intersect the scan image');
@@ -66,8 +67,8 @@ export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, 
   const commands:Extract<Pdf2DocumentEditCommand,{kind:'pdf.replaceImage'|'pdf.setPageGeometry'}>[]=[];
   let originalBytes=0, outputBytes=0, removed=0;
   if (editsScanPixels(options)) {
-    const rawPage=source.document.pages[page-1];
-    const table=resolvePdfValue(source.document.objects,rawPage!.resources.entries.XObject);
+    const rawPage=itemAt(source.document.pages, page-1);
+    const table=resolvePdfValue(source.document.objects,rawPage.resources.entries.XObject);
     const width=Number(view.width), height=Number(view.height);
     const editable=images.flatMap(image=>{
       const parsed=parsePdfImageResourceId(image.resourceId);
@@ -227,7 +228,7 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
         if(selected.length===1)dimensions={width:pageImage.width,height:pageImage.height};
         values=[pageImage];
       }else values=[{mimeType:'image/png',bytes:await renderScanPage(source,page,raster,signal)}];
-      total += values[0]!.bytes.byteLength;
+      total += itemAt(values, 0).bytes.byteLength;
       if (total > 96 * 1024 * 1024) throw new RangeError('The PDF image export is too large for a single download');
     }
     else throw new TypeError('Choose original images or rendered PDF pages');
@@ -249,8 +250,9 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
   signal.throwIfAborted();
   const names=Object.keys(files);
   if(!names.length) throw new Error('No images were found on the selected PDF pages');
-  const first=names[0]!;
-  const payload=names.length===1?files[first]!:zipSync(files,{level:0});
+  const first=itemAt(names, 0);
+  const payload=names.length===1?files[first]:zipSync(files,{level:0});
+  if(!payload) throw new Error('No images were found on the selected PDF pages');
   signal.throwIfAborted();
   return { name:names.length===1?first:name+'-images.zip', mimeType:names.length===1?fileType:'application/zip',
     base64:Buffer.from(payload).toString('base64'),entries:names,...dimensions };
