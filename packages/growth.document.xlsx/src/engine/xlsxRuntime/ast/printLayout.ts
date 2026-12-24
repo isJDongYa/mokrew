@@ -5,7 +5,7 @@ type Band = { first: number; last: number };
 type Region = { rows: Band; columns: Band };
 type PageWindow = Omit<SheetPrintPage,'number'>;
 type Axis = ReturnType<typeof sheetAxes>['rows'];
-type ManualBreaks = { breaks?: { position: number; manual: boolean }[] };
+type ManualBreaks = { breaks?: readonly { position: number; manual: boolean }[] };
 interface PrintSettings {
   margins?: { top: number; right: number; bottom: number; left: number; header: number; footer: number };
   options?: { headings?: boolean; gridLines?: boolean; horizontalCentered?: boolean; verticalCentered?: boolean };

@@ -185,7 +185,7 @@ type BranchBook={
   source:XlsxPackageSource;
   worksheets:ReadonlyMap<string,{name:string;partPath?:string}>;
 };
-type GridInput={kind:string;sheet?:string;sheetId?:string;cell?:string;startCell?:string;values?:unknown[][]};
+type GridInput={kind:string;sheet?:string;sheetId?:string;cell?:string;startCell?:string;values?:readonly (readonly unknown[])[]};
 export function assertGridBranchEdit(ast:BranchBook,input:GridInput) {
   if(input.kind==='sheet.moveRange'||input.kind==='sheet.moveCell'||input.kind==='sheet.copyRange'||input.kind==='sheet.copyCell'){
     const move=input as GridInput & {sourceSheetId:string;destinationSheetId:string};

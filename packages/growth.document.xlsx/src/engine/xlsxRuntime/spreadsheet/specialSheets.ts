@@ -2,19 +2,19 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
-import { parseXlsxCustomSheetViews } from '../spreadsheet/customSheetView.js';
-import { parseWorksheetFormat, parseWorksheetProperties, parseWorksheetView } from '../spreadsheet/worksheetModel.js';
-import { parseXlsxWorksheetDrawings } from '../spreadsheet/spreadsheetDrawing.js';
+import { parseXlsxCustomSheetViews } from './customSheetView.js';
+import { parseWorksheetFormat, parseWorksheetProperties, parseWorksheetView } from './worksheetModel.js';
+import { parseXlsxWorksheetDrawings } from './spreadsheetDrawing.js';
 import { freezeXlsxTree } from '../ast/workbookAst.js';
 import type { XlsxXmlTree } from '../ast/xmlPart.js';
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
-import { parseXlsxHeaderFooter, parseXlsxPageMargins, parseXlsxPageSetup, parseXlsxPrintOptions } from '../spreadsheet/worksheetPrint.js';
-import { parseXlsxWorksheetProtection } from '../spreadsheet/worksheetReview.js';
-import { parseXlsxWebPublishItems } from '../spreadsheet/webPublish.js';
+import { parseXlsxHeaderFooter, parseXlsxPageMargins, parseXlsxPageSetup, parseXlsxPrintOptions } from './worksheetPrint.js';
+import { parseXlsxWorksheetProtection } from './worksheetReview.js';
+import { parseXlsxWebPublishItems } from './webPublish.js';
 
 type Element = ReturnType<typeof firstOoxmlElement>;
 type Sheet = { id: string; kind: string; partPath: string };
-type Book = ReturnType<typeof import('../spreadsheet/workbookModel.js').parseXlsxWorkbookModel>;
+type Book = ReturnType<typeof import('./workbookModel.js').parseXlsxWorkbookModel>;
 type Link = { id: string; targetMode: string; type: string; resolvedTarget: string };
 type Binding = { role: string; id?: string; target?: string; mode?: string; shapeId?: number; name?: string };
 const attr = (node: Element, name: string): string | undefined => getOoxmlAttribute(node, '', name);

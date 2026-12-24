@@ -1,5 +1,6 @@
+type PreviewRow = {index:number;cells:import('../spreadsheet/spreadsheetTypes.js').PreviewCell[]};
 import type { RecordAppendEdit } from '../spreadsheet/gridEdits.js';
-import type { RecordPreview, RecordTable, PreviewRow } from './gridIndex.js';
+import type { RecordTable } from './gridIndex.js';
 import type { SpreadsheetSnapshot, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
 import type { XlsxCellRangeReference, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
 import { createNodeMeta } from "@mokrew/document/metadata/metadata";
@@ -106,7 +107,7 @@ export function xlsxRecordInputs(form: Form, values: readonly string[]) {
   }
   if (!values.some(value => value !== '')) throw new Error('Enter at least one value for the new record');
   let offset=0;
-  return form.fields.map((field) => {
+  return form.fields.map((field): import('../spreadsheet/gridEdits.js').ReportCell => {
     const cell = address(form.row,field.column);
     if (field.formula) return {cell,content:{kind:'blank'},formula:{kind:'normal',text:translateXlsxFormulaA1References(
       field.formula.replace(/^=/u,''),form.row-form.range.start.row-form.table!.headerRowCount,0)}};
@@ -177,7 +178,7 @@ export function prepareXlsxRecordAppend(ast: SpreadsheetSnapshot, form: Form) {
   const meta = createNodeMeta({...ast.meta,dirtyState:'modified'});
   worksheets.set(sheet.id,Object.freeze({...sheet,cells:Object.freeze(cells.sort((a,b)=>a.row-b.row || a.column-b.column)),
     cellPresentations:presentations,tables,meta:createNodeMeta({...sheet.meta,dirtyState:'modified'})}));
-  const workbook:RecordPreview = ast.preview.workbook;
+  const workbook = ast.preview.workbook;
   const projected = workbook.sheets.map((item) => {
     if (item.id !== sheet.id) return item;
     const rows = new Map<number, PreviewRow>(item.rows.map((sourceRow)=>[sourceRow.index,{...sourceRow,cells:sourceRow.cells.filter((cell)=>!selected(cell))}]));

@@ -5,10 +5,10 @@ import { childOoxmlElements,findOoxmlElements,firstOoxmlElement,getOoxmlAttribut
 import { cellOffset } from './gridIndex.js';
 
 import type {XlsxPackageSource} from './packageSource.js';
-import type {XlsxWorksheetModel, XlsxWorksheetDrawing} from '../spreadsheet/spreadsheetTypes.js';
+import type {BoundWorksheet, XlsxWorksheetDrawing} from '../spreadsheet/spreadsheetTypes.js';
 type Workbook={
   source: XlsxPackageSource;
-  worksheets: ReadonlyMap<string,XlsxWorksheetModel & {opaqueSource?:boolean}>;
+  worksheets: ReadonlyMap<string,BoundWorksheet>;
 };
 type Item={id:string;category:string;name:string;cell?:string;protected?:string;media?:string;mime?:string;rotation?:number;clearFallback?:boolean};
 type Relation={source:string;id:string;type:string;mode:string;resolved?:string};

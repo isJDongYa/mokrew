@@ -1,5 +1,5 @@
-import type { CalculationContext, SpreadsheetEdit, SpreadsheetSnapshot, XlsxDefinedNameEdit } from '../spreadsheet/spreadsheetTypes.js';
-import type { OoxmlArchiveEntries, OoxmlDraftEntries } from '@mokrew/document/opc/ooxml/index';
+import type { CalculationContext, SpreadsheetSnapshot, XlsxDefinedNameEdit } from '../spreadsheet/spreadsheetTypes.js';
+import type { OoxmlDraftEntries } from '@mokrew/document/opc/ooxml/index';
 import { prepareXlsxFormControl } from '../ast/formControlLinks.js';
 import { planXlsxPivotRevision } from '../ast/pivotRevision.js';
 import { layoutQueryOutput } from '../ast/queryOutput.js';
@@ -8,7 +8,7 @@ import { lookupCell } from './handles.js';
 import { syncDeclaredSharedStringCount } from '../spreadsheet/sharedStrings.js';
 import { invalidateXlsxCalculationChain } from '../spreadsheet/calculationChain.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
-import { applyXlsxCommand, XLSX_COMMAND_CATALOG } from '../spreadsheet/commandProtocol.js';
+import { applyXlsxCommand, isSourceKind, XLSX_COMMAND_CATALOG, type ControlCell, type SourceCommand, type SourceOptions } from '../spreadsheet/commandProtocol.js';
 import { convertXlsxConformance } from '../spreadsheet/conformanceEditor.js';
 import { applyXlsxDefinedNameEdit } from '../spreadsheet/definedNameEditor.js';
 import { editXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
@@ -18,7 +18,6 @@ import { applyXlsxPivotCalculation,applyXlsxPivotOptions,applyXlsxPivotRevisionP
 import { applyXlsxPivotFieldFilter, applyXlsxPivotSlicerFilter, insertXlsxPivotSlicer, insertTableSlicer, editSheetSlicer } from '../spreadsheet/pivotSlicerEditor.js';
 import { applyXlsxPivotTimeline } from '../spreadsheet/pivotTimelineEditor.js';
 import { applyXlsxPivotGroup } from '../spreadsheet/pivotGroupEditor.js';
-import { nativeProtectionEdits } from '../spreadsheet/protection.js';
 import { applyXlsxStructuredTableCommand } from '../spreadsheet/structuredTableCommands.js';
 import { applyXlsxRangeStyleEdit } from '../spreadsheet/styleEditor.js';
 import {applyOoxmlCustomPropertyCommand} from '@mokrew/document/opc/ooxml/properties';
@@ -69,7 +68,48 @@ const worksheetProperties = new Map([
   ['sheet.setRichValue', 'richValue'],
 ]);
 
-export function xlsxSourceEdit(command: SpreadsheetEdit, filePath: string, workbook: SpreadsheetSnapshot, formulaEnvironment: CalculationContext, options: Record<string, unknown> = {}) {
+type LinkedWorkbookEdit = {part:string;path:string;base64:string;sourceSha256?:string};
+type CustomEdits = {
+  'document.setConformance':{conformance:'strict'|'transitional'};
+  'sheet.manageStructuredTable':Parameters<typeof applyXlsxStructuredTableCommand>[1];
+  'workbook.setThemeColors':Parameters<typeof applyXlsxThemeColors>[1];
+  'workbook.setFinal':{final:boolean};
+  'sheet.setQueryTableRange':{sheetId:string;part:string;range:string};
+  'workbook.refreshLinkedWorkbook':LinkedWorkbookEdit;
+  'workbook.replaceLinkedWorkbook':LinkedWorkbookEdit;
+  'workbook.moveDefinedNameScope':Omit<Extract<XlsxDefinedNameEdit,{kind:'moveDefinedNameScope'}>,'kind'>;
+  'workbook.renameDefinedName':Omit<Extract<XlsxDefinedNameEdit,{kind:'renameDefinedName'}>,'kind'>;
+  'sheet.filterPivotTimeline':Parameters<typeof applyXlsxPivotTimeline>[2];
+  'sheet.setPivotConnections':Parameters<typeof connectXlsxPivotSlicers>[2];
+  'sheet.setPivotCalculation':Parameters<typeof applyXlsxPivotCalculation>[2];
+  'sheet.setPivotOptions':Parameters<typeof applyXlsxPivotOptions>[2];
+  'sheet.setPivotGroupCollapsed':Parameters<typeof applyXlsxPivotGroup>[2];
+  'sheet.filterPivotSlicer':Parameters<typeof applyXlsxPivotSlicerFilter>[2];
+  'sheet.filterPivotField':Parameters<typeof applyXlsxPivotFieldFilter>[2];
+  'sheet.insertTableSlicer':Parameters<typeof insertTableSlicer>[2];
+  'sheet.editSlicer':Parameters<typeof editSheetSlicer>[2];
+  'sheet.insertPivotSlicer':Parameters<typeof insertXlsxPivotSlicer>[2];
+  'sheet.revisePivotFields':Parameters<typeof planXlsxPivotRevision>[1] & {sheetId:string};
+  'sheet.refreshPivotCache':Parameters<typeof planXlsxPivotRevision>[1] & {sheetId:string};
+  'sheet.saveWhatIfScenario':Parameters<typeof applyXlsxWhatIf>[1] & {sheetId:string};
+  'sheet.applyWhatIfScenario':Parameters<typeof applyXlsxWhatIf>[1] & {sheetId:string};
+  'sheet.createWhatIfTable':Parameters<typeof applyXlsxWhatIf>[1] & {sheetId:string};
+  'sheet.applyGoalSeek':Parameters<typeof applyXlsxWhatIf>[1] & {sheetId:string};
+  'sheet.editFormulaGroup':Parameters<typeof editXlsxFormulaGroup>[2];
+};
+export type SourceEdit = SourceCommand | {
+  [K in keyof CustomEdits]:CustomEdits[K] & {kind:K}
+}[keyof CustomEdits];
+
+export function matchesKind<T extends {kind:string},K extends T['kind']>(edit:T,...kinds:readonly K[]):edit is T & {kind:K} {
+  return kinds.some(kind=>kind===edit.kind);
+}
+
+function isRegisteredEdit(command:import('./commands.js').SingleEdit):command is Extract<import('./commands.js').SingleEdit,{kind:SourceCommand['kind']}> {
+  return isSourceKind(command.kind);
+}
+
+export function xlsxSourceEdit(command: import('./commands.js').SingleEdit, filePath: string, workbook: SpreadsheetSnapshot, formulaEnvironment: CalculationContext | undefined, options: SourceOptions = {}) {
   if (command.kind === 'document.setConformance') return {
     nodeId: workbook.workbook.meta.nodeId,
     property: 'conformance',
@@ -101,29 +141,29 @@ export function xlsxSourceEdit(command: SpreadsheetEdit, filePath: string, workb
     apply:(entries: Map<string, Uint8Array>)=>{
       const revision=planXlsxPivotRevision(workbook,command);
       applyXlsxPivotRevisionParts(entries,revision);
-      if(revision.queryRows)layoutQueryOutput(entries,workbook as Parameters<typeof layoutQueryOutput>[1],command.sheetId,revision.plans[0].location,true,revision.queryRows);
+      if(revision.queryRows)layoutQueryOutput(entries,workbook,command.sheetId,revision.plans[0].location,true,revision.queryRows);
     },
   };
   if (command.kind==='sheet.editFormulaGroup') return {
     nodeId:`xlsx:worksheet:${command.sheetId}:formula-group:${command.master}`,property:'groupedFormula',
     apply:(entries: Map<string, Uint8Array>)=>editXlsxFormulaGroup(entries,workbook,command),
   };
-  if (['sheet.saveWhatIfScenario','sheet.applyWhatIfScenario','sheet.createWhatIfTable','sheet.applyGoalSeek'].includes(command.kind!)) return {
+  if (matchesKind(command,'sheet.saveWhatIfScenario','sheet.applyWhatIfScenario','sheet.createWhatIfTable','sheet.applyGoalSeek')) return {
     nodeId: `xlsx:worksheet:${command.sheetId}:what-if`,property:'whatIf',
     apply: (entries: Map<string, Uint8Array>) => applyXlsxWhatIf(entries,command,workbook,formulaEnvironment),
   };
-  if (['workbook.replaceLinkedWorkbook', 'workbook.refreshLinkedWorkbook'].includes(command.kind!)) return {
-    nodeId: `xlsx:external-workbook:${command.part}`, property: 'externalWorkbook',
-    apply: (entries: OoxmlArchiveEntries) => editLinkedWorkbook(entries as Parameters<typeof editLinkedWorkbook>[0], workbook, command, filePath),
+  if (matchesKind(command,'workbook.replaceLinkedWorkbook', 'workbook.refreshLinkedWorkbook')) return {
+    nodeId: `xlsx:external-workbook:${command.part}`, property: 'externalWorkbook',linked:true as const,
+    apply: (entries: Map<string, Uint8Array>) => editLinkedWorkbook(entries, workbook, command, filePath),
   };
   if (command.kind === 'sheet.setQueryTableRange') return {
     nodeId: `xlsx:worksheet:${command.sheetId}:query:${command.part}`, property: 'range',
-    apply: (entries: OoxmlArchiveEntries) => editLinkedQueryRange(entries as Parameters<typeof editLinkedQueryRange>[0], workbook, command),
+    apply: (entries: Map<string, Uint8Array>) => editLinkedQueryRange(entries, workbook, command),
   };
   if (command.kind === 'sheet.sortRange') return {
     nodeId: `xlsx:worksheet:${command.sheetId}:sort`,
     property: 'sortState',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command),
   };
   if (command.kind === 'sheet.manageStructuredTable') return {
     nodeId: `xlsx:worksheet:${command.sheetId}:table:${command.tableId ?? command.name}`,
@@ -133,40 +173,41 @@ export function xlsxSourceEdit(command: SpreadsheetEdit, filePath: string, workb
   if (command.kind === 'sheet.moveRange' || command.kind === 'sheet.copyRange') return {
     nodeId: `xlsx:worksheet:${command.destinationSheetId}:${command.kind === 'sheet.moveRange' ? 'cut' : 'paste'}:${command.destinationCell}`,
     property: command.kind === 'sheet.moveRange' ? 'moveRange' : 'copyRange',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command),
   };
-  if (['workbook.addSheet', 'workbook.copySheet', 'workbook.deleteSheet', 'sheet.setTabColor', 'sheet.setOutline'].includes(command.kind!)) return {
-    nodeId: command.sheetId ? `xlsx:worksheet:${command.sheetId}` : 'xlsx:workbook',
-    property: command.kind!.split('.')[1], apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command),
+  if (matchesKind(command,'workbook.addSheet', 'workbook.copySheet', 'workbook.deleteSheet', 'sheet.setTabColor', 'sheet.setOutline')) return {
+    nodeId: 'sheetId' in command && command.sheetId ? `xlsx:worksheet:${command.sheetId}` : 'xlsx:workbook',
+    property: command.kind.split('.')[1], apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command),
   };
   if (command.kind === 'workbook.renameSheet') return {
     nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'name',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command, { workbookName: String(filePath).split(/[\\/]/u).at(-1) }),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command, { workbookName: String(filePath).split(/[\\/]/u).at(-1) }),
   };
-  if (['workbook.importDelimitedSheet', 'workbook.importWorksheet', 'workbook.createChartDashboard'].includes(command.kind!)) return {
+  if (matchesKind(command,'workbook.importDelimitedSheet', 'workbook.importWorksheet', 'workbook.createChartDashboard')) return {
     nodeId: 'xlsx:workbook:structure', property: 'worksheets',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command),
   };
-  if (['sheet.insertRows', 'sheet.deleteRows', 'sheet.insertColumns', 'sheet.deleteColumns', 'sheet.moveRows', 'sheet.moveColumns'].includes(command.kind!)) return {
-    nodeId: `xlsx:worksheet:${command.sheetId}:grid`, property: command.kind!.endsWith('Rows') ? 'rows' : 'columns',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command),
+  if (matchesKind(command,'sheet.insertRows', 'sheet.deleteRows', 'sheet.insertColumns', 'sheet.deleteColumns', 'sheet.moveRows', 'sheet.moveColumns')) return {
+    nodeId: `xlsx:worksheet:${command.sheetId}:grid`, property: command.kind.endsWith('Rows') ? 'rows' : 'columns',
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command),
   };
   if (command.kind === 'sheet.insertCells' || command.kind === 'sheet.deleteCells') return {
     nodeId: `xlsx:worksheet:${command.sheetId}:grid`, property: command.kind.split('.')[1],
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries,command),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries,command),
   };
   if (command.kind === 'sheet.setBackgroundImage') return {
     nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'backgroundImage',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries,command),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries,command),
   };
-  if (annotationEdits.has(command.kind!)) return {
-    nodeId: `xlsx:worksheet:${command.sheetId}:review:${command.commentId ?? command.parentId ?? command.cell}`,
-    property: annotationEdits.get(command.kind!), apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command),
+  if (matchesKind(command,'sheet.setComment','sheet.deleteComment','sheet.setCommentLayout','sheet.addThreadedComment',
+      'sheet.deleteThreadedComment','sheet.setThreadedCommentText','sheet.setThreadedCommentDone')) return {
+    nodeId: `xlsx:worksheet:${command.sheetId}:review:${('commentId' in command ? command.commentId : undefined) ?? ('parentId' in command ? command.parentId : undefined) ?? ('cell' in command ? command.cell : undefined)}`,
+    property: annotationEdits.get(command.kind), apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command),
   };
-  if (nativeProtectionEdits.has(command.kind!)) return {
+  if (matchesKind(command,'workbook.setSecurity','sheet.setProtection','sheet.setProtectedRanges')) return {
     nodeId: command.kind === 'workbook.setSecurity' ? 'xlsx:workbook' : 'xlsx:worksheet:' + command.sheetId,
     property: command.kind === 'sheet.setProtectedRanges' ? 'protectedRanges' : 'protection',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command),
   };
   if (command.kind === 'sheet.setRangeStyle') return {
     nodeId: `xlsx:range-format:${command.sheetId}:${command.range}`,
@@ -185,100 +226,101 @@ export function xlsxSourceEdit(command: SpreadsheetEdit, filePath: string, workb
   };
   if (command.kind === 'sheet.setPrintSettings') return {
     nodeId: `xlsx:worksheet:${command.sheetId}:print`, property: 'printSettings',
-    apply: (entries: Map<string, Uint8Array>) => applyXlsxWorksheetPrintSettingsEdit(entries, command as Parameters<typeof applyXlsxWorksheetPrintSettingsEdit>[1]),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxWorksheetPrintSettingsEdit(entries, command),
   };
   if (command.kind === 'sheet.setCellCheckbox') return {
     nodeId: 'xlsx:cell:'+command.sheetId+':'+command.cell, property:'control',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command),
   };
   if (command.kind === 'sheet.insertCellImage') return {
     nodeId: `xlsx:cell:${command.sheetId}:${command.cell}`, property: 'cellImage',
     apply: (entries: Map<string, Uint8Array>) => {
-      const replaced = (lookupCell(workbook, command as Parameters<typeof lookupCell>[1])?.content as Record<string, any>)?.kind === 'sharedString';
+      const content = lookupCell(workbook, command)?.content;
+      const replaced = !!content && typeof content==='object' && 'kind' in content && content.kind==='sharedString';
       applyXlsxCommand(entries, command);
       if (replaced) syncDeclaredSharedStringCount(entries);
     },
   };
-  if (['sheet.deleteFormControl','sheet.setFormControlLink','sheet.setFormCheckboxState','sheet.setFormControlProperties','sheet.setFormControlValue'].includes(command.kind!)) return {
+  if (matchesKind(command,'sheet.deleteFormControl','sheet.setFormControlLink','sheet.setFormCheckboxState','sheet.setFormControlProperties','sheet.setFormControlValue')) return {
     nodeId: `xlsx:worksheet:${command.sheetId}:control:${command.controlId}`,
     property: command.kind === 'sheet.setFormControlLink' ? 'linkedCell' :
       command.kind === 'sheet.setFormCheckboxState' ? 'checked' : 'control',
-    form:true, apply: (entries: OoxmlArchiveEntries,stageFormCell?: (cell: any) => void) => applyXlsxCommand(entries,prepareXlsxFormControl(workbook,command),{stageFormCell}),
+    form:true, apply: (entries: Map<string, Uint8Array>,stageFormCell?: (cell: ControlCell) => void) => applyXlsxCommand(entries,prepareXlsxFormControl(workbook,command),{stageFormCell}),
   };
-  if (['sheet.setHyperlink','sheet.deleteHyperlink'].includes(command.kind!)) return {
-    nodeId: `xlsx:worksheet:${command.sheetId}:link:${command.range}`, property:'hyperlink', apply: (entries: OoxmlArchiveEntries)=>applyXlsxCommand(entries,command),
+  if (matchesKind(command,'sheet.setHyperlink','sheet.deleteHyperlink')) return {
+    nodeId: `xlsx:worksheet:${command.sheetId}:link:${command.range}`, property:'hyperlink', apply: (entries: Map<string, Uint8Array>)=>applyXlsxCommand(entries,command),
   };
-  if (['sheet.addImage','sheet.groupDrawings','sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addFormCheckbox','sheet.addFormControl','sheet.addCamera','sheet.addFileAttachment','sheet.copyChart'].includes(command.kind!)) return {
+  if (matchesKind(command,'sheet.addImage','sheet.groupDrawings','sheet.addShape','sheet.addTextBox','sheet.addWordArt','sheet.addFormCheckbox','sheet.addFormControl','sheet.addCamera','sheet.addFileAttachment','sheet.copyChart')) return {
     nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'drawings',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command.kind === 'sheet.addFormControl'
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command.kind === 'sheet.addFormControl'
       ? { ...command, columnDigitWidth: workbook.columnDigitWidth } : command),
   };
-  if (['sheet.setDrawingAnchor','sheet.setDrawingCrop','sheet.replaceDrawingImage','sheet.setDrawingAlternativeText'].includes(command.kind!)) return {
+  if (matchesKind(command,'sheet.setDrawingAnchor','sheet.setDrawingCrop','sheet.replaceDrawingImage','sheet.setDrawingAlternativeText')) return {
     nodeId: `xlsx:${command.drawingId}`, property: command.kind === 'sheet.setDrawingAnchor' ? 'anchor'
       : command.kind === 'sheet.setDrawingCrop' ? 'crop' : command.kind === 'sheet.replaceDrawingImage' ? 'media' : 'alternativeText',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command.kind === 'sheet.setDrawingAnchor'
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command.kind === 'sheet.setDrawingAnchor'
       ? { ...command, columnDigitWidth: workbook.columnDigitWidth } : command),
   };
   if (command.kind==='sheet.setShapeText') return {nodeId:`xlsx:${command.drawingId}`,property:'text',
-    apply:(entries: OoxmlArchiveEntries)=>applyXlsxCommand(entries,command)};
+    apply:(entries: Map<string, Uint8Array>)=>applyXlsxCommand(entries,command)};
   if (command.kind==='sheet.setDrawingAppearance') return {nodeId:`xlsx:${command.drawingId}`,property:'appearance',
-    apply:(entries: OoxmlArchiveEntries)=>applyXlsxCommand(entries,command)};
+    apply:(entries: Map<string, Uint8Array>)=>applyXlsxCommand(entries,command)};
   if (command.kind==='sheet.setDrawingRotation') return {nodeId:`xlsx:${command.drawingId}`,property:'rotation',
-    apply:(entries: OoxmlArchiveEntries)=>applyXlsxCommand(entries,command)};
-  if (['sheet.insertSparkline','sheet.setSparklineGroup','sheet.deleteSparklineGroup','sheet.setSparklineType'].includes(command.kind!)) return {
-    nodeId: `xlsx:worksheet:${command.sheetId}${command.groupId ? ':' + command.groupId : ''}`,
+    apply:(entries: Map<string, Uint8Array>)=>applyXlsxCommand(entries,command)};
+  if (matchesKind(command,'sheet.insertSparkline','sheet.setSparklineGroup','sheet.deleteSparklineGroup','sheet.setSparklineType')) return {
+    nodeId: `xlsx:worksheet:${command.sheetId}${'groupId' in command && command.groupId ? ':' + command.groupId : ''}`,
     property: command.kind === 'sheet.setSparklineType' ? 'sparklineType' : 'sparklines',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries,command),
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries,command),
   };
   if (command.kind === 'sheet.refreshChartCaches') return {
-    nodeId: `xlsx:${command.drawingId}`, property: 'chartCaches', apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries,command),
+    nodeId: `xlsx:${command.drawingId}`, property: 'chartCaches', apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries,command),
   };
   if (command.kind === 'sheet.refreshWorksheetCharts') return {
-    nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'chartCaches', apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command),
+    nodeId: `xlsx:worksheet:${command.sheetId}`, property: 'chartCaches', apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command),
   };
-  if (['sheet.addChart', 'sheet.moveChartToSheet', 'sheet.createPivotChart', 'sheet.updateChartSeries', 'sheet.setChartType', 'sheet.setChartCategoryAxis',
+  if (matchesKind(command,'sheet.addChart', 'sheet.moveChartToSheet', 'sheet.createPivotChart', 'sheet.updateChartSeries', 'sheet.setChartType', 'sheet.setChartCategoryAxis',
     'sheet.setChartTrendline', 'sheet.setChartSecondaryAxis', 'sheet.setChartAxisScale', 'sheet.setChartLegend', 'sheet.setChartTitle', 'sheet.setChartDisplay', 'sheet.setChartSource', 'sheet.setChartElements','sheet.setChartAppearance', 'sheet.setChartSelection',
-    'sheet.setChartDataLabels', 'sheet.setChartErrorBars'].includes(command.kind!)) return {
-    nodeId: command.drawingId ? `xlsx:${command.drawingId}` : `xlsx:worksheet:${command.sheetId}`,
-    property: command.kind!.startsWith('sheet.setChart') ? command.kind!.slice('sheet.setChart'.length, 'sheet.setChart'.length + 1).toLowerCase()
-      + command.kind!.slice('sheet.setChart'.length + 1) : command.drawingId ? 'series' : 'drawings',
-    apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command, { workbookName: String(filePath).split(/[\\/]/u).at(-1) }),
+    'sheet.setChartDataLabels', 'sheet.setChartErrorBars')) return {
+    nodeId: 'drawingId' in command && command.drawingId ? `xlsx:${command.drawingId}` : `xlsx:worksheet:${command.sheetId}`,
+    property: command.kind.startsWith('sheet.setChart') ? command.kind.slice('sheet.setChart'.length, 'sheet.setChart'.length + 1).toLowerCase()
+      + command.kind.slice('sheet.setChart'.length + 1) : 'drawingId' in command && command.drawingId ? 'series' : 'drawings',
+    apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command, { workbookName: String(filePath).split(/[\\/]/u).at(-1) }),
   };
-  if (command.scopeSheetId && /^_xlnm\.(?:Print_Area|Print_Titles)$/u.test(command.name ?? '')
-      && ['workbook.upsertDefinedName', 'workbook.deleteDefinedName'].includes(command.kind!)) {
-    const kind = command.kind === 'workbook.deleteDefinedName' ? 'deleteDefinedName' : 'upsertDefinedName';
+  if (matchesKind(command,'workbook.upsertDefinedName','workbook.deleteDefinedName') && command.scopeSheetId && /^_xlnm\.(?:Print_Area|Print_Titles)$/u.test(command.name ?? '')) {
+    const edit: XlsxDefinedNameEdit = command.kind === 'workbook.deleteDefinedName' ? {...command,kind:'deleteDefinedName'} : {...command,kind:'upsertDefinedName'};
     return {
       nodeId: `xlsx:worksheet:${command.scopeSheetId}:print:${command.name}`, property: 'definedName',
-      apply: (entries: Map<string, Uint8Array>) => applyXlsxDefinedNameEdit(entries, { ...command, kind } as XlsxDefinedNameEdit),
+      apply: (entries: Map<string, Uint8Array>) => applyXlsxDefinedNameEdit(entries, edit),
     };
   }
-  if (['workbook.upsertDefinedName','workbook.moveDefinedNameScope','workbook.renameDefinedName','workbook.deleteDefinedName'].includes(command.kind!)) {
+  if (matchesKind(command,'workbook.upsertDefinedName','workbook.moveDefinedNameScope','workbook.renameDefinedName','workbook.deleteDefinedName')) {
     return {
       nodeId: `xlsx:defined-name:${command.scopeSheetId ?? 'workbook'}:${command.name}`,
       property: 'definedName',
       apply: (entries: Map<string, Uint8Array>) => {
-        if (!['workbook.moveDefinedNameScope','workbook.renameDefinedName'].includes(command.kind!)) return applyXlsxCommand(entries,command);
-        const parts = applyXlsxDefinedNameEdit(entries,{ ...command,kind:command.kind!.slice('workbook.'.length) } as Parameters<typeof applyXlsxDefinedNameEdit>[1]);
+        if (!matchesKind(command,'workbook.moveDefinedNameScope','workbook.renameDefinedName')) return applyXlsxCommand(entries,command);
+        const parts = applyXlsxDefinedNameEdit(entries,command.kind==='workbook.moveDefinedNameScope' ? {...command,kind:'moveDefinedNameScope'} : {...command,kind:'renameDefinedName'});
         if (parts.length) invalidateXlsxCalculationChain(entries);
       },
     };
   }
+  if (!isRegisteredEdit(command)) return undefined;
   const descriptor = registeredCommands.get(command.kind);
   if (!descriptor) return undefined;
   const target = descriptor.scope === 'workbook' ? workbookReceipt(workbook.workbook, command)
     : worksheetReceipt(workbook, command);
-  return { ...target, apply: (entries: OoxmlArchiveEntries) => applyXlsxCommand(entries, command, options) };
+  return { ...target, apply: (entries: Map<string, Uint8Array>) => applyXlsxCommand(entries, command, options) };
 }
 
-function workbookReceipt(workbook: Record<string, any>, command: SpreadsheetEdit) {
-  const property = workbookProperties.get(command.kind!) ?? command.kind!.split('.')[1];
+function workbookReceipt(workbook: SpreadsheetSnapshot['workbook'], command: SourceCommand) {
+  const property = workbookProperties.get(command.kind) ?? command.kind.split('.')[1];
   let target;
-  if (property === 'connections') target = workbook.connections.find((item: Record<string, any>) => item.connectionId === command.connectionId);
-  if (property === 'pivotCaches') target = workbook.pivotCaches.find((item: Record<string, any>) => item.cacheId === command.cacheId);
-  if (property === 'externalReferences') target = workbook.externalReferences.find((item: Record<string, any>) => item.id === command.externalReferenceId);
-  if (property === 'customWorkbookViews' && typeof command.guid === 'string') {
+  if (property === 'connections' && 'connectionId' in command) target = workbook.connections.find((item) => item.connectionId === command.connectionId);
+  if (property === 'pivotCaches' && 'cacheId' in command) target = workbook.pivotCaches.find((item) => item.cacheId === command.cacheId);
+  if (property === 'externalReferences' && 'externalReferenceId' in command) target = workbook.externalReferences.find((item) => item.id === command.externalReferenceId);
+  if (property === 'customWorkbookViews' && 'guid' in command && typeof command.guid === 'string') {
     const guid = command.guid.toUpperCase();
-    target = workbook.customWorkbookViews.find((item: Record<string, any>) => item.guid?.toUpperCase() === guid);
+    target = workbook.customWorkbookViews.find((item) => item.guid?.toUpperCase() === guid);
   }
   return {
     nodeId: target?.id ? 'xlsx:' + target.id : workbook.meta.nodeId,
@@ -286,16 +328,17 @@ function workbookReceipt(workbook: Record<string, any>, command: SpreadsheetEdit
   };
 }
 
-function worksheetReceipt(workbook: Record<string, any>, command: SpreadsheetEdit) {
-  const sheetId = command.sheetId ?? command.destinationSheetId
-    ?? workbook.workbook.sheets.find((sheet: Record<string, any>) => sheet.name === command.sheet || sheet.id === command.sheet)?.id;
-  if (!sheetId) throw new Error('XLSX worksheet was not found: ' + (command.sheet ?? command.kind));
+function worksheetReceipt(workbook: SpreadsheetSnapshot, command: SourceCommand) {
+  const sheetKey = 'sheet' in command ? command.sheet : undefined;
+  const sheetId = ('sheetId' in command ? command.sheetId : undefined) ?? ('destinationSheetId' in command ? command.destinationSheetId : undefined)
+    ?? workbook.workbook.sheets.find((sheet) => sheet.name === sheetKey || sheet.id === sheetKey)?.id;
+  if (!sheetId || typeof sheetId!=='string') throw new Error('XLSX worksheet was not found: ' + (sheetKey ?? command.kind));
   const worksheet = workbook.worksheets.get(sheetId);
-  const cell = typeof command.cell === 'string' ? formatXlsxCellReference(parseXlsxCellReference(command.cell)) : undefined;
-  const target = command.drawingId ?? command.tableId;
+  const cell = 'cell' in command && typeof command.cell === 'string' ? formatXlsxCellReference(parseXlsxCellReference(command.cell)) : undefined;
+  const target = 'drawingId' in command ? command.drawingId : 'tableId' in command ? command.tableId : undefined;
   return {
     nodeId: cell && sheetId ? 'xlsx:cell:' + sheetId + ':' + cell
       : target ? 'xlsx:' + target : worksheet?.meta.nodeId ?? 'xlsx:worksheet:' + sheetId,
-    property: worksheetProperties.get(command.kind!) ?? command.kind!.split('.')[1],
+    property: worksheetProperties.get(command.kind) ?? command.kind.split('.')[1],
   };
 }

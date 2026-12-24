@@ -421,6 +421,8 @@ export type XlsxWorksheetDrawing = ParsedDrawing & {
 };
 export interface XlsxWorksheetModel {
   readonly missingArrays?: readonly string[];
+  readonly filterVisibilityDirty?: boolean;
+  readonly filterVisibility?: ReturnType<typeof import('../ast/worksheetFilters.js').xlsxFilterVisibility>;
   readonly drawingReferences?: readonly (string|undefined)[];
   readonly persons: ThreadedReview['persons'];
   readonly background?: NonNullable<ReturnType<typeof import('./spreadsheetDrawing.js').readXlsxWorksheetBackground>> & {
@@ -487,6 +489,8 @@ export interface XlsxWorksheetModel {
 }
 
 export interface XlsxWorksheetPropertiesModel {
+  readonly autoPageBreaks?: boolean;
+  readonly fitToPage?: boolean;
   summaryBelow?: boolean;
   summaryRight?: boolean;
   readonly syncHorizontal?: boolean;
@@ -533,6 +537,7 @@ export interface XlsxWorksheetViewModel {
 }
 
 export interface XlsxWorksheetFormatModel {
+  readonly declaredCustomHeight?: boolean;
   readonly baseColumnWidth: number;
   readonly defaultColumnWidth?: number;
   readonly defaultRowHeight?: number;
@@ -560,6 +565,7 @@ export interface XlsxWorksheetColumnRangeModel {
 }
 
 export interface XlsxWorksheetRowModel {
+  readonly declaredCustomHeight?: boolean;
   readonly id: string;
   readonly index: number;
   readonly spans: readonly XlsxWorksheetColumnSpanModel[];
@@ -590,7 +596,7 @@ export interface XlsxWorksheetCellModel {
   readonly cellMetadataIndex?: number;
   readonly valueMetadataIndex?: number;
   readonly metadata?: XlsxResolvedCellMetadataModel;
-  readonly phonetic: boolean;
+  readonly phonetic?: boolean;
   readonly storageType?: XlsxCellStorageType;
   readonly content?: XlsxCellContentModel;
   readonly formula?: XlsxCellFormulaModel;
@@ -708,10 +714,18 @@ export interface XlsxRichValueVisibility {
 
 export type XlsxCellStorageType = 'n' | 's' | 'inlineStr' | 'b' | 'e' | 'str' | 'd';
 
+export type CellText = XlsxRichStringModel | XlsxRichStringEdit & {
+  readonly text: string;
+  readonly runs?: readonly XlsxRichTextRunEdit[];
+  readonly preserveSpace?: boolean;
+  readonly direction?: XlsxTextDirection;
+  readonly script?: XlsxTextScript;
+};
+
 export type XlsxCellContentModel =
   | Readonly<{ kind: 'number'; value: number; lexical?: string; preferredFormat?: string }>
   | Readonly<{ kind: 'sharedString'; index: number }>
-  | Readonly<{ kind: 'inlineString'; value: XlsxRichStringModel }>
+  | Readonly<{ kind: 'inlineString'; value: CellText }>
   | Readonly<{ kind: 'boolean'; value: boolean }>
   | Readonly<{ kind: 'error'; code: XlsxCellErrorCode; fallbackCode?:string; errorType?:number;
       propagated?:boolean; propagatedPresent?:boolean; subType?:number; spill?:{rows:number;columns:number} }>
@@ -800,7 +814,7 @@ export type XlsxCellFormulaModel =
   | XlsxDynamicArrayFormulaModel
   | XlsxDataTableFormulaModel;
 
-export interface XlsxNormalFormulaModel extends XlsxFormulaCommonModel {
+export interface XlsxNormalFormulaModel extends XlsxFormulaEditCommon, Pick<XlsxFormulaCommonModel,'text'|'inactiveAttributes'> {
   readonly kind: 'normal';
 }
 
@@ -1696,6 +1710,8 @@ export interface XlsxCellMutation {
 }
 
 export interface XlsxExtensionCatalogModel {
+  readonly media?: import('./mediaResources.js').XlsxMedia;
+  readonly surveys?: import('./surveyBindings.js').SurveyBindings;
   readonly featureBags?: import('./featurePropertyBags.js').FeatureBags;
   readonly features: readonly XlsxExtensionFeatureModel[];
   readonly unknownSpreadsheetNamespaces: readonly string[];
@@ -1738,7 +1754,7 @@ export interface XlsxFormulaResolution {
 }
 
 export interface XlsxPackageInspection {
-  readonly documentProperties?: any;
+  readonly documentProperties?: OoxmlPackageModel['properties'];
   readonly profile: XlsxNamespaceProfile;
   readonly parts: {
     readonly workbook: string;
@@ -1862,6 +1878,7 @@ export interface XlsxFutureMetadataBlockModel {
 }
 
 export interface XlsxRichValueCatalogModel {
+  readonly richStyles?: import('./richStyles.js').XlsxRichStyles;
   readonly parts: {
     readonly data: string;
     readonly structure: string;
@@ -1880,7 +1897,6 @@ export interface XlsxRichValueCatalogModel {
   readonly supportingPropertyBagArrays: readonly XlsxSupportingPropertyBagArrayModel[];
   readonly supportingPropertyBags: readonly XlsxSupportingPropertyBagModel[];
   imageIssues?: readonly string[];
-  readonly richStyles?: import('./richStyles.js').XlsxRichStyles;
 }
 
 export interface XlsxRichValueStructureModel {
@@ -2251,6 +2267,8 @@ export interface XlsxExternalReferenceModel {
 }
 
 export interface XlsxConnectionModel {
+  readonly localSpec?: string;
+  readonly description?: string;
   readonly deleted: boolean;
   readonly id: string;
   readonly connectionId: number;
@@ -2545,7 +2563,7 @@ export interface XlsxWorksheetViewStateEdit {
   readonly selections?: readonly XlsxWorksheetSelectionEdit[];
 }
 
-export type OfficeSpreadsheetSheet = import('../preview/spreadsheet.js').ProjectedSheet;
+export type OfficeSpreadsheetSheet = import('./worksheetProjection.js').ProjectedSheet;
 export type OpaqueSpreadsheetSheet = ReturnType<typeof parseXlsxWorkbookModel>['sheets'][number] & {
   maxRow: number; maxColumn: number; rows: OfficeSpreadsheetRow[]; diagnostics: string[];
 };
@@ -2597,8 +2615,9 @@ export interface OfficeSpreadsheetCell {
   rowSpan?: number;
   hyperlink?: OfficeSpreadsheetHyperlink;
   textKind?: string;
-  style?: any;
-  occupied?: any;
+  style?: Partial<ReturnType<typeof import('./cellPresentation.js').previewCellStyle>> |
+    ReturnType<typeof import('./cellPresentation.js').previewDifferentialStyle>;
+  occupied?: boolean;
 }
 
 export interface OfficeSpreadsheetDataType {
@@ -2742,11 +2761,9 @@ export interface OfficeWorkbookPreview extends Pick<ReturnType<typeof parseXlsxW
 
 // Extension fields are supplied by the active formula provider or workbook editor.
 // Internal editing helpers also accept the payload after dispatch has consumed the command kind.
-export interface SpreadsheetReadView {
-  readonly workbook: Record<string, any> & {properties: {dateSystem: '1900' | '1904'}; sheets: readonly XlsxWorkbookSheetModel[]};
-  readonly worksheets: ReadonlyMap<string, any>;
-  readonly [field: string]: any;
-}
+export type SpreadsheetReadView = Pick<SpreadsheetSnapshot,
+  'workbook' | 'worksheets' | 'sharedStrings' | 'numberFormatRanges' | 'textResources' | 'metadataCatalog' |
+  'conditionalStyles' | 'source'>;
 
 type GridMeta = ReturnType<typeof import('@mokrew/document/metadata/metadata').createNodeMeta>;
 type ToolPages = import('../ast/rowPages.js').XlsxRowPages;
@@ -2768,32 +2785,176 @@ export interface SpreadsheetDataToolView {
   readonly numberFormatRanges?: import('../ast/agentView.js').XlsxReadAst['numberFormatRanges'];
 }
 
+type WorkbookModel = ReturnType<typeof parseXlsxWorkbookModel>;
+type NodeMeta = ReturnType<typeof import('../ast/workbookAst.js').createXlsxNodeMeta>;
+export type BoundWorkbook = Omit<WorkbookModel, 'sheets'> & {
+  readonly sheets: ReturnType<typeof import('./specialSheets.js').bindSpecialSheets>;
+  readonly meta: NodeMeta;
+};
+type PageIndex = import('../ast/rowPages.js').XlsxRowPages;
+type NormalSheet = import('./worksheetProjection.js').PreviewWorksheet;
+type EmptySheet = import('./worksheetProjection.js').OpaqueSource & {
+  readonly views: readonly never[];
+  readonly columnRanges: readonly never[];
+  readonly mergedRanges: readonly never[];
+  readonly cellPresentations: ReadonlyMap<string, never>;
+  readonly pages?: never;
+};
+type PagedSheet = Omit<NormalSheet, 'cells' | 'rows'> & {
+  readonly pages: PageIndex;
+  readonly rows: readonly (PageIndex['rows'][number] & Partial<XlsxWorksheetRowModel>)[];
+  readonly cells: readonly ToolCell[];
+};
+export type BoundWorksheet = (NormalSheet & { pages?: never } | PagedSheet | EmptySheet & {
+  [P in Exclude<keyof XlsxWorksheetModel,keyof EmptySheet>]?: never;
+}) & { readonly meta: NodeMeta };
+export interface ParseDiagnostic {
+  readonly partPath?: string;
+  readonly message: string;
+  readonly code?: string;
+  readonly sourceNodeId?: string;
+  readonly relationshipId?: string;
+}
+
+type RawPreview = ReturnType<typeof import('@mokrew/document/opc/projection/documentPreview').createOpcDocumentPreview<{workbook:OfficeWorkbookPreview}>>;
+export type PreviewCell = Omit<OfficeSpreadsheetCell, 'rawValue' | 'value'> & {
+  value: string | number | boolean;
+  rawValue?: string | number | boolean;
+  cellImage?: {resourceId: string; partPath: string; relationshipId: string; alt: string; displayMode?: string | number};
+  temporal?: XlsxCellPresentation['temporal'];
+  richText?: Extract<ReturnType<typeof import('./cellPresentation.js').previewTextDetails>, {richText:object}>['richText'];
+};
+type PreviewSummary = Pick<OfficeSpreadsheetSheet, 'id' | 'name' | 'partPath' | 'state' | 'position'> & {
+  readonly sheetId?: number | null;
+  readonly maxRow: number;
+  readonly maxColumn: number;
+  readonly rows: readonly (Omit<OfficeSpreadsheetRow, 'cells'> & {
+    readonly cells: readonly PreviewCell[];
+  })[];
+};
+type PreviewDisplay = Omit<OfficeSpreadsheetSheet, keyof PreviewSummary | 'layout' | 'merges'>;
+type PreviewLayout = NonNullable<OfficeSpreadsheetSheet['layout']>;
+export type PreviewSheet = PreviewSummary & {
+  [K in keyof PreviewDisplay]?: PreviewDisplay[K] extends (infer T)[] ? readonly T[] : PreviewDisplay[K];
+} & {
+  readonly layout?: Partial<Omit<PreviewLayout, 'rows' | 'columns'>> & {
+    rows: readonly PreviewLayout['rows'][number][];
+    columns: readonly XlsxWorksheetColumnRangeModel[];
+  };
+  readonly merges?: readonly (OfficeSpreadsheetMerge | {
+    reference: string; topLeftCell: string; startRow: number; startColumn: number; endRow: number; endColumn: number;
+  })[];
+};
+export type BookPreview = Omit<RawPreview, 'warnings' | 'workbook'> & {
+  readonly deferred?: boolean;
+  readonly warnings: readonly string[];
+  readonly workbook: Partial<Omit<OfficeWorkbookPreview, 'formulaFunctions' | 'sheets'>> & {
+    readonly sheets: readonly PreviewSheet[];
+    readonly formulaFunctions: readonly OfficeWorkbookPreview['formulaFunctions'][number][];
+  };
+};
+
+type MetadataPlan = import('./metadataEditor.js').MetadataPlan;
+type ScalarWrite = Omit<Extract<XlsxWorksheetEdit, {kind: 'setCell'}>, 'kind'> & {
+  readonly kind: 'sheet.setCell';
+};
+export type GridCellWrite = (ScalarWrite | (XlsxWorksheetTypedCellEdit & {kind: 'sheet.setTypedCell'})) & {
+  readonly metadataPlan?: MetadataPlan;
+  readonly preserveChain?: boolean;
+  readonly scalarCacheCurrent?: boolean;
+};
+export type AxisEdit =
+  | { kind: 'sheet.insertRows'; sheetId: string; beforeRow: number; count: number }
+  | { kind: 'sheet.insertColumns'; sheetId: string; beforeColumn: number; count: number }
+  | { kind: 'workbook.renameSheet'; sheetId: string; name: string };
+export type GridEdit =
+  | GridCellWrite
+  | AxisEdit
+  | (XlsxSetHyperlinkEdit & {kind: 'sheet.setHyperlink'})
+  | (XlsxDeleteHyperlinkEdit & {kind: 'sheet.deleteHyperlink'})
+  | (XlsxMergeCellsEdit & {kind: 'sheet.mergeCells'; metadataPlan?: MetadataPlan})
+  | (XlsxUnmergeCellsEdit & {kind: 'sheet.unmergeCells'; metadataPlan?: MetadataPlan})
+  | {kind: 'sheet.formulaCacheBindings'; sheetId: string; partPath: string; metadataPlan: MetadataPlan}
+  | import('./gridEdits.js').AnalysisCellsEdit
+  | import('./gridEdits.js').RecordAppendEdit
+  | import('./gridEdits.js').RowCompactionEdit
+  | import('./gridEdits.js').PivotDefinitionEdit;
+export type FormulaCacheEdit = {
+  readonly sheetId: string;
+  readonly reference: string;
+  readonly result: import('./calculationTypes.js').FormulaValue;
+  readonly sourceCache?: {
+    key: string;
+    formula: XlsxNormalFormulaModel;
+    content?: XlsxCellContentModel;
+    storageType?: XlsxCellStorageType;
+  };
+  readonly fieldError?: {field: string; propagated: boolean};
+  readonly retireFollower?: boolean;
+  readonly dynamicUriEdit?: XlsxDynamicArrayMetadataModel;
+  readonly restoreDynamic?: boolean;
+  readonly metadataOnly?: boolean;
+  readonly arrayFollower?: boolean;
+  readonly dynamicRange?: string;
+};
+
 export interface SpreadsheetSnapshot {
   readonly kind: 'xlsx.workbook-ast';
   readonly source: import('../ast/packageSource.js').XlsxPackageSource;
-  readonly parseDiagnostics?: readonly Record<string, any>[];
-  readonly metadataCatalog?: any;
-  readonly numberFormatRanges: readonly any[];
-  readonly workbook: Record<string, any> & {
-    readonly partPath: string;
-    readonly conformance: 'strict' | 'transitional';
-    readonly externalReferences: readonly any[];
-    readonly extensions?: any;
-    readonly security: any;
-    readonly connections?: readonly any[];
-    readonly sheets: readonly XlsxWorkbookSheetModel[];
-    readonly properties: { dateSystem: '1900' | '1904' };
-    readonly definedNames: readonly any[];
-  };
-  readonly worksheets: ReadonlyMap<string, any>;
-  readonly sharedStrings: readonly any[];
+  readonly localManualPass?: boolean;
+  readonly localManualSheets?: readonly string[];
+  readonly relocation?: readonly import('../ast/relocation.js').RelativeBinding[];
+  readonly linkIndex?: Pick<import('../ast/packageSource.js').XlsxPackageSource, 'relationships' | 'parts'>;
+  readonly parseDiagnostics: readonly ParseDiagnostic[];
+  readonly metadataCatalog?: ReturnType<typeof import('./metadata.js').parseXlsxMetadataModel>;
+  readonly paged: boolean;
+  readonly modelVersion: 1;
+  readonly preview: BookPreview;
+  readonly resourcePaths: readonly string[];
+  readonly meta: NodeMeta;
+  readonly textResources?: ReturnType<typeof import('./worksheetProjection.js').xlsxTextResources>;
+  readonly conditionalStyles: readonly ReturnType<typeof import('./styles.js').resolveXlsxDifferentialFormat>[];
+  readonly columnDigitWidth: number;
+  readonly numberFormatRanges: readonly {
+    sheetId: string;
+    range: XlsxCellRangeReference;
+    format: ReturnType<typeof import('./numberFormat.js').parseXlsxNumberFormat>;
+  }[];
+  readonly sheetOrderDirty: boolean;
+  readonly sharedStringCountsDirty?: boolean;
+  readonly dirtyColumnSpans: readonly {sheetId: string; min: number; max: number}[];
+  readonly dirtySheetStateIds: readonly string[];
+  readonly dirtyWorkbookPropertyFields: readonly ('codeName' | 'defaultThemeVersion')[];
+  readonly dirtyWorkbookViewFields: Readonly<Record<string, readonly (keyof BoundWorkbook['views'][number])[]>>;
+  readonly dirtyCalculationFields: readonly (keyof BoundWorkbook['calculation'])[];
+  readonly dirtyWorksheetPropertyFields: Readonly<Record<string, readonly (keyof XlsxWorksheetPropertiesModel)[]>>;
+  readonly dirtyWorksheetViewFields: Readonly<Record<string, {
+    sheetId: string;
+    workbookViewId: number;
+    fields: readonly (keyof XlsxWorksheetViewModel)[];
+  }>>;
+  readonly dirtyWorksheetFormatFields: Readonly<Record<string, readonly (keyof XlsxWorksheetFormatModel)[]>>;
+  readonly gridEdits: readonly GridEdit[];
+  readonly formulaCacheEdits: readonly FormulaCacheEdit[];
+  readonly rowEdits: readonly XlsxWorksheetRowPropertiesEdit[];
+  readonly filterEdits: readonly (import('./filterEditor.js').FilterPlan & {
+    sheetId: string;
+    tableId?: string;
+    database?: {name: string; formula: string};
+  })[];
+  readonly differentialStyleEdits: readonly {
+    index: number;
+    style: Parameters<typeof import('./styleEditor.js').appendXlsxConditionalStyle>[2];
+  }[];
+  readonly validationEdits: readonly {
+    edit: (XlsxSetDataValidationEdit & {kind:'sheet.setDataValidation'}) | (XlsxDeleteDataValidationEdit & {kind:'sheet.deleteDataValidation'});
+    uid?: string;
+  }[];
+  readonly conditionalEdits: readonly {edit: import('./conditionalFormattingEditor.js').RuleEdit; uid?: string}[];
+  readonly workbook: BoundWorkbook;
+  readonly worksheets: ReadonlyMap<string, BoundWorksheet>;
+  readonly sharedStrings: readonly XlsxSharedStringItemModel[];
   readonly dirtyNodeIds: readonly string[];
-  readonly [field: string]: any;
-}
-
-export interface SpreadsheetEdit {
-  readonly kind?: string;
-  readonly [field: string]: any;
 }
 
 export type CalculationContext = import('./formulaInformation.js').XlsxFormulaEnvironment;

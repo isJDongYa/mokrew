@@ -6,7 +6,6 @@ import type {
 import type { ReferenceArea, createXlsxReferenceContext } from './formulaAreas.js';
 import type { XlsxFormulaEnvironment } from './formulaInformation.js';
 import type { ScalarLiteral } from './formulaDynamicArrays.js';
-import type { TrialRules } from '../compatibility/calculationTrial.js';
 import type { ForecastInput } from './formulaForecast.js';
 import type { createXlsxLocalCubeEvaluator } from './localCubeFormula.js';
 import type { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -161,4 +160,12 @@ export interface CalculationContext extends CalculationOptions {
     ownerKey?:string;
     cell?:CellPosition;
     pending?:Pending;
+}
+
+export type TrialCall={name:string;namespace?:string;arguments?:readonly {kind:string;value?:unknown;rows?:readonly (readonly unknown[])[]}[]};
+export interface TrialRules {
+  readonly functions?: (name:string)=>'unrecognized'|undefined;
+  readonly call?: (node:TrialCall)=>string|undefined;
+  readonly indirect?: 'A1'|'R1C1';
+  readonly cache?: 'keep-unavailable'|'report-error';
 }

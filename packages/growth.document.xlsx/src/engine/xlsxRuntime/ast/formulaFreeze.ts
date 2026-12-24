@@ -5,7 +5,7 @@ import type { XlsxFormulaEnvironment } from '../spreadsheet/formulaInformation.j
 import { selectionRanges } from './selectionView.js';
 
 type Cell = { reference:string; row:number; column:number; formula?:{kind:string}; formulaMembership?:unknown };
-type Worksheet = { cells:readonly Cell[]; opaqueSource?:boolean; protection?:DocumentFields; protectedRanges?:SheetProtectionRanges;
+type Worksheet = { cells:readonly Cell[]; opaqueSource?:boolean; protection?:{sheet?:boolean}; protectedRanges?:SheetProtectionRanges;
   cellPresentations?:ReadonlyMap<string,{resolvedStyle?:{protection?:{locked?:boolean}}}> };
 type Workbook = { workbook:import('../spreadsheet/calculationTypes.js').CalendarWorkbook;
   worksheets:ReadonlyMap<string,Worksheet & import('../spreadsheet/calculationTypes.js').CalculationSheet>;

@@ -1,4 +1,5 @@
-import type { SpreadsheetEdit, XlsxSortStateModel } from './spreadsheetTypes.js';
+import type { RecordAppendEdit, RecordTableResize } from './gridEdits.js';
+import type { XlsxSortStateModel } from './spreadsheetTypes.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -11,7 +12,7 @@ import { requireSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, reso
 
 const attr = (name: string) => ooxmlName('',name,'');
 
-export function appendXlsxNativeRecordGrid(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function appendXlsxNativeRecordGrid(entries: Map<string, Uint8Array>, edit: RecordAppendEdit) {
   const ns = inspectXlsxPackage(entries).profile.spreadsheetml;
   const sheet = parseXlsxWorkbookModel(entries).sheets.find(({id}) => id === edit.sheetId);
   if (!sheet) throw new Error('XLSX record worksheet is unavailable');
@@ -63,7 +64,7 @@ export function appendXlsxNativeRecordGrid(entries: Map<string, Uint8Array>, edi
   resizeRecordTable(entries,edit,ns);
 }
 
-export function resizeRecordTable(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit,ns: string) {
+export function resizeRecordTable(entries: Map<string, Uint8Array>,edit: RecordTableResize,ns: string) {
   if (!edit.tablePart) return;
   const part = readXlsxPartTree(entries, edit.tablePart);
   const table = part.children.find(node => node.kind === 'element');

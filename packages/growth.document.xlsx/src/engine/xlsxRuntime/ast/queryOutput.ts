@@ -14,7 +14,7 @@ type Source={worksheets:ReadonlyMap<string,Sheet>;sharedStrings:readonly {text:s
     advancedData?:{queryTables?:readonly {sourcePart:string;partPath:string;connectionId:number;localSpec?:string;
       fields:readonly {id:number;name?:string;tableColumnId?:number;dataBound:boolean}[]}[];
       pivotCacheDefinitions?:readonly {source:{connectionId?:number;name?:string;sheet?:string;reference?:string}}[]}}};
-type Release={confirmed:boolean;part:string;connectionId:number;range:string;spec:string};
+type Release={confirmed?:boolean;part:string;connectionId:number;range:string;spec:string};
 type Area=ReturnType<typeof parseXlsxCellRangeReference>;
 const contains=({start,end}:Area,c:Cell)=>c.row>=start.row&&c.row<=end.row&&c.column>=start.column&&c.column<=end.column;
 const overlaps=(a:Area,b:Area)=>a.start.row<=b.end.row&&a.end.row>=b.start.row&&a.start.column<=b.end.column&&a.end.column>=b.start.column;
@@ -73,8 +73,8 @@ export function queryOutputClear(ast:Source,sheetId:string,release:Release){
        sameSheet(source.sheet)&&(!source.reference||overlaps(box,parseXlsxCellRangeReference(source.reference))))
       throw Error('此查询输出仍被数据透视缓存引用。');
   }
-  return {kind:'sheet.setRange',sheet:sheetId,startCell:formatXlsxCellReference(box.start),
-    values:Array.from({length:rows},()=>Array(columns).fill(null))};
+  return {kind:'sheet.setRange' as const,sheet:sheetId,startCell:formatXlsxCellReference(box.start),
+    values:Array.from({length:rows},()=>Array<null>(columns).fill(null))};
 }
 
 // Fit only otherwise unused columns. A query must not shrink a user's existing

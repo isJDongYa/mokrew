@@ -37,7 +37,7 @@ export function workbookPolicy(target:Profile):readonly TargetDecision[] {
   ];
 }
 
-type Call={name:string;namespace?:string;arguments?:readonly {kind:string;value?:unknown;rows?:readonly (readonly unknown[])[]}[]};
+type Call=import('../spreadsheet/calculationTypes.js').TrialCall;
 export function functionIdentity(call:Call){
   const udf=/^_xludf\./iu.test(call.name);
   return {name:udf?call.name.slice(7):call.name,namespace:udf?'_xludf.':call.namespace??''};

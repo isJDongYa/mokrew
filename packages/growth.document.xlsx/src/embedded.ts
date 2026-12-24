@@ -13,7 +13,9 @@ export async function calculateWorkbook(request:WorkbookTrial & {bytes:Uint8Arra
   signal?.throwIfAborted();
   const session=createXlsxDocumentSession('embedded.xlsx',bytes,{preview:false,calculateOnOpen:false,signal});
   try {
-    return calculateTrial(session.ast(),input,signal);
+    const ast=session.ast();
+    if (!ast) throw new Error('XLSX document session is closed');
+    return calculateTrial(ast,input,signal);
   } finally {
     session.close();
   }

@@ -1,3 +1,4 @@
+type PreviewRow = {index:number;cells:import('../spreadsheet/spreadsheetTypes.js').PreviewCell[]};
 import type { XlsxSortStateModel,SpreadsheetDataToolView, SpreadsheetSnapshot, ToolCell } from '../spreadsheet/spreadsheetTypes.js';
 import type { RowCompactionEdit } from '../spreadsheet/gridEdits.js';
 import type { XlsxCellRangeReference, XlsxCellReference } from '@mokrew/document/opc/ooxml/index';
@@ -6,7 +7,7 @@ import { formatXlsxCellReference, parseXlsxCellReference, parseXlsxCellRangeRefe
 import { translateXlsxFormulaA1References } from '../spreadsheet/formulaReferences.js';
 import { trimWorksheetRules } from './validationView.js';
 import { planDuplicateRows, type DuplicateRows } from './dataToolsView.js';
-import { updateGridShape, updateSharedStringReferences, type RecordPreview, type RecordTable, type PreviewRow } from './gridIndex.js';
+import { updateGridShape, updateSharedStringReferences, type RecordTable, } from './gridIndex.js';
 
 // Pending formats are compiled after grid edits. Retained source rows are
 // ordered, so an interval of source rows maps to at most one new interval.
@@ -172,7 +173,7 @@ export function compactTableRules(ast: SpreadsheetDataToolView,edit: Plan['edit'
 
 export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: DuplicateRows) {
   const plan=planRowCompaction(ast,command,{verified:true});
-  if (!plan) return {ast,changed:false,validateMaterialization:true};
+  if (!plan) return {ast,changed:false as const,validateMaterialization:true};
   const {sheet,range,first,selected,retained,active,targetOf,edit,table}=plan;
   const resized=<T extends RecordTable>(tables: readonly T[])=>!table?tables:Object.freeze(tables.map(t=>{
     if(t.id!==table.id || !edit.nextRange || !edit.filterRange)return t;
@@ -183,8 +184,8 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
   }));
   // Grid edits are materialized before pending filter edits. A filter
   // that was set then cleared still carries its pre-compaction reference.
-  const filterEdits=table ? Object.freeze(ast.filterEdits.map((pending: import('../spreadsheet/spreadsheetTypes.js').XlsxFilterColumnEdit & {sheetId:string;tableId?:string})=>
-    pending.sheetId===sheet.id&&pending.tableId===table.id
+  const filterEdits=table ? Object.freeze(ast.filterEdits.map(pending=>
+    edit.filterRange!==undefined&&pending.sheetId===sheet.id&&pending.tableId===table.id
       ? Object.freeze({...pending,reference:edit.filterRange}) : pending)) : ast.filterEdits;
   const last=first+retained.length-1;
   const numberFormatRanges=compactFormats(ast.numberFormatRanges,plan,last);
@@ -235,7 +236,7 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
   worksheets.set(sheet.id,Object.freeze({...sheet,tables:resized(sheet.tables),cells:Object.freeze(cells),cellPresentations:presentations,
     ...(shape && {rows:shape.rows,dimension:shape.dimension}),
     meta:createNodeMeta({...sheet.meta,dirtyState:'modified'})}));
-  const preview:{workbook:RecordPreview}=ast.preview;
+  const preview=ast.preview;
   const allSheets=preview.workbook.sheets.map((item)=>{
     if(item.id!==sheet.id) return item;
     const original=item.rows;

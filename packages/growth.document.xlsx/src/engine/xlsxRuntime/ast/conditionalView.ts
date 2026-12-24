@@ -22,8 +22,9 @@ type Source = {content?:{kind:string;index?:number;value?:unknown;code?:string;i
 type ConditionalSheet = {id?:string;cells:readonly (XlsxCellReference&Source)[];pages?:object;
   opaqueSource?:boolean;conditionalFormattingRules?:readonly Rule[]};
 type Matched = Rule & {activeVisual?:ReturnType<typeof conditionalVisualPresentation>};
-type PreviewRow = {index:number; cells: {ref:string;row:number;column:number;value?:unknown;
-  rawValue?:unknown;textKind?:string;conditionalFormatting?:object;style?:import('@mokrew/contracts/document-engine').DocumentFields}[]};
+type PreviewRow = {index:number; cells: {ref:string;row:number;column:number;value?:import('../spreadsheet/spreadsheetTypes.js').XlsxCellValue;
+  rawValue?:unknown;textKind?:string;conditionalFormatting?:object;rowSpan?:number;colSpan?:number;
+  dataType?:{icon?:{visible:boolean}};style?:import('@mokrew/contracts/document-engine').DocumentFields}[]};
 const decisions=new WeakMap<ConditionReader,WeakMap<ConditionalSheet,ReturnType<typeof buildContext>>>();
 function conditionContext(ast:ConditionReader,sheet:ConditionalSheet) {
   let sheets=decisions.get(ast);

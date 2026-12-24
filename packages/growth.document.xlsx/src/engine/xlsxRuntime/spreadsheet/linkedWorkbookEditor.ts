@@ -204,9 +204,9 @@ export function editLinkedWorkbook(entries: EntryMap, workbook: CurrentWorkbook,
     throw new Error('Select the current local link target, or replace the source first');
   // Only bind the selected upstream worksheets. This cache refresh never
   // opens a second editing session or follows a link from the source.
-  const worksheets = new Map<string,Sheet>();
+  const worksheets = new Map<string,ReturnType<typeof parseXlsxWorksheetModel>>();
   for (const sheet of selected) {
-    worksheets.set(normalized(sheet.name),parseXlsxWorksheetModel(upstream.entries,sheet.id,undefined,{workbook:model}) as Sheet);
+    worksheets.set(normalized(sheet.name),parseXlsxWorksheetModel(upstream.entries,sheet.id,undefined,{workbook:model}));
   }
   const rendered:SourceWorkbook={worksheets,definedNames:model.definedNames,
     sharedStrings:parseXlsxSharedStringTable(upstream.entries)?.items ?? []};

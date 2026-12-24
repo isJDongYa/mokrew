@@ -17,7 +17,7 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { appendXlsxConditionalStyle } from './styleEditor.js';
 import { importedXlsxObjectIdentity, newXlsxObjectIdentity, readXlsxConditionalRuleIdentity, writeXlsxConditionalRuleIdentity } from './objectIdentity.js';
-type RuleEdit = XlsxSetConditionalFormattingRuleEdit | (XlsxDeleteConditionalFormattingRuleEdit & {kind:'sheet.deleteConditionalFormattingRule';priority?:undefined;type?:undefined});
+export type RuleEdit = XlsxSetConditionalFormattingRuleEdit | (XlsxDeleteConditionalFormattingRuleEdit & {kind:'sheet.deleteConditionalFormattingRule';priority?:undefined;type?:undefined});
 type BarCopy = {binding:NonNullable<ReturnType<typeof dataBarBinding>>;previous:Visual;id:string};
 
 export function applyXlsxSetConditionalFormattingRuleEdit(entries: Map<string, Uint8Array>, edit:RuleEdit, newStyle?:Parameters<typeof appendXlsxConditionalStyle>[2], plannedUid?:string,
@@ -43,7 +43,7 @@ export function applyXlsxSetConditionalFormattingRuleEdit(entries: Map<string, U
 export function applyXlsxDeleteConditionalFormattingRuleEdit(entries: Map<string, Uint8Array>, edit: XlsxDeleteConditionalFormattingRuleEdit): readonly string[] {
     return applyXlsxSetConditionalFormattingRuleEdit(entries, { ...edit, kind: 'sheet.deleteConditionalFormattingRule' });
 }
-export function planXlsxConditionalFormattingEdit(sheet: XlsxWorksheetModel, edit: XlsxSetConditionalFormattingRuleEdit, allocateObjectIdentity = newXlsxObjectIdentity) {
+export function planXlsxConditionalFormattingEdit(sheet: XlsxWorksheetModel, edit: RuleEdit, allocateObjectIdentity = newXlsxObjectIdentity) {
     const ns = OOXML_NAMESPACE.spreadsheetml;
     const root = ooxmlElement(ooxmlName('', 'worksheet', ns));
     const byId = new Map(sheet.conditionalFormattingRules.map(rule => [rule.id, rule]));

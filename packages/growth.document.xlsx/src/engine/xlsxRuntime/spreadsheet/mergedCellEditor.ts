@@ -1,6 +1,7 @@
+import type {MetadataPlan} from './metadataEditor.js';
 import type {
   MetadataRecord, OpenWorksheet, XlsxMergeCellsEdit, XlsxMetadataBlockModel, XlsxMetadataModel,
-  XlsxUnmergeCellsEdit,
+  XlsxUnmergeCellsEdit, XlsxWorksheetCellModel,
 } from './spreadsheetTypes.js';
 import type { OoxmlXmlDocument, OoxmlXmlElement, XlsxCellRangeReference } from '@mokrew/document/opc/ooxml/index';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
@@ -15,12 +16,12 @@ import { compactXlsxCellMetadata, internXlsxMetadataBlock, writeXlsxPlannedMetad
 import { parseXlsxMetadataModel, xlsxMetadataBlock, } from './metadata.js';
 import { compactXlsxValueMetadata } from './richValueEditor.js';
 const MAX_MERGED_RANGE_CELLS = 100_000;
-export function applyXlsxMergeCellsEdit(entries: Map<string, Uint8Array>, edit: XlsxMergeCellsEdit, nativeMetadata: any): readonly string[] {
+export function applyXlsxMergeCellsEdit(entries: Map<string, Uint8Array>, edit: XlsxMergeCellsEdit, nativeMetadata?: MetadataPlan): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     const context = resolveEditContext(entries, edit.sheetId);
     const { range, destructive } = describeXlsxMergeRange(context.model, edit.range);
     if (destructive.length > 0 && edit.discardCoveredContent !== true) {
-        throw new Error(`XLSX merged-cell range covers cell content (${destructive.map(({ reference }: Record<string, any>) => reference).join(', ')}); set discardCoveredContent to merge`);
+        throw new Error(`XLSX merged-cell range covers cell content (${destructive.map(({ reference }) => reference).join(', ')}); set discardCoveredContent to merge`);
     }
     const worksheet = openWorksheet(entries, context.sheet.partPath, context.inspection.profile.spreadsheetml);
     const sheetData = requiredSheetData(worksheet.root, context.inspection.profile.spreadsheetml, context.sheet.partPath);
@@ -67,7 +68,7 @@ export function applyXlsxMergeCellsEdit(entries: Map<string, Uint8Array>, edit: 
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function applyXlsxUnmergeCellsEdit(entries: Map<string, Uint8Array>, edit: XlsxUnmergeCellsEdit, nativeMetadata: any): readonly string[] {
+export function applyXlsxUnmergeCellsEdit(entries: Map<string, Uint8Array>, edit: XlsxUnmergeCellsEdit, nativeMetadata?: MetadataPlan): readonly string[] {
     const before = snapshotXlsxPartState(entries);
     const context = resolveEditContext(entries, edit.sheetId);
     const range = validateMergedRange(edit.range);
@@ -115,13 +116,18 @@ export function validateMergedRange(raw: string): XlsxCellRangeReference {
     }
     return range;
 }
-export function describeXlsxMergeRange(model: Record<string, any>, reference: string) {
+export function describeXlsxMergeRange<T extends Pick<XlsxWorksheetCellModel,
+    'reference'|'row'|'column'|'formula'|'formulaMembership'|'content'|'metadata'>>(model: {
+    mergedRanges: readonly {reference:string}[];
+    tables?: readonly {range:string;name?:string}[];
+    cells: readonly T[];
+}, reference: string) {
     const range = validateMergedRange(reference);
-    const overlap = model.mergedRanges.find((candidate: Record<string, any>) => rangesOverlap(parseXlsxCellRangeReference(candidate.reference), range));
+    const overlap = model.mergedRanges.find((candidate) => rangesOverlap(parseXlsxCellRangeReference(candidate.reference), range));
     if (overlap) throw new Error(`XLSX merged-cell range overlaps ${overlap.reference}: ${range.reference}`);
-    const table = model.tables?.find((candidate: Record<string, any>) => rangesOverlap(parseXlsxCellRangeReference(candidate.range), range));
+    const table = model.tables?.find((candidate) => rangesOverlap(parseXlsxCellRangeReference(candidate.range), range));
     if (table) throw new Error(`XLSX merged-cell range overlaps table ${table.name} (${table.range}): ${range.reference}`);
-    const grouped = model.cells.find((cell: Record<string, any>) => {
+    const grouped = model.cells.find((cell) => {
         const formula = cell.formula;
         const inside = cellInsideRange(cell.row, cell.column, range);
         if (cell.formulaMembership !== undefined && inside) return true;
@@ -130,8 +136,8 @@ export function describeXlsxMergeRange(model: Record<string, any>, reference: st
     if (grouped) {
         throw new Error(`XLSX merged-cell edit would corrupt a formula group at ${grouped.reference}`);
     }
-    const covered = model.cells.filter((cell: Record<string, any>) => cell.reference !== range.startCell && cellInsideRange(cell.row, cell.column, range));
-    const destructive = covered.filter((cell: Record<string, any>) => cell.content !== undefined || cell.formula !== undefined || cell.metadata?.richValue);
+    const covered = model.cells.filter((cell) => cell.reference !== range.startCell && cellInsideRange(cell.row, cell.column, range));
+    const destructive = covered.filter((cell) => cell.content !== undefined || cell.formula !== undefined || cell.metadata?.richValue);
     return { range, covered, destructive };
 }
 function clearCoveredCell(cell: OoxmlXmlElement, namespaceUri: string): void {

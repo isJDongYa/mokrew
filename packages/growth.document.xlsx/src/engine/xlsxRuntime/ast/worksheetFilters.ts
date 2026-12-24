@@ -263,7 +263,7 @@ function prepareWorksheetFilters(worksheet: FilterSheet,autoFilter: CriteriaScop
     .flatMap(filter=>prepareFilter(worksheet,filter,sharedStrings,styles,dateSystem,richValues,ast) ?? []);
 }
 
-export function editXlsxManualRowVisibility(worksheet: FilterSheet, command: {row:number;hidden?:boolean}, visibility: FilterVisibility, sharedStrings: StringTable, styles: Styles, dateSystem: XlsxDateSystem) {
+export function editXlsxManualRowVisibility(worksheet: FilterSheet, command: {row:number;hidden?:boolean|null}, visibility: FilterVisibility, sharedStrings: StringTable, styles: Styles, dateSystem: XlsxDateSystem) {
   const manual = new Set(visibility.manual);
   const excluded = new Set(visibility.excluded);
   const unattributed = new Set(visibility.unattributed);

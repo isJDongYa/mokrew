@@ -13,7 +13,7 @@ import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
-export function planXlsxSetHyperlink(model: XlsxWorksheetModel, edit: XlsxSetHyperlinkEdit) {
+export function planXlsxSetHyperlink(model: Pick<XlsxWorksheetModel, 'hyperlinks'>, edit: XlsxSetHyperlinkEdit) {
     const range = parseXlsxCellRangeReference(edit.range);
     const target = normalizedOptionalLinkText(edit.target, 'target');
     const location = normalizedOptionalLinkText(edit.location, 'location');

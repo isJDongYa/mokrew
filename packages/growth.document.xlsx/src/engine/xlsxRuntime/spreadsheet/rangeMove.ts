@@ -48,12 +48,14 @@ type Transfer = ReturnType<typeof xlsxRangeMoveBounds>;
 
 // Blank cells can replace occupied destinations. Include both populations, and
 // do not enumerate the untouched cells in a full row/column selection.
-export function sparseXlsxRangeCells(origin:Worksheet,target:Worksheet,transfer:Transfer,associated:boolean): Address[] {
+type SparseSheet = {cells:readonly Address[]}
+  & Partial<Pick<Worksheet,'comments'|'reviewConversations'|'sparklines'|'hyperlinks'>>;
+export function sparseXlsxRangeCells(origin:SparseSheet,target:SparseSheet,transfer:Transfer,associated:boolean): Address[] {
   const {source,destination} = transfer;
   const rowDelta = destination.start.row-source.start.row;
   const columnDelta = destination.start.column-source.start.column;
   const positions = new Map<string,Address>();
-  const collect = (model:Worksheet,bounds:Rectangle,offsetRow:number,offsetColumn:number) => {
+  const collect = (model:SparseSheet,bounds:Rectangle,offsetRow:number,offsetColumn:number) => {
     const add = (cell:Address) => {
       if (!overlaps(bounds,{start:cell,end:cell})) return;
       const row = cell.row+offsetRow,column = cell.column+offsetColumn;
@@ -61,9 +63,9 @@ export function sparseXlsxRangeCells(origin:Worksheet,target:Worksheet,transfer:
     };
     for (const cell of model.cells) add(cell);
     if (!associated) return;
-    for (const entry of [...model.comments,...model.reviewConversations]) if(entry.reference) add(parseXlsxCellReference(entry.reference));
-    for (const sparkline of model.sparklines) add(parseXlsxCellReference(sparkline.targetCell));
-    for (const link of model.hyperlinks) {
+    for (const entry of [...model.comments??[],...model.reviewConversations??[]]) if(entry.reference) add(parseXlsxCellReference(entry.reference));
+    for (const sparkline of model.sparklines??[]) add(parseXlsxCellReference(sparkline.targetCell));
+    for (const link of model.hyperlinks??[]) {
       const range:Rectangle = parseXlsxCellRangeReference(link.reference);
       if (!overlaps(bounds,range)) continue;
       if (range.start.row!==range.end.row || range.start.column!==range.end.column) {

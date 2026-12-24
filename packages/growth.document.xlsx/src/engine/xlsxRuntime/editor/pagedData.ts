@@ -1,7 +1,9 @@
+import { isList } from '../spreadsheet/array.js';
 import {parseXlsxCellRangeReference} from '../spreadsheet/cellReference.js';
 import type {XlsxRowPages} from '../ast/rowPages.js';
-type SortKey = {column:number;order:'ascending'|'descending'};
-type Sort = {range:string;keys:SortKey[];hasHeader?:boolean;tableId?:string};
+type SortKey = {column:number;order:'ascending'|'descending';sortBy?:string;customList?:string;
+  color?:string;iconSet?:string;iconId?:number;differentialFormatId?:number};
+type Sort = {range:string;keys:readonly SortKey[];hasHeader?:boolean;tableId?:string};
 
 export function sortPagedRecords(pages:XlsxRowPages,edit:Sort,signal?:AbortSignal){
   const {start,end}=parseXlsxCellRangeReference(edit.range);
@@ -10,7 +12,7 @@ export function sortPagedRecords(pages:XlsxRowPages,edit:Sort,signal?:AbortSigna
   if(edit.tableId || start.column!==pages.first || end.column!==pages.last ||
       first>end.row || width*(end.row-first+1)>1_000_000 || pages.filter)
     throw new Error('Paged sort requires complete unfiltered rows');
-  if(!Array.isArray(edit.keys) || !edit.keys.length || edit.keys.length>64 ||
+  if(!isList(edit.keys) || !edit.keys.length || edit.keys.length>64 ||
     edit.keys.some(k=>!Number.isSafeInteger(k.column)||k.column<1||k.column>width||
       !['ascending','descending'].includes(k.order)) || new Set(edit.keys.map(k=>k.column)).size!==edit.keys.length)
     throw new TypeError('Invalid XLSX sort key');
@@ -37,7 +39,7 @@ export function sortPagedRecords(pages:XlsxRowPages,edit:Sort,signal?:AbortSigna
   return pages.permute(first,records.map(r=>r.row));
 }
 
-type Filter={reference:string;columnId:number;criteria:null|{kind:string;values:string[];blank?:boolean;dateGroups?:unknown[]}};
+type Filter={reference:string;columnId:number;criteria?:null|import('../spreadsheet/spreadsheetTypes.js').XlsxFilterCriteria};
 export function filterPagedRecords(pages:XlsxRowPages,edit:Filter,signal?:AbortSignal){
   const {start,end}=parseXlsxCellRangeReference(edit.reference);
   const {criteria,columnId,reference}=edit;
@@ -47,7 +49,7 @@ export function filterPagedRecords(pages:XlsxRowPages,edit:Filter,signal?:AbortS
   if(criteria.kind!=='values' || criteria.blank || criteria.dateGroups?.length || !criteria.values.length ||
      criteria.values.length>10000 || criteria.values.some(x=>typeof x!=='string'||!/^[-]?\d+(?:\.\d+)?$/u.test(x)||String(Number(x))!==x))
     throw new Error('Paged filters require plain numeric values');
-  const values=Object.freeze([...criteria.values]);
+  const values=Object.freeze(criteria.values.filter(value=>typeof value==='string'));
   const matches=new Set(values);
   const hidden=new Set<number>();
   for(let row=start.row+1;row<=end.row;row++){

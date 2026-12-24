@@ -34,9 +34,9 @@ function inputItems(ast:Omit<XlsxReadAst, "kind">, owner:string,address:string) 
   return {inputRange:range.reference,items};
 }
 
-export function prepareXlsxFormControl(ast:XlsxReadAst,command:Record<string,unknown>) {
+export function prepareXlsxFormControl(ast:XlsxReadAst,command:import('../spreadsheet/commandProtocol.js').FormEdit) {
   if (command.kind!=='sheet.setFormControlProperties' || command.inputRange===undefined || command.inputRange==='') return command;
-  const list=inputItems(ast,String(command.sheetId),command.inputRange as string);
+  const list=inputItems(ast,String(command.sheetId),command.inputRange ?? '');
   if (!list) throw new Error('请选择本工作簿内连续的单行或单列作为控件输入范围，最多 256 项。');
   return {...command,...list};
 }

@@ -472,7 +472,8 @@ function movePivotToSheet(entries: Map<string, Uint8Array>,ast: SpreadsheetSnaps
 
 export function applyXlsxPivotOptions(entries: Map<string, Uint8Array>,ast: SpreadsheetSnapshot,edit: PivotEdit){
   const {catalog,sheets}=pivotContext(ast);
-  const sheet=edit.sheetId===undefined?undefined:sheets.get(edit.sheetId);
+  if(edit.sheetId===undefined)throw new Error('无法编辑当前透视表。');
+  const sheet=sheets.get(edit.sheetId);
   const table=catalog?.pivotTables.find(t=>t.id===edit.pivotId&&t.sourcePart===sheet?.partPath);
   if(!catalog||!sheet||sheet.opaqueSource||!table||pivotLocked(sheet.protection))throw new Error('无法编辑当前透视表');
   if(reportBlocked(table))throw new Error('透视表要求未支持的更新功能。');
@@ -536,7 +537,8 @@ export function applyXlsxPivotOptions(entries: Map<string, Uint8Array>,ast: Spre
 // publishes the new workbook only after the cell writes and both trees validate.
 export function applyXlsxPivotCalculation(entries: Map<string, Uint8Array>,ast: SpreadsheetSnapshot,edit: PivotEdit){
   const {catalog,sheets}=pivotContext(ast);
-  const sheet=edit.sheetId===undefined?undefined:sheets.get(edit.sheetId);
+  if(edit.sheetId===undefined)throw new Error('无法编辑当前透视表。');
+  const sheet=sheets.get(edit.sheetId);
   const table=catalog?.pivotTables.find(t=>t.id===edit.pivotId&&t.sourcePart===sheet?.partPath);
   if(!catalog||!sheet||!table||pivotLocked(sheet.protection)||sheet.opaqueSource)throw new Error('无法编辑当前透视表。');
   const cache=catalog.pivotCacheDefinitions.find(c=>c.cacheId===table.cacheId&&(!table.cachePartPath||table.cachePartPath===c.partPath));

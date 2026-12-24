@@ -70,7 +70,7 @@ export type Cell = CellAddress & {
   styleIndex?: number; cellMetadataIndex?: number; valueMetadataIndex?: number;
 };
 type Sheet = {
-  chartDrawings?: readonly Structure[];
+  chartDrawings?: readonly (Structure & import('../spreadsheet/spreadsheetTypes.js').XlsxWorksheetDrawing)[];
   specialSheet?: { views: readonly unknown[]; protection?: unknown; printSettings: unknown; bindings: readonly unknown[] };
   id: string; sheetId: number; name: string; kind: string; state?: string; position: number; partPath: string;
   capabilities?: {content?:string; structuralEditing?:boolean; execution?:string; limitation?:string};
@@ -80,7 +80,7 @@ type Structure = Fields & { id?: string; kind?: string; reference?: string };
 type ReviewMessage = {id:string;text:string;
   mentions?:readonly {id:string;personId:string;startIndex:number;length:number}[];parentId?:string;personId?:string;author?:{displayName:string};createdAt?:string};
 type FilterSort = {reference?:string; columnSort?:boolean; richConditions?:readonly import('../spreadsheet/spreadsheetTypes.js').XlsxSortConditionModel[]};
-type FilterInfo = {reference?:string; sortState?:FilterSort; columns?:readonly {columnId:number;criteria?:Fields}[]};
+type FilterInfo = {reference?:string; range?:string; sortState?:FilterSort; columns?:readonly {columnId:number;criteria?:Fields}[]};
 function richFilterDetails(sheet:Worksheet) {
   const details:Fields[]=[];
   function collect(ownerId:string|undefined,filter?:FilterInfo,state?:FilterSort) {
@@ -109,9 +109,16 @@ export type Worksheet = {
   views?: readonly { id?:string; showDataTypeIcons?:boolean; pane?: import('../spreadsheet/spreadsheetTypes.js').XlsxWorksheetPaneModel; selections?:readonly ViewSelection[] }[];
   customViews?: readonly {id?:string;guid?:string;showDataTypeIcons?:boolean;selection?:ViewSelection;autoFilter?:FilterInfo}[]; autoFilter?:FilterInfo; sortState?:FilterSort;
   mergedRanges?: readonly { id: string; reference: string; topLeftCell: string }[];
-  tables?: readonly (Structure & { columns?: readonly unknown[]; filter?:FilterInfo; sortState?:FilterSort })[];
-  drawings?: readonly Structure[];
-  standaloneControls?: readonly Structure[];
+  tables?: readonly (Structure & { partPath?:string; range?:string|{reference:string};
+    columns?: readonly (Fields & Partial<Pick<import('../spreadsheet/table.js').WorksheetTable['columns'][number],
+      'id'|'calculatedColumnFormula'|'totalsRowFormula'>>)[];
+    filter?:FilterInfo; autoFilter?:FilterInfo|boolean; sortState?:FilterSort })[];
+  drawings?: readonly (Structure & import('../spreadsheet/spreadsheetTypes.js').XlsxWorksheetDrawing)[];
+  standaloneControls?: readonly (Structure & {control:import('../spreadsheet/worksheetFormControls.js').WorksheetControl})[];
+  rowBreaks?: XlsxWorksheetModel['rowBreaks'];
+  columnBreaks?: XlsxWorksheetModel['columnBreaks'];
+  threadedComments?: XlsxWorksheetModel['threadedComments'];
+  cellWatches?: XlsxWorksheetModel['cellWatches'];
   embeddedObjects?: readonly Structure[];
   embeddedDiagnostics?: readonly Fields[];
   background?: Structure;
@@ -128,7 +135,7 @@ export type Worksheet = {
   sparklines?: XlsxWorksheetModel['sparklines'];
   extensions?: XlsxWorksheetModel['extensions'];
 };
-type DefinedName = { id: string; name: string; type: string; hidden?: boolean; formula: string;
+type DefinedName = { id: string; localSheetId?:number; name: string; type: string; hidden?: boolean; formula: string;
   scope: { kind: string; sheetId?: string } };
 type Workbook = WorkbookAccess & import('./queryRefresh.js').DataSources & {
   partPath: string; conformance?: string; properties: { dateSystem: '1900' | '1904' }; calculationFeatures?: readonly string[]; calculation?: { mode?: string; calculationCompleted?: boolean };
@@ -833,7 +840,7 @@ function objectDetails(ast:XlsxReadAst,worksheet:Worksheet,id:string,offset:numb
     ...pageArray(protectedArea.ranges,offset,limit,ref=>ref)};
   const table=worksheet.tables?.find(t=>t.id===id);
   if(table)return {id,kind:'table',...pick(table,['name','displayName','range','partPath','headerRowCount','totalsRowCount']),
-    ...pageArray(table.columns??[],offset,limit,column=>descriptor(pick(column as Fields,
+    ...pageArray(table.columns??[],offset,limit,column=>descriptor(pick(column,
       ['id','name','uniqueName','totalsRowLabel','totalsRowFunction','calculatedColumnFormula','totalsRowFormula'])))};
   const link=worksheet.hyperlinks?.find(h=>h.id===id);
   if(link)return {id,kind:'hyperlink',linkKind:link.kind,...descriptor(pick(link,

@@ -143,6 +143,12 @@ export function validateXlsxTypedCellContent(content: XlsxTypedCellContentEdit, 
 }
 // Date/time components and formatted runs are input forms. Calculators,
 // agent reads and preview must observe the scalar that reopening would read.
+// Scalar writes use identity to preserve the worksheet's original used range.
+// Only rich text needs a new value with its runs joined for display.
+function isPlainInline(content:Extract<XlsxTypedCellContentEdit,{kind:'inlineString'}>):
+    content is {kind:'inlineString';value:Extract<import('./spreadsheetTypes.js').XlsxRichStringEdit,{kind:'plain'}>} {
+    return content.value.kind==='plain';
+}
 export function canonicalXlsxCellContent(content: XlsxTypedCellContentEdit, dateSystem: XlsxDateSystem) {
     let value;
     switch (content.kind) {
@@ -150,7 +156,8 @@ export function canonicalXlsxCellContent(content: XlsxTypedCellContentEdit, date
         case 'time': value = xlsxTimeToSerial(content.value); break;
         case 'duration': value = xlsxDurationToSerial(content.value); break;
         case 'inlineString': {
-            if (content.value.kind !== 'rich') return { kind:content.kind, value:content.value };
+            if (isPlainInline(content)) return content;
+            if (content.value.kind !== 'rich') throw new TypeError('Invalid XLSX inline string');
             const text = content.value.runs.map((run) => run.text).join('');
             return Object.freeze({kind:'inlineString', value:Object.freeze({...content.value, text})});
         }

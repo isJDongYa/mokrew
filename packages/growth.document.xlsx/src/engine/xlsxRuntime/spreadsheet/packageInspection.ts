@@ -16,16 +16,16 @@ import type { WorkbookExtensionAst, WorkbookExtensionWorksheet } from './workboo
 
 const pageSize = 40;
 type Entries = ReadonlyMap<string, Uint8Array>;
-type ProtectionAst = Pick<WorkbookExtensionAst,'metadataCatalog'> & { workbook: import('./calculationTypes.js').CalendarWorkbook & { volatileDependencies?: VolatileDependencies; localCubes?: readonly LocalCubeDefinition[]; extensions?: { activeContent: WorkbookCompatibilityResource[]; media?: XlsxMedia }; security: { protection: { lockStructure: boolean; lockWindows: boolean; lockRevision: boolean; workbookVerifier?: { kind: WorkbookPasswordVerifier } } } };
+type ProtectionAst = Pick<WorkbookExtensionAst,'metadataCatalog'> & { workbook: import('./calculationTypes.js').CalendarWorkbook & { volatileDependencies?: VolatileDependencies; localCubes?: readonly LocalCubeDefinition[]; extensions?: { activeContent: readonly WorkbookCompatibilityResource[]; media?: XlsxMedia }; security: { protection: { lockStructure?: boolean; lockWindows?: boolean; lockRevision?: boolean; workbookVerifier?: { kind: WorkbookPasswordVerifier } } } };
   worksheets: ReadonlyMap<string, WorkbookExtensionWorksheet & import('./calculationTypes.js').CalculationSheet & { protection?: { sheet: boolean; objects: boolean; scenarios: boolean; verifier?: { kind: WorkbookPasswordVerifier } };
-    protectedRanges?: readonly { name: string; ranges: string[]; verifier?: { kind: WorkbookPasswordVerifier }; securityDescriptors: string[] }[] }> } & WorkbookCompatibilityAst;
+    protectedRanges?: readonly { name: string; ranges: readonly string[]; verifier?: { kind: WorkbookPasswordVerifier }; securityDescriptors: readonly string[] }[] }> } & WorkbookCompatibilityAst;
 
 type OpcRelationship = { id: string; type: string; target: string; resolvedTarget: string;
   targetMode: 'Internal' | 'External'; diagnostic?: string };
 type RelationshipSet = { sourcePart: string; relationshipPart: string; relationships: readonly OpcRelationship[] };
 type XlsxPackage = ReturnType<typeof inspectXlsxPackage>;
 type Report = { overview: WorkbookPackageOverview; parts: WorkbookPackagePart[]; relationships: WorkbookPackageRelationship[]; signatures: WorkbookSignature[]; relationshipSets: readonly RelationshipSet[];
-  resources: WorkbookCompatibilityResource[]; objects?: WorkbookEmbeddedObject[]; unreferenced?: WorkbookUnreferencedPart[]; extensions?: WorkbookAuthoredExtension[]; dataSources?: WorkbookDataSourceRecord[]; lexicals?: WorkbookCompatibilityLexical[]; layout: XlsxPackage['parts']; profile: XlsxPackage['profile'] };
+  resources: readonly WorkbookCompatibilityResource[]; objects?: WorkbookEmbeddedObject[]; unreferenced?: WorkbookUnreferencedPart[]; extensions?: WorkbookAuthoredExtension[]; dataSources?: WorkbookDataSourceRecord[]; lexicals?: WorkbookCompatibilityLexical[]; layout: XlsxPackage['parts']; profile: XlsxPackage['profile'] };
 
 function protectionOf(ast: ProtectionAst): WorkbookProtection {
   const active = ast.workbook.security.protection;
@@ -34,7 +34,7 @@ function protectionOf(ast: ProtectionAst): WorkbookProtection {
     ranges: (item.protectedRanges ?? []).map(range => ({ name: range.name, ranges: [...range.ranges],
       password: range.verifier?.kind, descriptors: range.securityDescriptors.length })),
   }));
-  return { structure: active.lockStructure, windows: active.lockWindows, revisions: active.lockRevision, workbookPassword: active.workbookVerifier?.kind, sheets };
+  return { structure: !!active.lockStructure, windows: !!active.lockWindows, revisions: !!active.lockRevision, workbookPassword: active.workbookVerifier?.kind, sheets };
 }
 
 function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], ast: ProtectionAst): Report {

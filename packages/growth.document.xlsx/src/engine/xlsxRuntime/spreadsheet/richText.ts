@@ -100,12 +100,12 @@ function joinRuns(runs: XlsxRichTextRunEdit[]) {
     return joined;
 }
 
-export function editXlsxRichString(source: XlsxRichStringModel | undefined, edits: readonly {start: number; end: number; text: string}[], desired: string) {
+export function editXlsxRichString(source: import("./spreadsheetTypes.js").CellText | undefined, edits: readonly {start: number; end: number; text: string}[], desired: string) {
     if (!isList(edits) || !source || (source.kind !== 'rich' && !source.phoneticRuns?.length)) {
         throw new Error('找不到待编辑的富文本单元格 / The rich-text cell is unavailable');
     }
     let { text, phoneticRuns } = source;
-    let runs: readonly XlsxRichTextRunEdit[] = source.runs;
+    let runs: readonly XlsxRichTextRunEdit[] = source.runs ?? [];
     for (const edit of edits) {
         const { start, end, text: inserted } = edit ?? {};
         if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || end > text.length

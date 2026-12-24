@@ -7,7 +7,7 @@ type ForeignWorksheet = ForeignWorkbook['worksheets'] extends ReadonlyMap<string
 type ShareWorksheet = Omit<ForeignWorksheet,'columnRanges'> & {
   name:string; protection?:{sheet?:boolean};
   protectedRanges?:readonly {name:string;ranges:readonly string[];verifier?:{kind:string};securityDescriptors?:readonly string[]}[];
-  columnRanges: {min:number;max:number;styleIndex?:number;width?:number}[];
+  columnRanges: readonly {min:number;max:number;styleIndex?:number;width?:number}[];
 };
 type Workbook = Omit<ForeignWorkbook,'workbook'|'worksheets'> & {workbook:ForeignWorkbook['workbook'] & {conformance:'strict'|'transitional'};worksheets:ReadonlyMap<string,ShareWorksheet>};
 type OutputSession = {apply(command:DocumentFields):unknown; save():Uint8Array; close():void};

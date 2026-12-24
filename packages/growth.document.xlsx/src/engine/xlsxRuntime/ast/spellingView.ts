@@ -3,15 +3,15 @@ import { intersectsSheetMerge, sheetCellWritable, sheetRange, sheetAddress, type
 import { validateXlsxRichStringEdit } from '../spreadsheet/richText.js';
 import { selectionRanges } from './selectionView.js';
 
-type SpellingRun={text:string;preserveSpace?:boolean;properties?:Record<string,unknown>};
+type SpellingRun={text:string;preserveSpace?:boolean;properties?:import('../spreadsheet/spreadsheetTypes.js').XlsxRichTextRunProperties};
 type CellText = { kind?: string; text?: string; runs?:readonly SpellingRun[]; phoneticRuns?: readonly unknown[]; phoneticProperties?: unknown };
 type Cell = { reference:string; row:number; column:number; content?: { kind:string; index?:number; value?:unknown };
   formula?: unknown; formulaMembership?:unknown; metadata?:unknown };
 type Annotation={cell:string;text:string;writable:boolean;runs?:SpellingRun[];noteId?:string;author?:string;commentId?:string};
 type Model = {
   comments?: readonly {reference:string;id:string;author:{name:string};text:{kind:string;text:string}}[];
-  reviewConversations?: readonly {reference:string;done?:boolean;messages:readonly {id:string;text:string}[]}[]; cells:readonly Cell[]; protection?:DocumentFields; protectedRanges?:SheetProtectionRanges;
-  mergedRanges?: {reference:string;topLeftCell:string}[]; opaqueSource?:boolean;
+  reviewConversations?: readonly {reference?:string;done?:boolean;messages:readonly {id:string;text:string}[]}[]; cells:readonly Cell[]; protection?:{sheet?:boolean;objects?:boolean}; protectedRanges?:SheetProtectionRanges;
+  mergedRanges?: readonly {reference:string;topLeftCell:string}[]; opaqueSource?:boolean;
   cellPresentations?: ReadonlyMap<string,{resolvedStyle?:{protection?:{locked?:boolean}}}> };
 type Workbook = { worksheets:ReadonlyMap<string,Model>; sharedStrings?:readonly CellText[] };
 
@@ -59,7 +59,7 @@ export function readXlsxSpelling(ast: Workbook, request: DocumentFields) {
       if(!inScope(note.reference)||/^tc=\{/iu.test(note.author.name))continue;
       annotations.push({cell:note.reference,author:note.author.name,noteId:note.id,text:note.text.text,writable:annotate&&note.text.kind!=='rich'});
     }
-    for(const thread of sheet.reviewConversations??[])if(inScope(thread.reference)){
+    for(const thread of sheet.reviewConversations??[])if(thread.reference && inScope(thread.reference)){
       for(const message of thread.messages) annotations.push({cell:thread.reference,commentId:message.id,text:message.text,writable:annotate&&!thread.done});
     }
   }

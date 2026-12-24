@@ -457,7 +457,7 @@ type SpanSheet = {
     sparklineGroups?:readonly {dateAxisFormula?:string}[];
     dataValidations?:readonly {formula1?:string;formula2?:string}[];
     conditionalFormattingRules?:readonly {formulas?:readonly string[]}[];
-    drawings?:readonly {chart?:{plots?:readonly {series?:readonly Record<string,unknown>[]}[]}}[];
+    drawings?:readonly {chart?:{plots?:readonly {series?:readonly object[]}[]}}[];
 };
 type SpanSource={worksheets:ReadonlyMap<string,SpanSheet>;workbook:{definedNames:readonly {formula:string}[]}};
 const sheetSpanWorkbooks = new WeakMap<SpanSource,boolean>();
@@ -475,7 +475,7 @@ export function hasXlsxSheetSpans(ast: SpanSource) {
             || sheet.dataValidations?.some(rule => span(rule.formula1) || span(rule.formula2))
             || sheet.conditionalFormattingRules?.some(rule => rule.formulas?.some(span))
             || sheet.drawings?.some(drawing => drawing.chart?.plots?.some(plot => plot.series?.some(series =>
-                Object.entries(series).some(([key,text]) => key.endsWith('Formula') && span(text))))));
+                Object.entries<unknown>({...series}).some(([key,text]) => key.endsWith('Formula') && span(text))))));
     sheetSpanWorkbooks.set(ast, found);
     return found;
 }

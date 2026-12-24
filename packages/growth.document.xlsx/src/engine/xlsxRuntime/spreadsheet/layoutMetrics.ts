@@ -1,13 +1,33 @@
-import type { SpreadsheetEdit, XlsxWorksheetModel } from './spreadsheetTypes.js';
+import type { XlsxCellValue, XlsxWorksheetModel } from './spreadsheetTypes.js';
 import type { OoxmlArchiveEntries } from '@mokrew/document/opc/ooxml/index';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { applyXlsxWorksheetColumnPropertiesEdits, applyXlsxWorksheetRowPropertiesEdits } from './worksheetDimensionEditor.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { sheetAxes, sheetColumnPixels, sheetColumnWidth } from '@mokrew/document/sheet-layout';
 
-import { sheetTextLayout, sheetTextPadding } from '@mokrew/xlsx-shared/text-layout';
+import { sheetTextLayout, sheetTextPadding, type SheetTextStyle, type SheetRichText } from '@mokrew/xlsx-shared/text-layout';
 import { parseXlsxSharedStringTable } from './sharedStrings.js';
 import { previewCellStyle, previewTextDetails } from './cellPresentation.js';
+
+type MetricFont = {name?:string;size?:number;bold?:boolean;italic?:boolean};
+export type LayoutMetrics = {
+    measureText(input: {text:string; font:{family:string;sizePoints:number;bold:boolean;italic:boolean}}):
+        number | {width:number;lineHeight?:number};
+};
+export type AutoFitOptions = {layoutMetrics?:LayoutMetrics;maxMeasuredCells?:number};
+export type AutoFitEdit = {
+    sheetId:string;min:number;max:number;
+    minWidth?:number;maxWidth?:number;minHeight?:number;maxHeight?:number;
+};
+export type LayoutCell = {
+    row:number;column:number;value?:XlsxCellValue;style?:SheetTextStyle;richText?:SheetRichText;
+};
+type LayoutRow = {index:number;cells:readonly LayoutCell[]};
+type LayoutSheet = Pick<XlsxWorksheetModel,'format'|'mergedRanges'> & {
+    rows: readonly {index:number;customHeight?:boolean;hidden?:boolean}[];
+    layout?: {normalFont?:MetricFont};
+    columnRanges?:readonly {min:number;max:number;width?:number;hidden?:boolean}[];
+};
 
 const DEFAULT_MAX_AUTOFIT_COLUMNS = 256;
 const DEFAULT_MAX_AUTOFIT_ROWS = 2_048;
@@ -20,33 +40,36 @@ export function xlsxColumnWidthToPixels(width: number, maximumDigitWidth: number
     return sheetColumnPixels(width, maximumDigitWidth);
 }
 
-export function measureXlsxColumnDigitWidth(font: Record<string, any>, metrics: any) {
+export function measureXlsxColumnDigitWidth(font: MetricFont|undefined, metrics: LayoutMetrics|undefined) {
     if (!metrics || !font) return 7;
     const widths = Array.from('0123456789', digit => measure(metrics, digit, { font }).width);
     return Math.max(1, Math.round(Math.max(...widths)));
 }
 
-export function applyXlsxAutoFitColumnsEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit, options = {}) {
+export function applyXlsxAutoFitColumnsEdit(entries: Map<string, Uint8Array>, edit: AutoFitEdit, options: AutoFitOptions = {}) {
     const changes = packageFitPlan(entries, edit, 'column', options).filter(edit => edit.min !== undefined);
     if (changes.length) applyXlsxWorksheetColumnPropertiesEdits(entries, changes);
     return Object.freeze(changes.map(({ min: column, width }) => Object.freeze({ column, width })));
 }
 
-export function applyXlsxAutoFitRowsEdit(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit, options = {}) {
+export function applyXlsxAutoFitRowsEdit(entries: Map<string, Uint8Array>, edit: AutoFitEdit, options: AutoFitOptions = {}) {
     const changes = packageFitPlan(entries, edit, 'row', options).filter(edit => edit.row !== undefined);
     if (changes.length) applyXlsxWorksheetRowPropertiesEdits(entries, changes);
     return Object.freeze(changes.map(({ row, height }) => Object.freeze({ row, height })));
 }
 
-function packageFitPlan(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit, axis: string, options: Record<string, any>) {
+function packageFitPlan(entries: OoxmlArchiveEntries, edit: AutoFitEdit, axis: 'column'|'row', options: AutoFitOptions) {
     const worksheet = parseXlsxWorksheetModel(entries, edit.sheetId);
     const strings=parseXlsxSharedStringTable(entries)?.items??[];
-    const byRow=new Map();
+    const byRow=new Map<number,{index:number;cells:LayoutCell[]}>();
     for(const c of worksheet.cells){
       const presentation=worksheet.cellPresentations?.get(c.reference);
-      const value=c.content?.kind==='sharedString'?strings[c.content.index]?.text:
-        (c.content as { value: Record<string, any> })?.value?.text??(c.content as { value: any })?.value??(c.content as { code: string })?.code??(c.content as { iso: any })?.iso;
-      const row=byRow.get(c.row)??{index:c.row,cells:[]};
+      const {content}=c;
+      const value=content?.kind==='sharedString'?strings[content.index]?.text:
+        content?.kind==='inlineString'?content.value.text:
+        content?.kind==='error'?content.code:
+        content?.kind==='date'?content.iso:content?.value;
+      const row=byRow.get(c.row)??{index:c.row,cells:new Array<LayoutCell>()};
       row.cells.push({row:c.row,column:c.column,value:presentation?.numberFormatEvaluation?.text??value,
         style:presentation?.resolvedStyle&&previewCellStyle(presentation.resolvedStyle,presentation.numberFormatEvaluation),
         ...previewTextDetails(c,strings,worksheet.phoneticProperties)});
@@ -57,7 +80,7 @@ function packageFitPlan(entries: OoxmlArchiveEntries, edit: SpreadsheetEdit, axi
     return planXlsxAutoFit(worksheet, rows, edit, axis, digitWidth, options);
 }
 
-export function planXlsxAutoFit(worksheet: XlsxWorksheetModel, rows: Iterable<any>, edit: SpreadsheetEdit, axis: string, digitWidth: number, options: Record<string, any>) {
+export function planXlsxAutoFit(worksheet: XlsxWorksheetModel, rows: Iterable<LayoutRow>, edit: AutoFitEdit, axis: 'column'|'row', digitWidth: number, options: AutoFitOptions) {
     const range = validateAutoFitRange(edit, axis, axis === 'column' ? DEFAULT_MAX_AUTOFIT_COLUMNS : DEFAULT_MAX_AUTOFIT_ROWS);
     const metrics = requiredLayoutMetrics(options.layoutMetrics);
     assertMeasuredCellBudget(worksheet, range, axis, options.maxMeasuredCells);
@@ -90,12 +113,12 @@ export function planXlsxAutoFit(worksheet: XlsxWorksheetModel, rows: Iterable<an
             : { kind: 'sheet.setRowProperties', sheetId: edit.sheetId, row: index, height: size, customHeight: true });
 }
 
-export function projectImplicitXlsxRowHeights(worksheet: Record<string, any>, rows: any[], digitWidth: number, metrics: any) {
-    const heights = new Map();
+export function projectImplicitXlsxRowHeights(worksheet: LayoutSheet|undefined, rows: readonly LayoutRow[], digitWidth: number, metrics: LayoutMetrics|undefined) {
+    const heights = new Map<number,number>();
     if (!metrics || !worksheet?.format) return heights;
-    const fixed = new Set(worksheet.rows.filter((row: Record<string, any>) => row.customHeight || row.hidden).map((row: Record<string, any>) => row.index));
+    const fixed = new Set(worksheet.rows.filter(row => row.customHeight || row.hidden).map(row => row.index));
     const format = worksheet.format;
-    const contains = mergedCellLookup(worksheet as XlsxWorksheetModel);
+    const contains = mergedCellLookup(worksheet);
     const { columns } = sheetAxes({ ...format, columns: worksheet.columnRanges, columnDigitWidth: digitWidth });
     const measure = sheetMeasure(metrics);
     for (const row of rows) {
@@ -115,14 +138,14 @@ export function projectImplicitXlsxRowHeights(worksheet: Record<string, any>, ro
     return heights;
 }
 
-function mergedCellLookup(worksheet: XlsxWorksheetModel) {
+function mergedCellLookup(worksheet: LayoutSheet) {
     const ranges = worksheet.mergedRanges.map(({ reference }) => parseXlsxCellRangeReference(reference));
-    return (row: any, column: any) => ranges.some(({ start, end }) =>
+    return (row: number, column: number) => ranges.some(({ start, end }) =>
         start.row <= row && end.row >= row && start.column <= column && end.column >= column);
 }
 
-function sheetMeasure(metrics: any) {
-    return (text: string, style: Record<string, any>) => {
+function sheetMeasure(metrics: LayoutMetrics) {
+    return (text: string, style: SheetTextStyle) => {
         const size = measure(metrics, text, { font: {
             name: style.fontFamily, size: style.fontSize,
             bold: (style.fontWeight ?? 400) >= 600, italic: style.fontStyle === 'italic',
@@ -131,7 +154,7 @@ function sheetMeasure(metrics: any) {
     };
 }
 
-function validateAutoFitRange(edit: SpreadsheetEdit, axis: string, limit: number) {
+function validateAutoFitRange(edit: AutoFitEdit, axis: 'column'|'row', limit: number) {
     if (!edit || typeof edit !== 'object' || Array.isArray(edit) || typeof edit.sheetId !== 'string' || !edit.sheetId)
         throw new TypeError(`XLSX auto-fit ${axis} edit requires a sheetId`);
     const maximum = axis === 'column' ? 16_384 : 1_048_576;
@@ -155,13 +178,13 @@ function validateAutoFitRange(edit: SpreadsheetEdit, axis: string, limit: number
     return Object.freeze({ min: edit.min, max: edit.max });
 }
 
-function requiredLayoutMetrics(value: Record<string, any>) {
+function requiredLayoutMetrics(value: LayoutMetrics|undefined) {
     if (!value || typeof value !== 'object' || typeof value.measureText !== 'function')
         throw new Error('XLSX auto-fit requires an injected text-layout measurement capability');
     return value;
 }
 
-function measure(metrics: Record<string, any>, text: string, style: Record<string, any>) {
+function measure(metrics: LayoutMetrics, text: string, style: {font:MetricFont}) {
     const font = style?.font ?? {};
     const result = metrics.measureText(Object.freeze({
         text,
@@ -181,13 +204,13 @@ function measure(metrics: Record<string, any>, text: string, style: Record<strin
     return Object.freeze({ width: normalized.width, lineHeight });
 }
 
-function assertMeasuredCellBudget(model: XlsxWorksheetModel, range: Record<string, any>, axis: string, configuredLimit: unknown) {
+function assertMeasuredCellBudget(model: XlsxWorksheetModel, range: Pick<AutoFitEdit, 'min'|'max'>, axis: 'column'|'row', configuredLimit: number|undefined) {
     const limit = configuredLimit ?? DEFAULT_MAX_MEASURED_CELLS;
     integerInRange(limit, 1, 10_000_000, 'auto-fit measured-cell limit');
     const count = model.cells.reduce((total, cell) => total + ((axis === 'column'
         ? cell.column >= range.min && cell.column <= range.max
         : cell.row >= range.min && cell.row <= range.max) ? 1 : 0), 0);
-    if (count > (limit as number))
+    if (count > limit)
         throw new RangeError(`XLSX auto-fit cell budget exceeded: ${count} > ${limit}`);
 }
 
@@ -195,14 +218,14 @@ function clamp(value: number, minimum: number, maximum: number) {
     return Math.max(minimum, Math.min(maximum, value));
 }
 
-function integerInRange(value: unknown, minimum: number, maximum: number, label: string): void {
-    if (!Number.isSafeInteger(value) || (value as number) < minimum || (value as number) > maximum)
+function integerInRange(value: number, minimum: number, maximum: number, label: string): void {
+    if (!Number.isSafeInteger(value) || value < minimum || value > maximum)
         throw new RangeError(`XLSX ${label} is outside ${minimum}:${maximum}: ${value}`);
 }
 
-function optionalFiniteRange(value: unknown, minimum: number, maximum: number, label: string) {
+function optionalFiniteRange(value: number|undefined, minimum: number, maximum: number, label: string) {
     if (value !== undefined)
-        finiteInRange(value as number, minimum, maximum, label);
+        finiteInRange(value, minimum, maximum, label);
 }
 
 function finiteInRange(value: number, minimum: number, maximum: number, label: string) {

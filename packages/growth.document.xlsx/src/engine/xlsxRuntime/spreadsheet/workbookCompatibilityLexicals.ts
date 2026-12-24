@@ -10,7 +10,7 @@ type Layout = { workbook:string; sheets:readonly { partPath:string; name:string 
 type Profile = { spreadsheetml:string; documentRelationships:string; conformance:'strict'|'transitional' };
 type Threshold = { type?:string; value?:number|string; maximumValue?:number|string; valueIso?:string; maximumValueIso?:string };
 type Criteria = Threshold & {kind:string};
-type AutoFilter = { reference:string; columns: readonly { columnId:number; criteria?: Criteria; hiddenButton:boolean; showButton:boolean }[] };
+type AutoFilter = { reference?:string; columns: readonly { columnId:number; criteria?: Criteria; hiddenButton:boolean; showButton:boolean }[] };
 
 type SavedView = {guid:string;autoFilter?:AutoFilter};
 type PivotThreshold = Threshold & {filterId?:string;field?:string;reference?:string;columnId?:string};
@@ -20,13 +20,13 @@ export type WorkbookCompatibilityAst = {
     properties: { dateSystem:string };
     sheets?:readonly {name:string;partPath:string;specialSheet?:{customViews?:readonly SavedView[]}}[];
     advancedData?: {pivotTables?:readonly {sourcePart:string;partPath:string;dynamicThresholds?:readonly PivotThreshold[]}[]};
-    security: { sharing: { verifier?: {kind:string}; readOnlyRecommended:boolean; userName?:string } };
+    security: { sharing: { verifier?: {kind:string}; readOnlyRecommended?:boolean; userName?:string } };
     calculationChain?: { partPath:string; cells: readonly { sheetId:string; cell:string; referenceAttribute:'r'|'ref';
       newDependencyLevel:boolean; childChain:boolean; newThread:boolean; declaredArray?:boolean; arrayFormula:boolean }[] };
   };
   worksheets: ReadonlyMap<string,{
     name:string; partPath:string;
-    cells: readonly { reference:string; storageType:string }[];
+    cells: readonly { reference:string; storageType?:string }[];
     cellPresentations?: ReadonlyMap<string,{ displayValue?:string; temporal?:{kind:string;iso?:string;serial?:number;dateSystem?:string} }>;
     autoFilter?: AutoFilter;
     customViews?:readonly SavedView[];

@@ -15,14 +15,16 @@ type Worksheet = {
   tables?:readonly Region[];
   comments?:readonly Region[];
   reviewConversations?:readonly Region[];
-  [collection:string]:unknown;
+  drawings?:readonly object[];dataValidations?:readonly object[];conditionalFormattingRules?:readonly object[];
+  sparklineGroups?:readonly object[];extensions?:readonly object[];protectedRanges?:readonly object[];
+  customViews?:readonly object[];customProperties?:readonly object[];cellWatches?:readonly object[];smartTags?:readonly object[];webPublishItems?:readonly object[];
 };
 type Workbook = {
   source:{relationships:readonly {source:string}[]};
   workbook:{
     sheets:readonly {id:string; name:string; kind:string; state:string; partPath:string}[];
     security?:{protection?:{lockStructure?:boolean}};
-    definedNames:readonly {scope:{sheetId?:string}}[];
+    definedNames:readonly {scope:{kind:string;sheetId?:string}}[];
   };
   worksheets:ReadonlyMap<string,Worksheet>;
 };
@@ -45,7 +47,7 @@ function occupied(sheet:Worksheet,start:Position,count:number) {
 // a note, a protected range, or an unsupported relationship. Never delete those.
 const preserved = ['mergedRanges','hyperlinks','comments','reviewConversations',
   'tables','drawings','dataValidations','conditionalFormattingRules','sparklineGroups','extensions',
-  'protectedRanges','customViews','customProperties','cellWatches','smartTags','webPublishItems'];
+  'protectedRanges','customViews','customProperties','cellWatches','smartTags','webPublishItems'] as const;
 export function worksheetOrganization(ast:Workbook,request:{destination?:string;start?:string;back?:string}){
   const {sheets,definedNames,security}=ast.workbook;
   const owners=new Set(ast.source.relationships.map(r=>r.source));

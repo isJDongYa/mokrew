@@ -141,7 +141,7 @@ function reconcile(items:RecordPart[],issues:Issue[],sources:Iterable<SourceForm
 
 type Cells={pages?:unknown;cells:readonly {reference:string;formula?:{text?:string}}[]};
 type Workbook={sheets:readonly Sheet[];extensions:{python?:PythonBindings}};
-type Edit={formula?:{text?:string}};
+type Edit={kind:string};
 function* currentFormulas(workbook:Workbook,worksheets:ReadonlyMap<string,Cells>){
   for(const sheet of workbook.sheets){
     const model=worksheets.get(sheet.id);
@@ -159,7 +159,7 @@ function* currentFormulas(workbook:Workbook,worksheets:ReadonlyMap<string,Cells>
 export function refreshPythonBindings<T extends {workbook:Workbook;worksheets:ReadonlyMap<string,Cells>}>(ast:T,commands:Edit[]):T{
   const {workbook,worksheets}=ast;
   const previous=workbook.extensions.python;
-  if(!previous&&!commands.some(command=>command.formula?.text&&provider.test(command.formula.text)))return ast;
+  if(!previous&&!commands.some(command=>'formula' in command && command.formula && typeof command.formula==='object' && 'text' in command.formula && typeof command.formula.text==='string' && provider.test(command.formula.text)))return ast;
   const items=(previous?.items??[]).map(item=>({...item,formulas:[]}));
   const structural=(previous?.issues??[]).filter(i=>!i.cell&&i.scriptIndex===undefined);
   const python=reconcile(items,structural,currentFormulas(workbook,worksheets));

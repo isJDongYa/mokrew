@@ -703,11 +703,11 @@ function columnStyleIndex(ranges: readonly XlsxWorksheetColumnRangeModel[], colu
 // Numeric caches intentionally contain no number format. Recover a preferred
 // format from a literal or a cached text reference without recalculating the
 // workbook (in particular, without evaluating volatile or external calls).
-export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWorkbookModel>, worksheets: Map<string, XlsxWorksheetModel & {pages?:object}>, sharedStrings: readonly {text?:string}[], reuse: Pick<Map<string, object>, 'delete'>) {
+export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWorkbookModel>, worksheets: Map<string, import('./spreadsheetTypes.js').BoundWorksheet>, sharedStrings: readonly {text?:string}[], reuse: Pick<Map<string, object>, 'delete'>) {
     const bySheet = new Map<string, Map<string, XlsxCellContentModel | undefined>>();
     const textAt = (sheet: string, ref: string) => {
         const model = worksheets.get(sheet);
-        if (!model || model.pages) return;
+        if (!model || model.pages || model.opaqueSource) return;
         if (!bySheet.has(sheet)) bySheet.set(sheet, new Map(model.cells.map((cell) => [cell.reference,cell.content])));
         const content = bySheet.get(sheet)?.get(ref.replaceAll('$','').toUpperCase());
         if (content?.kind === 'sharedString') return sharedStrings[content.index]?.text;
@@ -717,7 +717,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
     type FormatSource = (cell: XlsxWorksheetCellModel) => string | undefined;
     const bindings = new Map<string, Map<string, FormatSource>>();
     for (const [id,model] of worksheets) {
-        if (model.pages || !model.cellPresentations) continue;
+        if (model.pages || model.opaqueSource) continue;
         const codes = new Map<string, FormatSource>();
         for (const cell of model.cells) {
             const source = cell.formula?.text;
@@ -760,7 +760,7 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
     // the preference. Traversing edges once also bounds cycles.
     const subscribers = new Map<string, [string, string][]>(), queue: [string, string, string|undefined][] = [];
     for (const [id,model] of worksheets) {
-        if (model.pages || !model.cellPresentations) continue;
+        if (model.pages || model.opaqueSource) continue;
         const codes = bindings.get(id);
         for (const cell of model.cells) {
             if (cell.content?.kind !== 'number') continue;
@@ -793,7 +793,8 @@ export function bindXlsxPreferredFormats(workbook: ReturnType<typeof parseXlsxWo
         subscribers.delete(key);
     }
     for (const [id,codes] of formats) {
-        const model = worksheets.get(id)!;
+        const model = worksheets.get(id);
+        if (!model || model.pages || model.opaqueSource) continue;
         const presentations = new Map(model.cellPresentations);
         const cells = model.cells.map((cell) => {
             if (cell.content?.kind !== 'number' || !codes.has(cell.reference)) return cell;

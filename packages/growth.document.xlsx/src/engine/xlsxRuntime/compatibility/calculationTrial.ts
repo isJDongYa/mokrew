@@ -1,3 +1,4 @@
+import type {TrialRules} from '../spreadsheet/calculationTypes.js';
 import type { DocumentTarget } from '@mokrew/contracts/document-engine';
 import { formulaPolicy } from './formulas.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
@@ -6,12 +7,6 @@ import { trialInput, type WorkbookTrial } from './trialInput.js';
 
 // Rules are registered by the format package. A document, a consumer and a
 // projection request may select a target, but may never provide executable code.
-export interface TrialRules {
-  readonly functions?: (name:string)=>'unrecognized'|undefined;
-  readonly call?: (node:Parameters<typeof observedCall>[0])=>string|undefined;
-  readonly indirect?: 'A1'|'R1C1';
-  readonly cache?: 'keep-unavailable'|'report-error';
-}
 function rulesFor(target:Readonly<DocumentTarget>):TrialRules|undefined {
   const call=(node:Parameters<typeof observedCall>[0])=>observedCall(node,target)?.behavior;
   if (measuredStorage(target))return {call};

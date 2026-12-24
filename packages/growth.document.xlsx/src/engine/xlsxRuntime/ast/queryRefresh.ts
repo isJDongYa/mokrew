@@ -19,7 +19,7 @@ type Table = {partPath:string; range:string; headerRowCount:number; totalsRowCou
 type Grid = Parameters<typeof delimitedTarget>[0];
 type GridSheet = NonNullable<ReturnType<Grid['worksheets']['get']>>;
 type Source = Omit<Grid,'worksheets'> & {workbook:DataSources; worksheets:ReadonlyMap<string,GridSheet & {tables?:readonly Table[]}>};
-type Input = {sheet:string; startCell:string; values:readonly (readonly unknown[])[];
+type Input = {sheet:string; startCell:string; values:readonly (readonly import('../spreadsheet/spreadsheetTypes.js').XlsxCellValue[])[];
   queryRefresh:{nextSpec?:string;sourceKind?:LocalSourceKind;part:string;connectionId:number;path:string;range:string;fields:string[];sourceSha256?:string}};
 
 // Do not project database strings, credentials, file paths or cached cell contents.
@@ -48,7 +48,7 @@ export function *dataSourceMetadata(workbook:DataSources) {
 
 // P1 §18.12. A selected local snapshot can replace data-bound rows without
 // executing the stored provider, changing connection details or editing headers.
-export function projectQueryRefresh(ast:Source,input:Input) {
+export function projectQueryRefresh<T extends Input>(ast:Source,input:T) {
   const src=input.queryRefresh;
   const kind=src?.sourceKind===undefined?'text':src.sourceKind;
   const path=src?.path;

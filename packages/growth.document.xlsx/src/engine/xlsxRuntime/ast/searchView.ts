@@ -10,11 +10,11 @@ type Row = { index: number; cells: readonly GridCell[] };
 type Text = { kind?: string; text?: string; phoneticRuns?: readonly unknown[] };
 type Cell = { reference: string; formula?: unknown; formulaMembership?: unknown; phonetic?: boolean; metadata?: unknown;
   content?: { kind: string; index?: number; value?: unknown } };
-type Worksheet = { cells: readonly Cell[]; opaqueSource?: boolean; protection?: DocumentFields; protectedRanges?: SheetProtectionRanges;
-  cellPresentations?: Map<string, { effectiveStyleIndex: number }> };
+type Worksheet = { cells: readonly Cell[]; opaqueSource?: boolean; protection?: {sheet?:boolean}; protectedRanges?: SheetProtectionRanges;
+  cellPresentations?: ReadonlyMap<string, { effectiveStyleIndex: number }> };
 type View = {
   outline: { id: string; name: string; state?: string; kind?: string; review?: { classicComments?: { ref: string; text: string; author?: string }[];
-    conversations?: { reference: string; messages: { text: string }[] }[] } };
+    conversations?: { reference?: string; messages: { text: string }[] }[] } };
   byIndex: Map<number, Row>;
   rows: readonly Row[];
 };
@@ -103,7 +103,7 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
         if (matches.length > limit) break;
       }
       if (matches.length <= limit) for (const item of conversations) {
-        add(item.reference,item.messages.map(message => message.text).join('\n'));
+        if (item.reference) add(item.reference,item.messages.map(message => message.text).join('\n'));
         if (matches.length > limit) break;
       }
       if (matches.length > limit) break;

@@ -5,7 +5,7 @@ import { cellAt } from '../ast/gridIndex.js';
 import { planWorksheetRecords } from '../ast/worksheetRecords.js';
 import { manualCalculationPending } from '../spreadsheet/formulaSnapshot.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
-import type { SheetLayout, SheetMerge, SheetProtectionRanges, SheetView } from '@mokrew/document/sheet-layout';
+import type { SheetLayout, SheetMerge } from '@mokrew/document/sheet-layout';
 import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingHit, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetSplitPanes } from '@mokrew/document/sheet-layout';
 import { pageObjects, printExtent } from '../ast/pageObjects.js';
 import { parseXlsxHeaderFooterContent } from '../spreadsheet/worksheetPrint.js';
@@ -43,73 +43,27 @@ import { formulaXlsxHyperlink } from '../spreadsheet/hyperlink.js';
 import type { XlsxFormulaEnvironment } from '../spreadsheet/formulaInformation.js';
 import { readXlsxRevisionHistory, xlsxRevisionSummary } from '../ast/revisionHistoryView.js';
 import { readXlsxPivotMetadata, readXlsxSlicerDrawing, readXlsxTimelineDrawing, xlsxPivotOutline } from '../ast/pivotMetadataView.js';
-import type { XlsxPivotMetadata } from '../ast/pivotMetadataView.js';
 import { xlsxPivotPresentation } from '../ast/pivotPresentation.js';
-import type { XlsxWorkbookRevisionHistory } from '../spreadsheet/revisionHistory.js';
 
 type FormulaCacheState = { state:'cached'|'pending'; sources: string[] };
 type FormulaProjection = {hyperlinks:Map<string,string>; shared:Map<string,string>; offline:Map<string,FormulaCacheState>; issues:Map<string,FormulaIssue>};
-interface Cell { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; textKind?: string; formula?: string; formulaBarValue?: string;
-  dataType?: {icon?:{visible:boolean}}; offlineFormula?: FormulaCacheState; style?: DocumentFields; styleId?: number | string; occupied?: boolean; hyperlink?: ReturnType<typeof formulaXlsxHyperlink> }
+interface Cell { ref: string; row: number; column: number; value?: import('../spreadsheet/spreadsheetTypes.js').XlsxCellValue; rawValue?: unknown; textKind?: string; formula?: string; formulaBarValue?: string;
+  dataType?: {icon?:{visible:boolean}}; offlineFormula?: FormulaCacheState; style?: DocumentFields; styleId?: number | string; occupied?: boolean; hyperlink?: import('../spreadsheet/spreadsheetTypes.js').OfficeSpreadsheetHyperlink | ReturnType<typeof formulaXlsxHyperlink> }
 interface NumberFormatRange {
   range: { start: { row: number; column: number }; end: { row: number; column: number } };
   format: { source: string };
 }
-type Drawing = DocumentFields & { control?: DocumentFields; chart?: DocumentFields & { plots?: (DocumentFields & { series?: DocumentFields[] })[] } };
+type NativeDrawing = NonNullable<WorkbookAst['preview']['workbook']['sheets'][number]['drawings']>[number];
+type NativeChart = NonNullable<NativeDrawing['chart']> & Partial<ReturnType<typeof import('../spreadsheet/chartFilter.js').importNativeChartFilter>> & {
+  titleSource?: {formula?:string;value?:string}; pointIndicesAreVisible?: boolean;
+};
+type Drawing = Omit<NativeDrawing,'chart'> & {chart?: object; hidden?:boolean;resourceDiagnostic?:{code:string;message:string}};
 interface Row { index: number; cells: Cell[] }
-interface PreviewSheet {
-  id: string;
-  maxRow?: number;
-  maxColumn?: number;
-  layout?: SheetLayout;
-  rows: Row[];
-  printSettings?: Parameters<typeof createSheetPrintLayout>[0]['printSettings'];
-  merges?: SheetMerge[];
-  tables?: unknown[];
-  ignoredErrors?: unknown[];
-  drawings?: Drawing[];
-  sparklineGroups?: (DocumentFields & { sparklines: { id: string; targetCell: string; dataFormula?: string }[] })[];
-  tabColor?: DocumentFields;
-  backgroundResourceId?: string;
-  tabColorRgb?: string;
-  review?: { classicComments?: { ref: string; text: string; author?: string }[];
-    conversations?: { reference: string; messages: { text: string }[] }[] };
-  protection?: unknown;
-}
 interface Sheet { id: string; name: string; sheetId?: number; state?: string; kind?: string; partPath?: string }
-interface WorkbookAst {
-  metadataCatalog?: {richValues?:unknown};
-  columnDigitWidth: number;
-  conditionalStyles: readonly ReturnType<typeof import('../spreadsheet/styles.js').resolveXlsxDifferentialFormat>[];
-  sharedStrings?: { text?: string; kind?: string; phoneticRuns?: readonly {text:string}[] }[];
-  textResources?: import('../spreadsheet/styles.js').StyleResources;
-  workbook: import('../spreadsheet/calculationTypes.js').CalendarWorkbook & {
-    sheets: Sheet[];
-    views?: { activeTab?: number }[];
-    identity?: string;
-    revisionHistory?: XlsxWorkbookRevisionHistory;
-    advancedData?: XlsxPivotMetadata & {queryTables?:unknown[]};
-    externalReferences?:unknown[]; connections?:unknown[];
-    security?: { protection: DocumentFields };
-    documentProperties?: DocumentFields;
-    customWorkbookViews?: DocumentFields[];
-    properties: { dateSystem: '1900' | '1904' };
-    calculation?: { mode?: string; calculationCompleted?:boolean };
-    definedNames?: { name: string; scope: { sheetId?: string }; formula: string; type: string; hidden?: boolean; comment?:string }[];
-  };
-  worksheets: Map<string, import('../spreadsheet/calculationTypes.js').CalculationSheet & { drawings?:{id:string;name?:string;hidden?:boolean;camera?:{source:string}}[];tables?:{id:string;numericId:number;columns:{id:number;name:string}[];
-    filter?:{reference:string;columns:{columnId:number;criteria?:unknown}[]}}[]; name?:string; properties?: { fitToPage?: boolean; autoPageBreaks?: boolean; summaryBelow?: boolean; summaryRight?: boolean }; columnRanges: SheetLayout['columns'];
-    rows: { index: number; height?: number; hidden?: boolean; customFormat?:boolean; styleIndex?:number }[];
-    cells: { reference: string; row: number; column: number; formula?: { kind: string; role?:string }; formulaMembership?: unknown; content?: {kind:string;value?:unknown} }[];
-    cellPresentations?: Map<string,{ effectiveStyleIndex:number; resolvedStyle?:{protection?:{locked?:boolean;hidden?:boolean};numberFormat?:{code?:string}} }>; format?: SheetLayout & { customHeight?:boolean }; views?: SheetView[];
-    layout?: {normalFont?:{name?:string;size?:number;bold?:boolean;italic?:boolean}};
-    autoFilter?: DocumentFields & {reference?: string; columns: readonly {criteria?: {kind: string; differentialFormatId?: number; cellColor?: boolean}}[]};
-    filterVisibility?: { manual: ReadonlySet<number>; excluded: ReadonlySet<number>; unattributed: ReadonlySet<number> };
-    sortState?: DocumentFields; conditionalFormattingRules?: import('../spreadsheet/cellPresentation.js').Rule[]; dataValidations?: unknown[]; dataValidationCollections?: DocumentFields; opaqueSource?: boolean;
-    customProperties?: DocumentFields[]; customViews?: DocumentFields[]; protection?: DocumentFields; protectedRanges?: SheetProtectionRanges;
-    mergedRanges?: { reference: string; topLeftCell: string; rowCount: number; columnCount: number }[] }>;
-  preview: { title?: string; workbook: { sheets: PreviewSheet[] } };
+function localScope(scope: {kind:'workbook'}|{kind:'sheet';sheetId:string}) {
+  return scope.kind === 'sheet' ? scope.sheetId : undefined;
 }
+type WorkbookAst = import('../spreadsheet/spreadsheetTypes.js').SpreadsheetSnapshot;
 const cached = new WeakMap<WorkbookAst, Map<string, ReturnType<typeof sheetView>>>();
 
 function addressRange(sheets: readonly Sheet[], source: Sheet | undefined, address: unknown) {
@@ -132,7 +86,7 @@ function chartRange(ast: WorkbookAst, source: Sheet, address: unknown, keepEmpty
   const values: unknown[] = Array.from({ length: (last.row - start.row + 1) * width }, () => null);
   for (const cell of model.cells) {
     if (cell.row < start.row || cell.row > last.row || cell.column < start.column || cell.column > last.column) continue;
-    values[(cell.row - start.row) * width + cell.column - start.column] = xlsxNumberFormatSource(cell as Parameters<typeof xlsxNumberFormatSource>[0], ast.sharedStrings ?? []);
+    values[(cell.row - start.row) * width + cell.column - start.column] = xlsxNumberFormatSource(cell, ast.sharedStrings ?? []);
   }
   if (keepEmpty || values.some(value => value !== null && value !== undefined && value !== '')) return values;
 }
@@ -161,7 +115,7 @@ function sheetVisibility(ast: WorkbookAst, sheet: Sheet, axes: ReturnType<typeof
   };
 }
 
-function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: Drawing[], visibleIndices: ReturnType<typeof sheetVisibility>): Drawing[] {
+function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: NonNullable<WorkbookAst['preview']['workbook']['sheets'][number]['drawings']>, visibleIndices: ReturnType<typeof sheetVisibility>): Drawing[] {
   return drawings.map(drawing => {
     if (drawing.slicerName) {
       const catalog=ast.workbook.advancedData;
@@ -186,17 +140,17 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: Drawing[], visi
     }
     if (drawing.timelineName) return {...drawing,timeline:readXlsxTimelineDrawing(ast.workbook.advancedData,sheet.partPath,drawing.timelineName,ast.workbook.sheets)};
     if (!drawing.chart) return drawing;
-    const chart = drawing.chart;
-    const values = (formula: unknown, cache: unknown) => chart.pivotSource && Array.isArray(cache) && cache.length
+    const chart: NativeChart = drawing.chart;
+    const values = (formula: unknown, cache: readonly unknown[] | undefined) => chart.pivotSource && cache?.length
       ? cache : chartRange(ast, sheet, formula, true)
-        ?? (chart.unionHint?undefined:chartUnionValues(ast as unknown as Parameters<typeof chartUnionValues>[0],sheet.id,formula))
+        ?? (chart.unionHint?undefined:chartUnionValues(ast,sheet.id,formula))
         ?? cache;
-    const titleSource = chart.titleSource as DocumentFields | undefined;
+    const titleSource = chart.titleSource;
     const currentTitle = chartRange(ast,sheet,titleSource?.formula,true);
     const title = currentTitle ? currentTitle[0] : titleSource?.value ?? chart.title;
     const {unionHint,...display}=chart;
-    const exclusions=Array.isArray(chart.hiddenCategories)?chart.hiddenCategories:[];
-    const selected=Array.isArray(unionHint)&&chart.plotVisibleOnly!==false?
+    const exclusions=chart.hiddenCategories??[];
+    const selected=unionHint&&chart.plotVisibleOnly!==false?
       resolveChartExclusions(exclusions,unionHint,(f:string)=>values(f,undefined),visibleIndices(unionHint[0]?.full)):exclusions;
     return { ...drawing, chart: { ...display,...(unionHint?{hiddenCategories:selected}:{}),
       title: title == null ? undefined : String(title),
@@ -214,9 +168,9 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: Drawing[], visi
         const indices=unmasked??(Array.isArray(rawValues)?rawValues.map((_,i)=>i):[]);
         const excluded=new Set(selected);
         const mask=excluded.size?indices.filter(i=>!excluded.has(i)):unmasked;
-        const seriesValues=(formula:unknown,cache:unknown)=>{
+        const seriesValues=(formula:unknown,cache:readonly unknown[]|undefined)=>{
           const raw=values(formula,cache);
-          return mask && Array.isArray(raw)?mask.map(i=>raw[i]??null):raw;
+          return mask && raw?mask.map(i=>raw[i]??null):raw;
         };
         const remap=chart.pointIndicesAreVisible&&mask&&series.pointColors?
           Object.fromEntries(Object.entries(series.pointColors).map(([i,v])=>[mask[Number(i)]??i,v])):undefined;
@@ -241,7 +195,7 @@ function sparklineRange(ast: WorkbookAst, sheet: Sheet, reference: unknown) {
     const scope = split < 0 ? sheet : addressRange(ast.workbook.sheets, sheet, formula.slice(0, split + 1) + 'A1')?.fromSheet;
     if (!scope) return;
     const matches = ast.workbook.definedNames?.filter(item => item.name.toLowerCase() === name);
-    const entry = matches?.find(item => item.scope.sheetId === scope.id) ?? matches?.find(item => !item.scope.sheetId);
+    const entry = matches?.find(item => localScope(item.scope) === scope.id) ?? matches?.find(item => !localScope(item.scope));
     if (!entry) return;
     formula = entry.formula;
     const range = sheetRange(formula);
@@ -252,7 +206,7 @@ function sparklineRange(ast: WorkbookAst, sheet: Sheet, reference: unknown) {
   if (vector && (vector.start.row === vector.end.row || vector.start.column === vector.end.column)) return formula;
 }
 
-function sheetSparklines(ast: WorkbookAst, sheet: Sheet, values: PreviewSheet['sparklineGroups'], visibleIndices: ReturnType<typeof sheetVisibility>) {
+function sheetSparklines(ast: WorkbookAst, sheet: Sheet, values: WorkbookAst['preview']['workbook']['sheets'][number]['sparklineGroups'], visibleIndices: ReturnType<typeof sheetVisibility>) {
   return (values ?? []).flatMap(({ sparklines, ...group }) => {
     const dates = group.dateAxis === true ? chartRange(ast, sheet, sparklineRange(ast, sheet, group.dateAxisFormula), true) : undefined;
     const samples = sparklines.map(sparkline => {
@@ -288,11 +242,11 @@ class IndexedViewRows extends Map<number,Row> {
   override has(index:number){return !!this.get(index);}
 }
 
-function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: ReturnType<typeof workbookFormulaProjection>, sourcePath?: string) {
+function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadsheet/layoutMetrics.js').LayoutMetrics | undefined, formula: ReturnType<typeof workbookFormulaProjection>, sourcePath?: string) {
   const preview = ast.preview.workbook.sheets.find(source => source.id === sheet.id);
   const model = ast.worksheets.get(sheet.id);
   const pages=model && 'pages' in model && model.pages instanceof XlsxRowPages ? model.pages : undefined;
-  const rowEntries = new Map((!model || model.opaqueSource ? preview?.layout?.rows ?? [] : []).map(row => [row.row, row]));
+  const rowEntries = new Map<number,NonNullable<SheetLayout['rows']>[number]>((!model || model.opaqueSource ? preview?.layout?.rows ?? [] : []).map(row => [row.row, row]));
   if(pages?.filter) {
     for (const row of pages.rows) if(pages.hidden(row.index)) rowEntries.set(row.index,{row:row.index,hidden:true});
   }
@@ -309,10 +263,11 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     columns: model?.columnRanges ?? preview?.layout?.columns,
   };
   const ranges: NumberFormatRange[] = sheetNumberFormatRanges(ast, sheet.id);
-  const sourceRows: Row[] = preview?.rows ?? [];
+  const sourceRows: Row[] = preview?.rows.map(row=>({...row,cells:[...row.cells]})) ?? [];
   const numberRows: Row[] = model && !pages ? projectXlsxNumberFormatRows(ast, model, sourceRows, ranges) : sourceRows;
   const paintedRows: Row[] = pages ? sourceRows : projectXlsxConditionalRows(ast, model!, numberRows);
-  const view = model?.views?.[0];
+  const first = model?.views?.[0];
+  const view = first && { ...first, selections:first.selections?.slice() };
   const visible = view?.showDataTypeIcons ?? true;
   let hasDataTypeIcons = false;
   const displayRows = pages || (!formula && !ast.metadataCatalog?.richValues && !model?.protection?.sheet) ? paintedRows : paintedRows.map(row => {
@@ -341,11 +296,11 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     return { ...row, cells };
   });
   const rows = pages ? displayRows : displayRows.filter(row => row.cells.length).slice().sort((a, b) => a.index - b.index);
-  if(!pages) for (const [row, height] of projectImplicitXlsxRowHeights(model!, rows, ast.columnDigitWidth, metrics)) {
+  if(!pages) for (const [row, height] of projectImplicitXlsxRowHeights(model && !model.opaqueSource && !model.pages ? model : undefined, rows, ast.columnDigitWidth, metrics)) {
     rowEntries.set(row, { ...rowEntries.get(row), row, height });
   }
   layout.rows = [...rowEntries.values()];
-  const merges: SheetMerge[] = model?.mergedRanges ? projectXlsxMerges(model.mergedRanges) : preview?.merges ?? [];
+  const merges: readonly SheetMerge[] = model?.mergedRanges ? projectXlsxMerges(model.mergedRanges) : preview?.merges ?? [];
   const axes = sheetAxes(layout);
   const visibleIndices = sheetVisibility(ast, sheet, axes);
   const sparklines = sheetSparklines(ast, sheet, preview?.sparklineGroups, visibleIndices);
@@ -397,11 +352,10 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     conditionalFormattingRules: model?.conditionalFormattingRules,
     pivotReports: xlsxPivotOutline(ast.workbook.advancedData, sheet.partPath).map(report=>
       report.source?.kind==='external'&&ast.workbook.connections?.some(entry=>{
-        const row=entry as DocumentFields;
-        return row.connectionId===report.source?.connectionId&&!!row.localSpec&&!row.deleted;
+        return entry.connectionId===report.source?.connectionId&&!!entry.localSpec&&!entry.deleted;
       })?{...report,localQuery:true}:report),
     pivotPresentation: xlsxPivotPresentation(ast.workbook.advancedData, sheet.partPath) };
-  const names = ast.workbook.definedNames?.filter(value => value.scope.sheetId === sheet.id) ?? [];
+  const names = ast.workbook.definedNames?.filter(value => localScope(value.scope) === sheet.id) ?? [];
   const area = names.find(value => value.type === 'printArea')?.formula;
   const titles = names.find(value => value.type === 'printTitles')?.formula;
   const bottomTitles = names.find(value=>value.name==='Print_Bottom_Titles')?.formula;
@@ -470,10 +424,10 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
     for (const cell of worksheet.cells) {
       if (!cell.formula || formulaRestricted(worksheet,cell.reference)) continue;
       const lexical = formulaText(cell) ?? '';
-      if (lexical && cell.formula.role==='follower') shared.set(sheetId+'!'+cell.reference,lexical);
+      if (lexical && 'role' in cell.formula && cell.formula.role==='follower') shared.set(sheetId+'!'+cell.reference,lexical);
       const sources = offlineFormulaSources(lexical);
       if (sources.length) {
-        const state = cell.content && cell.content.kind!=='blank' ? 'cached':'pending';
+        const state = cell.content ? 'cached':'pending';
         offline.set(sheetId+'!'+cell.reference,{state,sources});
       }
       hasFormulas=true;
@@ -509,8 +463,8 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
   return projection;
 }
 
-export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metrics?: unknown,
-  formulaEnvironment?: XlsxFormulaEnvironment, display?: WorkbookDisplayWindow, revision:readonly number[]=[]): unknown {
+export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metrics?: import('../spreadsheet/layoutMetrics.js').LayoutMetrics,
+  formulaEnvironment?: XlsxFormulaEnvironment, display?: WorkbookDisplayWindow, revision:readonly number[]=[]) {
   if (request.view === 'auto-sum-plan' || request.view === 'formula-preview') {
     const sheet=String(request.sheet);
     const model=ast.worksheets.get(sheet);
@@ -547,7 +501,8 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const projection=workbookFormulaProjection(ast,formulaEnvironment);
     if (request.direction==='errors' && projection?.issues.size) {
       // A cached error is also an uncalculated value. Keep one entry with both facts.
-      const targets=[...audit.targets].map(target=>{
+      type AuditTarget = typeof audit.targets[number];
+      const targets:(Omit<AuditTarget,'left'|'right'|'top'|'bottom'> & Partial<Pick<AuditTarget,'left'|'right'|'top'|'bottom'>> & {calculationIssue?:FormulaIssue})[]=[...audit.targets].map(target=>{
         const issue=projection.issues.get(target.sheetId+'!'+target.start);
         return issue ? {...target,calculationIssue:issue,error:[target.error,issue.name,issue.source].join(' · ')} : target;
       });
@@ -556,7 +511,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
         if (seen.has(id)) continue;
         const [sheetId,ref]=id.split('!');
         const owner=ast.workbook.sheets.find(s=>s.id===sheetId);
-        if (!owner) continue;
+        if (!owner || !sheetId || !ref) continue;
         targets.push({sheetId,name:owner.name,start:ref,end:ref,visible:!owner.state||owner.state==='visible',
           error:issue.name+' · '+issue.source,calculationIssue:issue});
       }
@@ -597,26 +552,26 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     const sheets = ast.workbook.sheets;
     const definedNames = (ast.workbook.definedNames ?? [])
       .filter(name => !name.hidden && name.type === 'name' && !name.name.toLowerCase().startsWith('_xlnm.')).map(name => {
-      const identity = { name: name.name, scope: name.scope.sheetId };
-      const range = addressRange(sheets, sheets.find(sheet => sheet.id === name.scope.sheetId), name.formula);
+      const identity = { name: name.name, scope: localScope(name.scope) };
+      const range = addressRange(sheets, sheets.find(sheet => sheet.id === localScope(name.scope)), name.formula);
       if (!range || !visible(range.fromSheet)) return identity;
       const ref = (cell: typeof range.start) => sheetColumn(cell.column) + cell.row;
       return { ...identity, sheet: range.fromSheet.id, start: ref(range.start), end: ref(range.last) };
       });
     const definedNameEntries = (ast.workbook.definedNames ?? []).filter(name=>name.type==='name' && !name.name.toLowerCase().startsWith('_xlnm.'))
       .map(name=>{
-        const target=addressRange(sheets,sheets.find(sheet=>sheet.id===name.scope.sheetId),name.formula);
+        const target=addressRange(sheets,sheets.find(sheet=>sheet.id===localScope(name.scope)),name.formula);
         const model=target && ast.worksheets.get(target.fromSheet.id);
         const cell=model && !model.opaqueSource && target && cellAt(model.cells,target.start);
-        const value=cell ? xlsxNumberFormatSource(cell as Parameters<typeof xlsxNumberFormatSource>[0],ast.sharedStrings??[]) : undefined;
+        const value=cell ? xlsxNumberFormatSource(cell,ast.sharedStrings??[]) : undefined;
         const literal=/^[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)|^"(?:[^"]|"")*"$/u.test(name.formula);
-        return {name:name.name,formula:name.formula,scopeSheetId:name.scope.sheetId,comment:name.comment,
+        return {name:name.name,formula:name.formula,scopeSheetId:localScope(name.scope),comment:name.comment,
           value:value??(literal?name.formula:''),multiple:target && (target.start.row!==target.last.row||target.start.column!==target.last.column)};
       });
     const theme = ast.textResources?.theme;
     const issues=workbookFormulaProjection(ast,formulaEnvironment)?.issues;
     const calculation = issues?.size ? { ...ast.workbook.calculation,
-      storedCalculationCompleted:(ast.workbook.calculation as DocumentFields)?.calculationCompleted,
+      storedCalculationCompleted:ast.workbook.calculation?.calculationCompleted,
       calculationCompleted:false, unavailableCount:issues.size } : ast.workbook.calculation;
     return { workbook: { sheets: [...views.values()].map(view => view.outline),
       sources:{links:ast.workbook.externalReferences?.length??0,connections:ast.workbook.connections?.length??0,
@@ -890,7 +845,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       throw new Error('当前工作簿结构不允许分拆工作表。');
     }
     return planXlsxWorksheetSplit(ast.workbook.sheets,view.outline,view.byIndex,request,
-      range=>readForeignClipboardSource(ast as unknown as Parameters<typeof readForeignClipboardSource>[0],
+      range=>readForeignClipboardSource(ast,
         {sheet:view.outline.id,range},formulaEnvironment));
   }
   if (request.view === 'selection-edit') return planXlsxSelectionEdit(view.byIndex,request);

@@ -1,4 +1,4 @@
-import type { SpreadsheetEdit } from './spreadsheetTypes.js';
+import type { AnalysisCellsEdit } from './gridEdits.js';
 import type { OoxmlXmlElement } from '@mokrew/document/opc/ooxml/index';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -11,7 +11,7 @@ import { writeConsolidation } from './consolidation.js';
 import { requireSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 
-export function applyXlsxNativeReportCellWrites(entries: Map<string, Uint8Array>,edit: SpreadsheetEdit) {
+export function applyXlsxNativeReportCellWrites(entries: Map<string, Uint8Array>,edit: Omit<AnalysisCellsEdit,'kind'> & Partial<Pick<AnalysisCellsEdit,'kind'>>) {
   const ns=inspectXlsxPackage(entries).profile.spreadsheetml;
   const workbook=parseXlsxWorkbookModel(entries);
   const sheet=workbook.sheets.find(item=>item.id===edit.sheetId && item.kind==='worksheet');

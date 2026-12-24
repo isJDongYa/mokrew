@@ -5,7 +5,7 @@ import { compileGrid } from './rows.js';
 import { xlsxXmlPartBytes } from '../opc/xmlPartBytes.js';
 import { writeXlsxWorkbookChanges } from '../opc/workbookPartEdits.js';
 
-export function materializeXlsxWorkbookAst(ast: SpreadsheetSnapshot, sourceEntries: Map<string, Uint8Array>, options: Record<string, any> = {}, keepMetadataIndexBase = false) {
+export function materializeXlsxWorkbookAst(ast: SpreadsheetSnapshot, sourceEntries: ReadonlyMap<string, Uint8Array>, options: { signal?: AbortSignal } = {}, keepMetadataIndexBase = false) {
   // Writers replace whole parts. Immutable byte sources can be shared.
   const entries = cloneOoxmlResources(sourceEntries);
   for (const part of ast.source?.xmlParts.values() ?? []) {

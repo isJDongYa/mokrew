@@ -1,23 +1,26 @@
-import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import {markXlsxNodeEdited} from './workbookAst.js';
+import type {SpreadsheetSnapshot} from '../spreadsheet/spreadsheetTypes.js';
+import type {WorkbookPropertiesEdit} from '../spreadsheet/workbookModel.js';
 
-const NATIVE_WORKBOOK_PROPERTY_FIELDS = Object.freeze(['codeName', 'defaultThemeVersion']);
+const NATIVE_WORKBOOK_PROPERTY_FIELDS = Object.freeze(['codeName', 'defaultThemeVersion'] as const);
 
-export function applyXlsxWorkbookPropertiesMutation(ast: Record<string, any>, command: Record<string, any>) {
+export function applyXlsxWorkbookPropertiesMutation(ast: SpreadsheetSnapshot, command: WorkbookPropertiesEdit) {
   if (command.dateSystem !== undefined || command.fileVersion !== undefined
     || command.fileRecoveryChanges !== undefined || command.functionGroups !== undefined) return undefined;
   validateCommand(command);
-  const touched = NATIVE_WORKBOOK_PROPERTY_FIELDS.filter((field) => command[field] !== undefined);
-  if (touched.length === 0) return noChange(ast);
+
   const previous = ast.workbook.properties;
   const properties = { ...previous };
-  const changedFields = [];
-  for (const field of touched) {
+  const changedFields: SpreadsheetSnapshot['dirtyWorkbookPropertyFields'][number][] = [];
+  for (const field of NATIVE_WORKBOOK_PROPERTY_FIELDS) {
+    if (command[field] === undefined) continue;
     if (command[field] === null) delete properties[field];
-    else properties[field] = command[field];
+    else if (field === 'codeName') properties.codeName = command.codeName ?? undefined;
+    else properties.defaultThemeVersion = command.defaultThemeVersion ?? undefined;
     if (properties[field] !== previous[field]) changedFields.push(field);
   }
   if (changedFields.length === 0) return noChange(ast);
-  const rootMeta = dirtyMeta(ast.meta);
+  const rootMeta = markXlsxNodeEdited(ast.meta);
   const nodeId = 'xlsx:workbook:properties';
   return Object.freeze({
     ast: Object.freeze({
@@ -35,23 +38,28 @@ export function applyXlsxWorkbookPropertiesMutation(ast: Record<string, any>, co
       kind: 'property', nodeId, property, before: previous[property], after: properties[property],
     }))),
     inverse: Object.freeze({
-      kind: 'workbook.setProperties',
-      ...Object.fromEntries(changedFields.map((field) => [field, previous[field] ?? null])),
+      kind: 'workbook.setProperties' as const,
+      ...propertyValues(previous,changedFields),
     }),
   });
 }
 
-export function xlsxWorkbookPropertiesCommand(ast: Record<string, any>) {
+export function xlsxWorkbookPropertiesCommand(ast: SpreadsheetSnapshot) {
   if (ast.dirtyWorkbookPropertyFields.length === 0) return undefined;
   return {
-    kind: 'workbook.setProperties',
-    ...Object.fromEntries(ast.dirtyWorkbookPropertyFields.map((field: any) => [
-      field, ast.workbook.properties[field] ?? null,
-    ])),
+    kind: 'workbook.setProperties' as const,
+    ...propertyValues(ast.workbook.properties,ast.dirtyWorkbookPropertyFields),
   };
 }
 
-function validateCommand(command: Record<string, any>) {
+function propertyValues(properties: SpreadsheetSnapshot['workbook']['properties'], fields: SpreadsheetSnapshot['dirtyWorkbookPropertyFields']) {
+  return {
+    ...(fields.includes('codeName') ? {codeName: properties.codeName ?? null} : {}),
+    ...(fields.includes('defaultThemeVersion') ? {defaultThemeVersion: properties.defaultThemeVersion ?? null} : {}),
+  };
+}
+
+function validateCommand(command: WorkbookPropertiesEdit) {
   if (command.codeName !== undefined && command.codeName !== null && typeof command.codeName !== 'string') {
     throw new TypeError('XLSX workbook codeName must be a string or null');
   }
@@ -62,10 +70,6 @@ function validateCommand(command: Record<string, any>) {
   }
 }
 
-function dirtyMeta(meta: Record<string, any>) {
-  return meta.dirtyState === 'modified' ? meta : createNodeMeta({ ...meta, dirtyState: 'modified' });
-}
-
-function noChange(ast: Record<string, any>) {
+function noChange(ast: SpreadsheetSnapshot) {
   return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]), structuralChanges: Object.freeze([]) });
 }

@@ -42,7 +42,7 @@ export const changesWorkbookStructure=(kind:string)=>structureCommands.has(kind)
 
 // Preflight only reports a definite denial. Multi-cell writes, transfers,
 // style payloads and unlocking still require validation of the full command.
-export function protectedSheetCommand(protection:Record<string,unknown>|undefined,kind:string){
+export function protectedSheetCommand(protection:SheetProtection|undefined,kind:string){
   if(!protection?.sheet||!kind.startsWith('sheet.')||kind==='sheet.setTabColor'||protectedViewCommands.has(kind))return false;
   if(['sheet.setCell','sheet.setTypedCell','sheet.setCellCheckbox','sheet.setRange','sheet.setProtection','sheet.moveCell','sheet.copyCell',
       'sheet.moveRange','sheet.copyRange','sheet.setOutline'].includes(kind))return false;

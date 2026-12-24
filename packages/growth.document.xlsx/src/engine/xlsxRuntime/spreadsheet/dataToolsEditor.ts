@@ -29,7 +29,7 @@ import { applyXlsxSetAutoFilterEdit, applyXlsxSetSortStateEdit, applyXlsxTableSo
 type Target = {sheetId:string;range:string};
 type SortKey = {
     column:number;order:'ascending'|'descending';sortBy?:XlsxSortBy;
-    iconSet?:XlsxIconSetType;iconId?:number;color?:string;customList?:string;
+    iconSet?:XlsxIconSetType;iconId?:number;color?:string;customList?:string;differentialFormatId?:number;
 };
 type SortOptions = Target & {
     keys:readonly SortKey[];caseSensitive?:boolean;hasHeader?:boolean;

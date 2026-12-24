@@ -17,11 +17,11 @@ type Content = DocumentFields & { kind: string; index?: number; value?: unknown 
 type SemanticCell = Address & { reference: string; content?: Content; formulaResultSource?:string;
   formulaMembership?:{masterCell:string}; formula?: { kind: string; text?: string } };
 type Presentation = { effectiveStyleIndex?: number; resolvedStyle?: DocumentFields; displayValue?: unknown;
-  temporal?: { kind?: string; value?: DocumentFields } };
-type ValidationRule = DocumentFields & { id?:string; ranges:readonly string[]; formula1?:string; formula2?:string };
+  temporal?: { kind?: string; value?: object } };
+type ValidationRule = { id?:string;index?:number;uid?:string; ranges:readonly string[]; formula1?:string; formula2?:string };
 type Rectangle = {start:Address;end:Address};
-type Worksheet = { name?:string; opaqueSource?: boolean; cells: SemanticCell[]; cellPresentations: ReadonlyMap<string,Presentation>;
-  rows: { index: number; styleIndex?: number; customFormat?: boolean }[]; columnRanges: { min:number; max:number; styleIndex?:number }[];
+type Worksheet = { name?:string; opaqueSource?: boolean; cells: readonly SemanticCell[]; cellPresentations: ReadonlyMap<string,Presentation>;
+  rows: readonly { index: number; styleIndex?: number; customFormat?: boolean }[]; columnRanges: readonly { min:number; max:number; styleIndex?:number }[];
   dataValidations?: readonly ValidationRule[]; tables?:readonly import('../spreadsheet/table.js').WorksheetTable[] };
 type Workbook = { worksheets: ReadonlyMap<string,Worksheet & import('../spreadsheet/calculationTypes.js').CalculationSheet>;
   workbook: import('../spreadsheet/calculationTypes.js').CalendarWorkbook & { calculation?:{mode?:string;calculationCompleted?:boolean}; properties: { dateSystem: DateSystem } };

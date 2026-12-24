@@ -4,7 +4,10 @@ import { freezeXlsxTree } from '../ast/workbookAst.js';
 import { parseWorkbookPreview, type PreviewInputs, type PreviewWorksheet, type OpaqueSource } from './spreadsheet.js';
 import { xlsxImageIssue } from '../spreadsheet/mediaResources.js';
 
-type Source = ReturnType<typeof import('../opc/partTrees.js').xlsxPreviewSource>;
+type Source = {
+  readXmlPart(path:string):import('../ast/xmlPart.js').XlsxXmlTree;
+  contentType(path:string):string|undefined;
+};
 type Pages = import('../ast/rowPages.js').XlsxRowPages;
 interface ArchiveOptions {
   source: Source;
@@ -51,7 +54,7 @@ export { parseWorkbookPreview } from './spreadsheet.js';
 // keep their lazy rows, just as in the normal workbook preview.
 interface PrintSource {
   workbook: NonNullable<PreviewInputs['workbookModel']>;
-  worksheets: ReadonlyMap<string, OpaqueSource | (PreviewWorksheet & { pages?: Pages })>;
+  worksheets: import('../spreadsheet/spreadsheetTypes.js').SpreadsheetSnapshot['worksheets'];
   sharedStrings: NonNullable<PreviewInputs['sharedStrings']>;
   textResources?: PreviewInputs['textResources'];
   gridEdits: { length: number };
@@ -59,10 +62,10 @@ interface PrintSource {
 }
 
 export function projectDeferredPrint(filePath: string, entries: OoxmlArchiveEntries, ast: PrintSource, source: Source) {
-  const worksheets = new Map(ast.worksheets);
+  const worksheets = new Map<string, OpaqueSource | PreviewWorksheet>();
   const indexed = new Map<string, Pages>();
-  for (const [id, sheet] of worksheets) {
-    if (sheet.opaqueSource || !sheet.pages) continue;
+  for (const [id, sheet] of ast.worksheets) {
+    if (sheet.opaqueSource || !sheet.pages) {worksheets.set(id,sheet);continue;}
     indexed.set(sheet.partPath, sheet.pages);
     worksheets.set(id, {...sheet, cells: [], rows: []});
   }

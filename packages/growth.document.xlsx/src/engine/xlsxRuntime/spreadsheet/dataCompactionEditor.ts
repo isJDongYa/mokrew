@@ -1,4 +1,4 @@
-import type { SpreadsheetEdit } from './spreadsheetTypes.js';
+import type { RowCompactionEdit } from './gridEdits.js';
 import { resizeRecordTable } from './recordFormEditor.js';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { firstOoxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -9,7 +9,7 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { requireSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 
-export function compactXlsxNativeRows(entries: Map<string, Uint8Array>, edit: SpreadsheetEdit) {
+export function compactXlsxNativeRows(entries: Map<string, Uint8Array>, edit: Omit<RowCompactionEdit,'kind'>) {
   const inspection = inspectXlsxPackage(entries);
   const ns = inspection.profile.spreadsheetml;
   const sheet = parseXlsxWorkbookModel(entries).sheets.find(sheet => sheet.id === edit.sheetId);
@@ -25,7 +25,7 @@ export function compactXlsxNativeRows(entries: Map<string, Uint8Array>, edit: Sp
   for (let row=edit.first; row<=range.end.row; row+=1) {
     const prior = originalRows.get(row);
     const sourceRow = edit.retained[row-edit.first];
-    const source = originalRows.get(sourceRow);
+    const source = sourceRow === undefined ? undefined : originalRows.get(sourceRow);
     if (row===sourceRow || !prior && !source) continue;
     const dest = prior?.row ?? ensureXlsxRow(sheetData,ns,row);
     const existing = resolveXlsxCells(dest,row,ns);
@@ -41,7 +41,7 @@ export function compactXlsxNativeRows(entries: Map<string, Uint8Array>, edit: Sp
       }
       dest.children.splice(dest.children.indexOf(cell),1);
     }
-    if (source) for (const [column, cell] of source.cells) {
+    if (source && sourceRow !== undefined) for (const [column, cell] of source.cells) {
       const ref = formatXlsxCellReference({row,column});
       setOoxmlAttribute(cell,ooxmlName('','r',''),ref);
       if (Object.hasOwn(edit.styles,ref)) setOoxmlAttribute(cell,ooxmlName('','s',''),String(edit.styles[ref]));

@@ -8,7 +8,7 @@ type Sheet = {
   cells:readonly {row:number;content?:{kind?:string};formula?:unknown;cellMetadataIndex?:number;valueMetadataIndex?:number}[];
   mergedRanges?:readonly Region[]; tables?:readonly Region[]; hyperlinks?:readonly Region[];
   comments?:readonly Region[];reviewConversations?:readonly Region[];
-  drawings?:readonly {anchor?:{from?:{row:number};to?:{row:number}}}[];
+  drawings?:readonly {anchor?:{kind?:string;from?:{row:number};to?:{row:number}}}[];
 };
 
 // Blankness is a property of the whole row. A formula with no cached result,

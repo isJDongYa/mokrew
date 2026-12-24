@@ -29,7 +29,7 @@ type XmlName={ prefix:string;localName:string;namespaceUri:string;qualifiedName:
 type Tree={kind:'element';name:XmlName;attributes:{name:XmlName;value:string}[];
   children:(Tree|{kind:'text'|'cdata'|'comment'|'processingInstruction';value:string})[]};
 type DateSystem='1900'|'1904';
-type SourceWorkbook = { worksheets:ReadonlyMap<string,{opaqueSource?:boolean;tables?:{name:string;displayName?:string}[]}>;
+type SourceWorkbook = { worksheets:ReadonlyMap<string,{opaqueSource?:boolean;tables?:readonly {name:string;displayName?:string}[]}>;
   workbook:{ properties:{dateSystem:DateSystem}; sheets:readonly {id:string;name:string;kind:string;partPath:string}[];
   security?:{ protection?:{lockStructure?:boolean} };
   definedNames:readonly {name:string;formula:string;scope:{kind:string;sheetId?:string};hidden?:boolean}[] };

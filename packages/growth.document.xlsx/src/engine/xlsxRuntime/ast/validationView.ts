@@ -131,12 +131,12 @@ export function inspectXlsxDataValidationInputs(ast:Reader, mutations:Iterable<T
   return Object.freeze(issues);
 }
 
-export function xlsxTransferValidationTargets(ast:Reader<XlsxWorksheetModel>,command:Transfer) {
+export function xlsxTransferValidationTargets(ast:Reader<import('../spreadsheet/spreadsheetTypes.js').BoundWorksheet>,command:Transfer) {
   if (!['sheet.moveRange','sheet.copyRange','sheet.moveCell','sheet.copyCell'].includes(command.kind!)
       || ['formats','validation','column-widths','comments'].includes(command.paste??'')) return [];
   if (!command.destinationSheetId)return [];
   const sheet = ast.worksheets.get(command.destinationSheetId);
-  if (!sheet?.dataValidations.some((rule) => rule.showErrorMessage)) return [];
+  if (!sheet?.dataValidations?.some((rule) => rule.showErrorMessage)) return [];
   const result:Target[] = [];
   const check = (cell: string) => {
     const originalRules = applicable(sheet,cell).filter((rule) => rule.showErrorMessage);
@@ -256,7 +256,8 @@ export function trimWorksheetRules(sheet: Pick<RemovalSheet,'id'|'dataValidation
       else{
         const formulas=(rule.formulas??[]).map((formula)=>translateXlsxFormulaA1References(formula,
           keep[0]!.start.row-areas[0]!.start.row,keep[0]!.start.column-areas[0]!.start.column));
-        commands.push({kind:'sheet.setConditionalFormattingRule' as const,sheetId,...rule,ruleId:rule.id,ranges:keep.map(format),formulas});
+        if (!rule.type) throw new Error('Cannot split a conditional formatting rule without a type');
+        commands.push({kind:'sheet.setConditionalFormattingRule' as const,sheetId,...rule,type:rule.type,ruleId:rule.id,ranges:keep.map(format),formulas});
       }
     }
   }

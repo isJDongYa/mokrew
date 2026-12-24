@@ -157,7 +157,7 @@ export function checkXlsxProtocol(command:{kind?:unknown; commandVersion?:unknow
   validateFields(command);
 }
 
-export function summarizeXlsxChange(change:{changed:boolean; changedParts?:string[]; changedNodeIds?:string[];referenceChanges?:readonly unknown[];imports?:readonly unknown[]}) {
+export function summarizeXlsxChange(change:{changed:boolean; changedParts?:readonly string[]; changedNodeIds?:readonly string[];referenceChanges?:readonly unknown[];imports?:readonly unknown[]}) {
   const parts = change.changedParts ?? [], nodes = change.changedNodeIds ?? [];
   const limit = xlsxProtocol.limits.summary;
   return Object.freeze({changed:change.changed, partCount:parts.length, nodeCount:nodes.length,
