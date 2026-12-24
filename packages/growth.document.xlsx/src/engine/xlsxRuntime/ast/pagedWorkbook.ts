@@ -49,7 +49,7 @@ export function recalculatePages(ast: SpreadsheetSnapshot,selection: Recalculati
     if (selection.sheetId && selection.sheetId!==id || targets && !targets.has(id)) continue;
     const pages:XlsxRowPages|undefined=sheet.pages;
     if(!pages)throw new Error('Missing XLSX row pages');
-    const rows=targets ? [...new Set(targets.get(id)!.map(([,ref])=>parseXlsxCellReference(ref).row))] : undefined;
+    const rows=targets ? [...new Set((targets.get(id)??[]).map(([,ref])=>parseXlsxCellReference(ref).row))] : undefined;
     if (rows) changedRows.set(id,new Set(rows));
     if(!pages.formulas) continue;
     const size=rows?.length ?? pages.rowCount;

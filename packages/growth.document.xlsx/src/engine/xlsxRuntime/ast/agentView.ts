@@ -334,9 +334,9 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
       index:cell.content.index, referenceCount:ast.sharedStrings[cell.content.index]?.referenceCount,
     }} : {}),
     ...(typeof scalar === 'string' && scalar.length > maxValue ? { valueLength: scalar.length } : {}),
-    ...(visible ? { formula: formulaView(cell.formula!, detail ? 8192 : 360) } : {}),
-    ...(detail && lexical ? {formulaForms:{stored:clipped(cell.formula!.text,8192),effective:clipped(lexical,8192),
-      readable:'='+clipped(lexical,8192),bar:cellFormulaBar(clipped(lexical,8192),cell.formula!.kind),...(display?{arrayDisplay:display}:{})}} : {}),
+    ...(visible && cell.formula ? { formula: formulaView(cell.formula, detail ? 8192 : 360) } : {}),
+    ...(detail && lexical && cell.formula ? {formulaForms:{stored:clipped(cell.formula.text,8192),effective:clipped(lexical,8192),
+      readable:'='+clipped(lexical,8192),bar:cellFormulaBar(clipped(lexical,8192),cell.formula.kind),...(display?{arrayDisplay:display}:{})}} : {}),
     ...(detail && cell.content?.kind==='error' && cell.content.fallbackCode ? {errorEncoding:{
       legacy:cell.content.fallbackCode,type:cell.content.errorType,propagated:cell.content.propagated,
       propagatedPresent:cell.content.propagatedPresent,
@@ -391,9 +391,9 @@ function windowPage(sheets:readonly Sheet[],ast:XlsxReadAst,offset:number,limit:
         if(insideRange(cell,range))items.push(cellView(cell,ast,model,environment));
       }else{
         const value=target==='formula'?null:scalarValue(cell,ast.sharedStrings);
-        const matchedValue=value!==null && String(value).toLowerCase().includes(needle!);
+        const matchedValue=value!==null && String(value).toLowerCase().includes(needle??'');
         const matchedFormula=target!=='value' && !!cell.formula && !hiddenFormula(model,cell) &&
-          (formulaText(cell)??cell.formula.text).toLowerCase().includes(needle!);
+          (formulaText(cell)??cell.formula.text).toLowerCase().includes(needle??'');
         if(matchedValue||matchedFormula) items.push({sheetId:sheet.id,sheetName:sheet.name,
           ...cellView(cell,ast,model,environment),matchedValue,matchedFormula});
       }
@@ -561,9 +561,9 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
   const chain = ast.workbook.calculationChain;
   if(chain?.opaquePayload) yield {kind:'calculationChain',code:'XLSX_OPAQUE_CALCULATION_CHAIN',
     partPath:chain.partPath,message:'计算链含有附加内容，保留原始顺序。不能覆盖公式或重建计算链。'};
-  for (const entry of chain?.omissions ?? []) {
+  if (chain) for (const entry of chain.omissions ?? []) {
     if (!selected || selected.id === entry.sheetId)
-      yield {kind:'calculationChain',code:'XLSX_CALC_CHAIN_INCOMPLETE',partPath:chain!.partPath,sheetId:entry.sheetId,
+      yield {kind:'calculationChain',code:'XLSX_CALC_CHAIN_INCOMPLETE',partPath:chain.partPath,sheetId:entry.sheetId,
         cell:entry.first,count:entry.count,message:`计算链未列出本表的 ${entry.count} 个公式单元格${chain?.opaquePayload ? "。" : "，可重建计算链。"}`};
   }
   for (const entry of ast.parseDiagnostics ?? []) {
@@ -618,7 +618,7 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
   const snapshot=formulaSnapshot(ast,environment);
   for (const entry of snapshot.diagnostics as readonly Fields[]) {
     const address=String(entry.cell??'').split('!');
-    if(formulaRestricted(ast.worksheets.get(String(entry.sheetId??address[0])),address.at(-1)!))continue;
+    if(formulaRestricted(ast.worksheets.get(String(entry.sheetId??address[0])),address.at(-1)??''))continue;
     const detail=pick(entry,['kind','sheetId','cell','message','code','iterations','delta','tolerance','members']);
     if (!selected || entry.sheetId===selected.id || String(entry.cell).startsWith(selected.id+'!')) yield detail;
   }
@@ -904,8 +904,9 @@ function objectDetails(ast:XlsxReadAst,worksheet:Worksheet,id:string,offset:numb
     return readDrawing(drawing,offset,limit);
   }
   const item=[...(worksheet.dataValidations??[]),...(worksheet.conditionalFormattingRules??[])].find(v=>v.id===id);
-  if(item)return {id,kind:worksheet.dataValidations?.some(rule=>rule===item)?'dataValidation':'conditionalFormattingRule',...('source' in item && worksheet.dataValidationCollections?.[item.source] ?
-        {collection:descriptor(worksheet.dataValidationCollections[item.source]!)} : {}),
+  const collection=item && 'source' in item ? worksheet.dataValidationCollections?.[item.source] : undefined;
+  if(item)return {id,kind:worksheet.dataValidations?.some(rule=>rule===item)?'dataValidation':'conditionalFormattingRule',...(collection ?
+        {collection:descriptor(collection)} : {}),
       rule:descriptor(pick(item,['type','source','priority','formula1','formula2','listText','formulas','operator','allowBlank',
       'stopIfTrue','dxfId','linkedDataBarId','differentialStyle','visual','rank','percent','bottom','showErrorMessage','showInputMessage','showDropDown','errorStyle'])),
       ...pageArray(item.ranges,offset,limit,v=>v)};
@@ -1043,9 +1044,9 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
       if(!drawing)throw new RangeError('Unknown chart sheet drawing');
       return {sheet:summarizeSheet(sheet),...readDrawing(drawing,offset,limit)};
     }
-    if(!worksheet)throw new RangeError('Worksheet unavailable');
+    if(!sheet || !worksheet)throw new RangeError('Worksheet unavailable');
     const detail=pivotDetails(ast,worksheet,query,offset,limit,environment) ?? objectDetails(ast,worksheet,query,offset,limit,environment);
-    return {sheet:summarizeSheet(sheet!,worksheet),...detail};
+    return {sheet:summarizeSheet(sheet,worksheet),...detail};
   }
   if (scope === 'functions') return pageArray(xlsxFunctionInventory,offset,limit,item=>({...item,...(formulaPolicy(item.name)&&{external:formulaPolicy(item.name)})}));
   if (scope === 'capabilities') return { ...xlsxProtocol, ...pageArray(xlsxCommands, offset, limit, item => item) };
@@ -1074,7 +1075,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
       ...pageArray(names, offset, limit, name => ({ ...name,
         formula: clipped(name.formula, 1024), formulaLength: name.formula.length })) };
   }
-  if (scope === 'search') {
+  if (scope === 'search' && query!==undefined) {
     const target = request.target ?? 'both';
     if (target !== 'value' && target !== 'formula' && target !== 'both') {
       throw new TypeError('XLSX 搜索 target 必须是 value、formula 或 both');
@@ -1085,8 +1086,8 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     const large=sheets.reduce<number>((count,s)=>count+(ast.worksheets.get(s.id)?.cells.length??0),0)>scanBudget;
     return { ...(unreadable.length ? { incomplete: true, unreadableSheetCount: unreadable.length,
       unreadableSheetIds:unreadable.slice(0,100).map(item=>item.id) } : {}),
-      ...(large || budget!==undefined ? windowPage(sheets,ast,offset,limit,environment,undefined,query!.toLowerCase(),target,budget) :
-      scanPage(cellMatches(ast,sheets,query!,target), offset, limit, hit => ({
+      ...(large || budget!==undefined ? windowPage(sheets,ast,offset,limit,environment,undefined,query.toLowerCase(),target,budget) :
+      scanPage(cellMatches(ast,sheets,query,target), offset, limit, hit => ({
       sheetId: hit.sheet.id, sheetName: hit.sheet.name, ...cellView(hit.cell, ast, hit.worksheet, environment),
       matchedValue: hit.matchedValue, matchedFormula: hit.matchedFormula,
     }))) };
@@ -1094,8 +1095,9 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
   if (scope === 'extensions' && !sheet) {
     return scanPage(workbookExtensions(workbook,ast.textResources?.styles,ast.worksheets.values()), offset, limit, descriptor);
   }
+  if (!sheet || !sheetId) throw new Error('Worksheet unavailable');
   const branches=scope==='sheet'||scope==='cell'||scope==='range'?branchSummary(part):undefined;
-  const summary = {...summarizeSheet(sheet!,worksheet),...(branches&&{branches})};
+  const summary = {...summarizeSheet(sheet,worksheet),...(branches&&{branches})};
   if (scope === 'sheet' && sheet?.specialSheet) {
     const { bindings, protection, ...details } = sheet.specialSheet;
     return { sheet: summary, incomplete: true, ...details, ...(protection?{protection:sheetProtectionFlags(protection)}:{}),
@@ -1171,7 +1173,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
   const range = queryRange(reference);
   if (scope === 'range') return {
     sheet: summary, range: range.reference, sparse: true, sourceState:gridSourceState(part,worksheet,range.start.row),
-    ...(worksheet.cells.length>scanBudget || budget!==undefined ? windowPage([sheet!],ast,offset,limit,environment,range,undefined,undefined,budget)
+    ...(worksheet.cells.length>scanBudget || budget!==undefined ? windowPage([sheet],ast,offset,limit,environment,range,undefined,undefined,budget)
       : scanPage(cellsInRange(worksheet,range),offset,limit,cell=>cellView(cell,ast,worksheet,environment))),
   };
   if (reference.includes(':')) throw new TypeError('XLSX cell 必须是单个单元格地址');
@@ -1180,8 +1182,8 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
   if(scope==='details') return cellDetails(ast,worksheet,{...range.start,reference:address},cell,offset,limit,environment);
   if (scope === 'syntax') {
     const source = cell?.formula && !hiddenFormula(worksheet,cell) ? formulaText(cell) : undefined;
-    if (source === undefined) return {sheet:summary,address,source:null,items:[],total:0};
-    const {syntax,issue} = readXlsxCellFormulaSyntax(cell!,source);
+    if (!cell || source === undefined) return {sheet:summary,address,source:null,items:[],total:0};
+    const {syntax,issue} = readXlsxCellFormulaSyntax(cell,source);
     if (!syntax) return {sheet:summary,address,source,diagnostic:issue?.message,
       offset:issue?.offset,endOffset:issue?.endOffset,items:[],total:0};
     const {tokens,expression} = syntax;
@@ -1197,7 +1199,8 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     if(worksheet.pages && [...ast.worksheets.values()].every(s=>s.pages)){
       const worksheets=new Map(ast.worksheets);
       for (const [id,sheet] of ast.worksheets) {
-        const pages=sheet.pages!;
+        const pages=sheet.pages;
+        if (!pages) continue;
         const subset=id===sheetId ? [...pages.read(range.start.row)] : [];
         if(pages.terminal && !subset.includes(pages.terminal))subset.push(pages.terminal);
         worksheets.set(id,{...sheet,rows:[],cells:subset});
@@ -1212,7 +1215,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     const key = sheetId + '!' + address;
     if (scope === 'precedents') return {sheet:summary,address,scanned,
       ...pageArray(graph.dependencyAreas.get(key) ?? [],offset,limit,descriptor)};
-    const nodes = scope === 'impact' ? graph.affectedBy([[sheetId!,address]]) : graph.dependents(sheetId,address);
+    const nodes = scope === 'impact' ? graph.affectedBy([[sheetId,address]]) : graph.dependents(sheetId,address);
     const direct = new Set(graph.dependents(sheetId,address));
     return {sheet:summary,address,scanned,...pageArray(nodes as string[],offset,limit,id=>{
       const at = id.lastIndexOf('!');

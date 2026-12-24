@@ -32,8 +32,8 @@ function compactMembers(bound: BoundTable, cache: Cache, read: Literal, records:
       let child = node.children.get(label);
       if (!child) {
         const source = itemAt(cache.fields, index);
-        const items = itemAt(table.fields, index).items!;
-        if (items.filter(item => item.kind === 'data' && item.cacheIndex !== undefined
+        const items = itemAt(table.fields, index).items;
+        if (!items || items.filter(item => item.kind === 'data' && item.cacheIndex !== undefined
           && source.sharedItems[item.cacheIndex] === label).length !== 1) return;
         child = compactNode();
         node.children.set(label, child);
@@ -60,7 +60,8 @@ function compactMembers(bound: BoundTable, cache: Cache, read: Literal, records:
       depth = i;
     }
     if (depth === -1) return;
-    const parent = itemAt(stack, depth), child = parent.children.get(label)!;
+    const parent = itemAt(stack, depth), child = parent.children.get(label);
+    if (!child) return;
     opened.add(parent);
     child.shown = true;
     stack.length = depth + 1;

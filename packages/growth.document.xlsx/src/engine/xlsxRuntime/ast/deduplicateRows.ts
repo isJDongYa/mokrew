@@ -155,9 +155,10 @@ export function compactTableRules(ast: SpreadsheetDataToolView,edit: Plan['edit'
   const sheet=ast.worksheets.get(edit.sheetId);
   const table=sheet && !sheet.opaqueSource && sheet.tables.find(t=>t.partPath===edit.tablePart);
   if(!sheet||sheet.opaqueSource||!table)throw new Error('Table not found');
-  const old=parseXlsxCellRangeReference(edit.previousRange!);
+  if (!edit.previousRange || !edit.filterRange) throw new Error('Missing XLSX table filter bounds');
+  const old=parseXlsxCellRangeReference(edit.previousRange);
   const last=old.end.row-table.totalsRowCount;
-  const first=parseXlsxCellRangeReference(edit.filterRange!).end.row+1;
+  const first=parseXlsxCellRangeReference(edit.filterRange).end.row+1;
   const owned=new Set([...sheet.dataValidations,...sheet.conditionalFormattingRules].filter(rule=>
     rule.ranges.length===1&&rule.ranges.every((ref)=>{
       const area=parseXlsxCellRangeReference(ref);
@@ -208,8 +209,9 @@ export function deduplicateXlsxRows(ast: SpreadsheetSnapshot, command: Duplicate
     cells.push(Object.freeze({
       id:cell.id,reference:cell.reference,row:cell.row,column:cell.column,styleIndex:cell.styleIndex,storageType:'n',phonetic:false,
     }));
-    if (format(cell)) {
-      const {displayValue,temporal,numberFormatEvaluation,...rest}=format(cell)!;
+    const presentation=format(cell);
+        if (presentation) {
+      const {displayValue,temporal,numberFormatEvaluation,...rest}=presentation;
       presentations.set(cell.reference,Object.freeze(rest));
     }
   }

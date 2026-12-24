@@ -48,7 +48,7 @@ function sourceRecords(base64:unknown, source:Binding): Response[] {
   const valueOf = (cell:SourceCell|undefined):string => {
     const value=cell?.content;
     if(value?.kind==='date') return value.iso??'';
-    if(value?.kind==='sharedString') return incoming.sharedStrings[value.index!]?.text??'';
+    if(value?.kind==='sharedString' && value.index!==undefined) return incoming.sharedStrings[value.index]?.text??'';
     if(value?.kind==='inlineString') return (value.value as {text?:string})?.text??'';
     if(value?.kind==='formulaString'||value?.kind==='number'||value?.kind==='boolean') return String(value.value??'');
     return '';
@@ -102,6 +102,9 @@ export function readXlsxSurveyIntake(workbook:Workbook,request:DocumentFields) {
   if(form.blockers.length) throw new Error(form.blockers.join(' · '));
   const lookup=new Map(source.fields.map((field,index)=>[field.index,index]));
   const commands=selected.map((response,offset)=>({kind:'sheet.appendRecord',sheetId:source.sheetId,sheet:source.sheetId,range:source.table.range,
-    destination:sheetColumn(form.range.start.column)+(form.row+offset), values:form.fields.filter(({type}:{type:string})=>type!=='calculated').map(({index}:{index:number})=>response.answers[lookup.get(index)!]??'')}));
+    destination:sheetColumn(form.range.start.column)+(form.row+offset), values:form.fields.filter(({type}:{type:string})=>type!=='calculated').map(({index})=>{
+      const column=lookup.get(index);
+      return column===undefined?'':response.answers[column]??'';
+    })}));
   return {commands};
 }

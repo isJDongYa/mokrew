@@ -56,7 +56,7 @@ export function planXlsxScalarMetadata(ast: PlannerInput, sheetId: string, previ
     const direct = formula?.kind === 'normal' ? parseXlsxDirectFormulaReference(formula.text) : undefined;
     if (direct) {
         const resolvedSheet = direct.sheetName === undefined ? sheetId : ast.workbook.sheets.find(({ name }) =>
-            name.toLocaleLowerCase('und') === direct.sheetName!.toLocaleLowerCase('und'))?.id;
+            name.toLocaleLowerCase('und') === direct.sheetName?.toLocaleLowerCase('und'))?.id;
         if (resolvedSheet && (resolvedSheet !== sheetId || direct.cell !== cell.reference)) {
             const source = ast.worksheets.get(resolvedSheet)?.cells.find(({ reference }) => reference === direct.cell);
             const assigned = cellRecords(source, 'valueMetadata').filter(({ type }) => type.behaviors.assign);
@@ -100,7 +100,8 @@ export function createMetadataBindingPlanner<C extends MetadataCell=XlsxWorkshee
             }
             lookup.set(kind, mapped);
         }
-        const registered = lookup.get(kind)!;
+        const registered = lookup.get(kind);
+        if (!registered) throw new Error('Missing XLSX metadata index');
         if (registered.has(key)) return registered.get(key);
         const blockIndex = counts[kind]++ + indexBase;
         additions.push(Object.freeze({ kind, blockIndex, records: Object.freeze(records) }));

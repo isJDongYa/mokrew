@@ -155,10 +155,11 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
   const formats = ast.numberFormatRanges?.filter(range=>range.sheetId===request.sheet) ?? [];
   // An explicit keep-formatting paste outside a table should retain the
   // source bands and edge colors even though the grid no longer owns them.
-  const overlays = request.tableAppearance===true && ast.textResources?.styles ? (sheet.tables??[]).flatMap(table=>{
+  const resources=ast.textResources;
+  const overlays = request.tableAppearance===true && resources?.styles ? (sheet.tables??[]).flatMap(table=>{
     const area=sheetRange(table.range);
     if (!area || !table.style || !intersection(area,range)) return [];
-    const {styles,theme}=ast.textResources!;
+    const {styles,theme}=resources;
     const resolved=resolveXlsxTableStyle(styles,theme,table.style.name,false);
     if (!resolved) return [];
     const at=tableStyleCascade(styles,table,{startRow:area.start.row,startColumn:area.start.column,
@@ -292,7 +293,7 @@ export function planForeignClipboardPaste(dateSystem: DateSystem,request: Docume
   const values=mode!=='formats';
   const format=mode==='all'||mode==='formats'||mode==='transpose';
   const formulas=mode==='all'||mode==='formulas'||mode==='transpose';
-  const targets = operation ? new Map(destination!.cells.filter(cell=>
+  const targets = operation && destination ? new Map(destination.cells.filter(cell=>
     cell.row>=target.row && cell.row<target.row+(transpose?copied.width:copied.height)
     && cell.column>=target.column && cell.column<target.column+(transpose?copied.height:copied.width))
     .map(cell=>[cell.reference,cell])) : undefined;

@@ -98,9 +98,9 @@ function calculation(ast:Reader, options: CalculationOptions) {
   return calculateXlsxModel(ast.workbook, ast.worksheets, ast.sharedStrings, { ...options, references: [] });
 }
 
-function validationVerdict(proposed:ReturnType<typeof scalar>,values:Calculation|undefined,rule:Rule,sheetId: string,cell: string) {
+function validationVerdict(proposed:ReturnType<typeof scalar>,values:Calculation,rule:Rule,sheetId: string,cell: string) {
   return proposed === undefined ? {reason:'invalid-input',valid:false}
-    : evaluateXlsxDataValidation(rule, proposed, ruleContext(values!, rule, sheetId, cell));
+    : evaluateXlsxDataValidation(rule, proposed, ruleContext(values, rule, sheetId, cell));
 }
 
 // Report the current AST value, including advisory rules. Do not simulate a
@@ -142,7 +142,7 @@ export function inspectXlsxDataValidationInputs(ast:Reader, mutations:Iterable<T
 }
 
 export function xlsxTransferValidationTargets(ast:Reader<import('../spreadsheet/spreadsheetTypes.js').BoundWorksheet>,command:Transfer) {
-  if (!['sheet.moveRange','sheet.copyRange','sheet.moveCell','sheet.copyCell'].includes(command.kind!)
+  if (!['sheet.moveRange','sheet.copyRange','sheet.moveCell','sheet.copyCell'].includes(command.kind??'')
       || ['formats','validation','column-widths','comments'].includes(command.paste??'')) return [];
   if (!command.destinationSheetId)return [];
   const sheet = ast.worksheets.get(command.destinationSheetId);
@@ -152,8 +152,10 @@ export function xlsxTransferValidationTargets(ast:Reader<import('../spreadsheet/
     const originalRules = applicable(sheet,cell).filter((rule) => rule.showErrorMessage);
     if (originalRules.length) result.push({ sheet:sheet.id, cell, originalRules });
   };
-  if (command.kind === 'sheet.moveCell' || command.kind === 'sheet.copyCell') check(command.destinationCell!);
-  else {
+  if (command.kind === 'sheet.moveCell' || command.kind === 'sheet.copyCell') {
+    if (!command.destinationCell) throw new Error('Missing target cell');
+    check(command.destinationCell);
+  } else {
     const transfer = xlsxRangeMoveBounds(command);
     const {source,destination,sourceSheetId,axis} = transfer;
     if (axis) {
@@ -185,7 +187,8 @@ export function readXlsxValidationOptions(ast:Reader,request:Query, options: Cal
       if(!rules.length)continue;
       values??=calculation(ast,options);
       const proposed=scalar(values.readAt(sheet.id,cell));
-      const verdicts=rules.map((rule)=>validationVerdict(proposed,values,rule,sheet.id,cell));
+      const context=values;
+      const verdicts=rules.map((rule)=>validationVerdict(proposed,context,rule,sheet.id,cell));
       if(verdicts.some((v)=>!v.valid&&!unavailable.has(v.reason)))invalid.push(cell);
       else if(verdicts.some((v)=>unavailable.has(v.reason)))unknown.push(cell);
     }
@@ -198,12 +201,13 @@ export function readXlsxValidationOptions(ast:Reader,request:Query, options: Cal
     parseXlsxCellReference(request.cell);
     const result=calculation(ast,options).evaluateAt(sheet.id,request.cell,source);
     if (!result || result.kind==='error') return {issue:result?.code??'#REF!'};
-    const values=resultList(result)!;
+    const values=resultList(result);
+    if(!values)return {issue:'#REF!'};
     return {total:values.length,options:values.slice(0,5)};
   }
   if (typeof request.splitValidationId==='string') {
     const rule=applicable(sheet,request.cell).find((item)=>item.id===request.splitValidationId);
-    if (!rule) throw new Error('Validation target has changed');
+    if (!rule || !request.sheet) throw new Error('Validation target has changed');
     const remove=parseXlsxCellRangeReference(request.splitRange??request.cell);
     const areas=rule.ranges.map(parseXlsxCellRangeReference);
     if(!areas.some((area)=>remove.start.row>=area.start.row&&remove.end.row<=area.end.row&&
@@ -213,15 +217,15 @@ export function readXlsxValidationOptions(ast:Reader,request:Query, options: Cal
     if (!keep.length) return {};
     return {
       anchor: validationFormulasAt(rule, itemAt(areas, 0).start, remove.start),
-      remaining: remainingValidation(request.sheet!, rule, itemAt(areas, 0).start, keep),
+      remaining: remainingValidation(request.sheet, rule, itemAt(areas, 0).start, keep),
     };
   }
   const rule = applicable(sheet, request.cell).find((rule) => rule.type === 'list' && !rule.showDropDown);
-  if (!rule) return { options: [], total: 0 };
+  if (!rule || !sheet) return { options: [], total: 0 };
   const offset = request.offset!==undefined && Number.isSafeInteger(request.offset) && request.offset >= 0 ? request.offset : 0;
   const count = request.count!==undefined && Number.isSafeInteger(request.count) && request.count > 0 ? Math.min(200, request.count) : 35;
   const values = calculation(ast, options);
-  const choices = validationList(rule, ruleContext(values, rule, sheet!.id, request.cell, request.includeBlanks===true));
+  const choices = validationList(rule, ruleContext(values, rule, sheet.id, request.cell, request.includeBlanks===true));
   if (!choices) return { options: [], total: 0, issue: 'list-source-unavailable' };
   if(request.pickExisting===true){
     const names=new Set<string>();
@@ -334,7 +338,7 @@ export function selectionRemovalPlan(ast:Reader<RemovalSheet>,request:RemovalReq
     }
   }
   if(all||scope==='notes'){
-    for(const note of sheet.comments??[])if(!xlsxThreadPlaceholderId(note.author?.name??'')&&contains(note.reference??note.ref!))edit('deleteComment',{cell:note.reference??note.ref});
+    for(const note of sheet.comments??[])if(!xlsxThreadPlaceholderId(note.author?.name??'')&&contains(note.reference??note.ref??''))edit('deleteComment',{cell:note.reference??note.ref});
     for(const thread of sheet.reviewConversations??[])if(thread.reference && contains(thread.reference))edit('deleteThreadedComment',{commentId:itemAt(thread.messages, 0).id,deleteReplies:true});
   }
   commands.push(...trimWorksheetRules(sheet,cuts,scope));

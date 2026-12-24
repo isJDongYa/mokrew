@@ -63,8 +63,8 @@ export function fixedArrayChains() {
     endpoints.set(last,block);
   }
   function retire(owner:Owner) {
-    if (!endpoints.delete(owner.identity)) return;
-    const {endCell}=parseXlsxCellRangeReference(owner.formula.ref!);
+    if (!owner.formula.ref || !endpoints.delete(owner.identity)) return;
+    const {endCell}=parseXlsxCellRangeReference(owner.formula.ref);
     endpoints.delete(owner.sheetId+'!'+endCell);
   }
   function consume(member:Member, explicit:boolean, cached:boolean, available:number) {
@@ -91,8 +91,8 @@ export function fixedArrayChains() {
     const {block:{owner,start,size,width},index,child}=active;
     // A master may head a block whose remaining cells are listed
     // bottom-right first. Select once, then require the exact sequence.
-    if (index===1 && active.order==='forward' && size>2 &&
-        member.cell===parseXlsxCellRangeReference(owner.formula.ref!).endCell)
+    if (owner.formula.ref && index===1 && active.order==='forward' && size>2 &&
+        member.cell===parseXlsxCellRangeReference(owner.formula.ref).endCell)
       active.order='owner-first';
     const pos=active.order==='forward' ? index : active.order==='owner-first' ? size-index : size-index-1;
     const expected=formatXlsxCellReference({row:start.row+Math.floor(pos/width),column:start.column+pos%width});

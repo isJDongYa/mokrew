@@ -189,8 +189,8 @@ function paginateNotes(notes: PrintNote[], width: number, height: number) {
   const lineCount = Math.max(1, Math.floor(height / 18));
   const lineWidth = Math.max(2, Math.floor(width / 8));
   function add(line: string) {
-    if (!pages.length || pages.at(-1)!.length >= lineCount) pages.push([]);
-    pages.at(-1)!.push(line);
+    if (!pages.length || itemAt(pages,pages.length-1).length >= lineCount) pages.push([]);
+    itemAt(pages,pages.length-1).push(line);
   }
   for (const note of notes) {
     const text = [note.ref, note.author, note.text].filter(Boolean).join('  ');
@@ -218,9 +218,11 @@ export function createSheetPrintLayout(source: PrintSource) {
   const width = paper.width / 25.4 * 96;
   const height = paper.height / 25.4 * 96;
   const margins = settings.margins ?? { top: .75, bottom: .75, left: .7, right: .7, header: .3, footer: .3 };
-  const padding = Object.fromEntries(Object.entries(margins).map(([side, value]) => [side, Math.max(0, value) * 96]));
-  const availableWidth = Math.max(1, width - padding.left! - padding.right! - (settings.options?.headings ? 38 : 0));
-  const availableHeight = Math.max(1, height - padding.top! - padding.bottom! - (settings.options?.headings ? 20 : 0));
+  const pixels=(value:number)=>Math.max(0,value)*96;
+  const padding = { left:pixels(margins.left),right:pixels(margins.right),top:pixels(margins.top),
+    bottom:pixels(margins.bottom),header:pixels(margins.header),footer:pixels(margins.footer) };
+  const availableWidth = Math.max(1, width - padding.left - padding.right - (settings.options?.headings ? 38 : 0));
+  const availableHeight = Math.max(1, height - padding.top - padding.bottom - (settings.options?.headings ? 20 : 0));
   const repeat = repetitions(source.titles);
   const axes = sheetAxes(source.layout);
   const areas = regions(source);
@@ -316,9 +318,9 @@ export function createSheetPrintLayout(source: PrintSource) {
     };
     for (const group of groups) {
       const left = Math.max(window.left, itemAt(group.columns, 0).first);
-      const right = Math.min(window.right, group.columns.at(-1)!.last);
+      const right = Math.min(window.right, itemAt(group.columns,group.columns.length-1).last);
       const top = Math.max(window.top, itemAt(group.rows, 0).first);
-      const bottom = Math.min(window.bottom, group.rows.at(-1)!.last);
+      const bottom = Math.min(window.bottom, itemAt(group.rows,group.rows.length-1).last);
       add('row', group.rows, top, bottom, left, right, explicitRows);
       add('column', group.columns, left, right, top, bottom, explicitColumns);
     }
@@ -340,7 +342,9 @@ export function createSheetPrintLayout(source: PrintSource) {
     const columns = endNotes === undefined ? sizes(axes.columns, columnBand, scale, repeat.columns) : [];
     const displayNotes = setup.cellComments === 'asDisplayed' ? notes.flatMap(note => {
       if (!note.visible) return [];
-      const {row,column} = sheetAddress(note.ref)!;
+      const point=sheetAddress(note.ref);
+      if (!point) return [];
+      const {row,column} = point;
       if (row < rowBand.first || row > rowBand.last || column < columnBand.first || column > columnBand.last) return [];
       const x = columns.reduce((total,col) => total + (col.index < column ? col.size : 0),0);
       const y = rows.reduce((total,item) => total + (item.index < row ? item.size : 0),0);

@@ -205,7 +205,7 @@ function planXlsxTable(ast: TrialReader,sheet: TrialSheet,request: Request,formu
   if (!rowCount || !columnCount || rowCount*columnCount>maximumResults) throw new RangeError('数据表结果范围须包含 1 到 '+maximumResults+' 格');
   const index=cellIndex(sheet);
   const input1=normalizeCell(request.input1);
-  const input2=orientation==='two' ? normalizeCell(request.input2!) : undefined;
+  const input2=orientation==='two' ? normalizeCell(request.input2??'') : undefined;
   if (input1===input2) throw new Error('双变量必须采用两个不同的输入单元格');
   for (const reference of [input1,input2].filter(input=>input!==undefined)) {
     const cell=parseXlsxCellReference(reference);

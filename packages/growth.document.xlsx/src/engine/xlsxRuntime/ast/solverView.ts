@@ -44,6 +44,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
   });
   const current = sheets.find(item => item.sheet.id === request.sheetId);
   if (!current) throw new Error('Solver requires an available worksheet');
+  const activeId=current.sheet.id;
   const byId = new Map(sheets.map(sheet=>[sheet.sheet.id,sheet]));
   const referenceContext = createXlsxReferenceContext(ast.workbook,sheets);
   const objective = normalizeAddress(request.objective);
@@ -67,6 +68,11 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     }
   }
   const variableIndex = new Map(variables.map((ref,index)=>[ref,index]));
+  const requiredIndex=(ref:string)=>{
+    const index=variableIndex.get(ref);
+    if(index===undefined)throw new Error('Constraint must reference a changing cell');
+    return index;
+  };
   const authored = request.constraints;
   if (!isList(authored) || authored.length > 120) throw new Error('Solver supports up to 120 constraint rows');
   const groups: ConstraintGroup[] = [];
@@ -116,18 +122,19 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     bounds.push({terms:magnitude===0 ? expression.factors : expression.factors.map(factor=>factor/magnitude),maximum:scaled});
   }
   for (const {op,rules} of groups) {
-    if (op==='different') allDifferent.push(rules.map(rule=>variableIndex.get(rule.left.cell)!));
+    if (op==='different') allDifferent.push(rules.map(rule=>requiredIndex(rule.left.cell)));
     for (const rule of rules) {
       const left=cellExpression(rule.left);
       if (membership.has(op)) {
-        integers.add(variableIndex.get(rule.left.cell)!);
+        integers.add(requiredIndex(rule.left.cell));
         if (op==='binary') {
           upper(left,1);
           upper(scale(left,-1));
         }
         continue;
       }
-      const right=typeof rule.right==='number' ? zero(rule.right) : cellExpression(rule.right!);
+      if (rule.right===undefined) throw new Error('Missing solver comparison operand');
+      const right=typeof rule.right==='number' ? zero(rule.right) : cellExpression(rule.right);
       const difference=sum(left,scale(right,-1));
       if (op==='le' || op==='eq') upper(difference);
       if (op==='ge' || op==='eq') upper(scale(difference,-1));
@@ -187,7 +194,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
       content:{kind:'number',value:after}}))};
 
   function activeCell(ref: Ref): string {
-    if (ref.sheetId!==current!.sheet.id) throw new Error('Changing cells must be on the active worksheet');
+    if (ref.sheetId!==activeId) throw new Error('Changing cells must be on the active worksheet');
     return ref.cell;
   }
   function refs(source: string, sheet: SheetContext, limit: number): Ref[] {
@@ -207,7 +214,7 @@ export function readXlsxSolver(ast: Workbook, request: DocumentFields, formulaEn
     });
   }
   function cellExpression(ref: Ref): Affine {
-    const index=ref.sheetId===current!.sheet.id ? variableIndex.get(ref.cell) : undefined;
+    const index=ref.sheetId===activeId ? variableIndex.get(ref.cell) : undefined;
     if (index!==undefined) {
       const basis=zero();
       basis.factors[index]=1;
@@ -308,7 +315,8 @@ function valid(rule: Constraint, read: (ref: Ref)=>number): boolean {
   if (!Number.isFinite(left)) return false;
   if (rule.op==='binary') return left===0 || left===1;
   if (rule.op==='integer' || rule.op==='different') return Number.isSafeInteger(left);
-  const right=typeof rule.right==='number' ? rule.right : read(rule.right!);
+  if(rule.right===undefined)return false;
+  const right=typeof rule.right==='number' ? rule.right : read(rule.right);
   if (!Number.isFinite(right)) return false;
   return closeEnough(left,right) || rule.op==='le' && left<right || rule.op==='ge' && left>right;
 }

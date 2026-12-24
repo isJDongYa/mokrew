@@ -79,7 +79,7 @@ export function readXlsxTimelineDrawing(catalog:XlsxPivotMetadata|undefined,shee
   const reportCache=targets[0]?.data;
   const selectable=field?.sharedItemTypes?.includes('d')&&link.singleRange&&!!reportCache?.source.reference&&
     ['unknown','dateEqual','dateBetween'].includes(link.filter??'unknown')&&
-    timelineSourceKey(cache!.source)===timelineSourceKey(reportCache.source)&&
+    !!cache&&timelineSourceKey(cache.source)===timelineSourceKey(reportCache.source)&&
     targets.every(({report,data,date})=>report&&data===reportCache&&date?.sharedItemTypes?.includes('d')
       &&(report.rowAxis?.fields.includes(date.index)||report.columnAxis?.fields.includes(date.index)))
     &&!reportCache.fields.some(item=>item.group||item.formula);

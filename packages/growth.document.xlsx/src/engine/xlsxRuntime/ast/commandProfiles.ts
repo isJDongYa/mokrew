@@ -552,8 +552,8 @@ function tag(value:unknown,key:string){
 }
 
 export function commandProfiles(kind:string){
-  if(!Object.hasOwn(declarations,kind))throw new TypeError('Missing XLSX argument profiles for '+kind);
-  const [routes,...profiles]=declarations[kind]!;
+  if(!declarations[kind]||!Object.hasOwn(declarations,kind))throw new TypeError('Missing XLSX argument profiles for '+kind);
+  const [routes,...profiles]=declarations[kind];
   return {routes:Object.freeze(routes.split(',')),profiles:Object.freeze(profiles)};
 }
 
@@ -561,7 +561,7 @@ export function checkArgumentProfile(command:Record<string,unknown>,fail:(field:
   const kind=String(command.kind);
   if(!Object.hasOwn(declarations,kind))return fail('kind');
   const profile=command.argumentProfile;
-  if(typeof profile!=='string'||!declarations[kind]!.slice(1).includes(profile))return fail('argumentProfile');
+  if(typeof profile!=='string'||!declarations[kind]?.slice(1).includes(profile))return fail('argumentProfile');
   const required=new Set<string>();
   if(profile!=='default')for(const pair of profile.split(',')){
     const [field,expected]=pair.split('=');

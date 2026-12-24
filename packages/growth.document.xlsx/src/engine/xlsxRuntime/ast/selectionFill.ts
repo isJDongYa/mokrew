@@ -48,7 +48,7 @@ function fillAxis(first:number, last:number, start:number, end:number, visible:(
     if (i<start) before++;
     else if (i<=end) seeds.push(i);
   }
-  const ordinal = (index:number) => positions.get(index)! - before;
+  const ordinal = (index:number) => (positions.get(index)??index) - before;
   return {seeds,ordinal,at:(index:number)=>itemAt(seeds, (ordinal(index)%seeds.length+seeds.length)%seeds.length)};
 }
 
@@ -122,12 +122,12 @@ function sequence(seeds: (Cell | undefined)[]): ((index: number) => number | str
     const matches = raw.map(value => /^(.*?)(\d+)$/u.exec(String(value)));
     const first = matches[0];
     if (!first || matches.some(match => !match || match[1] !== first[1])) return;
-    const values = matches.map(match => Number(match![2]));
+    const values = matches.map(match => Number(match?.[2]));
     const initial = itemAt(values, 0);
     const step = values.length > 1 ? itemAt(values, 1)-initial : 1;
     if (values.every((value,index) => Number.isSafeInteger(value) && value === initial+index*step)) return index => {
       const value = initial+index*step;
-      return first[1]! + (value < 0 ? '-' : '') + String(Math.abs(value)).padStart(first[2]!.length,'0');
+      return itemAt(first,1) + (value < 0 ? '-' : '') + String(Math.abs(value)).padStart(itemAt(first,2).length,'0');
     };
   }
 }
@@ -252,7 +252,7 @@ function seriesFill(rows:Rows,sheet:string,target:Range,dateSystem:'1900'|'1904'
         cells.push(c);
       }
       if(!cells.length||cells.length===indices.length)continue;
-      const line={...target,start:point(seedAt),end:point(indices.at(-1)!)};
+      const line={...target,start:point(seedAt),end:point(itemAt(indices,indices.length-1))};
       const source={...line,end:point(itemAt(indices, cells.length-1))};
       const fill=planGestureFill(rows,sheet,source,line,visibleRow,visibleColumn,true,'all');
       for(const command of fill){

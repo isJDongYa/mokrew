@@ -662,7 +662,8 @@ function openSession(filePath: string,originalBytes: Uint8Array | undefined,opti
       historyBytes += commandBytes;
       budget.update(charge,1);
       while (history.length > historyLimit || historyBytes > byteLimit || budget.exceeded()) {
-        const expired = history.shift()!;
+        const expired = history.shift();
+        if (!expired) break;
         releaseHistory(expired);
         for (const part of expired.result.changedParts) retainedParts.add(part);
         cursor--;

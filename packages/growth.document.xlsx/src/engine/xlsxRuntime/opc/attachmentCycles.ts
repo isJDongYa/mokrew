@@ -15,17 +15,17 @@ function attachment(model: Graph, workbook: string, seeds: ReadonlySet<string>) 
   const neighbors = new Map<string, Set<string>>();
   const connect = (a: string, b: string) => {
     if (!neighbors.has(a)) neighbors.set(a, new Set());
-    neighbors.get(a)!.add(b);
+    neighbors.get(a)?.add(b);
   };
   const roots = new Map<string, string>();
   for (const { sourcePart, relationships } of model.relationshipSets) {
     for (const edge of relationships) {
       if (edge.targetMode !== 'Internal') continue;
-      const target = edge.resolvedTarget.split(/[?#]/u, 1)[0];
-      if (!sourcePart) roots.set(edge.id, target!);
+      const target = edge.resolvedTarget.split(/[?#]/u, 1)[0]??'';
+      if (!sourcePart) roots.set(edge.id, target);
       else {
-        connect(sourcePart, target!);
-        connect(target!, sourcePart);
+        connect(sourcePart, target);
+        connect(target, sourcePart);
       }
     }
   }
@@ -58,7 +58,8 @@ export function retainedAttachmentCycles(source: Archive | undefined, output: Ar
   return after.targets.every(path => {
     if (!source.has(path) || !output.has(path)) return false;
     if (sharesDeferredOoxmlResource(source, output, path)) return true;
-    const a = source.get(path)!, b = output.get(path)!;
+    const a = source.get(path), b = output.get(path);
+    if (!a || !b) return false;
     return a === b || Buffer.compare(a,b) === 0;
   });
 }

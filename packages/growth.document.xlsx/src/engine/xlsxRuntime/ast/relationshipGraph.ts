@@ -18,7 +18,7 @@ export function relationshipGraph(edges: readonly Edge[]): Graph {
   const forward = new Map<string,string[]>(), reverse = new Map<string,string[]>();
   const add = <T>(map: Map<string,T[]>, key: string, value: T) => {
     if (!map.has(key)) map.set(key, []);
-    map.get(key)!.push(value);
+    map.get(key)?.push(value);
   };
   for (const edge of edges) {
     add(outgoing, edge.source, edge);

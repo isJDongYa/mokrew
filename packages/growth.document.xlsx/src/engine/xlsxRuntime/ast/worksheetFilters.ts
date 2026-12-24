@@ -71,7 +71,8 @@ export function normalizeXlsxAutoFilter(filter: XlsxAutoFilterEdit|null, sheetId
   if(strict)for(const column of childOoxmlElements(element,namespace,'filterColumn')){
     for(const item of childOoxmlElements(column,namespace,'dynamicFilter'))convertDynamicFilter(item,dateSystem);
   }
-  const replacement=parseXlsxAutoFilter(element,namespace,sheetId+':auto-filter')!;
+  const replacement=parseXlsxAutoFilter(element,namespace,sheetId+':auto-filter');
+  if (!replacement?.reference) throw new Error('Missing XLSX auto-filter range');
   for(const {criteria} of replacement.columns){
     if(criteria?.kind!=='dynamic')continue;
     const {from,until}=dateBounds(criteria,dateSystem);
@@ -84,7 +85,7 @@ export function normalizeXlsxAutoFilter(filter: XlsxAutoFilterEdit|null, sheetId
       throw new Error('dynamicFilter requires an increasing date interval');
     }
   }
-  const range=parseXlsxCellRangeReference(replacement.reference!);
+  const range=parseXlsxCellRangeReference(replacement.reference);
   if (range.end.row-range.start.row>MAX_FILTER_ROWS && replacement.columns.some(c=>c.criteria))
     throw new RangeError('XLSX filter range exceeds '+MAX_FILTER_ROWS+' data rows');
   return {replacement,reference:range.reference};

@@ -118,7 +118,7 @@ export class XlsxRowPages {
     for(const row of candidates){
       const formulas=this.read(row).filter(cell=>cell.formula);
       for(const cell of formulas){
-        if(!terminalExpression(cell.formula!.text,row))continue;
+        if(!cell.formula || !terminalExpression(cell.formula.text,row))continue;
         if(this.terminal || formulas.length!==1)throw new Error('Paged summaries must be isolated');
         this.terminal=cell;
       }
@@ -166,7 +166,8 @@ export class XlsxRowPages {
     return this.source.offset(at-extra)+(i?itemAt(this.#delta, i-1).delta:0);
   }
   rowStatus(row:number) {
-    if(this.#edits.has(row)) return this.#edits.get(row)!.length?'loaded':'empty';
+    const edits=this.#edits.get(row);
+    if(edits) return edits.length?'loaded':'empty';
     if(this.#cache.has(row)) return 'loaded';
     return this.physical(row)<0?'empty':'unloaded';
   }
@@ -176,7 +177,10 @@ export class XlsxRowPages {
     const at=this.physical(row);
     if(at<0) return [];
     const result=this.source.cells(this.#order?.[at]??at,this.id,row);
-    if(this.#cache.size>=256) this.#cache.delete(this.#cache.keys().next().value!);
+    if(this.#cache.size>=256) {
+      const oldest=this.#cache.keys().next();
+      if(!oldest.done)this.#cache.delete(oldest.value);
+    }
     this.#cache.set(row,result);
     return result;
   }
@@ -209,11 +213,12 @@ export class XlsxRowPages {
       }
       for(const [key,total] of this.#totals){
         const [block,bounds]=key.split('/');
-        const rows=changed.get(block!);
+        if(!block||!bounds)continue;
+        const rows=changed.get(block);
         if(rows){
-          const [first,last]=bounds!.split('-').map(Number);
+          const [first,last]=bounds.split('-').map(Number);
           // Updating the formula just after a partial block must not evict its input.
-          if(rows.some(r=>r>=first!&&r<=last!))continue;
+          if(first===undefined||last===undefined||rows.some(r=>r>=first&&r<=last))continue;
         }
         next.#totals.set(key,total);
       }
@@ -251,7 +256,8 @@ export class XlsxRowPages {
     if(this.filter && edited){
       const {start,end}=parseXlsxCellRangeReference(this.filter.reference);
       if(row>start.row && row<=end.row){
-        const input=edited.find(c=>c.column===start.column+this.filter!.columnId)?.content;
+        const filter=this.filter;
+        const input=edited.find(c=>c.column===start.column+filter.columnId)?.content;
         return input?.kind!=='number'||!this.filter.values.includes(String(input.value));
       }
     }

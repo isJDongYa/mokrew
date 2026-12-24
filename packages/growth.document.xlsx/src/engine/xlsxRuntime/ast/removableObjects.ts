@@ -20,7 +20,7 @@ export function embeddedShapes(tree?:OoxmlXmlDocument){
     if(!['oleObject','control'].includes(element.name.localName))return;
     const id=Number(getOoxmlAttribute(element,'','shapeId'));
     if(!shapes.has(id))shapes.set(id,[]);
-    shapes.get(id)!.push(element);
+    shapes.get(id)?.push(element);
   });
   return shapes;
 }
@@ -38,7 +38,7 @@ export function worksheetPackageAttachment(sheetPart:string,sheetTree:OoxmlXmlDo
   const root=firstOoxmlElement(sheetTree,ns,'worksheet');
   if(!root||childOoxmlElements(root,ns,'oleObjects').length!==1||childOoxmlElements(root,ns,'drawing').length!==1)return;
   const container=firstOoxmlElement(root,ns,'oleObjects'),object=itemAt(objects, 0);
-  if(!childOoxmlElements(container!,ns,'oleObject').includes(object)||
+  if(!container || !childOoxmlElements(container,ns,'oleObject').includes(object)||
     getOoxmlAttribute(object,'','progId')!=='Package'||getOoxmlAttribute(object,'','link')!==undefined||
     !['0','false',undefined].includes(getOoxmlAttribute(object,'','autoLoad')))return;
   const props=firstOoxmlElement(object,ns,'objectPr');

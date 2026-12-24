@@ -39,7 +39,7 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
   const needle=Array.from(query,char=>{
     if (request.matchWidth===true) return escape(char);
     if (char===' '||char==='　') return '[ 　]';
-    const point=char.codePointAt(0)!;
+    const point=char.codePointAt(0)??0;
     const half=point>=0xff01&&point<=0xff5e?point-0xfee0:point;
     return half>=33&&half<=126?'(?:'+escape(String.fromCharCode(half))+'|'+String.fromCharCode(half+0xfee0)+')':escape(char);
   }).join('');
@@ -53,7 +53,7 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
   if (ranges.some(range => !range || !start || range.sheet && range.sheet.toLowerCase() !== start.outline.name.toLowerCase())) {
     throw new Error('请输入当前工作表内有效的查找选区。');
   }
-  const within = (address: Address) => !ranges.length || ranges.some(range => addressInRange(address, range!));
+  const within = (address: Address) => !ranges.length || ranges.some(range => range && addressInRange(address, range));
   const format = request.formatSample as { sheet?: string; cell?: string } | undefined;
   let sampleStyle: number | undefined;
   if (format) {
@@ -72,8 +72,9 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
   const direction=seek?.direction===-1?-1:1;
   const sheetOrder=new Map([...views.keys()].map((id,index)=>[id,index]));
   const compare=(a:{sheet:string;ref:string},b:{sheet:string;ref:string})=>{
-    const one=sheetAddress(a.ref)!,two=sheetAddress(b.ref)!;
-    return direction*((sheetOrder.get(a.sheet)!-sheetOrder.get(b.sheet)!)||
+    const one=sheetAddress(a.ref),two=sheetAddress(b.ref);
+    if (!one || !two) throw new Error('Invalid worksheet search result reference');
+    return direction*(((sheetOrder.get(a.sheet)??0)-(sheetOrder.get(b.sheet)??0))||
       (columns?one.column-two.column||one.row-two.row:one.row-two.row||one.column-two.column));
   };
   const origin=seek?.sheet && sheetOrder.has(seek.sheet) && typeof seek.ref==='string' && sheetAddress(seek.ref)?

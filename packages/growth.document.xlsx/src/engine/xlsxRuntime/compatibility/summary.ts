@@ -42,7 +42,7 @@ export function compatibilityPage(ast:Workbook,query:Query,signal?:AbortSignal){
       }
       if(!f){
         const content=cell.content;
-        const text=content?.kind==='sharedString'?ast.sharedStrings[content.index!]?.text:
+        const text=content?.kind==='sharedString'&&content.index!==undefined?ast.sharedStrings[content.index]?.text:
           (content?.value as {text?:string}|undefined)?.text;
         if(typeof text==='string'&&/^=(?:_xlfn\.)?RANK\.(?:AVG|EQ)\(/iu.test(text))
           items.push({sheetId:id,cell:cell.reference,issues:[{name:'RANK',risk:'formula-like-text',severity:'critical'}]});

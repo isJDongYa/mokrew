@@ -144,8 +144,8 @@ export function planCategorizedSubtotal(ast: SpreadsheetDataToolView, query: Sub
     const values=headers.map((_,index)=>value(ref(row,range.start.column+index)));
     if (values.every(item=>item.kind==='blank')) continue;
     const valueIdentity=identity(itemAt(values, groupColumn-1));
-    if (!groups.has(valueIdentity)) groups.set(valueIdentity,{label:display(itemAt(values, groupColumn-1)),entries:[]});
-    const owner=groups.get(valueIdentity)!;
+    const owner=groups.get(valueIdentity) ?? {label:display(itemAt(values,groupColumn-1)),entries:[]};
+    groups.set(valueIdentity,owner);
     if (owner!==prior && owner.entries.length) contiguous=false;
     prior=owner;
     const entry={row,values};
@@ -177,7 +177,7 @@ export function planCategorizedSubtotal(ast: SpreadsheetDataToolView, query: Sub
     const src=range.start.column+index, dest=point.column+index;
     const refs=sourceRefs?summaryReferences(entries,src):span(ref(start,dest),ref(end,dest));
     const values=entries.filter(({row,target})=>{
-      const at=sourceRefs?row:target!;
+      const at=sourceRefs?row:target??row;
       return !filtered.has(at) && !(excludeHidden && hidden.has(at)) && !nested.has(ref(row,src));
     }).map(({values})=>itemAt(values, index));
     return field(aggregate(operation,values),'SUBTOTAL('+code+','+refs+')');
@@ -229,7 +229,7 @@ function capturedSource(from: {sheetId:string;range:string;snapshot:Snapshot}) {
   for (let i=0;i<values.length;i++)
     cells.set(ref(range.start.row+Math.floor(i/width),range.start.column+i%width),snapshotValue(values[i]));
   const sheet={id:JSON.stringify([book,from.sheetId]),name};
-  return {sheet,range,width,height,external:true,value:(address: string)=>cells.get(address)!};
+  return {sheet,range,width,height,external:true,value:(address: string)=>cells.get(address)??{kind:'blank' as const}};
 }
 
 function sourceFor(ast: SpreadsheetDataToolView,from: Source,formulaEnvironment: CalculationContext = {}) {
@@ -270,8 +270,9 @@ export function planMultiRangeConsolidation(ast: SpreadsheetDataToolView,query: 
       throw new Error('Missing consolidation label at '+source);
     }
     const key=useLabel ? identity(label) : String(index);
-    if (!axes.has(key)) axes.set(key,{index:axes.size,label});
-    return axes.get(key)!.index;
+    const entry=axes.get(key) ?? {index:axes.size,label};
+    axes.set(key,entry);
+    return entry.index;
   }
   for (const {sheet,range,value,width,height} of inputs) {
     if (width<=Number(left) || height<=Number(top)) throw new Error('Each consolidation range needs at least one value');

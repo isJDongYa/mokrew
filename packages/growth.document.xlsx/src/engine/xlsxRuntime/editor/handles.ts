@@ -9,7 +9,7 @@ type Point = {row:number; column:number};
 type Grid = { worksheets:ReadonlyMap<string,{cells:readonly (Point & {content?:unknown; formula?:unknown})[]}> };
 export type CellHandles = ReadonlyMap<string, Address>;
 type Operation = Partial<Record<'sheetId'|'sourceSheetId'|'destinationSheetId'|'sourceCell'|'destinationCell'|'range'|'direction'|'paste',string>>
-  & {kind:string; count?:number; before?:number; overwrite?:boolean; preconditions?:Array<Address & {handle?:string; locator?:string; exists?:boolean; content?:unknown; formula?:unknown}>};
+  & {kind:string; count?:number; beforeRow?:number; beforeColumn?:number; startRow?:number; startColumn?:number; before?:number; overwrite?:boolean; preconditions?:Array<Address & {handle?:string; locator?:string; exists?:boolean; content?:unknown; formula?:unknown}>};
 
 export function lookupCell(ast:Grid,addr:Address) {
   const sheet = ast.worksheets.get(addr.sheetId);
@@ -43,12 +43,14 @@ function transform(addr:Address, command:Operation):Address|undefined {
   if (kind.startsWith('sheet.copy') && ['formats','validation','comments'].includes(command.paste ?? '')) return addr;
   const point:Point = parseXlsxCellReference(addr.cell);
   if (/^sheet\.(?:move|copy)(?:Range|Cell)$/u.test(kind)) {
-    const {start,end} = parseXlsxCellRangeReference(command.range ?? command.sourceCell!);
-    const origin = parseXlsxCellReference(command.destinationCell!);
+    const from=command.range ?? command.sourceCell;
+    if (!from || !command.destinationCell || !command.destinationSheetId) return addr;
+    const {start,end} = parseXlsxCellRangeReference(from);
+    const origin = parseXlsxCellReference(command.destinationCell);
     const inArea = (base:Point) => point.row >= base.row && point.row <= base.row+end.row-start.row
       && point.column >= base.column && point.column <= base.column+end.column-start.column;
     if (kind.startsWith('sheet.move') && command.sourceSheetId === addr.sheetId && inArea(start))
-      return {sheetId:command.destinationSheetId!,cell:formatXlsxCellReference({
+      return {sheetId:command.destinationSheetId,cell:formatXlsxCellReference({
         row:origin.row+point.row-start.row,column:origin.column+point.column-start.column})};
     if (command.destinationSheetId === addr.sheetId && inArea(origin)) return;
   }
@@ -56,13 +58,14 @@ function transform(addr:Address, command:Operation):Address|undefined {
   const match = /^sheet\.(move|delete|insert)(Rows|Columns|Cells)$/u.exec(kind);
   if (match) {
     const [,mutation,unit] = match;
-    const axis = unit === 'Rows' || unit === 'Cells' && ['up','down'].includes(command.direction!) ? 'row' : 'column';
+    const axis = unit === 'Rows' || unit === 'Cells' && ['up','down'].includes(command.direction??'') ? 'row' : 'column';
     const other = axis === 'column' ? 'row' : 'column';
     let count = command.count;
-    let start = (command as Record<string,unknown>)[(mutation === 'insert' ? 'before' : 'start') +
-      (axis === 'row' ? 'Row' : 'Column')];
+    let start = mutation === 'insert' ? (axis === 'row' ? command.beforeRow : command.beforeColumn)
+      : (axis === 'row' ? command.startRow : command.startColumn);
     if (unit === 'Cells') {
-      const area = parseXlsxCellRangeReference(command.range!);
+      if (!command.range) return addr;
+      const area = parseXlsxCellRangeReference(command.range);
       if (point[other] < area.start[other] || point[other] > area.end[other]) return addr;
       start = area.start[axis];
       count = area.end[axis]-area.start[axis]+1;

@@ -278,8 +278,8 @@ function styleIndexesForSelection(sheet:StyleSheet,ranges:readonly Rectangle[]):
     }
     inheritedColumnStyles.set(sheet,columnStyles);
   }
-  const rowStyles = new Map(sheet.rows.filter(row=>row.customFormat && row.styleIndex!==undefined)
-    .map(({index,styleIndex})=>[index,styleIndex!]));
+  const rowStyles = new Map<number,number>();
+    for (const row of sheet.rows) if (row.customFormat && row.styleIndex!==undefined) rowStyles.set(row.index,row.styleIndex);
   for (const {start,end} of ranges) {
     let inheritedRows = end.row-start.row+1;
     const width = end.column-start.column+1;

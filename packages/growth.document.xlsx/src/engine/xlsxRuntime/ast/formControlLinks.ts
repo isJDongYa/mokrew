@@ -12,7 +12,7 @@ function area(ast:Omit<XlsxReadAst, "kind">, owner:string, address:string) {
   const range=typeof address==='string' && sheetRange(address);
   if (!range) return;
   const sheet=range.sheet===undefined ? ast.worksheets.get(owner) :
-    [...ast.worksheets.values()].find(item=>item.name.toLowerCase()===range.sheet!.toLowerCase());
+    [...ast.worksheets.values()].find(item=>item.name.toLowerCase()===range.sheet?.toLowerCase());
   if (!sheet || sheet.pages || sheet.opaqueSource) return;
   const {start,end}=range;
   const prefix=sheet.id===owner?'':"'" + sheet.name.replaceAll("'","''") + "'!";

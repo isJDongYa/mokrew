@@ -12,7 +12,7 @@ export const cellImageRelationship='http://www.wps.cn/officeDocument/2020/cellIm
 export const cellImageNamespace='http://www.wps.cn/officeDocument/2017/etCustomData';
 export const cellImageMime='application/vnd.wps-officedocument.cellimage+xml';
 type Link={id:string;type:string;targetMode:string;resolvedTarget?:string};
-type Graph={contentTypes:unknown;relationshipSets:readonly {sourcePart:string;relationships:readonly Link[]}[]};
+type Graph={contentTypes:OoxmlContentTypesModel;relationshipSets:readonly {sourcePart:string;relationships:readonly Link[]}[]};
 type Tree={children:unknown[]};
 type Profile={drawingml:string;relationshipAttributes:string;documentRelationships:string};
 export type EmbeddedPicture={partPath:string;relationshipId:string;contentType:string;alt?:string};
@@ -43,7 +43,7 @@ export function readDisplayImages(entries:Pick<ReadonlyMap<string,Uint8Array>,'h
   const owner=itemAt(owners, 0);
   const path=owner.resolvedTarget;
   if(owners.length!==1||owner.targetMode!=='Internal'||!path||!entries.has(path)
-    ||ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,path)!==cellImageMime)return {byName};
+    ||ooxmlContentTypeForPart(graph.contentTypes,path)!==cellImageMime)return {byName};
   const root=one(read(path),cellImageNamespace,'cellImages');
   if(!root)return {byName};
   const links=graph.relationshipSets.find(group=>group.sourcePart===path)?.relationships??[];
@@ -53,16 +53,16 @@ export function readDisplayImages(entries:Pick<ReadonlyMap<string,Uint8Array>,'h
     if(!name)continue;
     if(byName.has(name)){byName.set(name,'ambiguous-id');continue;}
     const relationshipId=getOoxmlAttribute(blip,profile.relationshipAttributes,'embed');
-    const rel=images.get(relationshipId!);
+    const rel=relationshipId ? images.get(relationshipId) : undefined;
     const partPath=rel?.resolvedTarget;
-    const contentType=partPath&&ooxmlContentTypeForPart(graph.contentTypes as OoxmlContentTypesModel,partPath);
-    if(!partPath||!entries.has(partPath)||rel?.type!==profile.documentRelationships+'/image'
+    const contentType=partPath&&ooxmlContentTypeForPart(graph.contentTypes,partPath);
+    if(!relationshipId||!partPath||!entries.has(partPath)||rel?.type!==profile.documentRelationships+'/image'
       ||rel.targetMode!=='Internal'||!contentType||!/^image\/(?:png|jpeg|gif|bmp|webp)$/iu.test(contentType)){
       byName.set(name,'media');
       continue;
     }
     const alt=getOoxmlAttribute(info,'','descr')??'';
-    byName.set(name,Object.freeze({imageId:name,catalogPart:path,partPath,contentType,relationshipId:relationshipId!,alt}));
+    byName.set(name,Object.freeze({imageId:name,catalogPart:path,partPath,contentType,relationshipId,alt}));
   }
   return Object.freeze({partPath:path,byName});
 }
@@ -84,7 +84,8 @@ export function displayImageBinding(catalog:Catalog|undefined,formula?:{kind:str
 // External treats a bound image as text in formula expressions and only draws
 // a thumbnail for a resolved formula result. Plain string cells stay text.
 export function displayImageValue(binding:DisplayImageBinding) {
-  return `=DISPIMG("${binding.imageId!.replaceAll('"','""')}",${binding.mode})`;
+  if (!binding.imageId) throw new Error('Missing XLSX display image ID');
+  return `=DISPIMG("${binding.imageId.replaceAll('"','""')}",${binding.mode})`;
 }
 
 export function calculatedDisplayImage(catalog:Catalog|undefined, result?:{kind:string;value?:unknown}):DisplayImageBinding|undefined {
@@ -94,6 +95,7 @@ export function calculatedDisplayImage(catalog:Catalog|undefined, result?:{kind:
 }
 
 export function displayImagePreview(binding:DisplayImageBinding) {
-  const p=binding.picture!;
+  const p=binding.picture;
+  if (!p) throw new Error('Missing XLSX display image resource');
   return {resourceId:p.partPath,partPath:p.partPath,relationshipId:p.relationshipId,alt:p.alt??'',displayMode:binding.mode};
 }

@@ -33,7 +33,7 @@ export function projectRadioGroups(controls:Control[]) {
       block(radio,'选项按钮的位置不明确，无法确定分组。');
       continue;
     }
-    const enclosing=groups.filter(g=>before(g.anchor!.from,box.from)&&before(box.to,g.anchor!.to));
+    const enclosing=groups.filter(g=>g.anchor && before(g.anchor.from,box.from)&&before(box.to,g.anchor.to));
     const linked=enclosing.filter(g=>g.groupLink);
     const owners=linked.length?linked:enclosing;
     if(owners.length>1) {

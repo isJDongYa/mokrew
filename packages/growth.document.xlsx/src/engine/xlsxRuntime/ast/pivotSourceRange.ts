@@ -35,7 +35,7 @@ export function effectivePivotSource(ast:XlsxReadAst,cache:Cache) {
   const formula=input.kind==='anchor'?input.ref:input.formula.trim().replace(/^=/u,'');
   const anchor=/^(?:_xlfn\.)?ANCHORARRAY\((.+)\)$/iu.exec(formula);
   const spill=input.kind==='anchor'||!!anchor||formula.endsWith('#');
-  const target=anchor?anchor[1]!:formula.replace(/#$/u,'');
+  const target=anchor?itemAt(anchor,1):formula.replace(/#$/u,'');
   const range=chartSourceRange(ast.workbook,owner?owner.id:'',target);
   if(!range)return;
   const sheet=range.sheet===undefined?owner:named(range.sheet);

@@ -973,8 +973,8 @@ function applySheetStateMutation(ast: SpreadsheetSnapshot, command: {sheetId:str
     sheets: Object.freeze(sheets),
     views: Object.freeze(views),
     customWorkbookViews: Object.freeze(ast.workbook.customWorkbookViews.map(view =>
-      command.state !== 'visible' && view.activeSheet === previous.position
-        ? Object.freeze({...view, activeSheet:replacement!.position}) : view)),
+      replacement && command.state !== 'visible' && view.activeSheet === previous.position
+        ? Object.freeze({...view, activeSheet:replacement.position}) : view)),
   });
   const nodeId = `xlsx:sheet:${previous.id}`;
   return Object.freeze({
@@ -1580,8 +1580,8 @@ function bindInheritedCellStyles(ast: SpreadsheetSnapshot, sheet: Sheet, plans: 
     const columnStyle = sheet.columnRanges.findLast(c=>c.min<=cell.column && c.max>=cell.column)?.styleIndex;
     const index = rowStyle ?? columnStyle;
     if (index === undefined) continue;
-    if (!styles.has(index)) styles.set(index,resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,index));
-    const resolvedStyle = styles.get(index)!;
+    const resolvedStyle = styles.get(index) ?? resolveXlsxStyle(ast.textResources?.styles,ast.textResources?.theme,index);
+    styles.set(index,resolvedStyle);
     presentations ??= new Map(sheet.cellPresentations);
     presentations.set(cell.reference,Object.freeze({
       effectiveStyleIndex:index, resolvedStyle,

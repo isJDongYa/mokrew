@@ -108,11 +108,21 @@ class XlsxMutableArchive extends Map<string, Uint8Array> {
     this.resources.clear();
   }
 
-  override entries() { return new Map([...this.keys()].map(path => [path, this.get(path)!])).entries(); }
+  override entries() {
+    const result = new Map<string,Uint8Array>();
+    for (const path of this.keys()) {
+      const value = this.get(path);
+      if (value) result.set(path,value);
+    }
+    return result.entries();
+  }
   override values() { return new Map(this.entries()).values(); }
   override [Symbol.iterator]() { return this.entries(); }
   override forEach(callback: (value: Uint8Array, key: string, map: Map<string, Uint8Array>) => void, thisArg?: unknown) {
-    for (const path of this.keys()) callback.call(thisArg, this.get(path)!, path, this);
+    for (const path of this.keys()) {
+      const value = this.get(path);
+      if (value) callback.call(thisArg,value,path,this);
+    }
   }
 
   result() {

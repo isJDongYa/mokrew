@@ -136,7 +136,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
           const match=/^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})$/u.exec(value.trim());
           if(match){
             try{
-              const serial=xlsxDateTimeToSerial({year:+match[1]!,month:+match[3]!,day:+match[4]!},dateSystem);
+              const serial=xlsxDateTimeToSerial({year:+itemAt(match,1),month:+itemAt(match,3),day:+itemAt(match,4)},dateSystem);
               return {cell:slot,token,content:{kind:'number' as const,value:serial},date:true};
             }catch{ /* An unrecognized calendar date stays text in General. */ }
           }
@@ -152,7 +152,7 @@ export function planTextToColumns(ast: SpreadsheetDataToolView, edit: SplitInput
     // A column explicitly set to Text must remain text on later edits.
     // Don't reformat implicit string columns in older agent commands.
     if (edit.columns?.[index]==='text') {
-      const first=itemAt(itemAt(rows, 0).fields, column).cell,last=itemAt(rows.at(-1)!.fields, column).cell;
+      const first=itemAt(itemAt(rows, 0).fields, column).cell,last=itemAt(itemAt(rows,rows.length-1).fields, column).cell;
       textRanges.push(first===last?first:first+':'+last);
     }
     if (types[index]!=='date'&&!(edit.detectDates&&types[index]==='auto')) continue;
@@ -185,11 +185,11 @@ function tokenize(value: string, separators: ReadonlySet<string|undefined> | und
       } else current += character;
       continue;
     }
-    if (separators!.has(character)) {
+    if (separators?.has(character)) {
       tokens.push(current);
       current = '';
       closed = false;
-      while (collapse && separators!.has(characters[cursor + 1])) cursor += 1;
+      while (collapse && separators?.has(characters[cursor + 1])) cursor += 1;
       continue;
     }
     if (closed || /[\r\n]/u.test(character)) throw new Error('Unexpected content after a quoted field or unquoted line break');
@@ -211,7 +211,7 @@ function orderedDate(token: string, order: string) {
     parts=Array.from(order,c=>{const start=pos;pos+=c==='Y'?4:2;return text.slice(start,pos)});
   }else throw new Error('Invalid split date for '+order);
   const [y,m,d]=Array.from('YMD',c=>parts[order.indexOf(c)]);
-  if(y!.length!==4||m!.length>2||d!.length>2)throw new Error('Invalid split date for '+order);
+  if(!y||!m||!d||y.length!==4||m.length>2||d.length>2)throw new Error('Invalid split date for '+order);
   return [y,m,d].join('-');
 }
 
@@ -236,7 +236,7 @@ export function splitContent(token: string, type: string, dateSystem: '1900' | '
       const year=Number(match[1]),month=Number(match[3]),day=Number(match[4]);
       const serial=xlsxDateTimeToSerial({year,month,day},dateSystem);
       if(dateSystem==='1900'&&serial===60)return {kind:'number',value:serial};
-      return {kind:'date',iso:match[1]+'-'+match[3]!.padStart(2,'0')+'-'+match[4]!.padStart(2,'0')+'T00:00:00.000Z'};
+      return {kind:'date',iso:match[1]+'-'+itemAt(match,3).padStart(2,'0')+'-'+itemAt(match,4).padStart(2,'0')+'T00:00:00.000Z'};
     }
     if (!/^\d{4}-\d\d-\d\d$/u.test(numeric)) throw new Error('Date must use YYYY-MM-DD');
     const iso = numeric + 'T00:00:00.000Z';

@@ -267,7 +267,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: import('../spreadshe
   const ranges: NumberFormatRange[] = sheetNumberFormatRanges(ast, sheet.id);
   const sourceRows: Row[] = preview?.rows.map(row=>({...row,cells:[...row.cells]})) ?? [];
   const numberRows: Row[] = model && !pages ? projectXlsxNumberFormatRows(ast, model, sourceRows, ranges) : sourceRows;
-  const paintedRows: Row[] = pages ? sourceRows : projectXlsxConditionalRows(ast, model!, numberRows);
+  const paintedRows: Row[] = pages || !model ? sourceRows : projectXlsxConditionalRows(ast, model, numberRows);
   const first = model?.views?.[0];
   const view = first && { ...first, selections:first.selections?.slice() };
   const visible = view?.showDataTypeIcons ?? true;
@@ -443,7 +443,7 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
   const issues = new Map<string,FormulaIssue>();
   for (const key of result.unavailable) {
     const [id,address]=String(key).split('!');
-    if(formulaRestricted(ast.worksheets.get(id!),address!))continue;
+    if(id && address && formulaRestricted(ast.worksheets.get(id),address))continue;
     const issue = formulaIssue(result,String(key),ast.worksheets);
     if (issue) issues.set(String(key),issue);
   }
@@ -502,7 +502,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     return {reference,expression,steps:formulaTrace.steps,limited:formulaTrace.limit};
   }
   if (request.view === 'formulaAudit') {
-    const audit = readXlsxFormulaAudit(ast,request,formulaEnvironment!);
+    const audit = readXlsxFormulaAudit(ast,request,formulaEnvironment??{});
     const projection=workbookFormulaProjection(ast,formulaEnvironment);
     if (request.direction==='errors' && projection?.issues.size) {
       // A cached error is also an uncalculated value. Keep one entry with both facts.
@@ -599,7 +599,8 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
       source = drawing.camera.source;
     }
     const capture = cameraSourceRange(ast.workbook.sheets,destination,source);
-    const view = views.get(capture.sheet.id)!;
+    const view = views.get(capture.sheet.id);
+    if (!view) throw new Error('Missing XLSX camera worksheet');
     const printView = readWorkbookView(ast,{view:'print',sheet:capture.sheet.id,page:1,range:capture.coordinates,image:true},metrics,formulaEnvironment) as Record<string,unknown>;
     const width = Number(printView.width), height = Number(printView.height);
     if (width>4096 || height>4096) throw new RangeError('The camera rectangle exceeds 4,096 pixels');
@@ -758,8 +759,8 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
         if(last!==first)spans.push(first.ref+':'+last.ref);
       }
       if(request.checkBelow===true&&vertical&&range.start.column===range.end.column&&spans.length){
-        const last=source.at(-1)!;
-        const finalSpan=spans.at(-1)!;
+        const last=itemAt(source,source.length-1);
+        const finalSpan=itemAt(spans,spans.length-1);
         if(last.row===range.end.row&&finalSpan.endsWith(':'+last.ref)){
           let end=last.row;
           while(end<1048576){

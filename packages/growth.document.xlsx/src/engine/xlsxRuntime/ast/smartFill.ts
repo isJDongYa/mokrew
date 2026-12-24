@@ -71,14 +71,15 @@ function previewXlsxSmartFill(byIndex: ReadonlyMap<number, { cells: readonly Gri
     if (!examples.every(({inputs,example})=>candidate(inputs) === example)) continue;
     const predicted = blanks.map(({inputs})=>candidate(inputs));
     if (!predicted.every((value): value is string => typeof value === 'string' && value.length > 0)) continue;
-    if (best && predicted.some((value,index)=>value !== best![index])) {
+    const previous=best;
+    if (previous && predicted.some((value,index)=>value !== previous[index])) {
       // A repeated word in the example can match either end. Only offer
       // the leading word when it explains every example and prediction.
-      const leading=(row:CandidateRow)=>row.inputs.at(-1)?.trim().split(/\s+/u)[0];
+      const leading=(row:CandidateRow)=>row.inputs.at(-1)?.trim().split(/\s+/u)[0]??'';
       if(suggestFirst && examples.every(row=>row.example===leading(row)) &&
-          blanks.every((row,i)=>best![i]===leading(row)||predicted[i]===leading(row))) {
+          blanks.every((row,i)=>previous[i]===leading(row)||predicted[i]===leading(row))) {
         return {status:'suggested',examples:examples.length,
-          proposals:blanks.map(row=>({cell:sheetColumn(column)+row.row,value:leading(row)!}))};
+          proposals:blanks.map(row=>({cell:sheetColumn(column)+row.row,value:leading(row)}))};
       }
       return empty('ambiguous');
     }

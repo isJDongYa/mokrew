@@ -59,12 +59,16 @@ export function readXlsxPackageSource(entries: ReadonlyMap<string, Uint8Array>, 
   }
   const parts = [...entries.keys()].sort().map(path => {
     const contentType = ooxmlContentTypeForPart(model.contentTypes, path) as string | undefined;
-    const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys!.has(opcPartComparisonKey(path))
+    const declaration = path === '[Content_Types].xml' ? 'container' : model.contentTypes.overrideKeys?.has(opcPartComparisonKey(path))
       ? 'Override' : contentType ? 'Default' : 'missing';
     const compressedSha256 = prior ? baseline.get(path)?.compressedSha256 :
       ooxmlResourceStatus(entries,path,(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex'))?.compressedSha256;
     const sourceSha256 = prior ? baseline.get(path)?.sourceSha256 : compressedSha256 || xmlParts.get(path)?.modified ? undefined
-      : createHash('sha256').update(entries.get(path)!).digest('hex');
+      : (() => {
+        const bytes = entries.get(path);
+        if (!bytes) throw new Error('Missing XLSX archive part '+path);
+        return createHash('sha256').update(bytes).digest('hex');
+      })();
     return Object.freeze({
       path,
       ...(sourceSha256 && {sourceSha256}),...(compressedSha256 && {compressedSha256}),

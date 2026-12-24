@@ -112,8 +112,8 @@ function readRows(source: Source,below: boolean) {
     const title=display(value(label.reference));
     let code: number | undefined;
     for(const cell of formulas) {
-      const match=/^SUBTOTAL\((\d+),([A-Z]+)(\d+)(?::\2(\d+))?\)$/iu.exec(cell.formula!.text);
-      if (!match || match[2]!.toUpperCase()!==cell.reference.replace(/\d+$/u,'') ||
+      const match=/^SUBTOTAL\((\d+),([A-Z]+)(\d+)(?::\2(\d+))?\)$/iu.exec(cell.formula?.text??'');
+      if (!match || match[2]?.toUpperCase()!==cell.reference.replace(/\d+$/u,'') ||
           code!==undefined && code!==Number(match[1])) throw conflict();
       code=Number(match[1]);
       const first=Number(match[3]),last=Number(match[4]??match[3]);
@@ -138,7 +138,7 @@ function readRows(source: Source,below: boolean) {
     if (!grands.length || !summaries.some(r=>!r.grand) || depth!==grands.length+1 ||
         detail.some(r=>r.level!==depth) || summaries.some(r=>r.level>=depth) ||
         grands.some((r,i)=>r.row!==(below?end.row-grands.length+1:start.row+1)+i ||
-          r.first!>itemAt(detail, 0).row || r.last!<detail.at(-1)!.row)) throw conflict();
+          r.first===undefined||r.last===undefined||r.first>itemAt(detail, 0).row || r.last<itemAt(detail,detail.length-1).row)) throw conflict();
   }
   return {all,detail,summaries,grands};
 }
@@ -252,7 +252,7 @@ export function planInPlaceSubtotal(ast: SpreadsheetDataToolView,query: Subtotal
       out.push(item);
     }
   };
-  const grand:Total={fresh:true,grand:true,level:0,first:itemAt(detail, 0),last:detail.at(-1)!};
+  const grand:Total={fresh:true,grand:true,level:0,first:itemAt(detail, 0),last:itemAt(detail,detail.length-1)};
   const depth=remove?0:keep?grands.length+2:2;
   for(const row of before){
     const segment=byBoundary.get(row);

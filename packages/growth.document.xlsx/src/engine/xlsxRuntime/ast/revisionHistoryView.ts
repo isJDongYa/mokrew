@@ -11,8 +11,8 @@ const flattened = new WeakMap<XlsxWorkbookRevisionHistory, {
   summary: NonNullable<ReturnType<typeof revisionSummary>>; rows: RevisionRow[];
 }>();
 
-function revisionSummary(history?: XlsxWorkbookRevisionHistory) {
-  return history && { batchCount: history.batches.length, userCount: history.users.length,
+function revisionSummary(history: XlsxWorkbookRevisionHistory) {
+  return { batchCount: history.batches.length, userCount: history.users.length,
     issueCount: history.issues.length, shared: history.headers?.shared, tracking: history.headers?.trackRevisions };
 }
 
@@ -27,7 +27,7 @@ function revisionRows(history: XlsxWorkbookRevisionHistory) {
     }
     for (const record of batch.records) add(record, 0);
   }
-  cached = { summary: revisionSummary(history)!, rows };
+  cached = { summary: revisionSummary(history), rows };
   flattened.set(history, cached);
   return cached;
 }

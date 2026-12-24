@@ -37,9 +37,11 @@ export class WorkbookDisplayWindow {
     const target=documentTarget(input);
     if(target.purpose!=='display')throw new TypeError('网格读取需要显示目标');
     const key=JSON.stringify([target,revision,bounds]);
-    const cached=this.last?.axes===axes && this.last.key===key;
-    if(!cached)this.last={key,axes,area:displayArea(axes,view,bounds)};
-    return {target,cacheHit:cached,position:structuredClone(this.last!.area),
+    const last=this.last;
+    const cached=last?.axes===axes && last.key===key;
+    const area=cached ? last.area : displayArea(axes,view,bounds);
+    if(!cached)this.last={key,axes,area};
+    return {target,cacheHit:cached,position:structuredClone(area),
       functions:functionProfile(target),
       references:calc?.referenceMode??'A1',calculation:calc?.mode??'auto',
       pending:calc?.calculationCompleted===false,calculateOnSave:calc?.calculateOnSave!==false};

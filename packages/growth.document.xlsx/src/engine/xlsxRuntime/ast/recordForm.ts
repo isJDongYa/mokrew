@@ -110,13 +110,14 @@ export function xlsxRecordInputs(form: Form, values: readonly string[]) {
   let offset=0;
   return form.fields.map((field): import('../spreadsheet/gridEdits.js').ReportCell => {
     const cell = address(form.row,field.column);
-    if (field.formula) return {cell,content:{kind:'blank'},formula:{kind:'normal',text:translateXlsxFormulaA1References(
-      field.formula.replace(/^=/u,''),form.row-form.range.start.row-form.table!.headerRowCount,0)}};
+    if (field.formula && form.table) return {cell,content:{kind:'blank'},formula:{kind:'normal',text:translateXlsxFormulaA1References(
+      field.formula.replace(/^=/u,''),form.row-form.range.start.row-form.table.headerRowCount,0)}};
     try {
       const content = splitContent(itemAt(values, offset++),field.type);
       if (field.calendar && content.kind === 'date') {
         const [year,month,day] = content.iso.slice(0,10).split('-').map(Number);
-        return {cell,content:{kind:'number',value:xlsxDateTimeToSerial({year:year!,month:month!,day:day!},form.dateSystem)}};
+        if (year===undefined || month===undefined || day===undefined) throw new Error('Invalid XLSX date components');
+        return {cell,content:{kind:'number',value:xlsxDateTimeToSerial({year,month,day},form.dateSystem)}};
       }
       return {cell,content};
     } catch (error) {

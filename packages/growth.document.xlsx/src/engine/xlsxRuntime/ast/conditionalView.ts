@@ -1,4 +1,3 @@
-import { itemAt } from '@mokrew/contracts/field-values';
 import type { Rule } from '../spreadsheet/cellPresentation.js';
 import type { Scalar } from '../spreadsheet/dataSemantics.js';
 import type { CalculationSheet, CalendarWorkbook, StringTable } from '../spreadsheet/calculationTypes.js';
@@ -41,13 +40,13 @@ function buildContext(ast:ConditionReader,sheet:ConditionalSheet){
   const dateSystem=ast.workbook?xlsxCalendarSystem(ast.workbook):'1900';
   const rules=(sheet.conditionalFormattingRules??[]).filter(rule=>rule.type).sort((a,b)=>a.priority-b.priority);
   const bounds=new Map<Rule, XlsxCellRangeReference[]>(rules.map((rule)=>[rule,rule.ranges.map(parseXlsxCellRangeReference)]));
-  const covers=(rule:Rule,cell:XlsxCellReference)=>bounds.get(rule)!.some(({start,end})=>
+  const covers=(rule:Rule,cell:XlsxCellReference)=>bounds.get(rule)?.some(({start,end})=>
     cell.row>=start.row && cell.row<=end.row && cell.column>=start.column && cell.column<=end.column);
   const duplicateCounts=new Map<Rule,Map<string,number>>();
   const formula=(rule:Rule,cell:Point,expression:string)=>{
     if (typeof expression!=='string') return;
     const exact=duplicateExpression(expression);
-    if(exact&&exact.anchor===itemAt(bounds.get(rule)!, 0).startCell){
+    if(exact&&exact.anchor===bounds.get(rule)?.[0]?.startCell){
       let counts=duplicateCounts.get(rule);
       if(!counts){
         const {area}=exact;
@@ -64,7 +63,8 @@ function buildContext(ast:ConditionReader,sheet:ConditionalSheet){
     }
     if(!ast.workbook||!ast.worksheets||!sheet.id)return;
     calculation ??= calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings??[],{references:[],snapshot:true});
-    const anchor=itemAt(bounds.get(rule)!, 0).start;
+    const anchor=bounds.get(rule)?.[0]?.start;
+    if(!anchor)return;
     const translated=translateXlsxFormulaA1References(expression,cell.row-anchor.row,cell.column-anchor.column);
     const value=calculation.evaluateAt(sheet.id,cell.ref??cell.reference??formatXlsxCellReference(cell),translated);
     if(value.kind==='boolean'||value.kind==='number'||value.kind==='text') return value.value;
@@ -73,7 +73,7 @@ function buildContext(ast:ConditionReader,sheet:ConditionalSheet){
   // booleans and cells whose display text is already formatted.
   const scalar=({content:v}:Source):Scalar=>{
     if(!v||v.kind==='blank')return null;
-    if(v.kind==='sharedString')return ast.sharedStrings?.[v.index!]?.text;
+    if(v.kind==='sharedString' && v.index!==undefined)return ast.sharedStrings?.[v.index]?.text;
     if(v.kind==='error')return v.code;
     if(v.kind==='date')return v.iso;
     const raw=v.value;
@@ -84,7 +84,7 @@ function buildContext(ast:ConditionReader,sheet:ConditionalSheet){
   const lists=new Map<Rule,Scalar[]>(), sorted=new Map<Rule,number[]>();
   const values=(rule:Rule)=>{
     if(!lists.has(rule)) lists.set(rule,sheet.cells.filter((c)=>covers(rule,c)).map(scalar));
-    return lists.get(rule)!;
+    return lists.get(rule)??[];
   };
   const match=(rule:Rule,cell:Point,value:Scalar):Matched|undefined=>{
     const evaluateFormula=(expr:string)=>formula(rule,cell,expr);
@@ -93,7 +93,7 @@ function buildContext(ast:ConditionReader,sheet:ConditionalSheet){
       const activeVisual=conditionalVisualPresentation(rule.visual,value,sorted.get(rule),evaluateFormula);
       return activeVisual && {...rule,activeVisual};
     }
-    const group=['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type!);
+    const group=['top10','aboveAverage','uniqueValues','duplicateValues'].includes(rule.type??'');
     const calendar=rule.type==='timePeriod'?conditionalCalendar(dateSystem):undefined;
     return evaluateXlsxConditionalFormatting(rule,value,{...calendar,values:group?values(rule):[],evaluateFormula}) ? rule : undefined;
   };

@@ -1,3 +1,4 @@
+import { itemAt } from '@mokrew/contracts/field-values';
 import {parseXlsxCellRangeReference,formatXlsxCellReference} from '../spreadsheet/cellReference.js';
 import {localRangeSource,localSourceKind,queryColumnWidths,validateLocalQueryUpdate} from '../spreadsheet/localQuery.js';
 import {applyXlsxWorksheetColumnPropertiesEdits,applyXlsxWorksheetFormatPropertiesEdit} from '../spreadsheet/worksheetDimensionEditor.js';
@@ -24,7 +25,7 @@ function dimensions({start,end}:Area){
   return {rows,columns};
 }
 function scalar(ast:Source,{content}:Cell){
-  if(content?.kind==='sharedString')return ast.sharedStrings[content.index!]?.text;
+  if(content?.kind==='sharedString' && content.index!==undefined)return ast.sharedStrings[content.index]?.text;
   if(content?.kind==='inlineString')return (content.value as {text:string}).text;
   return content?.value;
 }
@@ -54,7 +55,7 @@ export function queryOutputClear(ast:Source,sheetId:string,release:Release){
   }
   const fields=new Map(query.fields.map(field=>[field.id,field]));
   for(const [index,column] of table.columns.entries()){
-    const field=fields.get(column.queryTableFieldId!);
+    const field=column.queryTableFieldId===undefined ? undefined : fields.get(column.queryTableFieldId);
     if(!field?.dataBound||field.tableColumnId!==column.id||field.name!==column.name||column.xmlColumn
       ||column.calculatedColumnFormula||headers.get(box.start.column+index)!==column.name)
       throw Error('原查询字段或标题已变更，无法安全清除。');
@@ -81,13 +82,14 @@ export function queryOutputClear(ast:Source,sheetId:string,release:Release){
 // column widths or change row heights on a populated destination sheet.
 export function layoutQueryOutput(entries:Map<string,Uint8Array>,ast:Source,sheetId:string,range:string,pivot=false,
     report?:unknown[][]) {
-  const sheet=ast.worksheets.get(sheetId)!;
+  const sheet=ast.worksheets.get(sheetId);
+  if (!sheet) throw new Error('Missing XLSX query worksheet');
   const box=parseXlsxCellRangeReference(range),{rows,columns}=dimensions(box);
   const values=Array.from({length:rows},()=>Array<unknown>(columns).fill(null));
   const used=new Set<number>();
   let blank=true;
   for(const c of sheet.cells){
-    if(contains(box,c))values[c.row-box.start.row]![c.column-box.start.column]=scalar(ast,c);
+    if(contains(box,c))itemAt(values,c.row-box.start.row)[c.column-box.start.column]=scalar(ast,c);
     else if(c.content||c.formula||c.metadata){blank=false;used.add(c.column)}
   }
   const contents=report??values;

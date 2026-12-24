@@ -56,7 +56,7 @@ export function refreshSelections(updates:Update[],oldItems:Item[][],members:Ite
       }
     }else{
       const old=itemAt(oldItems, field);
-      const choices=control.items!;
+      const choices=control.items??[];
       if(choices.length!==old.length||new Set(choices.map(i=>i.index)).size!==old.length||
           choices.some(i=>!old[i.index]))throw new Error('切片器成员与缓存不一致，已取消刷新。');
       const selected=new Set(choices.filter(i=>i.selected).map(i=>key(itemAt(old, i.index))));
