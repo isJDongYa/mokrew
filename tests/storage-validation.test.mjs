@@ -22,19 +22,24 @@ function insertDraft(paths, draft) {
   } finally { db.close() }
 }
 
-test('an older draft without revisions or references is upgraded without losing its text', t => {
+test('a draft must have an explicit revision and references', t => {
+  const draft = { target: 'test', kind: 'message', body: 'message', version: 7, references: [] }
+  for (const key of ['version', 'references']) {
+    const paths = profile(t)
+    insertDraft(paths, { ...draft, [key]: undefined })
+    assert.throws(() => new Store(paths.root), /stored draft/)
+  }
   const paths = profile(t)
-  const draft = { target: 'test', kind: 'message', body: 'keep me' }
   insertDraft(paths, draft)
   const store = new Store(paths.root)
   try {
-    assert.deepEqual(store.read().drafts[0], { ...draft, version: 0, references: [] })
+    assert.deepEqual(store.read().drafts, [draft])
   } finally { store.close() }
 })
 
 test('invalid nested records fail before rewriting the database and release the writer', t => {
   const paths = profile(t)
-  const draft = { target: 'test', kind: 'message', body: 'keep me', references: [{ kind: 'file', path: 123 }] }
+  const draft = { target: 'test', kind: 'message', body: 'keep me', version: 1, references: [{ kind: 'file', path: 123 }] }
   insertDraft(paths, draft)
   assert.throws(() => new Store(paths.root), /stored draft/)
   assert.equal(existsSync(join(paths.run, 'runtime.lock')), false)
@@ -43,4 +48,20 @@ test('invalid nested records fail before rewriting the database and release the 
     const row = db.prepare("SELECT value FROM records WHERE collection='drafts'").get()
     assert.deepEqual(JSON.parse(row.value), draft)
   } finally { db.close() }
+})
+
+test('program preferences require a registration list and valid program kinds', t => {
+  for (const invalid of [
+    { registrations: undefined }, { registrations: null }, { registrations: [{ kind: 'node' }] },
+    { defaults: { extensionNode: 'node' } }, { workspaces: { a: { other: 'node' } } },
+  ]) {
+    const paths = profile(t)
+    const store = new Store(paths.root)
+    try {
+      store.write(next => {
+        next.environment = { revision: 1, defaults: {}, workspaces: {}, registrations: [], ...invalid }
+      })
+    } finally { store.close() }
+    assert.throws(() => new Store(paths.root), /数据版本不受支持/)
+  }
 })

@@ -1,6 +1,6 @@
 import { decodeJson } from '@mokrew/contracts/json-values';
 import { randomUUID } from 'node:crypto';
-import type { Draft, DraftKind, Receipt, WorkbenchRecord } from '@mokrew/contracts/schema';
+import type { Draft, WorkbenchRecord } from '@mokrew/contracts/schema';
 import { defaultPromptId, optionalString, record, string, strings } from '@mokrew/contracts/schema';
 import { mergeReferences, parseReferences, referenceKey } from '@mokrew/contracts/references';
 import type { Templates, Workspaces } from '@mokrew/contracts/catalog';
@@ -12,7 +12,6 @@ import type { Sessions } from '@mokrew/growth.sessions/sessions';
 import type { Store } from '@mokrew/storage';
 
 type DraftTarget = Pick<Draft, 'kind' | 'target' | 'slot'>;
-const categories = ['message', 'provider', 'settings'];
 const sameTarget = (draft: Draft, target: DraftTarget) =>
   draft.kind === target.kind && draft.target === target.target && draft.slot === target.slot;
 const emptyDraft = (target: DraftTarget): Draft =>
@@ -24,8 +23,8 @@ export class Drafts {
     private readonly validator: Pick<Sessions, 'validateReferences'>, private readonly prompts: Pick<Templates, 'template'>) {}
 
   private identify(args: Record<string, unknown>): DraftTarget {
-    const kind = string(args.kind, '草稿类型') as DraftKind;
-    if (!categories.includes(kind)) throw new Error('草稿类型无效');
+    const kind = string(args.kind, '草稿类型');
+    if (kind !== 'message' && kind !== 'provider' && kind !== 'settings') throw new Error('草稿类型无效');
     const slot = optionalString(args.slot, '首页草稿位置');
     if (slot && (kind !== 'message' || args.session !== undefined || args.workspace === undefined || !/^[\w-]{1,128}$/u.test(slot))) {
       throw new Error('首页草稿位置无效');
@@ -43,32 +42,24 @@ export class Drafts {
     return { ...display, hasKey: Boolean(secret) };
   }
   workbench(): WorkbenchRecord[] {
-    // Older clients used "new" for the default workspace. Keep the persisted
-    // key for pending submissions, but index the draft by its original owner.
-    return (this.store.read().workbench ?? []).map(item =>
-      item.kind === 'composer' && item.slot === 'new' && !item.sessionId && item.workspaceId
-        ? { ...item, slot: 'new:workspace:' + item.workspaceId } : item);
+    return this.store.read().workbench ?? [];
   }
   saveWorkbench(args: unknown): WorkbenchRecord | null {
     const data = record(args);
     const kind = data.kind;
     if (kind !== 'composer' && kind !== 'editor' && kind !== 'editors' && kind !== 'tools') throw new Error('工作台记录类型无效');
-    const requestedSlot = string(data.slot, '工作台记录 ID');
+    const slot = string(data.slot, '工作台记录 ID');
     const reference = optionalString(data.session, '会话');
     const session = reference ? this.sessions.get(reference) : undefined;
     const localFile = kind === 'editor' && data.file === true;
     const workspaceId = localFile ? undefined : session ? session.workspaceId : this.workspaces.workspace(string(data.workspace, '工作区')).id;
     if (!localFile && !workspaceId) throw new Error('会话缺少工作区');
     const sessionId = localFile ? undefined : session?.id;
-    const home = kind === 'composer' && !sessionId && workspaceId ? 'new:workspace:' + workspaceId : undefined;
-    const slot = home && requestedSlot === 'new' ? home : requestedSlot;
+    if (kind === 'composer' && slot !== (sessionId ?? 'new:workspace:' + workspaceId)) throw new Error('草稿位置与会话或工作区不匹配');
     const key = JSON.stringify([workspaceId ?? '', sessionId ?? '', kind, slot]);
     return this.store.write(next => {
       const entries = next.workbench ??= [];
-      let index = entries.findIndex(item => item.key === key);
-      if (index === -1 && slot === home) {
-        index = entries.findIndex(item => item.workspaceId === workspaceId && !item.sessionId && item.kind === kind && item.slot === 'new');
-      }
+      const index = entries.findIndex(item => item.key === key);
       if (kind === 'composer' && data.composerRevision !== undefined && data.composerRevision !== (entries[index]?.revision ?? 0)) {
         if (index !== -1 && JSON.stringify(entries[index]!.value) === JSON.stringify(data.value)) return entries[index]!;
         throw new Error('其他窗口已修改草稿，已保留本地内容，请核对后再发送');
@@ -209,11 +200,12 @@ export class Drafts {
       return saved;
     });
     let result: unknown;
+    let retainDraft = false;
     if (kind === 'message') {
       const session = target !== 'new' && !target.startsWith('workspace:') ? target : undefined;
       const workspace = target.startsWith('workspace:') ? target.slice('workspace:'.length) : undefined;
       const previous = this.store.read().receipts.find(item => item.requestId === draft.submission!.requestId);
-      result = previous ?? await this.sessions.submit({ session, workspace,
+      const receipt = previous ?? await this.sessions.submit({ session, workspace,
         text: draft.body, references: draft.references, directive: draft.directive, clientEntry: data.clientEntry,
         template: session ? undefined : draft.template, language: data.language, permissionMode: data.permissionMode,
         requestId: draft.submission!.requestId,
@@ -222,6 +214,8 @@ export class Drafts {
         queueOnly: data.queueOnly === true, commandDraft: { version: draft.version, slot },
         expectedTurnId: draft.copyFrom?.turnId, expectedInputId: draft.copyFrom?.requestId,
       }, undefined, false, data.model === undefined ? undefined : this.models.validateSelection(data.model), signal);
+      retainDraft = !!draft.pendingRequestId && receipt.submissionId !== draft.submission?.submissionId;
+      result = receipt;
     } else {
       const values = decodeJson(draft.body, record);
       if (kind === 'provider') result = await this.models.setProvider({
@@ -230,7 +224,7 @@ export class Drafts {
       else result = this.settings.apply(values, target, draft.submission!.requestId);
     }
     this.store.write(next => {
-      if (kind === 'message' && draft.pendingRequestId && (result as Receipt).submissionId !== draft.submission?.submissionId) {
+      if (retainDraft) {
         const pending = next.drafts.find(item => sameTarget(item, identity));
         if (pending?.version === draft.version && pending.submission?.requestId === draft.submission?.requestId) {
           delete pending.submission;

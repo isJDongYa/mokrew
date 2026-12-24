@@ -25,10 +25,6 @@ const readContent = reader(text, 'file content');
 const readReference = reader(shape({ contentId: text }), 'file reference');
 const readTurn = reader(isStoredTurn, 'stored turn');
 const readDraft = reader(isDraft, 'stored draft');
-function storedDraft(value: unknown) {
-  // Early profiles predate draft revisions and attachment lists.
-  return readDraft(isObject(value) ? { version: 0, references: [], ...value } : value);
-}
 function storedDocument(value: unknown) {
   if (isObject(value) && value.schema !== undefined && value.schema !== 1) throw new Error('文档状态版本无效');
   return reader(isDocumentEntry, 'stored document')(value);
@@ -223,7 +219,7 @@ function reconstruct(rows: Row[]): State {
   }));
   const state: State = { ...app, sessions, resources: collectionRows('resources', isResource), receipts: collectionRows('receipts', isReceipt),
     effects: collectionRows('effects', isStoredEffect).map(effect => unpackEffect(effect, loadContent)),
-    drafts: decodedRows('drafts', storedDraft), settings: Object.fromEntries(rows.filter(row => row.collection === 'settings')
+    drafts: decodedRows('drafts', readDraft), settings: Object.fromEntries(rows.filter(row => row.collection === 'settings')
       .map(row => [row.id, parseJson(row.value)])),
   };
   for (const key of localFields) {

@@ -101,13 +101,13 @@ test('workspace databases keep accepted messages and revisioned home drafts sepa
     otherId = (await host.runtime.dispatch('workspace.add', { path: target })).id;
     async function save(workspace, text, attachments = []) {
       return host.runtime.dispatch('workbench.save', {
-        kind: 'composer', slot: 'new', workspace, value: { text, attachments },
+        kind: 'composer', slot: 'new:workspace:' + workspace, workspace, value: { text, attachments },
       });
     }
     const asset = host.runtime.resources.create('fixture.txt', Buffer.from('draft attachment'), { workspaceId: firstId });
     const sent = await save(firstId, 'Workspace one submitted text', [asset.id]);
     const edited = await save(firstId, 'Typing continued during submission', [asset.id]);
-    const restored = { kind: 'composer', slot: 'new', workspace: firstId, composerRevision: sent.revision };
+    const restored = { kind: 'composer', slot: 'new:workspace:' + firstId, workspace: firstId, composerRevision: sent.revision };
     await assert.rejects(host.runtime.dispatch('workbench.save', { ...restored, value: sent.value }), /其他窗口已修改草稿/u);
     const same = await host.runtime.dispatch('workbench.save', { ...restored, value: edited.value });
     assert.equal(same.revision, edited.revision);
@@ -159,7 +159,8 @@ test('reopening applies committed cross-workspace records and discards uncommitt
     });
   } finally { store.close() }
   const record = workspace => ({
-    key: JSON.stringify([workspace, '', 'composer', 'new']), workspaceId: workspace, kind: 'composer', slot: 'new',
+    key: JSON.stringify([workspace, '', 'composer', 'new:workspace:' + workspace]),
+    workspaceId: workspace, kind: 'composer', slot: 'new:workspace:' + workspace,
     value: { text: 'Prepared draft', references: [] }, revision: 2,
   });
   for (const [workspace, id] of [[one, transaction], [two, key()]]) {

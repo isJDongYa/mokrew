@@ -1,5 +1,5 @@
 import type { Resource, State } from '@mokrew/contracts/schema';
-import { programKinds } from '@mokrew/contracts/programs';
+import { programKinds, type ProgramDefaults } from '@mokrew/contracts/programs';
 import { isAccountProfile, isModelSelection, isStoredProvider, isWorkspace } from '@mokrew/contracts/action-results';
 import { isJsonValue } from '@mokrew/contracts/json-values';
 import { choice, finite, flag, isObject, list, nullable, optional, shape, strings, text, valuesOf } from '@mokrew/contracts/response-checks';
@@ -35,7 +35,10 @@ const peerAgreement = shape<Item<'peerAgreements'>>({
 const queryName = (value: unknown): value is Item<'peers'>['capabilities'][number] =>
   value === 'status' || value === 'sessions' || text(value) && value.startsWith('growth.');
 const peer = { id: text, tree: text, capabilities: list(queryName), expires: finite, secret: text };
-const programDefaults = valuesOf(text);
+const isProgramKind = choice(...programKinds);
+function programDefaults(value: unknown): value is ProgramDefaults {
+  return isObject(value) && Object.entries(value).every(([kind, path]) => isProgramKind(kind) && text(path));
+}
 export const isAppRecord = shape<AppRecord>({
   version: choice(1), revision: finite, treeId: text, workspaces: list(isWorkspace), providers: list(isStoredProvider),
   optional: shape({ approvals: flag, documents: flag, workbench: flag }),
@@ -46,7 +49,7 @@ export const isAppRecord = shape<AppRecord>({
   })),
   conversationEvidenceVersion: numberField,
   environment: optional(shape({
-    revision: finite, registrations: list(shape({ kind: choice(...programKinds), path: text })),
+    revision: finite, registrations: list(shape({ kind: isProgramKind, path: text })),
     defaults: programDefaults, workspaces: valuesOf(programDefaults),
   })),
   mcpServers: optional(list(mcpServer)), peers: optional(list(shape({ ...peer, url: text, key: stringField, agreement: optional(peerAgreement) }))),

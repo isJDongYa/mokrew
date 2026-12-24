@@ -3759,7 +3759,7 @@ test('enabled Growth modules use the same declarations, can call a Bond, and can
   } finally { await runtime.close() }
 });
 
-test('program registrations and defaults are separate, migrate previous paths, and select compatible programs',
+test('program registrations and scoped defaults survive restarts and select compatible programs',
   { skip: process.platform === 'win32' }, async t => {
     const { runtime, folder } = runtimeFixture(t);
     const workspace = await runtime.dispatch('workspace.add', { path: folder });
@@ -3773,7 +3773,7 @@ test('program registrations and defaults are separate, migrate previous paths, a
     };
     const first = alias('node-a');
     const second = alias('node-b');
-    const legacy = alias('node-growth');
+    let savedRevision;
     const scope = { workspace: workspace.id };
     const change = (action, kind, path, revision, params = scope) =>
       runtime.dispatch('environment.' + action, { ...params, kind, path, revision });
@@ -3817,29 +3817,29 @@ test('program registrations and defaults are separate, migrate previous paths, a
       assert.ok((await reopened.dispatch('terminal.start', { session: session.id })).active, 'a missing default falls back to a working Node');
       const automatic = await reopened.dispatch('environment.default', { ...scope, kind: 'node', path: null });
       assert.equal(group(automatic, 'node').preference, undefined);
-      reopened.store.write(next => { next.environment = { revision: 3, defaults: { extensionNode: legacy, node: first },
-        workspaces: { [workspace.id]: { node: second } } } });
+      const saved = await reopened.dispatch('environment.default', { kind: 'node', path: first });
+      savedRevision = saved.revision;
     } finally { await reopened.close() }
 
-    const migrated = new RunningTree(join(folder, 'data'));
+    const restored = new RunningTree(join(folder, 'data'));
     try {
-      const report = await migrated.dispatch('environment.list');
+      const report = await restored.dispatch('environment.list');
       const node = group(report, 'node');
-      assert.equal(report.revision, 4);
+      assert.equal(report.revision, savedRevision);
       assert.equal(node.preference.path, first);
-      assert.ok(node.programs.some(item => item.path === legacy && item.registered));
-      assert.equal(group(await migrated.dispatch('environment.list', scope), 'node').preference.path, second);
+      assert.ok(node.programs.some(item => item.path === first && item.registered));
+      assert.deepEqual(group(await restored.dispatch('environment.list', scope), 'node').preference, { path: first, scope: 'runtime' });
       const olderNode = join(folder, 'older-node');
       writeFileSync(olderNode, '#!/bin/sh\n[ "$1" = "--version" ] && echo v24.0.0\n', { mode: 0o700 });
-      await migrated.dispatch('environment.register', { kind: 'node', path: olderNode });
-      await migrated.dispatch('environment.default', { kind: 'node', path: olderNode });
+      await restored.dispatch('environment.register', { kind: 'node', path: olderNode });
+      await restored.dispatch('environment.default', { kind: 'node', path: olderNode });
       if (Number(process.versions.node.split('.')[0]) >= 26) {
-        const environment = migrated.tree.startById('mokrew.environment');
+        const environment = restored.tree.startById('mokrew.environment');
         const suitable = await environment.resolveProgram('extensionNode', new AbortController().signal);
         assert.equal(suitable.isolated, true);
         assert.notEqual(suitable.path, olderNode);
       }
-    } finally { await migrated.close() }
+    } finally { await restored.close() }
   });
 
 test('separate Trees verify both identities, accept only agreed Peer operations, and revoke access', async t => {

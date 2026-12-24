@@ -20,25 +20,7 @@ export class Environment {
   private readonly lifetime = new AbortController();
   private generation = 0;
 
-  constructor(private readonly store: Store, private readonly workspace: Workspaces['workspace'], private readonly programs: ProgramEnvironment) {
-    const prefs = store.read().environment;
-    if (prefs && !prefs.registrations) store.write(next => {
-      const previous = next.environment!;
-      const defaults = previous.defaults as typeof previous.defaults & { extensionNode?: string };
-      const registrations: EnvironmentPreferences['registrations'] = [];
-      const add = (kind: ProgramKind, path?: string) => {
-        if (path && !registrations.some(item => item.kind === kind && keyOf(item.path) === keyOf(path))) registrations.push({ kind, path });
-      };
-      add('node', defaults.extensionNode);
-      defaults.node ??= defaults.extensionNode;
-      delete defaults.extensionNode;
-      for (const scope of [defaults, ...Object.values(previous.workspaces)]) {
-        for (const kind of programKinds) add(kind, scope[kind]);
-      }
-      previous.registrations = registrations;
-      previous.revision += 1;
-    });
-  }
+  constructor(private readonly store: Store, private readonly workspace: Workspaces['workspace'], private readonly programs: ProgramEnvironment) {}
 
   snapshot() { return { revision: this.store.read().environment?.revision ?? 0, generation: this.generation } }
   subscribe(listener: () => void): () => void {

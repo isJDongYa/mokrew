@@ -277,7 +277,7 @@ class Tui {
         const write:RecoveryDraft={slot:item.slot,value,composerRevision:item.composerRevision};
         if(typeof item.session==='string')write.session=item.session;
         if(typeof item.workspace==='string')write.workspace=item.workspace;
-        if (!write.session && write.slot === 'new') write.slot = sessionDraftKey(write);
+        if (write.slot !== (write.session ?? sessionDraftKey(write))) continue;
         this.unsynced.set(write.slot, write);
         this.dirtyDrafts.set(write.slot, write);
         this.drafts.set(write.slot, write.value);

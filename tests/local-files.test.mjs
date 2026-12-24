@@ -105,14 +105,10 @@ test('the default only applies to unscoped chats and never moves existing sessio
     const before = await call('session.new', { name: 'Before changing default' });
     assert.equal(before.workspaceId, original);
     await call('workspace.select', { id: original });
-    // The former default used a shared slot name. Simulate an older desktop profile.
-    runtime().store.write(next => {
-      (next.workbench ??= []).push({
-        key: JSON.stringify([original, '', 'composer', 'new']), workspaceId: original, kind: 'composer', slot: 'new',
-        value: { text: 'Original draft', references: [] }, revision: next.revision + 1,
-      });
-    });
     const slot = id => 'new:workspace:' + id;
+    const home = { kind: 'composer', workspace: original, value: { text: 'Original draft', references: [] } };
+    await assert.rejects(call('workbench.save', { ...home, slot: slot(workspace.id) }), /草稿位置/);
+    await call('workbench.save', { ...home, slot: slot(original) });
     await call('workbench.save', { kind: 'composer', workspace: workspace.id, slot: slot(workspace.id), value: { text: 'Project draft' } });
     const count = runtime().snapshot().workspaces.length;
     assert.equal((await call('workspace.add', { path: project, makeDefault: true })).id, workspace.id);
