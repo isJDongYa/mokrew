@@ -18,6 +18,13 @@ const file='pdf-64-passive-action-trigger-atlas.pdf';
 const generated=file.replace('.pdf','-web.pdf');
 export const pdfFastWebFixtures=[file];
 
+// The next PDF inherits the mode chosen in this session. Reopen exports in the reader.
+async function restoreReader({hit,until,evaluate,ui}) {
+  await hit('switch back to PDF reading mode','button.document-mode[aria-label="只读"]:not([aria-busy])');
+  await until(()=>evaluate('Boolean('+ui('.document-reading-controls:not([hidden]) button[aria-label="适应整页"]')+')'),
+    'show the PDF reading controls before opening the exported file');
+}
+
 export async function checkPdfFastWebDesktop(context) {
   const {openOffice,activeDocument,host,until,evaluate,ui,project,call,hit,valueOf,waitForForm,shot,toggleMax,resize,passed,savedChecklistSamples}=context;
   const canvas='.pdf-stage[data-page="1"] canvas.pdf-page';
@@ -57,6 +64,8 @@ export async function checkPdfFastWebDesktop(context) {
   await call('Page.setDownloadBehavior',{behavior:'default'});
   assert.deepEqual(readFileSync(source),original);
   assert.match(execFileSync('pdfinfo',[saved],{encoding:'utf8'}),/Pages:\s+2[\s\S]*Optimized:\s+yes/u);
+  execFileSync(testQpdf,['--check-linearization',saved]);
+  await restoreReader(context);
   await toggleMax(false);
   await evaluate(ui('.file-list')+'.dispatchEvent(new KeyboardEvent("keydown",{key:"F10",shiftKey:true,bubbles:true}))');
   await hit('refresh the export directory','[role=menuitem][aria-label="刷新"]');
@@ -82,7 +91,7 @@ export async function checkWebOutput(ctx) {
   const source=readFileSync(join(project,file)),path=join(project,dest);
   const input=await get('fast-web-options');
   assert.equal(input.source,'native');
-  console.log('Native AST compilation, linearization and reopen. Optional independent validation',input);
+  console.log('Native AST compilation, linearization and reopen',input);
   await hit('open conversion ribbon','.document-ribbon [role=tab][aria-label="转换"]');
   await hit('open fast Web dialog','.document-ribbon '+action('快速 Web 查看'));
   await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
@@ -101,6 +110,7 @@ export async function checkWebOutput(ctx) {
   console.log('linearization header',region.slice(0,200));
   console.log(execFileSync(testQpdf,['--check-linearization',path],{encoding:'utf8'}));
   copyFileSync(path,join(savedChecklistSamples,dest));
+  await restoreReader(ctx);
   await ctx.toggleMax(false);
   await evaluate(ui('.file-list')+'.dispatchEvent(new KeyboardEvent("keydown",{key:"F10",shiftKey:true,bubbles:true}))');
   await hit('refresh file tree','[role=menuitem][aria-label="刷新"]');
