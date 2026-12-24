@@ -1,4 +1,4 @@
-import { isList } from '../../../pdfValues.js';
+import { isList } from '@mokrew/contracts/field-values';
 import type { PdfValue } from '@mokrew/document/pdf/syntax/pdfValues';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { readPdfDocumentContentStreamAst } from '../document/pdfDocumentContentAst.js';

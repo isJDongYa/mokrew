@@ -1,3 +1,4 @@
+import { finite, isList, isObject } from '@mokrew/contracts/field-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import type { Caption } from '@mokrew/workbench/ui/values';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
@@ -48,10 +49,10 @@ function imprint(label:string,symbol=''):string {
 
 function templates(key:string):Template[] {
   try {
-    const data=JSON.parse(localStorage.getItem(key)??'[]');
-    if(Array.isArray(data)) return data.filter(t=>t && typeof t.id==='string' && typeof t.label==='string'
+    const data:unknown=JSON.parse(localStorage.getItem(key)??'[]');
+    if(isList(data)) return data.filter((t):t is Template=>isObject(t) && typeof t.id==='string' && typeof t.label==='string'
       && typeof t.png==='string' && t.png.startsWith('data:image/png;base64,')
-      && Number.isFinite(t.width) && t.width>0 && t.width<=150 && Number.isFinite(t.height) && t.height>0 && t.height<=100);
+      && finite(t.width) && t.width>0 && t.width<=150 && finite(t.height) && t.height>0 && t.height<=100);
   } catch { /* Invalid entries cannot be placed on a page. */ }
   return [];
 }

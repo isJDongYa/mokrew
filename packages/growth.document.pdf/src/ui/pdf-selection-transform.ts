@@ -1,3 +1,4 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { numeric, object } from '@mokrew/contracts/field-values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -42,8 +43,8 @@ function scrollVelocity(point:number, first:number, last:number): number {
 
 export function pdfWidgetBox(widget: Fields): [number,number,number,number] | undefined {
   const box=widget.rect;
-  return Array.isArray(box) && box.length===4 && box.every(Number.isFinite) && box[2]>box[0] && box[3]>box[1]
-    ? box as [number,number,number,number] : undefined;
+  return isBox(box) && box[2]>box[0] && box[3]>box[1]
+    ? box : undefined;
 }
 
 function imageMatrix(value: unknown) {

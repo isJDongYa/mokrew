@@ -1,3 +1,5 @@
+import { finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
+import { isMatrix, isPair } from '@mokrew/contracts/pdf-values';
 interface Fill {
   path: Path2D;
   bounds: [number,number,number,number];
@@ -6,7 +8,7 @@ interface Fill {
 export interface PdfGlyphHit { start: number; end: number; fills: Fill[] }
 
 export function pdfHitPath(shape: unknown): Fill | undefined {
-  if (!shape || typeof shape !== 'object' || !('points' in shape) || !Array.isArray(shape.points)) return;
+  if (!isObject(shape) || !isList(shape.points)) return;
   const points=shape.points;
   const path=new Path2D();
   const bounds:[number,number,number,number]=[Infinity,Infinity,-Infinity,-Infinity];
@@ -15,25 +17,28 @@ export function pdfHitPath(shape: unknown): Fill | undefined {
     if (code===3) { path.closePath(); continue; }
     const length=code===0 || code===1 ? 2 : code===2 ? 6 : 0;
     const coords=points.slice(cursor,cursor+length);
-    if (!length || coords.length!==length || !coords.every(Number.isFinite)) return;
+    if (!length || coords.length!==length || !numbers(coords)) return;
     for (let index=0; index<coords.length; index+=2) {
       const x=coords[index], y=coords[index+1];
+      if(x===undefined || y===undefined)return;
       bounds[0]=Math.min(bounds[0],x); bounds[1]=Math.min(bounds[1],y);
       bounds[2]=Math.max(bounds[2],x); bounds[3]=Math.max(bounds[3],y);
     }
-    if (code===0) path.moveTo(coords[0],coords[1]);
-    else if (code===1) path.lineTo(coords[0],coords[1]);
-    else path.bezierCurveTo(coords[0],coords[1],coords[2],coords[3],coords[4],coords[5]);
+    if (code===0 && isPair(coords)) path.moveTo(...coords);
+    else if (code===1 && isPair(coords)) path.lineTo(...coords);
+    else if (code===2 && isMatrix(coords)) path.bezierCurveTo(...coords);
+    else return;
     cursor+=length;
   }
   return {path,bounds,rule:'rule' in shape && shape.rule==='evenodd' ? 'evenodd' : 'nonzero'};
 }
 
 export function pdfGlyphHitGeometry(value: unknown): PdfGlyphHit[] | undefined {
-  if (!Array.isArray(value)) return;
+  if (!isList(value)) return;
   const glyphs:PdfGlyphHit[]=[];
   for (const item of value) {
-    if (!item || !Number.isSafeInteger(item.start) || !Number.isSafeInteger(item.end) || !Array.isArray(item.fills)) return;
+    if (!isObject(item) || !finite(item.start) || !Number.isSafeInteger(item.start)
+        || !finite(item.end) || !Number.isSafeInteger(item.end) || !isList(item.fills)) return;
     const fills:Fill[]=[];
     for (const shape of item.fills) {
       const fill=pdfHitPath(shape);

@@ -1,3 +1,4 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { openPathPicker } from '@mokrew/workbench/ui/path-picker';
 import { numeric as number, object as obj, records as list, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
@@ -21,7 +22,7 @@ export function pdfPrintPaperSizes(content:Fields):PdfPrintSource['sizes'] {
     const boxes:Record<string,{width:number;height:number}>={};
     for(const key of ['mediaBox','bleedBox','trimBox','artBox']){
       const rect=size[key];
-      if(!Array.isArray(rect)||rect.length!==4||!rect.every(Number.isFinite)) continue;
+      if(!isBox(rect)) continue;
       const w=(rect[2]-rect[0])*unit,h=(rect[3]-rect[1])*unit;
       if(w>0 && h>0)boxes[key]=rotated?{width:h,height:w}:{width:w,height:h};
     }

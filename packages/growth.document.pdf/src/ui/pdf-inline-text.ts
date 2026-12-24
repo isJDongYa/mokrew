@@ -1,3 +1,5 @@
+import { finite, isList, isObject } from '@mokrew/contracts/field-values';
+import { isGlyphRun, isQuad } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { pdfRunCaption, placePdfTextTools, type PdfContext } from './pdf-context.js';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -299,27 +301,27 @@ export function createPdfInlineTextEditor(options: {
   const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'});
   function caretLines(layout:SelectionLayout,text:string): CaretLine[] {
     const matrix=layout.runs[0]?.item.transform;
-    if (!Array.isArray(matrix) || !Number.isFinite(matrix[0]) || !Number.isFinite(matrix[1])) return [];
+    if (!isList(matrix) || !finite(matrix[0]) || !finite(matrix[1])) return [];
     const magnitude=Math.hypot(matrix[0],matrix[1]);
     if (!magnitude) return [];
     const along=matrix[0]/magnitude, up=matrix[1]/magnitude;
     const boundaries=new Set([text.length,...[...graphemes.segment(text)].map(part=>part.index)]);
     const lines:CaretLine[]=[];
     for (const {item,start} of layout.runs) {
-      if (typeof item.text!=='string' || !Array.isArray(item.advances) || !item.advances.length) continue;
+      if (typeof item.text!=='string' || !isGlyphRun(item.advances) || !item.advances.length) continue;
       const x=Number(item.x),y=Number(item.y),width=Number(item.width);
       if (![x,y,width].every(Number.isFinite)) continue;
       const baseline=y*along-x*up, origin=x*along+y*up;
       const last=lines.at(-1);
       const line=last && Math.abs(last.baseline-baseline)<.1 ? last : {baseline,stops:[]};
       if (line!==last) lines.push(line);
-      const total=item.advances.reduce((sum,[,advance])=>sum+Number(advance),0);
+      const total=item.advances.reduce((sum,[,advance])=>sum+advance,0);
       if (!(total>0)) continue;
       let offset=start, advance=0;
       if (boundaries.has(offset)) line.stops.push({offset,x:origin});
       for (const [character,pitch] of item.advances) {
-        offset+=String(character).length;
-        advance+=Number(pitch);
+        offset+=character.length;
+        advance+=pitch;
         if (boundaries.has(offset)) line.stops.push({offset,x:origin+advance*width/total});
       }
     }
@@ -425,23 +427,26 @@ export function createPdfInlineTextEditor(options: {
     layer.setAttribute('preserveAspectRatio','none');
     layer.setAttribute('aria-hidden','true');
     for (const {item,start:offset} of layout.runs) {
-      if(item.writingMode===1 && Array.isArray(item.verticalGlyphs)) {
-        for(const {start:first,end:last,points} of item.verticalGlyphs) {
-          if(!Array.isArray(points)||points.length!==8||!points.every(Number.isFinite))continue;
+      if(item.writingMode===1 && isList(item.verticalGlyphs)) {
+        for(const glyph of item.verticalGlyphs) {
+          if(!isObject(glyph)||!finite(glyph.start)||!finite(glyph.end)||!isQuad(glyph.points))continue;
+          const {start:first,end:last,points}=glyph;
+          const [x1,y1,x2,y2,x3,y3,x4,y4]=points;
           if(projectCaret) {
-            const edge=start===offset+first ? 0 : start===offset+last && last===String(item.text).length ? 4 : -1;
-            if(edge<0)continue;
+            const leading=start===offset+first;
+            if(!leading && (start!==offset+last || last!==String(item.text).length))continue;
             const line=document.createElementNS(namespace,'line');
             line.classList.add('pdf-inline-caret');
             line.setAttribute('vector-effect','non-scaling-stroke');
-            line.setAttribute('x1',String(points[edge]));
-            line.setAttribute('y1',String(layout.height-points[edge+1]));
-            line.setAttribute('x2',String(points[edge+2]));
-            line.setAttribute('y2',String(layout.height-points[edge+3]));
+            line.setAttribute('x1',String(leading?x1:x3));
+            line.setAttribute('y1',String(layout.height-(leading?y1:y3)));
+            line.setAttribute('x2',String(leading?x2:x4));
+            line.setAttribute('y2',String(layout.height-(leading?y2:y4)));
             layer.append(line);
           } else if(start<offset+last && end>offset+first) {
             const shape=document.createElementNS(namespace,'polygon');
-            shape.setAttribute('points',[0,2,4,6].map(i=>points[i]+','+(layout.height-points[i+1])).join(' '));
+            shape.setAttribute('points',[x1+','+(layout.height-y1),x2+','+(layout.height-y2),
+              x3+','+(layout.height-y3),x4+','+(layout.height-y4)].join(' '));
             layer.append(shape);
           }
         }
@@ -517,11 +522,13 @@ export function createPdfInlineTextEditor(options: {
         if(edit.run?.writingMode===1) {
           const layout=currentLayout(edit);
           const item=layout?.runs[0]?.item;
-          if(layout && Array.isArray(item?.verticalGlyphs)){
+          if(layout && isList(item?.verticalGlyphs)){
             let top=-Infinity,bottom=Infinity;
-            for(const {points} of item.verticalGlyphs)for(let i=1;i<points.length;i+=2){
-              top=Math.max(top,points[i]);
-              bottom=Math.min(bottom,points[i]);
+            for(const glyph of item.verticalGlyphs){
+              if(!isObject(glyph)||!isQuad(glyph.points))continue;
+              const [,y1,,y2,,y3,,y4]=glyph.points;
+              top=Math.max(top,y1,y2,y3,y4);
+              bottom=Math.min(bottom,y1,y2,y3,y4);
             }
             if (top>bottom)edit.frame.style.height=(top-bottom)/layout.height*100+'%';
           }

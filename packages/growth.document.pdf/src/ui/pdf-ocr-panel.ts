@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { pdfPageRange } from '@mokrew/document/ui/page-range';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -372,7 +373,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
         if(signal.aborted || !dialog.open)return;
         if(outdated()){update();return}
         paper.src='data:image/png;base64,'+image;paper.hidden=false;feedback.textContent='';
-      }).catch(error=>{if(!signal.aborted)feedback.textContent=String(error.message??error)});
+      }).catch((error:unknown)=>{if(!signal.aborted)feedback.textContent=String(isObject(error)?error.message??error:error)});
     }
     page.addEventListener('change',()=>show(editableMode));
     const header=element('header');header.append(page,layer,content,revise);

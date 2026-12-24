@@ -1,3 +1,4 @@
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { hasDocumentEditor } from '@mokrew/workbench/ui/document-modules';
 import { pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { requestDocumentPassword } from '@mokrew/document/ui/document-protection';
@@ -128,7 +129,10 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
   function watermarkChoice(){
     if(!removing)return {action:'add',groupId:group.value.trim(),text:text.value};
     if(!selection.value)throw new Error(t('请先选择可独立删除的水印。','Select a separate watermark.'));
-    const [groupId,caption]=JSON.parse(selection.value);
+    const selected:unknown=JSON.parse(selection.value);
+    if(!isList(selected)||typeof selected[0]!=='string'||typeof selected[1]!=='string')
+      throw new Error(t('请先选择可独立删除的水印。','Select a separate watermark.'));
+    const [groupId,caption]=selected;
     return {action:'remove',groupId,text:caption};
   }
   function add(path:string, source?:Source) {
@@ -199,8 +203,8 @@ export function showPdfBatchOutput(app:Workbench, scope:Fields & {workspace?:str
       try {
         if(!source && !/\.pdf$/iu.test(path)) throw new Error(t('请选择 PDF 文件。','Choose a PDF.'));
         const open=(password?:string,live=signal)=>app.api<Source>('document.open',{...scope,path,editor,password},live);
-        const entry=source??await open().catch(error=>{
-          if(!unlock || error?.code!==pdfPasswordRequiredCode)throw error;
+        const entry=source??await open().catch((error:unknown)=>{
+          if(!unlock || !isObject(error) || error.code!==pdfPasswordRequiredCode)throw error;
           return requestDocumentPassword(app,name,pdfPasswordRequiredCode,open,signal);
         });
         if(!entry)throw new Error(t('未解锁。可稍后重试。','Locked. Retry when ready.'));

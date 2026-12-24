@@ -1,3 +1,4 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { button, element, textButton } from '@mokrew/workbench/ui/elements';
 import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
@@ -102,7 +103,7 @@ export function pdfRedactionTools(view: OfficeView, target: PdfSelection, sizes:
     if (!chosen.length)throw new Error(tools.label(['请输入有效页码。一次撤销操作最多包含 1000 个标记。','Enter a valid range of up to 1,000 marks per undo step.']));
     const edits=chosen.map(n=>{
       const box=sizes[n-1]?.mediaBox;
-      if(!Array.isArray(box)||box.length!==4||!box.every(Number.isFinite)||box[2]<=box[0]||box[3]<=box[1])
+      if(!isBox(box)||box[2]<=box[0]||box[3]<=box[1])
         throw new Error(tools.label(['整页尺寸不可用，请重新打开文档。','The page size is unavailable. Reopen the document.']));
       return create(n,{x:box[0],y:box[1],width:box[2]-box[0],height:box[3]-box[1],...style});
     });

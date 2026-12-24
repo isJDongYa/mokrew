@@ -1,4 +1,5 @@
-import { isBox, isList, isObject, strings } from './pdfValues.js';
+import { isList, isObject, strings } from '@mokrew/contracts/field-values';
+import { isBox } from '@mokrew/contracts/pdf-values';
 import type { Pdf2DocumentEditCommand } from './engine/pdfRuntime/pdfTypes.js';
 import { displayGeometry,displayRequest,PdfDisplayCache,pdfDisplayProfiles,type PdfDisplayProfile,type Tile } from './pdf-display.js';
 import { pdfTextImpact } from './engine/pdfRuntime/editing/pdfTextClearance.js';

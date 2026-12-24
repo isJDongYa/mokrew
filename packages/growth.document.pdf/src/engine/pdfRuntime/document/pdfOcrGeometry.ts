@@ -1,4 +1,5 @@
-import { finite, isList, isMatrix, isObject } from '../../../pdfValues.js';
+import { finite, isList, isObject } from '@mokrew/contracts/field-values';
+import { isMatrix } from '@mokrew/contracts/pdf-values';
 import type { OcrLine } from '@mokrew/document/canvas/image-recognition';
 
 type Box=OcrLine['rect'];

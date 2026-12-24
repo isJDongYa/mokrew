@@ -1,6 +1,6 @@
 export type Fields = Record<string, unknown>;
-export const object = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
-export const records = (value: unknown): Fields[] => Array.isArray(value) ? value.map(object) : [];
+export const object = (value: unknown): Fields => isObject(value) ? value : {};
+export const records = (value: unknown): Fields[] => isList(value) ? value.map(object) : [];
 export const numeric = (value: unknown): number => typeof value === 'number' && Number.isFinite(value) ? value : 0;
 export const stringValue = (value: unknown): string => ['number', 'boolean', 'string'].includes(typeof value) ? String(value) : '';
 export const solidColor = (value: unknown): string => {
@@ -8,3 +8,33 @@ export const solidColor = (value: unknown): string => {
   const hex = stringValue(value) || stringValue(properties.rgb ?? properties.hex ?? properties.resolved ?? properties.value ?? properties.color);
   return /^#?[0-9A-F]{6}$/i.test(hex) ? '#' + hex.replace(/^#/, '') : '';
 };
+
+// Preview, editor and clipboard values cross a structured-clone boundary.
+// Test the container separately so callers must still check each field.
+export function isList(value: unknown): value is unknown[] {
+  return Array.isArray(value);
+}
+
+export function isObject(value: unknown): value is Fields {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function finite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+export function numbers(value: unknown): value is number[] {
+  if (!isList(value)) return false;
+  for (const entry of value) if (!finite(entry)) return false;
+  return true;
+}
+
+export function strings(value: unknown): value is string[] {
+  if (!isList(value)) return false;
+  for (const entry of value) if (typeof entry !== 'string') return false;
+  return true;
+}
+
+export function stringFields(value: unknown): value is Record<string, string> {
+  return isObject(value) && Object.values(value).every(item => typeof item === 'string');
+}

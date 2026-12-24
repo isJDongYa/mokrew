@@ -81,6 +81,7 @@
       "types": "./src/presentation-protection.ts",
       "default": "./dist/presentation-protection.js"
     },
+    "./pdf-values": { "types": "./src/pdf-values.ts", "default": "./dist/pdf-values.js" },
     "./pdf-protection": {
       "types": "./src/pdf-protection.ts",
       "default": "./dist/pdf-protection.js"

@@ -1,3 +1,5 @@
+import { isObject } from '@mokrew/contracts/field-values';
+import { isMatrix } from '@mokrew/contracts/pdf-values';
 import type { Fields } from '@mokrew/contracts/field-values';
 import { pdfHitClips } from './pdf-path-hit.js';
 import type { PdfHitClip, PdfHitShape } from './pdf-path-hit.js';
@@ -16,14 +18,13 @@ export type PdfObjectPick = {
 };
 
 function record(value: unknown): Fields {
-  return value && typeof value === 'object' ? value as Fields : {};
+  return isObject(value) ? value : {};
 }
 const list = (value: unknown) => Array.isArray(value) ? value.map(record) : [];
 const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : 0;
 
 function transform(value: unknown): Matrix | undefined {
-  return Array.isArray(value) && value.length === 6 && Array.from(value).every(Number.isFinite)
-    ? value as unknown as Matrix : undefined;
+  return isMatrix(value) ? value : undefined;
 }
 
 function intersect(a: PdfPickBox, b: PdfPickBox): PdfPickBox | undefined {

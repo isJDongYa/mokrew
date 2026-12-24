@@ -1,4 +1,4 @@
-import { isList } from './pdfValues.js';
+import { isList } from '@mokrew/contracts/field-values';
 import {record} from '@mokrew/contracts/schema';
 
 type Fields=Record<string,unknown>;

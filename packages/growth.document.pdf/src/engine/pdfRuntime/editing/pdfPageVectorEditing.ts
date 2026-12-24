@@ -1,4 +1,4 @@
-import { isList } from '../../../pdfValues.js';
+import { isList } from '@mokrew/contracts/field-values';
 import { privateValue } from '../privateEntries.js';
 import { localObjectMatrix, objectMatrix } from '../geometry/pdfObjectMatrix.js';
 import { multiplyPdfMatrix } from '../geometry/pdfGeometry.js';

@@ -1,4 +1,5 @@
-import { isBox, isList } from './pdfValues.js';
+import { isList } from '@mokrew/contracts/field-values';
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { pdfPageAt } from '@mokrew/document/pdf/document/pdfPageTree';
 import { createHash } from 'node:crypto';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';

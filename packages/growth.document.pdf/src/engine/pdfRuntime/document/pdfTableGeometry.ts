@@ -1,4 +1,4 @@
-import { finite, isList } from '../../../pdfValues.js';
+import { finite, isList } from '@mokrew/contracts/field-values';
 type Fields=Record<string,unknown>;
 const obj=(value:unknown):Fields=>value && typeof value==='object' && !Array.isArray(value)?value as Fields:{};
 const list=(value:unknown):Fields[]=>Array.isArray(value)?value.map(obj):[];

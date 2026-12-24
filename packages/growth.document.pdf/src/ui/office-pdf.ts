@@ -1,3 +1,4 @@
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { pdfOfficeTargets } from './pdf-batch-output.js';
 import {markPdfHelp} from './pdf-local-help.js';
 import type { PdfSelection } from './pdf-selection.js';
@@ -511,7 +512,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         const plan=pdfDecorationCommands(snapshot,'watermark',{first,last,number:0,digits:0,group:values.group,
           text:stringValue(source.text),angle:Number(values.angle),color:style.color as number[],
           face:stringValue(style.face),opacity:numeric(style.opacity),fontSize:numeric(style.fontSize),
-          ...(Array.isArray(style.spacing)?{pattern:'tile',spacing:numeric(style.spacing[0])}:{})});
+          ...(isList(style.spacing)?{pattern:'tile',spacing:numeric(style.spacing[0])}:{})});
         const removed=marks.filter(mark=>numeric(mark.pageNumber)<first||numeric(mark.pageNumber)>last)
           .map(({pageNumber,nodeId,groupId})=>({operation:'removePageWatermark',pageNumber,nodeId,groupId}));
         return {operation:'batch',edits:[...(plan.operation==='batch'?records(plan.edits):[plan]),...removed]};
@@ -1373,7 +1374,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
             summary.textContent=labels.map(({pageNumber,label})=>pageCaption(numeric(pageNumber))+' → '+stringValue(label)).join('\n');
             candidate={edit:draft,revision:result.revision};
             submit.disabled=false;
-          }).catch(error=>{if(!signal.aborted)summary.textContent=String(error.message??error)});
+          }).catch((error:unknown)=>{if(!signal.aborted)summary.textContent=String(isObject(error)?error.message??error:error)});
         };
         form.addEventListener('input',update);form.addEventListener('change',update);update();
       });

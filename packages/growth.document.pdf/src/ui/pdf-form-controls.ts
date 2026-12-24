@@ -1,3 +1,4 @@
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { numeric, stringValue } from '@mokrew/contracts/field-values';
 import { officeLabel } from '@mokrew/workbench/ui/values';
@@ -63,12 +64,12 @@ function limitText(control: TextControl, limit: number, overflow:()=>void): void
 
 export function orderPdfFormFields(fields: Fields[], orders: Fields[]): Fields[] {
   const positions = new Map<string, number>();
-  for (const order of orders) if (Array.isArray(order.entries)) {
+  for (const order of orders) if (isList(order.entries)) {
     for (const item of order.entries) {
-      if (item?.subtype === 'Widget' && typeof item.id === 'string') positions.set(item.id, positions.size);
+      if (isObject(item) && item.subtype === 'Widget' && typeof item.id === 'string') positions.set(item.id, positions.size);
     }
   }
-  const position = (field: Fields) => Array.isArray(field.widgets) ? (field.widgets as Fields[])
+  const position = (field: Fields) => isList(field.widgets) ? field.widgets.filter(isObject)
     .reduce((first, widget) => Math.min(first, positions.get(stringValue(widget.id)) ?? Infinity), Infinity) : Infinity;
   return [...fields].sort((left, right) => position(left) - position(right));
 }

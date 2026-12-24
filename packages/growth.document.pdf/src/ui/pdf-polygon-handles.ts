@@ -1,12 +1,17 @@
+import { numbers } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 
 type Point = { x:number; y:number };
 type Box = [number,number,number,number];
 
 export function pdfAnnotationVertices(value: unknown,minimum=3): Point[] | undefined {
-  if (!Array.isArray(value) || value.length<minimum*2 || value.length%2 || !value.every(Number.isFinite)) return;
+  if (!numbers(value) || value.length<minimum*2 || value.length%2) return;
   const points:Point[]=[];
-  for (let index=0; index<value.length; index+=2) points.push({x:value[index],y:value[index+1]});
+  for (let index=0; index<value.length; index+=2) {
+    const x=value[index],y=value[index+1];
+    if(x===undefined||y===undefined)return;
+    points.push({x,y});
+  }
   return points;
 }
 

@@ -2,7 +2,7 @@ import { object as obj, records as list, stringValue as text, type Fields } from
 import { safeFilename, downloadFile } from '@mokrew/workbench/ui/download';
 import { decodeBase64, officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import { showPdfRedactionPreview, showPdfRedactedCopy, rememberPdfRedactedCopy, type PdfRedactionMark } from './office-pdf-redaction.js';
-import { showPdfCleanCopy, type PdfCleanCopyOptions } from './pdf-clean-copy.js';
+import { showPdfCleanCopy, isPdfCleanCopyOptions } from './pdf-clean-copy.js';
 import { showPdfConformanceCopy } from './pdf-conformance-copy.js';
 import { showPdfFastWebCopy } from './pdf-fast-web-copy.js';
 import { showPdfResourceCleanup } from './pdf-resource-cleanup.js';
@@ -34,7 +34,8 @@ export function createPdfCopies(host: CopyHost) {
     const copy = copyTarget(host);
     const options = await copy.read({ view: 'clean-copy-options' });
     const filename = copy.stem + '-clean.pdf';
-    showPdfCleanCopy(app, options as unknown as PdfCleanCopyOptions, copy.signal, async (selection, cancel) => {
+    if(!isPdfCleanCopyOptions(options))throw new Error(local(['无法读取清理选项','Could not read cleanup options']));
+    showPdfCleanCopy(app, options, copy.signal, async (selection, cancel) => {
       const result = await copy.read({ view: 'clean-copy', ...selection }, cancel);
       const coverage = obj(result.coverage);
       if (coverage.verified !== true) throw new Error(local(['未能核实清理副本', 'Could not verify the cleaned copy']));

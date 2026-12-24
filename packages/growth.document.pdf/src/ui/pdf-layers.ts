@@ -9,7 +9,8 @@ export function createPdfLayers(app: Workbench, load: () => Promise<void>, save:
   const local = (caption: Caption) => officeLabel(app, caption);
   const root = element('div', 'office-side-content pdf-layers');
   const collapsed = new Set<string>();
-  const overrides: Record<string, boolean> = Object.create(null);
+  const overrides: Record<string, boolean> = {};
+  Reflect.setPrototypeOf(overrides,null);
 
   function render(snapshot: Fields, editable: boolean): void {
     root.replaceChildren();

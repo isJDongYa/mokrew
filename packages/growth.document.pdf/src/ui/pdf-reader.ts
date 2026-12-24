@@ -1,3 +1,5 @@
+import { finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
+import { isBox, isGlyphRun, isMatrix, isPair, isQuad } from '@mokrew/contracts/pdf-values';
 import { samePdfEditorNode, type PdfSelectedWidget, type PdfSelection } from './pdf-selection.js';
 import { preparePrintRegions } from './pdf-print-regions.js';
 import { renderPdfPageToCanvas } from '@mokrew/document/canvas/pdfCanvasDevice';
@@ -376,8 +378,18 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   const rowByPage: number[] = [];
   pages.dataset.direction = rightToLeft ? 'R2L' : 'L2R';
   pages.style.setProperty('--pdf-spread-gap', spreadGap + 'px');
-  let stored: { scale?: Scale; page?: number; offset?: number; inline?: number; rotation?: number } = {};
-  try { stored = JSON.parse(localStorage.getItem(options.storage) || '{}') ?? {} } catch { /* Use default fit. */ }
+  const stored: { scale?: Scale; page?: number; offset?: number; inline?: number; rotation?: number } = {};
+  try {
+    const saved:unknown=JSON.parse(localStorage.getItem(options.storage) || '{}');
+    if(isObject(saved)){
+      const {scale,page,offset,inline,rotation}=saved;
+      if(scale==='page'||scale==='width'||finite(scale))stored.scale=scale;
+      if(finite(page))stored.page=page;
+      if(finite(offset))stored.offset=offset;
+      if(finite(inline))stored.inline=inline;
+      if(finite(rotation))stored.rotation=rotation;
+    }
+  } catch { /* Use default fit. */ }
   let scaleMode: Scale = options.restore?.scale ?? (stored.scale === 'page' || typeof stored.scale === 'number' ? stored.scale : 'width');
   let viewRotation = options.restore?.rotation ?? 0;
   const zoomPercent = () => slots[current - 1]!.scale / pixelsPerPoint * 100;
@@ -1156,7 +1168,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     if (!page) return;
     const prior = location();
     if (rememberLocation) pushHistory(prior);
-    const args = Array.isArray(target.parameters) ? target.parameters : [];
+    const args = isList(target.parameters) ? target.parameters : [];
     const fit = stringValue(target.fit);
     let offset = 0;
     let horizontal: number | undefined;
@@ -1176,7 +1188,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       offset = args[1] == null && prior.page === page.number ? prior.offset : position.y;
       if (args[0] != null) horizontal = position.x;
     }
-    if (fit === 'FitR' && args.length === 4 && args.every(item => Number.isFinite(item))) {
+    if (fit === 'FitR' && isBox(args)) {
       const first = screenPoint(page, args[0], args[1]);
       const last = screenPoint(page, args[2], args[3]);
       const size = paperSize(page);
@@ -1306,12 +1318,13 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   function wholeGlyphRange(item:Fields,word:string,start:number,end:number):[number,number] {
     if (start>=end || start===0 && end===word.length) return [start,end];
     const graphemes=readingGraphemeSegmenter.segment(word);
-    const within=Array.isArray(item.compoundGlyphRanges) ? item.compoundGlyphRanges : [];
+    const within=isList(item.compoundGlyphRanges) ? item.compoundGlyphRanges.filter(isPair) : [];
     const bounds=new Set<number>([word.length]);
     let index=0;
     for(const cluster of graphemes) {
-      while(index<within.length && within[index][1]<=cluster.index) index++;
-      if (index>=within.length || cluster.index<=within[index][0]) bounds.add(cluster.index);
+      let span=within[index];
+      while(span && span[1]<=cluster.index)span=within[++index];
+      if (!span || cluster.index<=span[0]) bounds.add(cluster.index);
     }
     while(start>0 && !bounds.has(start)) start--;
     while(end<word.length && !bounds.has(end)) end++;
@@ -1449,7 +1462,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       span.style.left = value(item.x) / slot.width * 100 + '%';
       span.style.top = (slot.height - value(item.y) - size) / slot.height * 100 + '%';
       span.style.fontSize = size / slot.width * 100 + 'cqw';
-      const transform = Array.isArray(item.transform) ? item.transform : [];
+      const transform = isList(item.transform) ? item.transform : [];
       const [a,b,c,d]=[value(transform[0]),value(transform[1]),value(transform[2]),value(transform[3])];
       const sx=Math.hypot(a,b),sy=Math.hypot(c,d);
       const axes=sx && sy && (a*d-b*c<0 || Math.abs(a*c+b*d)>sx*sy*1e-7) ?
@@ -1591,7 +1604,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   function mountRedactionMark(slot: Page, annotation: Fields): void {
     if (annotation.screenVisible === false || value(annotation.flags) & (2 | 32)) return;
     const box = annotation.rect;
-    if (!Array.isArray(box) || box.length !== 4 || !box.every(Number.isFinite)) return;
+    if (!isBox(box)) return;
     const namespace = 'http://www.w3.org/2000/svg';
     const layer = document.createElementNS(namespace, 'svg');
     layer.classList.add('pdf-redaction-mark');
@@ -1605,12 +1618,15 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     layer.append(title);
     const rect = [box[0], box[3], box[2], box[3], box[0], box[1], box[2], box[1]];
     const quads = annotation.quadPoints;
-    const polygons = Array.isArray(quads) && quads.length >= 8 && quads.length % 8 === 0 && quads.every(Number.isFinite)
+    const polygons = numbers(quads) && quads.length >= 8 && quads.length % 8 === 0
       ? quads : rect;
     for (let i = 0; i < polygons.length; i += 8) {
+      const coords=polygons.slice(i,i+8);
+      if(!isQuad(coords))continue;
       const polygon = document.createElementNS(namespace, 'polygon');
-      polygon.setAttribute('points', [0, 2, 6, 4].map(offset => {
-        const point = onPaper(slot, polygons[i + offset], polygons[i + offset + 1]);
+      const outline=[onPaper(slot,coords[0],coords[1]),onPaper(slot,coords[2],coords[3]),
+        onPaper(slot,coords[6],coords[7]),onPaper(slot,coords[4],coords[5])];
+      polygon.setAttribute('points', outline.map(point => {
         return `${point.x * 1000},${point.y * 1000}`;
       }).join(' '));
       layer.append(polygon);
@@ -1629,7 +1645,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     const slot=slots[value(linked?.widget.pageNumber)-1];
     if (signal.aborted || activeTool()!=='fill' || !slot || page!==undefined && page!==slot.number) return;
     const bounds=linked?.widget.rect;
-    const top=Array.isArray(bounds) ? screenPoint(slot,bounds[0],bounds[3]).y : 0;
+    const top=isBox(bounds) ? screenPoint(slot,bounds[0],bounds[3]).y : 0;
     options.formFocus?.set(id);
     if (slot.number!==current) jump(slot.number,Math.max(0,top-.12));
     focusWidget(slot,id);
@@ -1868,7 +1884,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       .filter(annotation=>annotation.id!==omit && annotation.screenVisible!==false && !['Popup','Redact'].includes(stringValue(annotation.subtype)))
       .map(annotation=>annotation.rect)];
     for (const box of boxes) {
-      if (!Array.isArray(box) || box.length!==4 || !box.every(Number.isFinite)) continue;
+      if (!isBox(box)) continue;
       const [left,bottom,right,top]=box;
       for (const [x,y] of [[left,bottom],[right,bottom],[right,top],[left,top]]) {
         const separation=Math.hypot(point.x-x!,point.y-y!);
@@ -1933,7 +1949,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     for (const item of list(list(slot.snapshot?.pages)[0]?.textItems)) {
       if (item.ocrBlock || item.writingMode===1 || item.paintsVisibleInk===false || !include(item)) continue;
       const matrix=item.transform;
-      if (!Array.isArray(matrix) || matrix.length!==6 || !matrix.every(Number.isFinite)) continue;
+      if (!isMatrix(matrix)) continue;
       const [a,b,, ,x,y]=matrix;
       const inline=x/slot.width,block=1-y/slot.height;
       if (Math.abs(b)<.0001 && Math.abs(a)>.0001 && block>=0 && block<=1) positions.y.push(block);
@@ -1945,7 +1961,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     const content=list(slot.snapshot?.pages)[0];
     const available:{x:number;y:number}[][]=[];
     const add=(box:unknown)=>{
-      if (!Array.isArray(box) || box.length!==4 || !box.every(Number.isFinite)) return;
+      if (!isBox(box)) return;
       const a=onPaper(slot,box[0],box[1]), b=onPaper(slot,box[2],box[3]);
       if (Math.max(a.x,b.x)>=0 && Math.min(a.x,b.x)<=1 && Math.max(a.y,b.y)>=0 && Math.min(a.y,b.y)<=1) available.push([a,b]);
     };
@@ -1958,7 +1974,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     }
     for (const image of list(content?.images)) {
       const matrix=image.transform;
-      if (kind==='image' && own===pdfObjectKey('image',image) || !Array.isArray(matrix) || matrix.length!==6 || !matrix.every(Number.isFinite)) continue;
+      if (kind==='image' && own===pdfObjectKey('image',image) || !isMatrix(matrix)) continue;
       const [a,b,c,d,e,f]=matrix;
       const points=[{x:e,y:f},{x:e+a,y:f+b},{x:e+c,y:f+d},{x:e+a+c,y:f+b+d}]
         .map(point=>({x:point.x/slot.width,y:1-point.y/slot.height}));
@@ -2208,7 +2224,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     for (const annotation of annotations) {
       const box=annotation.rect;
       if (annotation.id===active || !selection.has(stringValue(annotation.id)) || annotation.screenVisible===false
-        || !Array.isArray(box) || box.length!==4 || !box.every(Number.isFinite)) continue;
+        || !isBox(box)) continue;
       const outline=element('div','pdf-group-annotation');
       outline.setAttribute('aria-hidden','true');
       placeOnPaper(outline,slot,box);
@@ -2267,7 +2283,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     if (tool === 'content' || tool === 'fill') return;
     return list(content?.annotations).findLast(item => {
       const rect = item.rect;
-      if (!annotationForTool(tool,item.subtype) || item.screenVisible===false || value(item.flags)&(2|32) || !Array.isArray(rect)) return false;
+      if (!annotationForTool(tool,item.subtype) || item.screenVisible===false || value(item.flags)&(2|32) || !isBox(rect)) return false;
       if (tool==='annotation' && !item.path) {
         const slot=slots[value(content?.pageNumber)-1];
         const scale=slot ? slot.scale*(value(slot.info.userUnit)||1) : 1;
@@ -2726,8 +2742,8 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   }
   function transformedTextPoint(stage:HTMLElement,span:HTMLElement,x:number,y:number,useAdvances=false):TextPoint|undefined {
     const node=span.firstChild,item=textTargets.get(span),slot=slots[Number(stage.dataset.page)-1];
-    if (!slot || !(node instanceof Text) || !item || !Array.isArray(item.advances) ||
-        item.writingMode===1 || !Array.isArray(item.transform)) return;
+    if (!slot || !(node instanceof Text) || !item || !isGlyphRun(item.advances) ||
+        item.writingMode===1 || !isMatrix(item.transform)) return;
     const [a,b,c,d,e,f]=item.transform;
     // A horizontal CID may expand to several code points in the text layer.
     // Position both selection ends from the original glyph advances in that case.
@@ -2738,7 +2754,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     const paper=turned((x-bounds.left)/Math.max(1,bounds.width),(y-bounds.top)/Math.max(1,bounds.height),(360-viewRotation)%360);
     const distance=((paper.x*slot.width-e)*d-((1-paper.y)*slot.height-f)*c)/det;
     const advances=item.advances;
-    if(advances.map(g=>g[0]).join('')!==node.data || advances.some(g=>!Number.isFinite(g[1])||g[1]<0)) return;
+    if(advances.map(g=>g[0]).join('')!==node.data || advances.some(g=>g[1]<0)) return;
     let start=0,position=0;
     for(const [i,[text,width]] of advances.entries()){
       const end=start+text.length;
@@ -3487,7 +3503,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       if (!extend) batch.clear();
       const candidates=area && box ? list(content?.annotations).filter(item=>{
         const rect=item.rect;
-        return Array.isArray(rect) && rect.length===4 && rect[0]>=box.x && rect[2]<=box.x+box.width
+        return isBox(rect) && rect[0]>=box.x && rect[2]<=box.x+box.width
           && rect[1]>=box.y && rect[3]<=box.y+box.height;
       }) : extend && annotation ? [annotation] : [];
       for (const item of candidates) {
@@ -3561,7 +3577,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       stage.append(outline);
     }
     const bounds = hitAnnotation?.rect;
-    const selectedBox = Array.isArray(bounds) && bounds.length === 4 ? { x: bounds[0], y: bounds[1], width: bounds[2] - bounds[0], height: bounds[3] - bounds[1] }
+    const selectedBox = isBox(bounds) ? { x: bounds[0], y: bounds[1], width: bounds[2] - bounds[0], height: bounds[3] - bounds[1] }
       : box && box.width > 0 && box.height > 0 ? box : undefined;
     options.picked?.({ page: current, point, box: selectedBox, objects,
       ...(suggestion.length===1 && suggestion[0]!.pageNumber===slot.number ? {suggestionQuads:suggestion[0]!.quadPoints as number[]} : {}),
@@ -4355,11 +4371,12 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     markupExcerpt(annotation:Fields):string|undefined {
       const slot=slots[value(annotation.pageNumber)-1];
       const points=annotation.quadPoints;
-      if(!slot || object(snapshot.pdfAccess).copy===false || !Array.isArray(points) || !points.length
-          || points.length%8!==0 || !points.every(Number.isFinite))return;
+      if(!slot || object(snapshot.pdfAccess).copy===false || !numbers(points) || !points.length || points.length%8!==0)return;
       const boxes=[];
       for(let i=0;i<points.length;i+=8) {
-        const [a,b,c,d,e,f]=points.slice(i,i+6);
+        const coords=points.slice(i,i+8);
+        if(!isQuad(coords))continue;
+        const [a,b,c,d,e,f]=coords;
         const ax=c-a,ay=d-b,bx=e-a,by=f-b;
         const det=ax*by-ay*bx;
         if(Math.abs(det)>.0001)boxes.push({a,b,ax,ay,bx,by,det});
@@ -4368,8 +4385,8 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       for(const item of list(list(slot.snapshot?.pages)[0]?.textItems)){
         const text=stringValue(item.text);
         const quad=pdfTextMarkupQuad(item,0,text.length);
-        if(!quad || !Array.isArray(item.advances) || item.paintsVisibleInk===false)continue;
-        const width=item.advances.reduce((sum,[,advance])=>sum+Number(advance),0);
+        if(!quad || !isGlyphRun(item.advances) || item.paintsVisibleInk===false)continue;
+        const width=item.advances.reduce((sum,[,advance])=>sum+advance,0);
         if(!(width>0))continue;
         let x=0,segment='';
         for(const [char,advance] of item.advances) {

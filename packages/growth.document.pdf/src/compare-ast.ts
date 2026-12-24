@@ -1,4 +1,4 @@
-import { finite, isList, isObject, strings } from './pdfValues.js';
+import { finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { isPdfRef, isPdfStream } from '@mokrew/document/pdf/syntax/pdfValues';
 import { createHash } from 'node:crypto';
 import { readPdfAgentAst } from './engine/pdfRuntime/document/pdfAgentAst.js';

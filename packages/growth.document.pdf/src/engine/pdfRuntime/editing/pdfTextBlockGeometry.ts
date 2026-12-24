@@ -1,4 +1,4 @@
-import { strings } from '../../../pdfValues.js';
+import { strings } from '@mokrew/contracts/field-values';
 import type { PdfEnvironment } from '../pdfTypes.js';
 import { privateValue } from '../privateEntries.js';
 import { objectMatrix } from '../geometry/pdfObjectMatrix.js';

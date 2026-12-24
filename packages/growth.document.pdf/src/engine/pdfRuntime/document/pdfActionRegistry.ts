@@ -1,4 +1,4 @@
-import { isList, isObject } from '../../../pdfValues.js';
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { isPdfRef } from '@mokrew/document/pdf/syntax/pdfValues';
 import { extractPdfNamedDestinations } from './pdfDestinationStructure.js';
 import { collectPdfNameTree, pdfStructureRefSnapshot, pdfStructureResolvedArray, pdfStructureResolvedDict } from './pdfDocumentStructureHelpers.js';

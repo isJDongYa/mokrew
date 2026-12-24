@@ -1,3 +1,4 @@
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { object as obj, records as list, numeric as number, stringValue as text, type Fields } from '@mokrew/contracts/field-values';
 import { selectMatch, waitForDocumentMatch } from '@mokrew/document/ui/document-search';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -194,7 +195,7 @@ export function createPdfSearch(context: SearchContext) {
         const hit = active !== undefined && active === pdfSearch?.index ? pdfSearch.matches[active] : undefined;
         const range = hit?.range;
         const match = current?.match;
-        const replaced = current && match && pdfSearch && hit && hit.page === match.page && Array.isArray(range)
+        const replaced = current && match && pdfSearch && hit && hit.page === match.page && isBox(range)
           && range[0] === range[2] && range[1] === match.start && range[3] === match.end
           ? {id:context.document.id,revision,query:pdfSearch.query,index:pdfSearch.index,
             page:match.page,run:number(range[0]),start:match.start,end:match.end,
@@ -249,7 +250,7 @@ export function createPdfSearch(context: SearchContext) {
       const next=result.matches.findIndex(hit=>{
         if(hit.page!==page)return number(hit.page)>page;
         const range=hit.range;
-        return Array.isArray(range)&&(range[0]>run||range[0]===run&&range[1]>=start+after.length);
+        return isBox(range)&&(range[0]>run||range[0]===run&&range[1]>=start+after.length);
       });
       if(result.matches.length)await locatePdfMatch(result,Math.max(0,next),serial,signal);
     } else if (result) {

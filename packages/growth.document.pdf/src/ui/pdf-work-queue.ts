@@ -16,7 +16,10 @@ export class PdfWorkQueue{
     this.schedule();
   }
   run<T>(kind:PdfWork,page:number|undefined,signal:AbortSignal|undefined,read:(signal?:AbortSignal)=>Promise<T>):Promise<T>{
-    if(kind==='input')return signal?.aborted?Promise.reject(signal.reason):read(signal);
+    if(kind==='input'){
+      try {signal?.throwIfAborted()} catch(error) {return Promise.reject(error)}
+      return read(signal);
+    }
     return new Promise<T>((resolve,reject)=>{
       const end=()=>{
         signal?.removeEventListener('abort',abort);
@@ -26,7 +29,12 @@ export class PdfWorkQueue{
       const abort=()=>{
         const index=this.pending.indexOf(job);
         if(index>=0)this.pending.splice(index,1);
-        reject(signal?.reason??new DOMException('Cancelled','AbortError'));
+        try {
+          signal?.throwIfAborted();
+          reject(new DOMException('Cancelled','AbortError'));
+        } catch(error) {
+          reject(error??new DOMException('Cancelled','AbortError'));
+        }
         end();
       };
       const job:Job={kind,page,start:()=>{

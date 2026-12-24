@@ -1,4 +1,5 @@
-import { isList, isPair } from '../../../pdfValues.js';
+import { isList } from '@mokrew/contracts/field-values';
+import { isPair } from '@mokrew/contracts/pdf-values';
 import { officeAnchor } from '@mokrew/contracts/references';
 import { object as fields, records as list, type Fields } from '@mokrew/contracts/field-values';
 import { readPdfAgentAst } from './pdfAgentAst.js';

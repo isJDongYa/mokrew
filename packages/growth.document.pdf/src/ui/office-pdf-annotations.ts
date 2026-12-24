@@ -1,3 +1,4 @@
+import { isList, numbers } from '@mokrew/contracts/field-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { numeric, object, stringValue } from '@mokrew/contracts/field-values';
 import type { Caption } from '@mokrew/workbench/ui/values';
@@ -137,9 +138,10 @@ const endings: OfficeOption[] = [['None', ['无', 'None']], ['OpenArrow', ['开�
   ['ROpenArrow', ['反向开放箭头', 'Reverse open arrow']], ['RClosedArrow', ['反向闭合箭头', 'Reverse closed arrow']], ['Slash', ['斜线', 'Slash']]];
 const fromColor = (value = '#d13c26') => (value.match(/[a-f\d]{2}/ig) ?? []).map(value => Number.parseInt(value, 16) / 255);
 export function pdfAnnotationColor(value: unknown) {
-  if (!Array.isArray(value) || value.some(item => typeof item !== 'number' || !Number.isFinite(item))) return undefined;
-  const colors = value.length === 1 ? [value[0], value[0], value[0]] : value.length === 4
-    ? value.slice(0, 3).map(item => 1 - Math.min(1, item + value[3])) : value;
+  if (!numbers(value)) return undefined;
+  const [gray = 0, , , black = 0] = value;
+  const colors = value.length === 1 ? [gray, gray, gray] : value.length === 4
+    ? value.slice(0, 3).map(item => 1 - Math.min(1, item + black)) : value;
   return colors.length === 3 ? '#' + colors.map(channel => Math.min(255, Math.max(0, Math.round(channel * 255))).toString(16).padStart(2, '0')).join('') : undefined;
 }
 
@@ -385,7 +387,7 @@ export function pdfAnnotationTools(view: OfficeView, target: PdfSelection, point
   const nativeInk=/\bTf\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+rg\b/u.exec(stringValue(annotation.defaultAppearance));
   const freeTextInk=pdfAnnotationColor(nativeInk?.slice(1).map(Number)) ?? color;
   const freeTextFill=pdfAnnotationColor(annotation.interiorColor) ?? '#ffffff';
-  const lineEnds = Array.isArray(annotation.lineEndings) ? annotation.lineEndings : [];
+  const lineEnds = isList(annotation.lineEndings) ? annotation.lineEndings : [];
   const iconName = stringValue(annotation.iconName) || 'Paperclip';
   const appearance = form(['编辑批注', 'Edit annotation'], 'paintbrush', [
     ...(canText ? [field('text', ['内容', 'Contents'], contents, 'textarea')] : []),

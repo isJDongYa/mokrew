@@ -1,3 +1,4 @@
+import { finite, isList, isObject, strings } from '@mokrew/contracts/field-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
@@ -10,6 +11,17 @@ export type PdfCleanCopyOptions = {
   signatureImpact?: 'invalidated';
   attachments: { id: string; names: string[]; streams: number }[];
 };
+
+export function isPdfCleanCopyOptions(value:unknown):value is PdfCleanCopyOptions {
+  if(!isObject(value)||!strings(value.metadataKeys)||typeof value.xmp!=='boolean'||!finite(value.revisions)
+      ||(value.signatureImpact!==undefined&&value.signatureImpact!=='invalidated'))return false;
+  if(value.scopes!==undefined&&(!isObject(value.scopes)||!Object.values(value.scopes).every(finite)))return false;
+  if(!isList(value.attachments))return false;
+  for(const file of value.attachments){
+    if(!isObject(file)||typeof file.id!=='string'||!strings(file.names)||!finite(file.streams))return false;
+  }
+  return true;
+}
 
 export type PdfCleanCopySelection = { metadataKeys: string[]; xmp: boolean; attachmentIds: string[]; scopes:string[] };
 

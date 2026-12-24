@@ -1,3 +1,4 @@
+import { numbers } from '@mokrew/contracts/field-values';
 import { renderPdfPageToCanvas } from '@mokrew/document/canvas/pdfCanvasDevice';
 
 type Field = Record<string, unknown>;
@@ -6,8 +7,14 @@ type Outline = { fill:string; path:string; matrix:DOMMatrix; index:number };
 type MixedPage = { paths:Outline[]; bounds:Box; raster:string; paper:{width:number;height:number} };
 const plans=new WeakMap<Blob,MixedPage>();
 const svgNamespace='http://www.w3.org/2000/svg';
-const tuple=(value:unknown):number[]=>Array.isArray(value) ? value : ArrayBuffer.isView(value)
-  ? Array.from(value as unknown as ArrayLike<number>) : [];
+function tuple(value:unknown):number[] {
+  if(numbers(value))return value;
+  if(value instanceof Uint8Array || value instanceof Uint8ClampedArray || value instanceof Int8Array
+      || value instanceof Uint16Array || value instanceof Int16Array || value instanceof Uint32Array
+      || value instanceof Int32Array || value instanceof Float32Array || value instanceof Float64Array)
+    return Array.from(value);
+  return [];
+}
 
 // Accept opaque, filled outlines outside of clips, soft masks and groups.
 // Bounds include the Bézier control polygon. Touching ink, an effect whose

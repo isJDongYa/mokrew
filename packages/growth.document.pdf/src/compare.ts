@@ -1,4 +1,5 @@
-import { finite, isBox, isGlyphAdvance, isList, isMatrix, isObject } from './pdfValues.js';
+import { finite, isList, isObject } from '@mokrew/contracts/field-values';
+import { isBox, isGlyphAdvance, isMatrix } from '@mokrew/contracts/pdf-values';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { record } from '@mokrew/contracts/schema';
 

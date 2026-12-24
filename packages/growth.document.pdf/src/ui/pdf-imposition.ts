@@ -1,3 +1,4 @@
+import { isList, isObject, stringFields } from '@mokrew/contracts/field-values';
 import {button,element,input} from '@mokrew/workbench/ui/elements';
 import { officeLabel, type Caption } from '@mokrew/workbench/ui/values';
 import type {Workbench} from '@mokrew/growth.web/ui/web';
@@ -71,9 +72,13 @@ export function pdfImposition(app:Workbench,settings:Settings,enabled:boolean,re
   const key=app.storage(':pdf-imposition');
   const presets=():Preset[]=>{
     try {
-      const data=JSON.parse(localStorage.getItem(key)??'[]');
-      return Array.isArray(data)?data.filter(item=>typeof item?.name==='string' &&
-        Object.keys(fields).every(k=>typeof item.values?.[k]==='string')):[];
+      const data:unknown=JSON.parse(localStorage.getItem(key)??'[]');
+      if(!isList(data))return [];
+      return data.filter((item):item is Preset=>{
+        if(!isObject(item)||typeof item.name!=='string')return false;
+        const values=item.values;
+        return stringFields(values)&&Object.keys(fields).every(k=>typeof values[k]==='string');
+      });
     }catch{return []}
   };
   const fill=(name='')=>{

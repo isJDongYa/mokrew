@@ -1,4 +1,5 @@
-import { isBox, isList, numbers } from '../../../pdfValues.js';
+import { isList, numbers } from '@mokrew/contracts/field-values';
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { isPdfCommand } from '../editing/pdfCommandInputs.js';
 import { readPdfSemanticAst } from './pdfSemanticAst.js';
 

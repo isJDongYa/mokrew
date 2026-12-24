@@ -1,4 +1,4 @@
-import { isList, isObject } from './pdfValues.js';
+import { isList, isObject } from '@mokrew/contracts/field-values';
 import { unchangedImageTile } from './engine/pdfRuntime/document/pdfImageImpact.js';
 import type { DocumentTarget,DocumentFields } from '@mokrew/contracts/document-engine';
 import { documentTarget } from '@mokrew/contracts/document-review';

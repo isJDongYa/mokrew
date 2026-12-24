@@ -1,3 +1,5 @@
+import { numbers } from '@mokrew/contracts/field-values';
+import { isBox } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import { stringValue } from '@mokrew/contracts/field-values';
@@ -12,7 +14,7 @@ type Entry={id:string;parent:string;page:Page;anchor:Box;box?:Box;open:boolean;n
 
 const svg='http://www.w3.org/2000/svg';
 function rect(value:unknown):Box|undefined {
-  if (Array.isArray(value) && value.length===4 && value.every(Number.isFinite) && value[2]>value[0] && value[3]>value[1]) return value as Box;
+  if (isBox(value) && value[2]>value[0] && value[3]>value[1]) return value;
 }
 
 export function pdfCommentPopups(app:Workbench,viewport:HTMLElement,signal:AbortSignal,
@@ -120,9 +122,10 @@ export function pdfCommentPopups(app:Workbench,viewport:HTMLElement,signal:Abort
       note.setAttribute('aria-label',label);
       const heading=element('div','pdf-popup-heading');
       const color=presentation.color;
-      if (Array.isArray(color) && color.every(Number.isFinite)) {
-        const channels=color.length===1 ? Array(3).fill(color[0]) : color.length===4
-          ? color.slice(0,3).map(channel=>(1-channel)*(1-color[3])) : color;
+      if (numbers(color)) {
+        const [gray=0,,,black=0]=color;
+        const channels=color.length===1 ? [gray,gray,gray] : color.length===4
+          ? color.slice(0,3).map(channel=>(1-channel)*(1-black)) : color;
         if (channels.length===3) heading.style.setProperty('--pdf-popup-color',`rgb(${channels.map(value=>value*255).join(' ')})`);
       }
       const content=element('div','pdf-popup-content',stringValue(presentation.contents));

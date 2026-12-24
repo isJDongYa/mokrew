@@ -1,3 +1,4 @@
+import { isList, isObject, stringFields } from '@mokrew/contracts/field-values';
 import {button,field,input} from '@mokrew/workbench/ui/elements';
 import type { OfficeTools } from '@mokrew/document/ui/office-ribbon';
 
@@ -11,10 +12,13 @@ const storage=(tools:OfficeTools)=>tools.app.storage(':pdf-watermark-styles');
 export function watermarkStyles(tools:OfficeTools):Style[] {
   try{
     const items:unknown=JSON.parse(localStorage.getItem(storage(tools))??'[]');
-    if(Array.isArray(items))return items.filter(item=>item&&typeof item.name==='string'&&item.name&&
-      (item.image===undefined||item.image&&['image/png','image/jpeg'].includes(item.image.mimeType)
-        &&typeof item.image.dataBase64==='string'&&item.image.dataBase64)&&
-      (item.image?imageKeys:textKeys).every(key=>typeof item.values?.[key]==='string'));
+    if(isList(items))return items.filter((item):item is Style=>{
+      if(!isObject(item)||typeof item.name!=='string'||!item.name)return false;
+      const {image,values}=item;
+      if(image!==undefined&&(!isObject(image)||(image.mimeType!=='image/png'&&image.mimeType!=='image/jpeg')
+        ||typeof image.dataBase64!=='string'||!image.dataBase64))return false;
+      return stringFields(values)&&(image?imageKeys:textKeys).every(key=>typeof values[key]==='string');
+    });
   }catch{ /* A malformed local preference must not prevent opening the editor. */ }
   return [];
 }

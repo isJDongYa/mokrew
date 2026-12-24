@@ -1,3 +1,4 @@
+import { numbers } from '@mokrew/contracts/field-values';
 import type { PdfSelection } from './pdf-selection.js';
 import { button, element, field, input } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -7,8 +8,10 @@ import type { Workbench } from '@mokrew/growth.web/ui/web';
 import {pdfEditableAnnotation} from './office-pdf-annotations.js';
 
 const asHex=(color:unknown,backup='#000000')=>{
-  const rgb=Array.isArray(color)&&color.length===1 ? [color[0],color[0],color[0]] : color;
-  return Array.isArray(rgb)&&rgb.length===3?'#'+rgb.map(x=>Math.round(Math.min(1,Math.max(0,x))*255).toString(16).padStart(2,'0')).join(''):backup;
+  if(!numbers(color))return backup;
+  const [gray=0]=color;
+  const rgb=color.length===1 ? [gray,gray,gray] : color;
+  return rgb.length===3?'#'+rgb.map(x=>Math.round(Math.min(1,Math.max(0,x))*255).toString(16).padStart(2,'0')).join(''):backup;
 };
 const channels=(value:string)=>[1,3,5].map(offset=>parseInt(value.slice(offset,offset+2),16)/255);
 

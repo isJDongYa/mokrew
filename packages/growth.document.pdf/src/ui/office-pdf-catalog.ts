@@ -1,3 +1,5 @@
+import { isList } from '@mokrew/contracts/field-values';
+import { isPair } from '@mokrew/contracts/pdf-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
 import { decodeBase64, officeLabel } from '@mokrew/workbench/ui/values';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -133,7 +135,7 @@ function matchesRequiredMediaFields(presentation: Fields, name: string): boolean
 
 function floatingMediaDimensions(floating: Fields): [number, number] | undefined {
   const size = floating.dimensions;
-  if (Array.isArray(size) && size.length===2 && size.every(value=>Number.isSafeInteger(value) && value>0)) return [size[0],size[1]];
+  if (isPair(size) && size.every(value=>Number.isSafeInteger(value) && value>0)) return [size[0],size[1]];
 }
 
 function moviePlayback(details: Fields): Fields {
@@ -434,7 +436,7 @@ export function showPdfSpecialAnnotations(app: Workbench, annotations: Fields[],
     const heading = element('header');
     heading.append(element('strong','',local('PDF 媒体','PDF media')),
       button(local('关闭','Close'),resetPlayback,'x'));
-    const names = Array.isArray(floating.titles) ? floating.titles : [];
+    const names = isList(floating.titles) ? floating.titles : [];
     for (let index=1;index<names.length;index+=2) {
       const locale=stringValue(names[index-1]).toLowerCase();
       if (locale && !app.language.toLowerCase().startsWith(locale)) continue;

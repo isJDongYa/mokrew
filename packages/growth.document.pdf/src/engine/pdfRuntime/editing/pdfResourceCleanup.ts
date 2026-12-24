@@ -1,4 +1,4 @@
-import { isList } from '../../../pdfValues.js';
+import { isList } from '@mokrew/contracts/field-values';
 import { decodePdfStreamDataWithDiagnostics } from '../filters/pdfFilters.js';
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
 import { applyPdfDocumentAstMutation, compilePdfDocumentAst, createPdfDocumentAst, materializePdfDocumentAst,

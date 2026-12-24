@@ -1,3 +1,4 @@
+import { finite, isObject } from '@mokrew/contracts/field-values';
 import type { Workbench } from '@mokrew/growth.web/ui/web';
 
 type Point = {x:number;y:number};
@@ -10,9 +11,9 @@ const key=(app:Workbench)=>app.storage(':pdf-geometry');
 
 export function pdfGeometryPreferences(app:Workbench):PdfGeometryPreferences {
   try {
-    const saved=JSON.parse(localStorage.getItem(key(app)) ?? 'null');
-    if (saved && (saved.unit==='pt' || saved.unit==='mm') && Number.isFinite(saved.tolerance) && Number.isFinite(saved.release)
-      && saved.tolerance>=0 && saved.release>=saved.tolerance && saved.release<=40) return saved;
+    const saved:unknown=JSON.parse(localStorage.getItem(key(app)) ?? 'null');
+    if (isObject(saved) && (saved.unit==='pt' || saved.unit==='mm') && finite(saved.tolerance) && finite(saved.release)
+      && saved.tolerance>=0 && saved.release>=saved.tolerance && saved.release<=40) return {unit:saved.unit,tolerance:saved.tolerance,release:saved.release};
   } catch { /* Reset invalid or obsolete saved settings. */ }
   return defaults;
 }

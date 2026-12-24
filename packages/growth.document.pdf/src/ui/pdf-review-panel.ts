@@ -113,7 +113,7 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     dialog.setAttribute('aria-label',caption);
     const heading=element('header');
     const key=stringValue(item.id);
-    const drafts=display.replyDrafts??=new Map();
+    const drafts=display.replyDrafts??=new Map<string,{author:string;text:string}>();
     const previous=drafts.get(key);
     const cancel=button(local('取消','Cancel'),()=>{drafts.delete(key);dialog.close()},'x');
     heading.append(element('strong','',caption),cancel);

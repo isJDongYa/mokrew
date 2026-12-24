@@ -1,3 +1,4 @@
+import { finite, isList, isObject, numbers } from '@mokrew/contracts/field-values';
 import { button, element, field, input, textButton } from '@mokrew/workbench/ui/elements';
 import { officeLabel } from '@mokrew/workbench/ui/values';
 import type { Fields } from '@mokrew/contracts/field-values';
@@ -109,12 +110,13 @@ export function openPdfFindReplace(app:Workbench, initial:string, signal:AbortSi
         const moved=Number(result.displaced),shift=Number(Number(result.maxShift).toFixed(3));
         impact.dataset.state='ready';
         const describe=(record:unknown)=>{
-          if(!record)return '∅';
-          const {font,text,origin}=record as {text:string;font:string;origin:number[]};
+          if(!isObject(record)||typeof record.font!=='string'||typeof record.text!=='string'||!numbers(record.origin))return '∅';
+          const {font,text,origin}=record;
           const label=text===' '?local('空格','space'):text;
           return label+' · '+font+' ('+origin.map(n=>Number(n.toFixed(2))).join(', ')+')';
         };
-        for(const value of (Array.isArray(result.changes)?result.changes:[])) {
+        for(const value of (isList(result.changes)?result.changes:[])) {
+          if(!isObject(value)||!finite(value.page))continue;
           listing.append(element('li','',local('第 '+value.page+' 页','Page '+value.page)+' · '+
             describe(value.before)+' → '+describe(value.after)));
         }

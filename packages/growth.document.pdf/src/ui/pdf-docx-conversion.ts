@@ -1,3 +1,4 @@
+import { isObject } from '@mokrew/contracts/field-values';
 import { downloadFile } from '@mokrew/workbench/ui/download';
 import { button, element, input, textButton } from '@mokrew/workbench/ui/elements';
 import { numeric, object, records, stringValue } from '@mokrew/contracts/field-values';
@@ -175,8 +176,8 @@ export function wordPdfImport(app:Workbench,workspace:string|undefined,path:stri
       if(!/\.pdf$/iu.test(file)||/^(?:[a-z]+:\/\/|\\\\|\/\/)/iu.test(file))
         throw new Error(t('请选择本地 PDF。','Choose a local PDF.'));
       const loadSource=(password?:string,live=signal)=>app.api<Source>('document.open',{workspace,path:file,editor:false,password},live,false,true);
-      const doc=await loadSource().catch(e=>{
-        if(e?.code!==pdfPasswordRequiredCode)throw e;
+      const doc=await loadSource().catch((e:unknown)=>{
+        if(!isObject(e)||e.code!==pdfPasswordRequiredCode)throw e;
         return requestDocumentPassword(app,name.textContent??file,pdfPasswordRequiredCode,loadSource,signal);
       });
       if(!doc){status.textContent=t('已取消解锁。','Unlock cancelled.');return}
