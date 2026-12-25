@@ -12,7 +12,7 @@ import { readAccountStatus } from '@mokrew/contracts/action-results';
 import { choice, nullable, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { accountPage } from '@mokrew/contracts/account';
 import type { AccountIssue, AccountProfile, AccountStatus } from '@mokrew/contracts/account';
-import { accountMethods, type Label } from '@mokrew/workbench/workbench-ui';
+import { accountMethods, accountPolicyLinks, type Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
@@ -21,7 +21,7 @@ const readAvatar = reader(nullable(shape({mime: choice('image/png', 'image/jpeg'
 
 const issues: Record<AccountIssue, Label> = {
   unavailable: 'accountUnavailable', denied: 'accountDenied', expired: 'accountExpired',
-  cancelled: 'accountCancelled', credentials: 'accountCredentials', revocation: 'accountRevocation',
+  cancelled: 'accountCancelled', credentials: 'accountCredentials', revocation: 'accountRevocation', policy: 'accountPolicyRequired',
 };
 
 export class AccountControl {
@@ -161,15 +161,20 @@ export class AccountControl {
         this.action('accountCopyLink', async () => { await navigator.clipboard.writeText(url); this.feedback = 'accountLinkCopied' }),
         this.action('accountCancel', () => this.request('account.cancel')));
     } else {
-      const login = this.action('accountLogin', () => this.begin(), true);
-      if (this.onboarding) {
-        login.textContent = this.app.tr('setupLogin');
-        login.setAttribute('aria-label', login.textContent);
-        login.append(icon('external-link'));
-      }
+      const login = this.action(this.onboarding ? 'setupLogin' : 'accountContinue', () => this.begin(), true);
+      login.append(icon('external-link'));
       actions.append(login);
     }
     center.replaceChildren(identity, actions);
+    if (!profile && status?.website) {
+      const policies = element('div', 'account-policy-links');
+      for (const { label, url } of accountPolicyLinks(status.website, this.app.language)) {
+        const link = this.link(label, url);
+        link.className = 'account-policy-link';
+        policies.append(link);
+      }
+      center.append(policies);
+    }
     const feedback = this.feedback ?? (status?.issue && issues[status.issue]);
     if (feedback) {
       const notice = element('p', 'account-feedback', this.app.tr(feedback));
@@ -177,7 +182,7 @@ export class AccountControl {
       center.append(notice);
     }
     if (focused) {
-      const controls = Array.from(actions.querySelectorAll<HTMLElement>('[data-account-action]:not(:disabled)'));
+      const controls = Array.from(center.querySelectorAll<HTMLElement>('[data-account-action]:not(:disabled)'));
       const previous = controls.find(control => control.dataset.accountAction === focused.dataset.accountAction);
       (previous ?? controls[0] ?? center).focus({ preventScroll: true });
     }
@@ -195,7 +200,7 @@ export class AccountControl {
       });
     }, undefined, primary ? 'primary-button' : 'flat-button');
     control.dataset.accountAction = label;
-    control.disabled = this.busy || label === 'accountLogin' && this.state?.state === 'authorizing';
+    control.disabled = this.busy || primary && this.state?.state === 'authorizing';
     return control;
   }
 

@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { AccountMethod } from '@mokrew/contracts/account';
+import { accountSiteOrigin, type AccountMethod } from '@mokrew/contracts/account';
 import { optionalField } from '@mokrew/contracts/field-values';
 import { list as listOf, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { RunningTree } from '@mokrew/tree/startup';
@@ -51,6 +51,10 @@ export const words = {
   account: ['墨伴账号', 'Mokrew account'],
   accountSignedOut: ['未登录', 'Signed out'],
   accountLogin: ['登录', 'Sign in'],
+  accountContinue: ['前往官网确认并登录', 'Review and sign in on the website'],
+  accountTerms: ['账号服务协议', 'Account Service Agreement'],
+  accountPrivacy: ['隐私政策', 'Privacy Policy'],
+  accountPolicyRequired: ['请重新登录，在官网确认最新的账号服务协议和隐私政策。', 'Sign in again to review the current Account Service Agreement and Privacy Policy.'],
   accountWaiting: ['等待网页确认', 'Waiting for website approval'],
   accountOpenApproval: ['打开授权网页', 'Open authorization page'],
   accountCopyLink: ['复制授权链接', 'Copy authorization link'],
@@ -58,7 +62,7 @@ export const words = {
   accountCode: ['授权码', 'Authorization code'],
   accountEmailCode: ['邮箱验证码', 'Email code'],
   accountSmsCode: ['短信验证码', 'SMS code'],
-  accountCheckCode: ['请在官网核对授权码，然后确认登录。', 'Match this code on the website and confirm sign-in.'],
+  accountCheckCode: ['请在官网确认协议、核对授权码并授权登录。', 'Review the policies, match the code and approve sign-in on the website.'],
   accountCancel: ['取消授权', 'Cancel authorization'],
   accountManage: ['管理账号', 'Manage account'],
   accountLogout: ['退出登录', 'Sign out'],
@@ -287,7 +291,7 @@ export const words = {
   setupLanguageHint: ['选择后立即预览。之后可以在「设置」中更改。', 'Preview your choice now. You can change it later in Settings.'],
   setupAccountStep: ['账号', 'Account'],
   setupAccountHint: ['在浏览器中登录或注册，也可以稍后在账号菜单中登录。', 'Sign in or register in your browser, or sign in later from the account menu.'],
-  setupLogin: ['登录或注册', 'Sign in or register'],
+  setupLogin: ['前往官网确认并登录或注册', 'Review and sign in or register on the website'],
   setupTheme: ['选择外观', 'Choose your theme'],
   setupThemeHint: ['选择喜欢的配色，或让墨伴随系统切换深浅模式。', 'Pick a look or let Mokrew follow your system appearance.'],
   setupModel: ['配置模型', 'Set up a model'],
@@ -649,6 +653,15 @@ export const words = {
   configured: ['已配置', 'Configured'],
 } as const;
 export type Label = keyof typeof words;
+export function accountPolicyLinks(website: string, language: Language): { label: Label; url: string }[] {
+  const origin = accountSiteOrigin(website);
+  const lang = language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+  return [
+    { label: 'accountTerms', url: origin + '/terms?lang=' + lang },
+    { label: 'accountPrivacy', url: origin + '/privacy?lang=' + lang },
+  ];
+}
+
 export function accountMethods(methods: readonly AccountMethod[], tr: (key: Label) => string): string {
   const labels: Record<AccountMethod, string> = { email: tr('accountEmailCode'), phone: tr('accountSmsCode'), github: 'GitHub', google: 'Google' };
   return methods.map(method => labels[method]).join(' · ');

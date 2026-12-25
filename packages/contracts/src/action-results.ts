@@ -46,7 +46,7 @@ export const isAccountProfile = shape<NonNullable<AccountStatus['profile']>>({ i
 export const isAccountStatus = shape<AccountStatus>({
   state: choice('signed-out', 'authorizing', 'signed-in', 'offline'), website: text, profile: optional(isAccountProfile),
   authorization: optional(shape({ methods: isAccountMethods, code: text, url: text, browserUrl: text, expiresAt: finite })),
-  issue: optional(choice('unavailable', 'denied', 'expired', 'cancelled', 'credentials', 'revocation')),
+  issue: optional(choice('unavailable', 'denied', 'expired', 'cancelled', 'credentials', 'revocation', 'policy')),
 });
 export const readAccountStatus = reader(isAccountStatus, '账号状态');
 export const isWorkspace = shape<Workspace>({ id: text, name: text, path: stringField, restoredFrom: stringField });

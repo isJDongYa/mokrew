@@ -13,13 +13,14 @@ import { execFile } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { accountPage } from '@mokrew/contracts/account';
 import type { AccountStatus } from '@mokrew/contracts/account';
-import { accountMethods, say } from '@mokrew/workbench/workbench-ui';
+import { accountMethods, accountPolicyLinks, say } from '@mokrew/workbench/workbench-ui';
 import type { Client } from '@mokrew/tree/transport';
 import type { Result } from './conversation.js';
 import { safeTerminal } from './conversation.js';
 
 export function accountLabel(state?: AccountStatus): string {
   if (!state) return '不可用';
+  if (state.issue === 'policy') return say('zh-CN', 'accountPolicyRequired');
   if (state.profile) return state.profile.name + ' (' + state.profile.id + ')' + (state.state === 'offline' ? ' · 离线' : '');
   return state.state === 'authorizing' ? '正在等待网页授权' : '未登录';
 }
@@ -41,7 +42,10 @@ export async function signIn(client: Client, browser: boolean, signal: AbortSign
     const direct = accountPage(pending.browserUrl, state.website, '/activate');
     const methods = accountMethods(pending.methods, key => say('zh-CN', key));
     if (methods) process.stderr.write(methods + '\n');
-    process.stderr.write(safeTerminal('请打开 ' + url.href + '，核对授权码 ' + pending.code
+    for (const { label, url } of accountPolicyLinks(state.website, 'zh-CN')) {
+      process.stderr.write(safeTerminal(say('zh-CN', label) + '  ' + url + '\n'));
+    }
+    process.stderr.write(safeTerminal('请打开 ' + url.href + '，确认协议并核对授权码 ' + pending.code
       + '\n正在等待网页确认。也可从另一台设备打开该地址。\n'));
     if (browser && process.stderr.isTTY) openBrowser(direct, signal);
     while (state.state === 'authorizing' && (state.authorization?.code ?? pending.code) === pending.code) {
@@ -51,6 +55,7 @@ export async function signIn(client: Client, browser: boolean, signal: AbortSign
   }
   if (state.profile) return { data: state, text: '墨伴账号  ' + accountLabel(state) };
   const notice = {
+    policy: say('zh-CN', 'accountPolicyRequired'),
     denied: '已拒绝授权。', expired: '授权已过期，请重新运行 mokrew login。',
     cancelled: '登录已取消。', unavailable: '目前无法连接墨伴官网，请稍后重试。',
     credentials: '无法保存登录凭据，请检查数据目录权限后重试。', revocation: '请在官网撤销旧设备授权后重试。',

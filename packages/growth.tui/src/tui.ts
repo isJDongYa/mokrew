@@ -48,7 +48,7 @@ import { ApprovalPanel } from './approval-panel.js';
 import { QuestionPanel } from './question-panel.js';
 import { QuestionForms } from '@mokrew/workbench/question-ui';
 import { pendingQuestions } from '@mokrew/contracts/questions';
-import { accountMethods, say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
+import { accountMethods, accountPolicyLinks, say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import { palettes } from '@mokrew/workbench/theme/theme';
 import { ConversationBody, clean, goalTone } from './conversation.js';
@@ -1198,11 +1198,13 @@ class Tui {
       const state = this.accountState() ?? next;
       const auth = state.authorization;
       if (!auth || state.state !== 'authorizing') return textRows([state.profile?.name ?? this.tr(
+        state.issue === 'policy' ? 'accountPolicyRequired' :
         state.issue === 'denied' ? 'accountDenied' : state.issue === 'expired' ? 'accountExpired' :
           state.issue === 'cancelled' ? 'accountCancelled' : 'accountUnavailable')]);
       const link = accountPage(auth.url, state.website, '/activate').href;
       const methods = accountMethods(auth.methods, key => this.tr(key));
-      return [...textRows([methods, this.tr('accountCheckCode'), link, this.tr('accountCode') + '  ' + auth.code].filter(Boolean)),
+      const policies = accountPolicyLinks(state.website, this.language()).map(({ label, url }) => this.tr(label) + '  ' + url);
+      return [...textRows([methods, this.tr('accountCheckCode'), link, this.tr('accountCode') + '  ' + auth.code, ...policies].filter(Boolean)),
         { id: 'copy-link', label: this.tr('accountCopyLink'), close: false, use: () => this.copyText(link) },
         { id: 'cancel', label: this.tr('accountCancel'), use: () => this.accountAction('cancel') }];
     });
@@ -1227,7 +1229,8 @@ class Tui {
     ];
     if (this.accountClient) {
       if (state?.profile) choices.push({ id: 'logout', label: this.tr('accountLogout') + ' · ' + state.profile.name, use: () => this.signOut() });
-      else choices.push({ id: 'login', label: this.tr(state?.authorization ? 'accountWaiting' : 'accountLogin'), use: () => this.accountAction('login') });
+      else choices.push({ id: 'login', label: this.tr(state?.issue === 'policy' ? 'accountPolicyRequired'
+        : state?.authorization ? 'accountWaiting' : 'accountLogin'), use: () => this.accountAction('login') });
     }
     if (this.ssh) {
       choices.push({ id: 'connect', label: this.tr('sshConnect'), use: () => this.commandPanel('connect ') });

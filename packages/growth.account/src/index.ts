@@ -129,6 +129,7 @@ export class Account implements AccountEvents {
           signal.throwIfAborted();
           if (error instanceof AccountStorageError) { issue = 'credentials'; break }
           const code = error instanceof AccountServiceError ? error.code : undefined;
+          if (code === 'policy_required') { issue = 'policy'; break }
           if (code === 'access_denied') { issue = 'denied'; break }
           if (code === 'expired_token' || code === 'invalid_grant') break;
           if (code === 'slow_down') interval = Math.max(interval + 5000, error instanceof AccountServiceError ? error.interval ?? 0 : 0);
@@ -263,7 +264,9 @@ export class Account implements AccountEvents {
       this.schedule();
     } catch (error) {
       if (signal.aborted) return this.snapshot();
-      if (error instanceof AccountServiceError && ['invalid_grant', 'invalid_token'].includes(error.code)) {
+      if (error instanceof AccountServiceError && error.code === 'policy_required') {
+        this.discard(account, 'policy');
+      } else if (error instanceof AccountServiceError && ['invalid_grant', 'invalid_token'].includes(error.code)) {
         this.discard(account, 'expired');
       } else {
         this.offline = true;

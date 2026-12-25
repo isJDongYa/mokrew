@@ -41,7 +41,7 @@ export interface AccountAuthorization {
   expiresAt: number;
 }
 
-export type AccountIssue = 'unavailable' | 'denied' | 'expired' | 'cancelled' | 'credentials' | 'revocation';
+export type AccountIssue = 'unavailable' | 'denied' | 'expired' | 'cancelled' | 'credentials' | 'revocation' | 'policy';
 
 export interface AccountStatus {
   state: 'signed-out' | 'authorizing' | 'signed-in' | 'offline';

@@ -119,6 +119,7 @@ export class AccountService {
   private async tokens(fields: Record<string, string>, signal: AbortSignal): Promise<AccountTokens> {
     const began = Date.now();
     const reply = await this.post('/api/oauth/token', fields, signal);
+    if (reply.policy_confirmed !== true) throw new AccountServiceError('policy_required');
     if (reply.token_type !== 'Bearer') throw new AccountServiceError('invalid_response');
     return {
       access: stringMatching(reply.access_token, tokenPattern), refresh: stringMatching(reply.refresh_token, tokenPattern),

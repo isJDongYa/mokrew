@@ -24,12 +24,14 @@ import { promisify } from 'node:util';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 import { accountSiteOrigin, canonicalAccountOrigin } from '../dist/tree/node_modules/@mokrew/contracts/dist/account.js';
 import { Account } from '../dist/tree/node_modules/@mokrew/growth.account/dist/index.js';
+import { AccountService } from '../dist/tree/node_modules/@mokrew/growth.account/dist/service.js';
+import { accountPolicyLinks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench-ui.js';
 import { stageLocalLaunchers } from '../scripts/local-launchers.mjs';
 
 const run = promisify(execFile);
 const id = 'MOKREW_ABCD-2345';
 const avatar = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAABklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==', 'base64');
-const expires = { token_type: 'Bearer', expires_in: 900 };
+const expires = { policy_confirmed: true, token_type: 'Bearer', expires_in: 900 };
 const token = () => randomBytes(32).toString('base64url');
 
 test('all launchers use the canonical site and saved credentials stay bound to their origin', async t => {
@@ -58,6 +60,32 @@ test('all launchers use the canonical site and saved credentials stay bound to t
     const other = new Account(store, { get: () => assert.fail('cross-origin credential read') }, { origin });
     assert.equal(other.snapshot().state, 'signed-out');
     other.close();
+  }
+});
+
+test('policy links are localized and never accept origins with credentials or injected paths', () => {
+  for (const [locale, expected] of [['zh-CN','zh-CN'], ['en-US','en'], ['de','en']]) {
+    assert.deepEqual(accountPolicyLinks('https://mokrew.com', locale).map(item => item.url),
+      ['https://mokrew.com/terms?lang=' + expected, 'https://mokrew.com/privacy?lang=' + expected]);
+  }
+  assert.throws(() => accountPolicyLinks('https://user@mokrew.com', 'en'));
+  assert.throws(() => accountPolicyLinks('https://mokrew.com/other', 'en'));
+});
+
+test('a missing or expired confirmation requires a new sign-in without retaining an offline profile', async t => {
+  for (const reply of [() => Response.json({ error: 'policy_required' }, { status: 403 }),
+    () => Response.json({ token_type: 'Bearer', expires_in: 900, access_token: token(), refresh_token: token() })]) {
+    const service = new AccountService(canonicalAccountOrigin, { request: async () => reply() });
+    const data = { account: { origin: service.origin, credential: 'test-id', profile: { id, name: 'Old login' } } };
+    const removed = [];
+    const account = new Account({ read: () => data, write: update => update(data) },
+      { get: token, remove: value => removed.push(value), put: () => assert.fail('unconfirmed refresh saved') }, service);
+    t.after(() => account.close());
+    const result = await account.refresh();
+    assert.deepEqual(result, { state: 'signed-out', website: service.origin, issue: 'policy' });
+    assert.deepEqual(removed, ['test-id']);
+    assert.equal(data.account, undefined);
+    await assert.rejects(service.poll(token(), new AbortController().signal), { code: 'policy_required' });
   }
 });
 
@@ -153,6 +181,9 @@ test('the local runtime shares one encrypted device credential across CLI and GU
     return instructions.includes('ABCD-2345');
   }, 'CLI printed the authorization code');
   assert.match(instructions, /\/activate/u);
+  assert.ok(instructions.includes(origin + '/terms?lang=zh-CN'));
+  assert.ok(instructions.includes(origin + '/privacy?lang=zh-CN'));
+  assert.match(instructions, /确认协议/u);
   assert.match(instructions, /邮箱验证码 · GitHub · Google/u);
   assert.doesNotMatch(instructions, /短信/u);
   assert.doesNotMatch(instructions, new RegExp(device));
@@ -203,6 +234,8 @@ test('the local runtime shares one encrypted device credential across CLI and GU
     terminal.write(':login\r');
     await screen.wait(frame => frame.includes('ABCD-2345') && frame.includes('/activate'), 'TUI displays local device instructions');
     assert.ok(!screen.text().includes(device));
+    assert.ok(screen.text().includes('/terms?lang=zh-CN'));
+    assert.ok(screen.text().includes('/privacy?lang=zh-CN'));
     approved = true;
     await screen.wait(frame => frame.includes('Shared account'), 'TUI observes sign-in');
     terminal.write('\x1b');
