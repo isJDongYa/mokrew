@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawn as spawnTerminal } from 'node-pty';
+import { terminalWidthFixture } from './terminal-width-fixture.mjs';
 import { tuiScreen } from './tui-screen.mjs';
 import { checkDockLayout } from './check-dock-layout.mjs';
 import { verifyPlatformContents } from './package-runtime.mjs';
@@ -210,19 +211,15 @@ async function checkWorkspaceTypography(evaluate, request) {
     await request('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   };
   const focusTerminal = () => run(() => document.querySelector('.terminal-pane .xterm-helper-textarea').focus());
-  // Keep the command line short even in a narrow ConPTY. Send both rows in
-  // one write from a UTF-8 fixture, independent of shell quoting and prompts.
   const measureColumns = async (mixed, latin, description) => {
-    const file = 'width.cjs';
-    const output = '\r\n' + mixed + '|\r\n' + latin + '|\r\n';
-    writeFileSync(join(env.MOKREW_DEFAULT_WORKSPACE_DIR, file), 'process.stdout.write(' + JSON.stringify(output) + ');\n');
+    const { file, rows, done } = terminalWidthFixture(env.MOKREW_DEFAULT_WORKSPACE_DIR, mixed, latin);
     await focusTerminal();
     await request('Input.insertText', { text: 'node ' + file });
     await enter();
-    return waitFor(async () => {
+    const measured = await waitFor(async () => {
       const { columns, samples } = await evaluate(`(() => {
         const rows = [...document.querySelectorAll('.terminal-pane .xterm-rows > div')];
-        const columns = ${JSON.stringify([mixed + '|', latin + '|'])}.map(text => {
+        const columns = ${JSON.stringify(rows)}.map(text => {
           const row = rows.find(row => row.textContent.trim() === text);
           if (!row) return null;
           const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
@@ -236,13 +233,17 @@ async function checkWorkspaceTypography(evaluate, request) {
           }
           return null;
         });
-        const samples = rows.map(row => row.textContent.trim()).filter(line => line.startsWith(${JSON.stringify(mixed[0])}) || line.includes('|')).slice(-5);
+        const samples = rows.map(row => row.textContent.trim()).filter(Boolean).slice(0, 6);
         return { columns, samples };
       })()`);
       assert.ok(columns.every(Number.isFinite), JSON.stringify({ columns, samples }));
       assert.ok(Math.abs(columns[0] - columns[1]) < 1, JSON.stringify(columns));
       return columns;
     }, description);
+    await enter();
+    await waitFor(() => evaluate(`[...document.querySelectorAll('.terminal-pane .xterm-rows > div')]
+      .some(row => row.textContent.trim() === ${JSON.stringify(done)})`), '终端完成列宽测量');
+    return measured;
   };
   const originalColumns = await measureColumns('A中文B', 'ABCDEF', '默认字号下中英占用相同列宽');
   await request('Input.insertText', { text: 'echo mokrew-typography-input' });

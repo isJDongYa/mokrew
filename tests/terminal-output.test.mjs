@@ -9,11 +9,12 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { spawn } from 'node-pty';
+import { terminalWidthFixture } from '../scripts/terminal-width-fixture.mjs';
 import { tuiScreen } from '../scripts/tui-screen.mjs';
 
 // Verify the full-width characters in the PTY itself, before measuring the
@@ -21,13 +22,12 @@ import { tuiScreen } from '../scripts/tui-screen.mjs';
 test('native terminal preserves mixed Chinese and ASCII rows and their cell positions', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'mokrew-width-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5 }));
-  const output = '\r\nA中文B|\r\nABCDEF|\r\n';
-  writeFileSync(join(cwd, 'width.cjs'), 'process.stdout.write(' + JSON.stringify(output) + ');\nprocess.stdin.resume();\n');
-  const shells = [['Node', process.execPath, ['width.cjs']]];
+  const { file: fixture, rows, done } = terminalWidthFixture(cwd, 'A中文B', 'ABCDEF');
+  const shells = [['Node', process.execPath, [fixture]]];
   if (process.platform === 'win32') {
-    shells.push(['CMD', 'cmd.exe', ['/d', '/c', 'chcp 65001 >nul && node width.cjs']]);
+    shells.push(['CMD', 'cmd.exe', ['/d', '/c', 'chcp 65001 >nul && node ' + fixture]]);
     shells.push(['PowerShell', 'powershell.exe', ['-NoProfile', '-Command',
-      '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); node width.cjs']]);
+      '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); node ' + fixture]]);
   }
   for (const [name, file, args] of shells) {
     await t.test(name, async () => {
@@ -36,13 +36,15 @@ test('native terminal preserves mixed Chinese and ASCII rows and their cell posi
       let raw = '';
       pty.onData(data => { raw += data });
       try {
-        await screen.wait(text => text.includes('ABCDEF|'), 'Missing ASCII reference');
+        await screen.wait(text => text.includes(rows[1]), 'Missing ASCII reference');
         const lines = screen.lines();
-        for (const text of ['A中文B|', 'ABCDEF|']) {
+        for (const text of rows) {
           const row = lines.indexOf(text);
           assert.ok(row >= 0, JSON.stringify({ raw, lines }));
           assert.equal(screen.cell(6, row)?.getChars(), '|');
         }
+        pty.write('\r');
+        await screen.wait(text => text.includes(done), 'Terminal producer did not finish');
       } finally {
         screen.dispose();
         pty.kill();
