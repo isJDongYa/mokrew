@@ -28,4 +28,4 @@
 
 ## 维护双语指南
 
-`docs/en/README.md` 和 `docs/zh-CN/README.md` 定义章节顺序。发布双语版本时，对齐两个目录的路径和各章的小节顺序。章节之间使用相对 Markdown 链接。英文截图放在 `docs/assets/screenshots/en/`，中文截图放在 `docs/assets/screenshots/zh-CN/`。逐一核对界面、对话和文件内容的语言。官网从这两份目录生成导航和正文。
+`docs/0.1.0/en/README.md` 和 `docs/0.1.0/zh-CN/README.md` 定义章节顺序。发布双语版本时，对齐两个目录的路径和各章的小节顺序。章节之间使用相对 Markdown 链接。英文截图放在 `docs/0.1.0/assets/screenshots/en/`，中文截图放在 `docs/0.1.0/assets/screenshots/zh-CN/`。逐一核对界面、对话和文件内容的语言。官网从这两份目录生成导航和正文。

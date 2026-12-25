@@ -1,6 +1,6 @@
 # Mokrew user guide
 
-**English** · [简体中文](../zh-CN/README.md) · [Mokrew](../../README.md)
+**English** · [简体中文](../zh-CN/README.md) · [Mokrew](../../../README.md) · [0.1.0 Release notes](release.md)
 
 > [!WARNING]
 > **Back up your original files and related data before using Mokrew to prevent data loss.**

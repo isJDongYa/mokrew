@@ -342,4 +342,28 @@ jobs:
             echo "::error::The release tag moved during the build."
             exit 1
           fi
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${packages[@]}" SHA256SUMS
+          article="https://mokrew.com/releases/$version"
+          # The opening paragraph of each tagged article is the GitHub summary.
+          summary() {
+            gh api "repos/$GITHUB_REPOSITORY/contents/docs/$version/$1/release.md?ref=$RELEASE_COMMIT" \
+              --header 'Accept: application/vnd.github.raw+json' |
+              awk 'BEGIN { RS="" } NR==2 { print } END { if (NR<2) exit 1 }'
+          }
+          english=$(summary en)
+          chinese=$(summary zh-CN)
+          cat > "$RUNNER_TEMP/release.md" <<EOF
+          $english
+
+          [Release notes and downloads]($article?lang=en)
+
+          <details>
+          <summary>简体中文</summary>
+
+          $chinese
+
+          [发布说明和下载]($article?lang=zh-CN)
+
+          </details>
+          EOF
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Mokrew $version" --notes-file "$RUNNER_TEMP/release.md" "${packages[@]}" SHA256SUMS
