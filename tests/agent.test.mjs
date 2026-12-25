@@ -46,6 +46,10 @@ async function runtimeLockPort() {
   return lockPort;
 }
 
+// A single scenario can launch over 60 independent CLI processes. Allow for
+// cumulative cold starts on hosted runners while bounding each command below.
+const cliSequence = { timeout: 4 * 60_000 };
+
 function makeCli(env) {
   const launcher = 'dist/tree/cli.js';
   const options = { env, timeout: 18_000 };
@@ -1917,7 +1921,7 @@ test('CLI stops waiting if the original goal is removed or paused', async () => 
   }
 });
 
-test('CLI queue shares live receipts with the composer and preserves cancelled, edited and recovered requests', { timeout: 60_000 }, async t => {
+test('CLI queue shares live receipts with the composer and preserves cancelled, edited and recovered requests', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-queue-'));
   const data = join(folder, 'data');
   let host = await Host.open(data);
@@ -2030,7 +2034,7 @@ test('paused user queues validate files before editing and restore composer draf
   assert.equal((await read()).queue.length, 0);
 });
 
-test('CLI sysprompt selects a home draft prompt, binds it on send and keeps existing sessions read-only', { timeout: 60_000 }, async t => {
+test('CLI sysprompt selects a home draft prompt, binds it on send and keeps existing sessions read-only', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-prompts-'));
   const host = await Host.open(join(folder, 'data'));
   t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
@@ -2132,7 +2136,7 @@ test('CLI sysprompt selects a home draft prompt, binds it on send and keeps exis
   await assert.rejects(command('sp', 'show'), /不可用.*校对助手/u);
 });
 
-test('CLI goal set and unset only change the draft marker and preserve its text and references', { timeout: 45_000 }, async t => {
+test('CLI goal set and unset only change the draft marker and preserve its text and references', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-marker-'));
   const host = await Host.open(join(folder, 'data'));
   t.after(async () => { await host.close(); rmSync(folder, { recursive: true, force: true }) });
@@ -2182,7 +2186,7 @@ test('CLI goal set and unset only change the draft marker and preserve its text 
   assert.equal((await command('goal', 'show')), null);
 });
 
-test('CLI starts a goal from home, waits across checking and continuation, and reports tool results', { timeout: 45_000 }, async t => {
+test('CLI starts a goal from home, waits across checking and continuation, and reports tool results', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-goal-'));
   const host = await Host.open(join(folder, 'data'));
   const release = Promise.withResolvers();
@@ -2285,7 +2289,7 @@ test('CLI help pairs full commands with working shortcuts and leaves literal arg
   assert.equal(findCommand(['ans']), undefined);
 });
 
-test('CLI que and ans aliases share question numbers, interactive answers and JSON input with long commands', { timeout: 45_000 }, async t => {
+test('CLI que and ans aliases share question numbers, interactive answers and JSON input with long commands', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-questions-'));
   const host = await Host.open(join(folder, 'data'));
   t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
@@ -2321,7 +2325,7 @@ test('CLI que and ans aliases share question numbers, interactive answers and JS
   assert.match(replies[1], /Question 3.*Third answer/u);
 });
 
-test('CLI refreshes one transient line in a narrow terminal and leaves the reply and completion clock', { timeout: 40_000 }, async t => {
+test('CLI refreshes one transient line in a narrow terminal and leaves the reply and completion clock', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-status-'));
   const host = await Host.open(join(folder, 'data'));
   const resume = Promise.withResolvers();
@@ -2369,7 +2373,7 @@ test('CLI refreshes one transient line in a narrow terminal and leaves the reply
   assert.match(detail.tools[0].output, /hidden-result/u);
 });
 
-test('interactive CLI reviews approvals in place, resumes replies and preserves script mode', { timeout: 90_000 }, async t => {
+test('interactive CLI reviews approvals in place, resumes replies and preserves script mode', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-prompt-'));
   const project = join(folder, 'reports');
   mkdirSync(project);
@@ -2462,7 +2466,7 @@ test('interactive CLI reviews approvals in place, resumes replies and preserves 
   assert.equal((await command('session', 'status')).queued, 0);
 });
 
-test('CLI handles an agent terminal connection as an approval in its owning conversation', { timeout: 45_000 }, async t => {
+test('CLI handles an agent terminal connection as an approval in its owning conversation', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-terminal-approval-'));
   const host = await Host.open(join(folder, 'data'));
   const { runtime } = host;
@@ -2491,7 +2495,7 @@ test('CLI handles an agent terminal connection as an approval in its owning conv
   assert.deepEqual(await command('ap', 'pend'), []);
 });
 
-test('standalone CLI saves input, detaches from a live reply and waits again', { timeout: 45_000 }, async t => {
+test('standalone CLI saves input, detaches from a live reply and waits again', cliSequence, async t => {
   const started = Promise.withResolvers();
   const proceed = Promise.withResolvers();
   t.after(() => proceed.resolve());
@@ -3866,7 +3870,7 @@ test('separate Trees verify both identities, accept only agreed Peer operations,
   } finally { await Promise.all([first.close(), second.close()]) }
 });
 
-test('CLI uses numbered workspace, session and model selections and limits approvals to the current session', { timeout: 65_000 }, async t => {
+test('CLI uses numbered workspace, session and model selections and limits approvals to the current session', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-command-'));
   const project = join(folder, 'Local project');
   mkdirSync(project);
@@ -3999,7 +4003,7 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   await assert.rejects(command('ss', 'use', sent.sessionId), /未找到会话/);
 });
 
-test('CLI follows a full conversation across provider test, edit, steer, search, queue and archive preview', { timeout: 80_000 }, async t => {
+test('CLI follows a full conversation across provider test, edit, steer, search, queue and archive preview', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-session-cli-'));
   const host = await Host.open(join(folder, 'data'));
   const { runtime } = host;
@@ -4062,7 +4066,7 @@ test('CLI follows a full conversation across provider test, edit, steer, search,
   assert.equal((await command('arc', 'ls'))[0].id, empty.id);
 });
 
-test('CLI archives sessions and resolves archive actions using the last displayed numbers across workspaces', { timeout: 35_000 }, async t => {
+test('CLI archives sessions and resolves archive actions using the last displayed numbers across workspaces', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-archive-'));
   const project = join(folder, 'project');
   mkdirSync(project);

@@ -527,18 +527,28 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
     await evaluate('document.querySelector("[data-rail-view=browser]").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector(".browser-address input"))'), '桌面打开原生浏览器 Dock');
     const activeTab = '.browser-tab[data-active=true]';
-    const closeTab = async (selector, description) => {
+    const closeTab = async (selector, description, { background = false } = {}) => {
       await request('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
-      const point = await evaluate('(() => {'
-        + ' const close = document.querySelector(' + JSON.stringify(selector + ' .tab-close') + ');'
-        + ' if (!close) return null;'
-        + ' const bounds = close.getBoundingClientRect();'
-        + ' const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;'
-        + ' return { x, y, visible: Number(getComputedStyle(close).opacity) > 0'
-        + ' && close.contains(document.elementFromPoint(x, y)) };'
-        + ' })()');
-      assert.ok(point?.visible, description);
-      const { x, y } = point;
+      // A late resize can reveal the active tab again on a narrow strip. Only
+      // scroll to background tabs. New active tabs must be visible on their own.
+      const locate = () => evaluate(`(() => {
+        const tab = document.querySelector(${JSON.stringify(selector)});
+        const close = tab?.querySelector('.tab-close:enabled');
+        if (!close || tab.matches(':hover') || Number(getComputedStyle(close).opacity) === 0) return null;
+        if (${background} && tab.dataset.active !== 'false') return null;
+        const bounds = close.getBoundingClientRect();
+        const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+        if (close.contains(document.elementFromPoint(x, y))) return { x, y };
+        if (${background}) tab.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        return null;
+      })()`);
+      let previous;
+      const { x, y } = await waitFor(async () => {
+        const point = await locate();
+        const stable = point && point.x === previous?.x && point.y === previous?.y;
+        previous = point;
+        return stable && point;
+      }, description);
       await request('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
       await request('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
     };
@@ -564,9 +574,7 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
     await openTab(2);
     const foregroundTab = await evaluate('document.querySelector(".browser-tab[data-active=true]").dataset.pageId');
     const backgroundSelector = '.browser-tab[data-page-id="' + backgroundTab + '"]';
-    await evaluate('document.querySelector(' + JSON.stringify(backgroundSelector)
-      + ').scrollIntoView({block:"nearest",inline:"nearest"})');
-    await closeTab(backgroundSelector, '未选中的标签无需悬停即可关闭');
+    await closeTab(backgroundSelector, '未选中的标签无需悬停即可关闭', { background: true });
     await waitFor(() => evaluate('document.querySelectorAll(".browser-tab").length === 1'
       + ' && document.querySelector(".browser-tab[data-active=true]")?.dataset.pageId === ' + JSON.stringify(foregroundTab)),
       '关闭未选中的标签保留当前标签');
