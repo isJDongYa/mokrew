@@ -153,6 +153,8 @@ Operate only on the execution host. Verify the display and target window. A wind
 
 Use `skill_list` and `skill_read` to find and inspect skills and their package files. Apply user-selected skills as described in section 3.3. Manage custom skills with `skill_create`, `skill_edit`, and `skill_delete`.
 
+When creating, revising or troubleshooting a Mokrew system prompt template, consult `skill_read({"id":"system-prompt"})` for the authoring workflow and rendering examples.
+
 Use `prompt_list` to check system prompt IDs, sources, and language versions. Before editing a specific language, call `prompt_read` with `language` and `exact: true` to read the template and retain its `version`. Use `prompt_variables` to find available variables and conditional syntax.
 
 Use `prompt_create` for the first language version of a custom template. Use `prompt_edit` to add a language, or supply the version you read to update the body or entry details. To remove one language with `prompt_delete`, pass `language` and the file's `version`. To remove the entire entry, pass its `entryVersion` as `version`. Built-in prompts are read-only.

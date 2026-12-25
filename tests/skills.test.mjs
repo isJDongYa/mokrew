@@ -179,3 +179,65 @@ test('the bundled growth skill supplies installable process and browser examples
     assert.equal((await script()).status, 404);
   } finally { await host.close() }
 });
+
+test('the bundled system-prompt skill creates bilingual templates that render against the session workspace', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-system-prompt-skill-')));
+  const original = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+  process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(root, 'default');
+  const runtime = new RunningTree(join(root, 'state'));
+  t.after(async () => {
+    await runtime.close();
+    if (original === undefined) delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
+    else process.env.MOKREW_DEFAULT_WORKSPACE_DIR = original;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const guides = await readBundledSkill(runtime, 'system-prompt');
+  const tool = (name, input = {}) => runtime.dispatch('tool.invoke', { name, input });
+  await assert.rejects(tool('skill_edit', { id: 'system-prompt', body: 'overwrite' }), /只读/u);
+  const variables = (await tool('prompt_variables')).value;
+  const rendering = guides.get('rendering.md');
+  for (const { name } of variables) assert.ok(rendering.includes('{{ ' + name + ' }}'), name);
+
+  const metadata = JSON.parse(guides.get('library.md').match(/```json\n(.*?)\n```/su)[1]);
+  const { id } = metadata;
+  const example = language => guides.get('examples/PROMPT.' + language + '.md');
+  const read = language => tool('prompt_read', { id, language, exact: true });
+  const created = await tool('prompt_create', { ...metadata, body: example(metadata.language) });
+  assert.equal(created.value.source, 'user');
+  await tool('prompt_edit', { id, language: 'en', entryVersion: created.value.entryVersion, body: example('en') });
+  const project = join(root, 'Local Project');
+  mkdirSync(project);
+  const workspace = await runtime.dispatch('workspace.add', { path: project });
+  const virtual = { id: 'virtual', name: 'Remote notes' };
+  const templates = runtime.tree.startById('mokrew.templates');
+  for (const [language, variant] of [['zh-CN', 'zh-CN'], ['en-US', 'en']]) {
+    assert.equal((await read(variant)).text, example(variant));
+    const session = await runtime.dispatch('session.new', { workspace: workspace.id, template: id, language });
+    assert.equal(session.template.language, variant);
+    const render = target => templates.renderPrompt(session, target, '0.1.0');
+    const local = render(workspace);
+    const remote = render(virtual);
+    const unbound = render(undefined);
+    assert.ok(local.includes(workspace.path));
+    assert.ok(remote.includes(virtual.name));
+    assert.ok(!remote.includes(workspace.path));
+    assert.ok(!unbound.includes(virtual.name));
+    assert.notEqual(remote, unbound);
+    for (const result of [local, remote, unbound]) {
+      assert.ok(result.includes(language));
+      assert.ok(!result.includes('{{'));
+      assert.ok(!result.includes('undefined'));
+    }
+  }
+
+  const session = await runtime.dispatch('session.new', { template: id, language: 'en-US' });
+  const current = await read('en');
+  const snippet = rendering.match(/```markdown\n(.*?)\n```/su)[1];
+  await tool('prompt_edit', { id, language: 'en', version: current.value.version,
+    entryVersion: current.value.entryVersion, body: snippet + '\n\\{{ example }}{{#if session.instructions}}unexpected{{/if}}' });
+  const updated = templates.renderPrompt(session, workspace, '0.1.0');
+  assert.ok(updated.includes(workspace.path));
+  assert.ok(updated.endsWith('{{ example }}'));
+  assert.equal((await read('zh-CN')).text, example('zh-CN'));
+});
