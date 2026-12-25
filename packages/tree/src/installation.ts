@@ -59,13 +59,23 @@ const hash = (content: Buffer) => createHash('sha256').update(content).digest('h
 const scoped = /^@mokrew\/[a-z][a-z\d.-]*$/u;
 const checksum = /^[a-f0-9]{64}$/u;
 
-export function installedVersion(base = installDirectory): string {
+function installedIdentity(base: string) {
   const metadata: unknown = JSON.parse(readFileSync(join(base, 'package.json'), 'utf8'));
   if (!isPackageIdentity(metadata)) throw new Error('mokrew 启动声明无效');
   const { name, version } = metadata;
   if (name !== 'mokrew' || typeof version !== 'string' || !/^\d+\.\d+\.\d+$/u.test(version)) throw new Error('mokrew 启动声明无效');
-  return version;
+  const development = 'development' in metadata ? metadata.development : undefined;
+  if (development !== undefined && (typeof development !== 'string' || !development.startsWith(version + '-dev.')
+    || !/^\d+\.\d+\.\d+-dev\.[1-9]\d*\.[0-9a-f]{12}$/u.test(development))) {
+    throw new Error('Mokrew 开发版本标识无效');
+  }
+  return { version, display: development ?? version };
 }
+
+export function installedVersion(base = installDirectory): string {
+  return installedIdentity(base).display;
+}
+
 function material(base: string, path: string): string {
   if (!path || isAbsolute(path) || path.split(/[\\/]/u).some(part => part === '..' || part === '.')) {
     throw new Error('发行材料路径无效 ' + path);
@@ -86,7 +96,8 @@ export function installation(base = installDirectory) {
   if (readFileSync(material(base, 'tree-lock.sha256'), 'utf8').trim() !== evidence) throw new Error('Tree 发行清单摘要不符');
   const release: unknown = JSON.parse(lock.toString('utf8'));
   if (isObject(release) && release.schema === 3 && !isSelection(release.selection)) throw new Error('安装选择与发行材料不符');
-  if (!isRelease(release) || release.version !== installedVersion(base) || !release.platforms.includes(process.platform)
+  const identity = installedIdentity(base);
+  if (!isRelease(release) || release.version !== identity.version || !release.platforms.includes(process.platform)
     || release.target && (release.target.platform !== process.platform || release.target.arch !== process.arch)
     || Number(process.versions.node.split('.')[0]) < 24) {
     throw new Error('当前环境或版本与 Tree 发行清单不符');
@@ -251,7 +262,7 @@ export function installation(base = installDirectory) {
     }
   }
   return {
-    directory: base, version: release.version, evidence, choices: release.choices, components,
+    directory: base, version: identity.display, evidence, choices: release.choices, components,
     bootstrap: [release.root, ...release.bootstrap],
     root: itemAt(roots, 0), seed: one('seed'), soil: one('soil'),
     legalMaterial(path: string): string {

@@ -8,25 +8,31 @@
 # https://github.com/isJDongYa/mokrew/blob/main/LICENSE
 name: Build Mokrew
 
-run-name: Release ${{ inputs.tag }}
+run-name: Mokrew ${{ inputs.operation }} ${{ inputs.target }}
 
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Existing release tag, e.g. v0.1.0. To retry, use Re-run failed jobs on the original run.'
+      operation:
+        description: 'Publish a version, update the rolling build, or promote an existing version without building.'
+        type: choice
         required: true
+        options: [release, development, stable]
+      target:
+        description: 'Release or stable requires vX.Y.Z. Development accepts a full commit SHA or defaults to main.'
         type: string
+        required: false
 
 concurrency:
-  group: mokrew-release-${{ inputs.tag }}
+  group: mokrew-publish
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ inputs.tag }}
+  RELEASE_ACTION: ${{ inputs.operation }}
+  RELEASE_TARGET: ${{ inputs.target }}
 
 jobs:
   prepare:
@@ -38,54 +44,20 @@ jobs:
     outputs:
       commit: ${{ steps.release.outputs.commit }}
       targets: ${{ steps.release.outputs.targets }}
+      version: ${{ steps.release.outputs.version }}
+      build: ${{ steps.release.outputs.build }}
+      tag: ${{ steps.release.outputs.tag }}
     steps:
-      - name: Verify the tag and select unfinished platforms
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/github-release.mjs
+          sparse-checkout-cone-mode: false
+      - name: Validate release and select unfinished platforms
         id: release
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Expected a version tag such as v0.1.0"
-            exit 1
-          fi
-          repo="repos/$GITHUB_REPOSITORY"
-          commit=$(gh api "$repo/commits/refs/tags/$RELEASE_TAG" --jq .sha)
-          version=$(gh api "$repo/contents/package.json?ref=$commit" --jq .content | base64 --decode | jq -er .version)
-          if [[ "$RELEASE_TAG" != "v$version" ]]; then
-            echo "::error::The tag must match the package.json version."
-            exit 1
-          fi
-          published=$(gh api --paginate "$repo/releases?per_page=100" --jq '.[].tag_name')
-          if grep -Fxq "$RELEASE_TAG" <<< "$published"; then
-            echo "::error::This release already exists."
-            exit 1
-          fi
-          # Re-run failed jobs keeps successful matrix jobs. Even a full retry
-          # can reuse their verified artifacts within this run and commit.
-          artifacts=$(gh api --paginate "$repo/actions/artifacts?per_page=100" |
-            jq -cs --arg prefix "mokrew-$commit-" --arg branch "$GITHUB_REF_NAME" '
-              [.[].artifacts[] | select(.expired == false and (.name | startswith($prefix))
-                and .workflow_run.head_branch == $branch
-                and .workflow_run.head_repository_id == .workflow_run.repository_id)]')
-          previous=$(jq -r --argjson id "$GITHUB_RUN_ID" '[.[].workflow_run.id | select(. < $id)] | max // empty' <<< "$artifacts")
-          if [[ -n "$previous" ]]; then
-            echo "::error::Resume the original release with gh run rerun $previous --failed --repo $GITHUB_REPOSITORY"
-            echo "[Re-run failed jobs on the original release]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$previous)" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          ready=$(jq -c --argjson id "$GITHUB_RUN_ID" '[.[] | select(.workflow_run.id == $id) | .name]' <<< "$artifacts")
-          targets=$(jq -cn --argjson ready "$ready" --arg prefix "mokrew-$commit-" '
-            [
-              {target: "darwin-arm64", runner: "macos-15", extension: "dmg"},
-              {target: "darwin-x64", runner: "macos-15-intel", extension: "dmg"},
-              {target: "win32-x64", runner: "windows-2025", extension: "exe"},
-              {target: "linux-x64", runner: "ubuntu-24.04", extension: "deb", deb_arch: "amd64"},
-              {target: "linux-arm64", runner: "ubuntu-24.04-arm", extension: "deb", deb_arch: "arm64"}
-            ] | map(select(($prefix + .target) as $name | $ready | index($name) == null))')
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "targets=$targets" >> "$GITHUB_OUTPUT"
-          echo "To retry failed jobs, run \`gh run rerun $GITHUB_RUN_ID --failed --repo $GITHUB_REPOSITORY\`." >> "$GITHUB_STEP_SUMMARY"
+        run: node scripts/github-release.mjs prepare
 
   build:
     needs: prepare
@@ -97,7 +69,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.prepare.outputs.targets) }}
     env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       MOKREW_CI_TARGET: ${{ matrix.target }}
+      MOKREW_DEVELOPMENT_BUILD: ${{ needs.prepare.outputs.build }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -137,7 +111,7 @@ jobs:
           npm run license:check -- --tree dist/tree --release
           npm run license:release
           if [[ "$MOKREW_CI_TARGET" == linux-x64 ]]; then
-            git archive --format=zip --prefix=mokrew-"$RELEASE_TAG"/ -o dist/mokrew-"$RELEASE_TAG"-source.zip HEAD
+            git archive --format=zip --prefix=mokrew-v"$RELEASE_VERSION"/ -o dist/mokrew-v"$RELEASE_VERSION"-source.zip HEAD
           fi
       - name: Prepare Linux native tool tests
         if: runner.os == 'Linux'
@@ -195,10 +169,10 @@ jobs:
           esac
           test -f "$browser"
           MOKREW_TEST_CHROME_EXTENSION="$browser" node --test tests/browser-tools.test.mjs
-      # An ad hoc build is opt-in for one exact tag. Missing or invalid Apple
-      # credentials never select it automatically.
+      # Use the same local signature as the desktop package by default.
+      # A configured Developer ID still requires complete notarization credentials.
       - name: Prepare macOS distribution signing
-        if: runner.os == 'macOS' && vars.MOKREW_MAC_ADHOC_TAG != inputs.tag
+        if: runner.os == 'macOS' && vars.MOKREW_MAC_SIGNING == 'developer-id'
         shell: bash
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE_P12 }}
@@ -239,7 +213,7 @@ jobs:
         shell: bash
         run: |
           arch="${MOKREW_CI_TARGET#darwin-}"
-          image="dist/installers/mokrew-${RELEASE_TAG#v}-macos-$arch.dmg"
+          image="dist/installers/mokrew-$RELEASE_VERSION-macos-$arch.dmg"
           test -s "$image"
           mount="$RUNNER_TEMP/mokrew-dmg"
           application="$RUNNER_TEMP/mokrew.app"
@@ -279,7 +253,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          deb=dist/installers/mokrew-${RELEASE_TAG#v}-$MOKREW_CI_TARGET.deb
+          deb=dist/installers/mokrew-$RELEASE_VERSION-$MOKREW_CI_TARGET.deb
           test "$(dpkg --print-architecture)" = "${{ matrix.deb_arch }}"
           test "$(dpkg-deb --field "$deb" Architecture)" = "$(dpkg --print-architecture)"
           sudo apt-get install -y xvfb xauth "./$deb"
@@ -288,7 +262,7 @@ jobs:
           xvfb-run -a node scripts/check-packaged.mjs /opt/mokrew
       - uses: actions/upload-artifact@v6
         with:
-          name: mokrew-${{ needs.prepare.outputs.commit }}-${{ matrix.target }}
+          name: mokrew-${{ needs.prepare.outputs.tag }}-${{ needs.prepare.outputs.commit }}-${{ matrix.target }}
           path: |
             dist/installers/*.${{ matrix.extension }}
             dist/compliance/*-third-party-notices.zip
@@ -309,61 +283,23 @@ jobs:
       actions: read
       contents: write
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/github-release.mjs
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v5
+        if: inputs.operation != 'stable'
         with:
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
-          pattern: mokrew-${{ needs.prepare.outputs.commit }}-*
+          pattern: mokrew-${{ needs.prepare.outputs.tag }}-${{ needs.prepare.outputs.commit }}-*
           path: assets
           merge-multiple: true
-      - name: Publish verified installers and corresponding source
+      - name: Publish verified artifacts or select a stable release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
-        working-directory: assets
-        shell: bash
-        run: |
-          version="${RELEASE_TAG#v}"
-          packages=(
-            "mokrew-$version-macos-arm64.dmg" "mokrew-$version-macos-x64.dmg"
-            "mokrew-$version-windows-x64-setup.exe"
-            "mokrew-$version-linux-x64.deb" "mokrew-$version-linux-arm64.deb"
-            "mokrew-$RELEASE_TAG-source.zip"
-          )
-          mv installers/* compliance/* .
-          for target in darwin-arm64 darwin-x64 win32-x64 linux-x64 linux-arm64; do
-            stem="mokrew-$version-$target-full"
-            packages+=("$stem-third-party-notices.zip" "$stem-sbom.cdx.json" "$stem-audit.txt")
-          done
-          for asset in "${packages[@]}"; do test -s "$asset"; done
-          sha256sum -- "${packages[@]}" > SHA256SUMS
-          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)
-          if [[ "$current" != "$RELEASE_COMMIT" ]]; then
-            echo "::error::The release tag moved during the build."
-            exit 1
-          fi
-          article="https://mokrew.com/releases/$version"
-          # The opening paragraph of each tagged article is the GitHub summary.
-          summary() {
-            gh api "repos/$GITHUB_REPOSITORY/contents/docs/$version/$1/release.md?ref=$RELEASE_COMMIT" \
-              --header 'Accept: application/vnd.github.raw+json' |
-              awk 'BEGIN { RS="" } NR==2 { print } END { if (NR<2) exit 1 }'
-          }
-          english=$(summary en)
-          chinese=$(summary zh-CN)
-          cat > "$RUNNER_TEMP/release.md" <<EOF
-          $english
-
-          [Release notes and downloads]($article?lang=en)
-
-          <details>
-          <summary>简体中文</summary>
-
-          $chinese
-
-          [发布说明和下载]($article?lang=zh-CN)
-
-          </details>
-          EOF
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Mokrew $version" --notes-file "$RUNNER_TEMP/release.md" "${packages[@]}" SHA256SUMS
+        run: node scripts/github-release.mjs publish

@@ -617,7 +617,7 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
   const chromeExtension = JSON.parse(readFileSync(join(program, 'node_modules/@mokrew/growth.browser/assets/chrome-extension/manifest.json'), 'utf8'));
   assert.equal(chromeExtension.name, 'Mokrew');
   assert.ok(chromeExtension.permissions.includes('nativeMessaging'));
-  assert.equal(JSON.parse(call('version', '--json')), manifest.version);
+  assert.equal(JSON.parse(call('version', '--json')), process.env.MOKREW_DEVELOPMENT_BUILD || manifest.version);
   assert.match(call('provider', '--help'), /provider link/u);
   assert.throws(() => call('status', '--json'), /运行端未启动/);
   assert.match(call('tui', '--help'), /交互式终端工作台/u);

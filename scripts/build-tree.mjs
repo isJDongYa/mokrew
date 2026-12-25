@@ -39,6 +39,10 @@ const hash = data => createHash('sha256').update(data).digest('hex');
 const slash = path => path.split(sep).join('/');
 synchronize();
 const root = read(join(base, 'package.json'));
+const development = process.env.MOKREW_DEVELOPMENT_BUILD;
+if (development && (!development.startsWith(root.version + '-dev.') || !/^\d+\.\d+\.\d+-dev\.[1-9]\d*\.[0-9a-f]{12}$/u.test(development))) {
+  throw new Error('Invalid Mokrew development build identifier');
+}
 prepareTerminalRuntime(join(base, 'node_modules/node-pty'), target);
 const source = join(base, 'packages');
 const dist = join(base, 'dist');
@@ -282,7 +286,8 @@ mkdirSync(dist, { recursive: true });
 const stage = mkdtempSync(join(dist, '.install-'));
 try {
   const write = (file, value) => writeFileSync(join(stage, file), value);
-  write('package.json', JSON.stringify({ name: root.name, version: root.version, ...metadata(root), private: true, type: 'module', main: assembly.launchers.desktop ? 'desktop.js' : 'cli.js',
+  write('package.json', JSON.stringify({ name: root.name, version: root.version,
+    ...(development ? { development } : {}), ...metadata(root), private: true, type: 'module', main: assembly.launchers.desktop ? 'desktop.js' : 'cli.js',
     engines: root.engines, bin: Object.fromEntries(Object.entries(root.bin).map(([name, path]) => [name, './' + basename(path)])) }, null, 2) + '\n');
   for (const name of ['cli', 'desktop'].filter(name => assembly.launchers[name])) {
     write(name + '.js', withHeader(name + '.js', [
