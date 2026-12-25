@@ -45,7 +45,7 @@ export function createInstaller({ app, stage, target, version, identity, notaryP
     const script = join(stage, 'installer.nsi');
     writeFileSync(join(stage, 'mokrew.ico'), Buffer.from(windowsIcon().generate()));
     const nsiPath = value => value.replaceAll('$', '$$');
-    writeFileSync(script, windowsInstaller(nsiPath(app), nsiPath(file), version, windowsOpenWithExtensions));
+    writeFileSync(script, '\uFEFF' + windowsInstaller(nsiPath(app), nsiPath(file), version, windowsOpenWithExtensions));
     run(process.env.MOKREW_MAKENSIS || 'makensis', [script]);
     return file;
   }
@@ -105,11 +105,37 @@ function windowsInstaller(app, output, version, windowsOpenWithExtensions) {
     Goto association_loop
   associations_done:
   DeleteRegKey HKCU "${appClass}\SupportedTypes"`;
-  const command = action => String.raw`  StrCpy $0 1
+  // The last CLI process or a virus scanner can hold a Windows handle for
+  // a short time. Never extract over, or partly uninstall, a locked app.
+  const moveApp = (label, from, to, failure) => String.raw`  StrCpy $4 20
+  ${label}:
+    ClearErrors
+    Rename "${from}" "${to}"
+    IfErrors 0 ${label}_done
+    StrCmp $4 0 ${failure}
+    IntOp $4 $4 - 1
+    Sleep 250
+    Goto ${label}
+  ${label}_done:`;
+  const installed = String.raw`$INSTDIR\app`;
+  const saveApp = String.raw`  ClearErrors
+  GetTempFileName $PreviousApp "$INSTDIR"
+  IfErrors locked
+  Delete "$PreviousApp"
+  IfErrors locked
+${moveApp('save_app', installed, '$PreviousApp', 'locked')}`;
+  const restoreApp = moveApp('restore_app', '$PreviousApp', installed, 'restore_failed');
+  const installErrors = String.raw`  locked:
+    SetErrorLevel 32
+    Abort "Close Mokrew and try again. Its files and registration were kept."
+  restore_failed:
+    SetErrorLevel 2
+    Abort "Restore Mokrew from $PreviousApp to $INSTDIR\app."`;
+  const command = (action, directory) => String.raw`  StrCpy $0 1
   System::Call 'Kernel32::SetEnvironmentVariableW(t "ELECTRON_RUN_AS_NODE", t "1") i .r1'
   StrCmp $1 0 registration_done
   ClearErrors
-  ExecWait '"$INSTDIR\app\mokrew.exe" "$INSTDIR\app\resources\app\cli-registration.mjs" ${action} "$INSTDIR\app\bin"' $0
+  ExecWait '"${directory}\mokrew.exe" "${directory}\resources\app\cli-registration.mjs" ${action} "$INSTDIR\app\bin"' $0
   IfErrors 0 +2
   StrCpy $0 1
   System::Call 'Kernel32::SetEnvironmentVariableW(t "ELECTRON_RUN_AS_NODE", p 0) i .r1'
@@ -141,29 +167,26 @@ Section "Mokrew"
   StrCmp $1 "" check_new
   StrCmp $1 "$INSTDIR" 0 location_error
   IfFileExists "$INSTDIR\app\*.*" 0 extract
-  ClearErrors
-  GetTempFileName $PreviousApp "$INSTDIR"
-  IfErrors location_error
-  Delete "$PreviousApp"
-  Rename "$INSTDIR\app" "$PreviousApp"
-  IfErrors location_error extract
+${saveApp}
+  Goto extract
   check_new:
     IfFileExists "$INSTDIR\app\*.*" location_error extract
   location_error:
     SetErrorLevel 1
     Abort "The destination is in use or belongs to another installation."
+${installErrors}
   extract:
   ClearErrors
   SetOutPath "$INSTDIR\app"
   File /r "${app}\*.*"
   IfErrors restore
-${command('install')}
+${command('install', installed)}
   StrCmp $0 0 registered
   restore:
     SetOutPath "$INSTDIR"
     RMDir /r "$INSTDIR\app"
     StrCmp $PreviousApp "" registration_failed
-    Rename "$PreviousApp" "$INSTDIR\app"
+${restoreApp}
   registration_failed:
     SetErrorLevel 1
     Abort "Unable to install Mokrew and register its commands."
@@ -190,11 +213,14 @@ Section "Uninstall"
   SetOutPath "$TEMP"
   ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew" "InstallLocation"
   StrCmp $1 "$INSTDIR" 0 uninstall_failed
-${command('uninstall')}
+${saveApp}
+${command('uninstall', '$PreviousApp')}
   StrCmp $0 0 unregistered
+${restoreApp}
   uninstall_failed:
     SetErrorLevel 1
     Abort "Unable to unregister this installation. Its files were kept."
+${installErrors}
   unregistered:
   Delete "$SMPROGRAMS\Mokrew.lnk"
 ${clearTypes}
@@ -202,7 +228,7 @@ ${clearTypes}
   DeleteRegKey HKCU "${fileClass}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew"
-  RMDir /r "$INSTDIR\app"
+  RMDir /r "$PreviousApp"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 SectionEnd

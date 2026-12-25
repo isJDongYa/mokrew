@@ -17,10 +17,11 @@ export function terminalWidthFixture(cwd, mixed, latin) {
   const file = 'width.cjs';
   const rows = [mixed + '|', latin + '|'];
   const done = 'measured-' + latin;
-  const frame = '\x1b[2J\x1b[H' + rows.join('\r\n') + '\r\n';
+  // Avoid scrolling the first row off a two-line terminal.
+  const frame = '\x1b[2J\x1b[H' + rows.join('\r\n');
   writeFileSync(join(cwd, file), [
     "process.stdin.once('data', () => {",
-    '  process.stdout.write(' + JSON.stringify(done + '\r\n') + ', () => process.exit(0));',
+    '  process.stdout.write(' + JSON.stringify('\r\n' + done + '\r\n') + ', () => process.exit(0));',
     '});',
     'process.stdout.write(' + JSON.stringify(frame) + ');',
     '',

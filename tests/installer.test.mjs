@@ -29,8 +29,8 @@ const hasTool = (file, arg) => spawnSync(file, [arg]).status === 0;
 // Build real containers with inert files. Native install/upgrade tests run
 // separately and must use a release signed for the target, never these fixtures.
 function sample(t, platform, formats, arch = 'x64') {
-  const stage = mkdtempSync(join(tmpdir(), 'mokrew package $-'));
-  t.after(() => rmSync(stage, { recursive: true, force: true }));
+  const stage = mkdtempSync(join(tmpdir(), 'mokrew 安装包 $-'));
+  t.after(() => rmSync(stage, { recursive: true, force: true, maxRetries: 5 }));
   const app = join(stage, 'program');
   mkdirSync(join(app, 'bin'), { recursive: true });
   for (const file of [...cliNames.map(name => 'bin/' + name),
@@ -121,9 +121,16 @@ test('NSIS compiles per-installation associations, update and removal with a spa
     assert.deepEqual(types, source.associations.windowsOpenWithExtensions);
     for (const key of ['docx', 'xlsx', 'pptx', 'pdf']) assert.equal(types.includes('.' + key), formats.includes(key));
     assert.equal(program.match(/EnumRegValue /gu)?.length, 2);
-    assert.ok(program.includes('Rename "$INSTDIR\\app" "$PreviousApp"'));
+    const [setup, removal] = program.split('Section "Uninstall"');
+    for (const section of [setup, removal]) {
+      assert.ok(section.includes('Rename "$INSTDIR\\app" "$PreviousApp"'));
+      assert.ok(section.includes('Rename "$PreviousApp" "$INSTDIR\\app"'));
+      assert.ok(section.indexOf('IfErrors 0 save_app_done') < section.indexOf('ExecWait '));
+      assert.match(section, /Sleep 250\s+Goto save_app/u);
+    }
     assert.ok(program.indexOf('Rename "$INSTDIR\\app" "$PreviousApp"') < program.indexOf('File /r'));
-    assert.ok(program.includes('Rename "$PreviousApp" "$INSTDIR\\app"'));
+    assert.ok(removal.includes('"$PreviousApp\\mokrew.exe"'));
+    assert.ok(!removal.includes('RMDir /r "$INSTDIR\\app"'));
   }
 });
 
