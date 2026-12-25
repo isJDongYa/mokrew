@@ -210,38 +210,41 @@ async function checkWorkspaceTypography(evaluate, request) {
     await request('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   };
   const focusTerminal = () => run(() => document.querySelector('.terminal-pane .xterm-helper-textarea').focus());
-  const mixedText = windows
-    ? 'node -e "console.log(\'A\\u4e2d\\u6587B\'+String.fromCharCode(124));console.log(\'ABCDEF\'+String.fromCharCode(124))"'
-    : "printf 'A中文B|\\nABCDEF|\\n'";
-  const printMixedText = async () => {
+  // Keep the command line short even in a narrow ConPTY. Send both rows in
+  // one write from a UTF-8 fixture, independent of shell quoting and prompts.
+  const measureColumns = async (mixed, latin, description) => {
+    const file = 'width.cjs';
+    const output = '\r\n' + mixed + '|\r\n' + latin + '|\r\n';
+    writeFileSync(join(env.MOKREW_DEFAULT_WORKSPACE_DIR, file), 'process.stdout.write(' + JSON.stringify(output) + ');\n');
     await focusTerminal();
-    await request('Input.insertText', { text: mixedText });
+    await request('Input.insertText', { text: 'node ' + file });
     await enter();
+    return waitFor(async () => {
+      const { columns, samples } = await evaluate(`(() => {
+        const rows = [...document.querySelectorAll('.terminal-pane .xterm-rows > div')];
+        const columns = ${JSON.stringify([mixed + '|', latin + '|'])}.map(text => {
+          const row = rows.find(row => row.textContent.trim() === text);
+          if (!row) return null;
+          const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+          for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
+            const marker = node.data.indexOf('|');
+            if (marker < 0) continue;
+            const range = new Range();
+            range.setStart(node, marker);
+            range.setEnd(node, marker + 1);
+            return range.getBoundingClientRect().left - row.getBoundingClientRect().left;
+          }
+          return null;
+        });
+        const samples = rows.map(row => row.textContent.trim()).filter(line => line.includes('|')).slice(-4);
+        return { columns, samples };
+      })()`);
+      assert.ok(columns.every(Number.isFinite), JSON.stringify({ columns, samples }));
+      assert.ok(Math.abs(columns[0] - columns[1]) < 1, JSON.stringify(columns));
+      return columns;
+    }, description);
   };
-  await printMixedText();
-  const aligned = async () => {
-    const columns = await run(() => {
-      const rows = [...document.querySelectorAll('.terminal-pane .xterm-rows > div')];
-      return ['A中文B|', 'ABCDEF|'].map(text => {
-        const row = rows.find(row => row.textContent.trim() === text);
-        if (!row) return null;
-        const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
-        for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
-          const marker = node.data.indexOf('|');
-          if (marker < 0) continue;
-          const range = new Range();
-          range.setStart(node, marker);
-          range.setEnd(node, marker + 1);
-          return range.getBoundingClientRect().left - row.getBoundingClientRect().left;
-        }
-        return null;
-      });
-    });
-    assert.ok(columns.every(Number.isFinite), JSON.stringify(columns));
-    assert.ok(Math.abs(columns[0] - columns[1]) < 1, JSON.stringify(columns));
-    return columns;
-  };
-  const originalColumns = await waitFor(aligned, '默认字号下中英占用相同列宽');
+  const originalColumns = await measureColumns('A中文B', 'ABCDEF', '默认字号下中英占用相同列宽');
   await request('Input.insertText', { text: 'echo mokrew-typography-input' });
   await run(() => {
     const { editor, terminal, terminalId } = window.themeFixture;
@@ -291,8 +294,7 @@ async function checkWorkspaceTypography(evaluate, request) {
   await enter();
   await waitFor(() => run(() => [...document.querySelectorAll('.terminal-pane .xterm-rows > div')]
     .some(row => row.textContent.trim() === 'mokrew-typography-input')), '未提交的终端命令在调整字号后可以继续执行');
-  await printMixedText();
-  const resizedColumns = await waitFor(aligned, '字体变化后中英混排继续对齐');
+  const resizedColumns = await measureColumns('C中文D', 'GHIJKL', '字体变化后中英混排继续对齐');
   assert.ok(resizedColumns[0] > originalColumns[0], '新字号扩大了终端的字符格');
 }
 
