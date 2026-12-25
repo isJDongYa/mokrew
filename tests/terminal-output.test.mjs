@@ -9,14 +9,38 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawn } from 'node-pty';
+import { prepareTerminalRuntime } from '../scripts/package-runtime.mjs';
 import { terminalWidthFixture } from '../scripts/terminal-width-fixture.mjs';
 import { tuiScreen } from '../scripts/tui-screen.mjs';
+
+test('the shipped ConPTY agent releases both pipes and its worker after draining output', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'mokrew-conpty-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5 }));
+  const target = { platform: 'win32', arch: 'x64' };
+  const file = join(cwd, 'lib/windowsPtyAgent.js');
+  cpSync(new URL('../node_modules/node-pty/lib', import.meta.url), join(cwd, 'lib'), { recursive: true });
+  prepareTerminalRuntime(cwd, target);
+  const prepared = readFileSync(file, 'utf8');
+  prepareTerminalRuntime(cwd, target);
+  assert.equal(readFileSync(file, 'utf8'), prepared);
+  const { WindowsPtyAgent } = createRequire(import.meta.url)(file);
+  const releases = [];
+  WindowsPtyAgent.prototype._cleanUpProcess.call({
+    _inSocket: { destroy: () => releases.push('input') },
+    _outSocket: { destroy: () => releases.push('output') },
+    _conoutSocketWorker: { dispose: () => releases.push('worker') },
+  });
+  assert.deepEqual(releases, ['output', 'input', 'worker']);
+  appendFileSync(file, '\n// upstream changed\n');
+  assert.throws(() => prepareTerminalRuntime(cwd, target), /node-pty/);
+});
 
 // Verify the full-width characters in the PTY itself, before measuring the
 // desktop renderer. Keep the producer alive until the screen has consumed it.

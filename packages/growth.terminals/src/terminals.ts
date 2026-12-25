@@ -538,7 +538,9 @@ export class Terminals {
     await Promise.allSettled(active.map(item => new Promise<void>(resolve => {
       if (!item.active) { item.release(); resolve(); return }
       const escalation = setTimeout(() => {
-        if (item.active) item.shell.pty.kill('SIGKILL');
+        // Windows has already terminated the console tree in release(). Its
+        // ConPTY exit notification can arrive after the output drain timeout.
+        if (item.active && process.platform !== 'win32') item.shell.pty.kill('SIGKILL');
         resolve();
       }, 1000);
       item.exitWaiters.add(() => { clearTimeout(escalation); resolve() });

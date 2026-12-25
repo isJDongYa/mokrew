@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { createHash } from 'node:crypto';
 import { chmodSync, cpSync, existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,10 +96,27 @@ export function runtimeDependencies(packages, manifests, target) {
   return [...files.values()];
 }
 
-// Local builds and packaged apps launch the same native child. Some
-// package managers unpack the prebuilt macOS helper without its execute bit.
+// node-pty 1.1.0 drains ConPTY on natural exit but leaves its worker listening.
+// Release the worker after the last output, without killing an already exited PID.
+// Revisit this change when the pinned upstream implementation changes.
+function prepareConpty(directory) {
+  const file = join(directory, 'lib/windowsPtyAgent.js');
+  const source = readFileSync(file, 'utf8');
+  const end = '        this._outSocket.destroy();';
+  const cleanup = [end, '        // Mokrew: release ConPTY resources after natural exit.',
+    '        this._inSocket.destroy();', '        this._conoutSocketWorker.dispose();'].join('\n');
+  const original = source.replace(cleanup, end);
+  if (createHash('sha256').update(original).digest('hex') !== '8636d16b38266112204061a22b135734177c242837982fd3a4055be726efa64a') {
+    throw new Error('node-pty 已变更，请重新检查 Windows 终端退出时的资源释放');
+  }
+  if (original === source) writeFileSync(file, original.replace(end, cleanup));
+}
+
+// Local builds and packaged apps launch the same native child.
 export function prepareTerminalRuntime(directory, target) {
+  if (target.platform === 'win32') return prepareConpty(directory);
   if (target.platform !== 'darwin') return;
+  // Some package managers unpack the prebuilt macOS helper without its execute bit.
   for (const folder of ['prebuilds/' + target.platform + '-' + target.arch, 'build/Release', 'build/Debug']) {
     const helper = join(directory, folder, 'spawn-helper');
     const info = lstatSync(helper, { throwIfNoEntry: false });
