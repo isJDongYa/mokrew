@@ -118,9 +118,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libglib2.0-bin libxtst6 xvfb xauth
+      - name: Test CLI and TUI account lifecycle in isolation
+        if: runner.os != 'Windows'
+        run: node --test tests/account.test.mjs
       - name: Test native build
         if: runner.os != 'Windows'
-        run: node --test tests/*.test.mjs
+        shell: bash
+        run: |
+          suites=()
+          for suite in tests/*.test.mjs; do
+            if [[ "$suite" != tests/account.test.mjs ]]; then suites+=("$suite"); fi
+          done
+          node --test "${suites[@]}"
       - name: Test Windows file, document, and desktop tools
         if: runner.os == 'Windows'
         run: |

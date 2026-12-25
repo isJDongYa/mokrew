@@ -11,6 +11,10 @@
 import { EventEmitter } from 'node:events';
 import xterm from '@xterm/xterm';
 
+// A fresh CLI process loads the tree and connects to the runtime before
+// writing the first frame. Subsequent redraws should still be prompt.
+export const terminalStartupTimeout = 30_000;
+
 /** Reconstruct the live screen from both full frames and incremental ANSI writes. */
 export function tuiScreen(pty, columns, rows) {
   const terminal = new xterm.Terminal({ cols: columns, rows, scrollback: 0, allowProposedApi: true });
@@ -19,6 +23,12 @@ export function tuiScreen(pty, columns, rows) {
   let disposed = false;
   let complete = true;
   let tail = '';
+  let exit;
+  const lifecycle = pty.onExit(result => {
+    exit = result;
+    // When data was received, xterm may still be parsing the last write.
+    if (bytes === 0) events.emit('empty-exit');
+  });
   const subscription = pty.onData(data => {
     bytes += Buffer.byteLength(data);
     terminal.write(data, () => {
@@ -35,27 +45,36 @@ export function tuiScreen(pty, columns, rows) {
     return Array.from({ length: terminal.rows }, (_, row) => active.getLine(row)?.translateToString(true, 0, terminal.cols) ?? '');
   };
   const text = () => lines().join('\n');
+  const failure = label => new Error(label + ' (' + bytes + ' bytes, '
+    + (exit ? 'exit ' + exit.exitCode + ', signal ' + (exit.signal ?? 'none') : 'process active') + ')'
+    + (bytes ? '\n' + text() : ''));
   return {
     lines, text,
     cell: (x, y) => terminal.buffer.active.getLine(y)?.getCell(x),
     get bytes() { return bytes },
+    get exited() { return Boolean(exit) },
     resize(cols, height) { terminal.resize(cols, height); pty.resize(cols, height) },
-    wait(test, label, timeout = 8000) {
+    wait(test, label, timeout = bytes ? 8000 : terminalStartupTimeout) {
+      if (exit && !bytes) return Promise.reject(failure(label));
       if (complete && test(text())) return Promise.resolve();
       return new Promise((resolve, reject) => {
         const finish = error => {
           clearTimeout(timer);
           events.off('screen', check);
+          events.off('empty-exit', fail);
           if (error) reject(error);
           else resolve();
         };
         const check = () => { if (test(text())) finish() };
-        const timer = setTimeout(() => finish(new Error(label + '\n' + text())), timeout);
+        const fail = () => finish(failure(label));
+        const timer = setTimeout(fail, timeout);
+        events.on('empty-exit', fail);
         events.on('screen', check);
       });
     },
     dispose() {
       disposed = true;
+      lifecycle.dispose();
       subscription.dispose();
       terminal.dispose();
     },

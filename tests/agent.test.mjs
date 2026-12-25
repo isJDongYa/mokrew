@@ -20,7 +20,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { spawn as spawnTerminal } from 'node-pty';
-import { tuiScreen } from '../scripts/tui-screen.mjs';
+import { terminalStartupTimeout, tuiScreen } from '../scripts/tui-screen.mjs';
 import { toolResultMime } from '../dist/tree/node_modules/@mokrew/contracts/dist/schema.js';
 import { pendingMessages, queueCommand } from '../dist/tree/node_modules/@mokrew/contracts/dist/pending.js';
 import { pendingQuestions } from '../dist/tree/node_modules/@mokrew/contracts/dist/questions.js';
@@ -84,7 +84,7 @@ function startTerminal(env, ...args) {
     child, done, output: () => output,
     close() { if (!exited) child.kill() },
     async visible(text) {
-      const signal = AbortSignal.timeout(10_000);
+      const signal = AbortSignal.timeout(output ? 10_000 : terminalStartupTimeout);
       while (!output.includes(text)) {
         assert.equal(exited, false, output);
         await delay(30, undefined, { signal });

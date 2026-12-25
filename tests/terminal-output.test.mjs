@@ -20,6 +20,23 @@ import { prepareTerminalRuntime } from '../scripts/package-runtime.mjs';
 import { terminalWidthFixture } from '../scripts/terminal-width-fixture.mjs';
 import { tuiScreen } from '../scripts/tui-screen.mjs';
 
+test('a blank terminal distinguishes an early process failure from a startup timeout', { timeout: 3000 }, async t => {
+  let reportExit;
+  const screen = tuiScreen({
+    onExit(callback) { reportExit = callback; return { dispose() {} } },
+    onData() { return { dispose() {} } },
+  }, 24, 4);
+  t.after(() => screen.dispose());
+  const ready = frame => frame.includes('F2');
+  await assert.rejects(screen.wait(ready, 'startup', 10), /startup \(0 bytes, process active\)/);
+  assert.equal(screen.exited, false);
+  const waiting = screen.wait(ready, 'startup');
+  reportExit({ exitCode: 17 });
+  await assert.rejects(waiting, /startup \(0 bytes, exit 17/);
+  assert.equal(screen.exited, true);
+  await assert.rejects(screen.wait(ready, 'after exit'), /after exit \(0 bytes, exit 17/);
+});
+
 test('the shipped ConPTY agent releases both pipes and its worker after draining output', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'mokrew-conpty-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5 }));

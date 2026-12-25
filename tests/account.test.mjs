@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { spawn as pty } from 'node-pty';
-import { tuiScreen } from '../scripts/tui-screen.mjs';
+import { terminalStartupTimeout, tuiScreen } from '../scripts/tui-screen.mjs';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -98,7 +98,7 @@ async function eventually(read, description) {
   }
 }
 
-test('the local runtime shares one encrypted device credential across CLI and GUI clients', { timeout: 90_000 }, async t => {
+test('the local runtime shares one encrypted device credential across CLI and GUI clients', { timeout: 150_000 }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-account-'));
   const root = join(folder, 'runtime');
   const coordination = createServer().listen(0, '127.0.0.1');
@@ -230,7 +230,9 @@ test('the local runtime shares one encrypted device credential across CLI and GU
   const terminal = pty(process.execPath, ['dist/tree/cli.js', 'tui'], { cols: 110, rows: 32, name: 'xterm-256color', env });
   const screen = tuiScreen(terminal, 110, 32);
   try {
-    await screen.wait(frame => frame.includes('F2'), 'TUI online');
+    const started = performance.now();
+    await screen.wait(frame => frame.includes('F2'), 'TUI online', terminalStartupTimeout);
+    t.diagnostic('Account TUI ready in ' + Math.round(performance.now() - started) + ' ms');
     terminal.write(':login\r');
     await screen.wait(frame => frame.includes('ABCD-2345') && frame.includes('/activate'), 'TUI displays local device instructions');
     assert.ok(!screen.text().includes(device));
@@ -248,6 +250,6 @@ test('the local runtime shares one encrypted device credential across CLI and GU
     assert.equal((await command('status')).account.state, 'signed-out');
   } finally {
     screen.dispose();
-    terminal.kill();
+    if (!screen.exited) terminal.kill();
   }
 });
