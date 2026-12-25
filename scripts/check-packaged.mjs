@@ -33,7 +33,8 @@ const executable = join(bundle, mac ? 'Contents/MacOS/mokrew' : windows ? 'mokre
 const commands = ['mokrew', 'mk'];
 const bin = join(bundle, mac ? 'Contents/Resources/bin' : 'bin');
 assert.deepEqual(readdirSync(bin).sort(), commands.map(name => name + (windows ? '.cmd' : '')).sort());
-const temp = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-package-test-')));
+// Match the runtime's native resolution of Windows 8.3 temp directory aliases.
+const temp = realpathSync.native(mkdtempSync(join(tmpdir(), 'mokrew-package-test-')));
 const coordination = createServer();
 coordination.listen(0, '127.0.0.1');
 await once(coordination, 'listening');
@@ -359,7 +360,7 @@ async function checkOnboarding(evaluate, dismiss, expectedLimit, nextLimit) {
   await click('.setup-skip');
   await step('workspace');
   assert.equal(await evaluate('document.querySelector("#setup-title").textContent'), '选择默认工作区');
-  assert.equal(await evaluate('document.querySelector(".setup-folder p").textContent'), realpathSync(env.MOKREW_DEFAULT_WORKSPACE_DIR));
+  assert.equal(await evaluate('document.querySelector(".setup-folder p").textContent'), realpathSync.native(env.MOKREW_DEFAULT_WORKSPACE_DIR));
   await evaluate('setTimeout(() => document.querySelector(".setup-skip").click(), 50); true');
 }
 
@@ -521,7 +522,7 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
     await waitFor(async () => {
       const path = await evaluate(`Array.from(document.querySelectorAll('.composer-attachment[data-reference-kind=file]'))
         .find(chip => chip.querySelector('.attachment-name')?.textContent === 'local-reference.txt')?.dataset.hint`);
-      return path && realpathSync(path) === realpathSync(localFile);
+      return path && realpathSync.native(path) === realpathSync.native(localFile);
     }, '拖入会话输入框时仍保留本地路径引用');
     await evaluate('document.querySelector("[data-rail-view=browser]").click()');
     await waitFor(() => evaluate('Boolean(document.querySelector(".browser-address input"))'), '桌面打开原生浏览器 Dock');

@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { NtExecutable, NtExecutableResource, Resource } from 'resedit';
 import { iconPng, macIcon, setWindowsIcon, windowsIcon } from '../scripts/app-icons.mjs';
-import { nativeTarget, validateTarget } from '../scripts/native-target.mjs';
+import { macTargetTriple, nativeTarget, validateTarget } from '../scripts/native-target.mjs';
 import { createInstaller } from '../scripts/release-installers.mjs';
 import { fileAssociations } from '../scripts/file-associations.mjs';
 import { checkHeader, nativeNotice, stripHeader } from '../scripts/license-headers.mjs';
@@ -52,6 +52,14 @@ test('only the five shipped platform pairs are accepted and local builds follow 
     }
   }
   assert.deepEqual(nativeTarget(), { platform: process.platform, arch: process.arch });
+});
+
+test('macOS native helpers use Apple compiler targets for both Node architectures', () => {
+  for (const minimum of ['12.0', '12.3']) {
+    assert.equal(macTargetTriple('x64', minimum), 'x86_64-apple-macosx' + minimum);
+    assert.equal(macTargetTriple('arm64', minimum), 'arm64-apple-macosx' + minimum);
+  }
+  assert.throws(() => macTargetTriple('ia32', '12.0'), /Mokrew/);
 });
 
 test('installer rejects unsupported targets and missing sandbox before consuming input', t => {

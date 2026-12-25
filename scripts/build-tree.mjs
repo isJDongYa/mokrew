@@ -18,7 +18,7 @@ import { buildSync, transformSync } from 'esbuild';
 import ts from 'typescript';
 import { bundleDocumentSkill } from './bundle-document-skill.mjs';
 import { includeHelper, prepareTerminalRuntime } from './package-runtime.mjs';
-import { nativeTarget } from './native-target.mjs';
+import { macTargetTriple, nativeTarget } from './native-target.mjs';
 import { selectTree, selectedDeclaration, pruneOmittedModules, writeSelectedDeclaration } from './tree-selection.mjs';
 import { workspacePackages } from './workspace-packages.mjs';
 import { browserImportMap, browserMaterials } from './browser-materials.mjs';
@@ -197,17 +197,17 @@ function build(name) {
   for (const file of manifest.mokrew?.browserStyles ?? []) bundleStyles(directory, file);
   for (const entry of manifest.mokrew?.browserBundles ?? []) bundleWebEngine(directory, entry);
   if (name === '@mokrew/document' && process.platform === 'darwin') {
-    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-O2', '-fobjc-arc', '-mmacosx-version-min=12.0',
+    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-O2', '-fobjc-arc', '-target', macTargetTriple(target.arch, '12.0'),
       '-framework', 'Foundation', '-framework', 'CoreGraphics', '-framework', 'Vision',
       join(directory, 'native', 'vision-ocr.m'), '-o', join(directory, 'dist', 'vision-ocr')], { stdio: 'inherit' });
   }
   if (name === '@mokrew/sand.file' && process.platform === 'darwin') {
-    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-O2', '-fobjc-arc', '-mmacosx-version-min=12.0',
+    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-O2', '-fobjc-arc', '-target', macTargetTriple(target.arch, '12.0'),
       '-framework', 'Foundation', join(directory, 'native', 'trash-macos.m'), '-o', join(directory, 'dist', 'trash-macos')], { stdio: 'inherit' });
   }
   if (name === '@mokrew/growth.desktop' && includeHelper('growth.desktop/dist/word-grammar', target, assembly.selection)) {
-    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-O2', '-fobjc-arc', '-mmacosx-version-min=12.0',
-      '-arch', target.arch, '-framework', 'AppKit', join(directory, 'native', 'word-grammar.m'),
+    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-O2', '-fobjc-arc', '-target', macTargetTriple(target.arch, '12.0'),
+      '-framework', 'AppKit', join(directory, 'native', 'word-grammar.m'),
       '-o', join(directory, 'dist', 'word-grammar')], { stdio: 'inherit' });
   }
   if (name === '@mokrew/sand.file' && process.platform === 'win32') {
@@ -215,7 +215,7 @@ function build(name) {
   }
   if (name === '@mokrew/growth.desktop' && includeHelper('growth.desktop/dist/print-slides-macos', target, assembly.selection)) {
     const output = join(directory, 'dist', 'print-slides-macos');
-    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'swiftc', '-O', '-target', target.arch + '-apple-macosx12.3',
+    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'swiftc', '-O', '-target', macTargetTriple(target.arch, '12.3'),
       join(directory, 'native', 'print-slides-macos.swift'), '-o', output], { stdio: 'inherit' });
     execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--identifier', 'app.mokrew.desktop.printslides', output]);
   }
@@ -227,7 +227,7 @@ function build(name) {
     if (process.platform === 'darwin') {
       const output = join(directory, 'dist', 'computer-macos');
       execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'swiftc', '-parse-as-library', '-O',
-        '-target', target.arch + '-apple-macosx12.3', join(directory, 'native', 'computer-macos.swift'), '-o', output], { stdio: 'inherit' });
+        '-target', macTargetTriple(target.arch, '12.3'), join(directory, 'native', 'computer-macos.swift'), '-o', output], { stdio: 'inherit' });
       execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--identifier', 'app.mokrew.desktop.computer', output]);
     }
   }

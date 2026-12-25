@@ -17,6 +17,11 @@ export function validateTarget({ platform, arch }) {
   return { platform, arch };
 }
 
+export function macTargetTriple(arch, minimum) {
+  validateTarget({ platform: 'darwin', arch });
+  return (arch === 'x64' ? 'x86_64' : arch) + '-apple-macosx' + minimum;
+}
+
 export function nativeTarget() {
   return validateTarget(process);
 }
