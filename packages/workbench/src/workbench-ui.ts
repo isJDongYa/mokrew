@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import type { AccountMethod } from '@mokrew/contracts/account';
 import { optionalField } from '@mokrew/contracts/field-values';
 import { list as listOf, reader, shape, text } from '@mokrew/contracts/response-checks';
 import type { RunningTree } from '@mokrew/tree/startup';
@@ -55,6 +56,8 @@ export const words = {
   accountCopyLink: ['复制授权链接', 'Copy authorization link'],
   accountLinkCopied: ['已复制授权链接', 'Authorization link copied'],
   accountCode: ['授权码', 'Authorization code'],
+  accountEmailCode: ['邮箱验证码', 'Email code'],
+  accountSmsCode: ['短信验证码', 'SMS code'],
   accountCheckCode: ['请在官网核对授权码，然后确认登录。', 'Match this code on the website and confirm sign-in.'],
   accountCancel: ['取消授权', 'Cancel authorization'],
   accountManage: ['管理账号', 'Manage account'],
@@ -646,6 +649,11 @@ export const words = {
   configured: ['已配置', 'Configured'],
 } as const;
 export type Label = keyof typeof words;
+export function accountMethods(methods: readonly AccountMethod[], tr: (key: Label) => string): string {
+  const labels: Record<AccountMethod, string> = { email: tr('accountEmailCode'), phone: tr('accountSmsCode'), github: 'GitHub', google: 'Google' };
+  return methods.map(method => labels[method]).join(' · ');
+}
+
 type Translation = Partial<Record<Label, string>>;
 const languageCatalog = new Map<Language, { name: string; translations: Translation }>();
 const formatParameters = /\{([a-zA-Z][\w]*)\}/g;

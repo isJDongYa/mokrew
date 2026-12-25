@@ -13,6 +13,7 @@ import { execFile } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { accountPage } from '@mokrew/contracts/account';
 import type { AccountStatus } from '@mokrew/contracts/account';
+import { accountMethods, say } from '@mokrew/workbench/workbench-ui';
 import type { Client } from '@mokrew/tree/transport';
 import type { Result } from './conversation.js';
 import { safeTerminal } from './conversation.js';
@@ -38,6 +39,8 @@ export async function signIn(client: Client, browser: boolean, signal: AbortSign
   if (pending) {
     const url = accountPage(pending.url, state.website, '/activate');
     const direct = accountPage(pending.browserUrl, state.website, '/activate');
+    const methods = accountMethods(pending.methods, key => say('zh-CN', key));
+    if (methods) process.stderr.write(methods + '\n');
     process.stderr.write(safeTerminal('请打开 ' + url.href + '，核对授权码 ' + pending.code
       + '\n正在等待网页确认。也可从另一台设备打开该地址。\n'));
     if (browser && process.stderr.isTTY) openBrowser(direct, signal);

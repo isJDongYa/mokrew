@@ -8,6 +8,11 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { choice, list } from './response-checks.js';
+
+export const isAccountMethods = list(choice('email', 'phone', 'github', 'google'));
+export type AccountMethod = 'email' | 'phone' | 'github' | 'google';
+
 export const canonicalAccountOrigin = 'https://mokrew.com';
 
 export interface AccountProfile {
@@ -29,6 +34,7 @@ export interface SavedAccount {
 }
 
 export interface AccountAuthorization {
+  methods: AccountMethod[];
   code: string;
   url: string;
   browserUrl: string;

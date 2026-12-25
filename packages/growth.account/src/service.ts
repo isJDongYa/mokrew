@@ -10,7 +10,7 @@
  */
 import { optionalField } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
-import { accountPage } from '@mokrew/contracts/account';
+import { accountPage, isAccountMethods } from '@mokrew/contracts/account';
 import type { AccountAuthorization, AccountAvatar, AccountProfile } from '@mokrew/contracts/account';
 import type { NetworkEnvironment } from '@mokrew/contracts/environment';
 import { decodeJson, obj } from '@mokrew/contracts/json-values';
@@ -100,6 +100,8 @@ export class AccountService {
     const systems: Partial<Record<NodeJS.Platform, string>> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
     const system = systems[process.platform];
     const reply = await this.post('/api/oauth/device/code', { device_name: system ? 'Mokrew · ' + system : 'Mokrew' }, signal);
+    const methods = reply.sign_in_methods;
+    if (!isAccountMethods(methods) || methods.length !== new Set(methods).size) throw new AccountServiceError('invalid_response');
     const code = stringMatching(reply.user_code, codePattern);
     const url = accountPage(String(reply.verification_uri), this.origin, '/activate');
     if (url.search) throw new AccountServiceError('invalid_response');
@@ -110,7 +112,7 @@ export class AccountService {
     return {
       deviceCode: stringMatching(reply.device_code, tokenPattern),
       interval: reply.interval === undefined ? 5000 : seconds(reply.interval, 120),
-      authorization: { code, url: url.href, browserUrl: browser.href, expiresAt: began + seconds(reply.expires_in, 1800) },
+      authorization: { methods, code, url: url.href, browserUrl: browser.href, expiresAt: began + seconds(reply.expires_in, 1800) },
     };
   }
 

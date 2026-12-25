@@ -12,7 +12,7 @@ import { readAccountStatus } from '@mokrew/contracts/action-results';
 import { choice, nullable, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { accountPage } from '@mokrew/contracts/account';
 import type { AccountIssue, AccountProfile, AccountStatus } from '@mokrew/contracts/account';
-import type { Label } from '@mokrew/workbench/workbench-ui';
+import { accountMethods, type Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
@@ -150,6 +150,8 @@ export class AccountControl {
       } else actions.append(icon('check'));
     } else if (status?.authorization) {
       const authorization = status.authorization;
+      const methods = accountMethods(authorization.methods, key => this.app.tr(key));
+      if (methods) copy.append(element('span', 'muted', methods));
       copy.append(element('span', 'muted', this.app.tr('accountCheckCode')));
       const code = element('output', 'account-authorization-code', authorization.code);
       code.setAttribute('aria-label', this.app.tr('accountCode'));

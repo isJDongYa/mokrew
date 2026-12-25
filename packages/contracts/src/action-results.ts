@@ -13,7 +13,7 @@ import type {
   Step, SupplementStep, ToolCall, Turn,
 } from './schema.js';
 import { entryNames } from './entries.js';
-import type { AccountStatus } from './account.js';
+import { isAccountMethods, type AccountStatus } from './account.js';
 import { finite, isObject, strings } from './field-values.js';
 import { isJsonValue, isToolResult, type JsonValue } from './json-values.js';
 import type { ProviderCatalog } from './model-providers.js';
@@ -45,7 +45,7 @@ export const readRuntimeConnection = reader(shape<RuntimeConnection>({
 export const isAccountProfile = shape<NonNullable<AccountStatus['profile']>>({ id: text, name: text, avatar: stringField });
 export const isAccountStatus = shape<AccountStatus>({
   state: choice('signed-out', 'authorizing', 'signed-in', 'offline'), website: text, profile: optional(isAccountProfile),
-  authorization: optional(shape({ code: text, url: text, browserUrl: text, expiresAt: finite })),
+  authorization: optional(shape({ methods: isAccountMethods, code: text, url: text, browserUrl: text, expiresAt: finite })),
   issue: optional(choice('unavailable', 'denied', 'expired', 'cancelled', 'credentials', 'revocation')),
 });
 export const readAccountStatus = reader(isAccountStatus, '账号状态');

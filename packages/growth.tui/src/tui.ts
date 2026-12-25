@@ -48,7 +48,7 @@ import { ApprovalPanel } from './approval-panel.js';
 import { QuestionPanel } from './question-panel.js';
 import { QuestionForms } from '@mokrew/workbench/question-ui';
 import { pendingQuestions } from '@mokrew/contracts/questions';
-import { say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
+import { accountMethods, say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import { palettes } from '@mokrew/workbench/theme/theme';
 import { ConversationBody, clean, goalTone } from './conversation.js';
@@ -1201,7 +1201,8 @@ class Tui {
         state.issue === 'denied' ? 'accountDenied' : state.issue === 'expired' ? 'accountExpired' :
           state.issue === 'cancelled' ? 'accountCancelled' : 'accountUnavailable')]);
       const link = accountPage(auth.url, state.website, '/activate').href;
-      return [...textRows([this.tr('accountCheckCode'), link, this.tr('accountCode') + '  ' + auth.code]),
+      const methods = accountMethods(auth.methods, key => this.tr(key));
+      return [...textRows([methods, this.tr('accountCheckCode'), link, this.tr('accountCode') + '  ' + auth.code].filter(Boolean)),
         { id: 'copy-link', label: this.tr('accountCopyLink'), close: false, use: () => this.copyText(link) },
         { id: 'cancel', label: this.tr('accountCancel'), use: () => this.accountAction('cancel') }];
     });

@@ -97,7 +97,7 @@ test('the local runtime shares one encrypted device credential across CLI and GU
     switch (request.url) {
       case '/api/oauth/device/code':
         attempts++;
-        reply(200, { device_code: device, user_code: 'ABCD-2345', verification_uri: origin + '/activate',
+        reply(200, { sign_in_methods: ['email', 'github', 'google'], device_code: device, user_code: 'ABCD-2345', verification_uri: origin + '/activate',
           verification_uri_complete: origin + '/activate?user_code=ABCD-2345', expires_in: 60, interval: 1 });
         return;
       case '/api/oauth/token':
@@ -153,10 +153,13 @@ test('the local runtime shares one encrypted device credential across CLI and GU
     return instructions.includes('ABCD-2345');
   }, 'CLI printed the authorization code');
   assert.match(instructions, /\/activate/u);
+  assert.match(instructions, /邮箱验证码 · GitHub · Google/u);
+  assert.doesNotMatch(instructions, /短信/u);
   assert.doesNotMatch(instructions, new RegExp(device));
   const dispatch = (action, entry = 'web') => host.runtime.dispatch(action, {}, undefined, entry);
   const shared = await dispatch('account.login', 'desktop');
   assert.equal(shared.authorization.code, 'ABCD-2345');
+  assert.deepEqual(shared.authorization.methods, ['email', 'github', 'google']);
   assert.equal(attempts, 1);
   approved = true;
   assert.equal((await exited)[0], 0, instructions);
