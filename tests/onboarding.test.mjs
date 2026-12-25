@@ -9,7 +9,8 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
@@ -18,7 +19,7 @@ import { stageLocalLaunchers } from '../scripts/local-launchers.mjs';
 
 function profile(t) {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-setup-'));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
   return folder;
 }
 
@@ -59,3 +60,28 @@ test('Windows launchers allow overriding each default and share dev paths', t =>
     assert.equal(script.includes('MOKREW_DEFAULT_WORKSPACE_DIR=%USERPROFILE%\\Documents\\mokrew-dev'), index > 0);
   });
 });
+
+test('Windows executes all three launch scripts with Unicode paths and forwards explicit overrides',
+  { skip: process.platform !== 'win32' }, t => {
+    const directory = join(profile(t), '测试 Windows');
+    const bundle = 'mokrew-win32-x64';
+    mkdirSync(join(directory, bundle), { recursive: true });
+    // Observe exactly what CMD passes to the executable, without opening a GUI.
+    copyFileSync(process.execPath, join(directory, bundle, 'mokrew.exe'));
+    writeFileSync(join(directory, 'probe.cjs'), [
+      'const { MOKREW_ONBOARDING, MOKREW_DATA_DIR, MOKREW_DEFAULT_WORKSPACE_DIR, ELECTRON_RUN_AS_NODE } = process.env;',
+      'console.log(JSON.stringify([MOKREW_ONBOARDING, MOKREW_DATA_DIR, MOKREW_DEFAULT_WORKSPACE_DIR, ELECTRON_RUN_AS_NODE, process.argv[2]]));',
+    ].join('\n'));
+    const env = { ...process.env, USERPROFILE: directory, ELECTRON_RUN_AS_NODE: '1' };
+    for (const key of ['MOKREW_ONBOARDING', 'MOKREW_DATA_DIR', 'MOKREW_DEFAULT_WORKSPACE_DIR', 'MOKREW_LAUNCH_CLI']) delete env[key];
+    const launch = (file, overrides = {}) => JSON.parse(execFileSync(join(process.env.SystemRoot, 'System32', 'cmd.exe'),
+      ['/d', '/v:off', '/c', basename(file), 'probe.cjs', '"space argument"'],
+      { cwd: directory, env: { ...env, ...overrides }, encoding: 'utf8', windowsVerbatimArguments: true, timeout: 15_000 }));
+    for (const [index, file] of stageLocalLaunchers(directory, bundle, 'win32').entries()) {
+      assert.deepEqual(launch(file), [['auto', '0', '1'][index], index ? join(directory, '.mokrew-dev') : null,
+        index ? join(directory, 'Documents', 'mokrew-dev') : null, null, 'space argument']);
+      const override = index === 2 ? '0' : '1';
+      assert.deepEqual(launch(file, { MOKREW_ONBOARDING: override, MOKREW_DATA_DIR: directory,
+        MOKREW_DEFAULT_WORKSPACE_DIR: directory }), [override, directory, directory, null, 'space argument']);
+    }
+  });

@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { refreshSignedTree } from './signed-tree.mjs';
@@ -21,6 +21,7 @@ import { verifyTreeLicenses } from './stage-licenses.mjs';
 import { nativeNotice, withHeader } from './license-headers.mjs';
 import { revision, validatePolicy } from './license-policy.mjs';
 import { nativeTarget } from './native-target.mjs';
+import { movePackage, PackageRestoreError, publishPackages } from './package-publication.mjs';
 import { createInstaller } from './release-installers.mjs';
 import { macIcon, setWindowsIcon } from './app-icons.mjs';
 import { fileAssociations } from './file-associations.mjs';
@@ -127,7 +128,7 @@ async function assemble(app) {
   const { directory: electron, source, binary } = await electronDistribution();
   cpSync(source, app, { recursive: true, verbatimSymlinks: true });
   const executable = join(app, dirname(binary), windows ? 'mokrew.exe' : 'mokrew');
-  renameSync(join(app, binary), executable);
+  await movePackage(join(app, binary), executable);
   if (windows) setWindowsIcon(executable);
   const resources = join(app, mac ? 'Contents/Resources' : 'resources');
   for (const name of electronNotices) {
@@ -178,53 +179,28 @@ function stageProgram(program) {
 mkdirSync(output, { recursive: true });
 const stage = mkdtempSync(join(output, '.stage-'));
 let keepStage = false;
-function publish(products, setup) {
-  const moved = [];
-  try {
-    for (const product of products) {
-      const result = join(output, basename(product));
-      const previous = join(stage, 'previous-' + basename(product));
-      if (existsSync(result)) renameSync(result, previous);
-      const move = { product, result, previous, published: false };
-      moved.push(move);
-      renameSync(product, result);
-      move.published = true;
-    }
-    setup?.();
-  } catch (error) {
-    try {
-      for (const { product, result, previous, published } of moved.reverse()) {
-        if (published) renameSync(result, product);
-        if (existsSync(previous)) renameSync(previous, result);
-      }
-    } catch (restoreError) {
-      keepStage = true;
-      throw new AggregateError([error, restoreError], '请从此目录恢复旧包 ' + stage);
-    }
-    throw error;
-  }
-  for (const { result } of moved) console.log(result);
-}
-
 try {
   if (headless) {
     const program = join(stage, values.tree);
     stageProgram(program);
     installation(program);
     run(process.execPath, [join(program, 'cli.js'), 'version', '--json'], { cwd: program });
-    publish([program]);
+    await publishPackages(stage, output, [program]);
   } else {
     const app = join(stage, bundleName);
     await assemble(app);
     if (local) {
       const launchers = stageLocalLaunchers(stage, bundleName, target.platform);
-      publish([app, ...launchers], () => {
+      await publishPackages(stage, output, [app, ...launchers], () => {
         if (values.isolated) return;
         const bin = registerDevelopmentCommands(join(output, basename(launchers[1])));
         console.log(`开发命令已注册到 ${bin} · mokrewd / mkd`);
       });
-    } else publish([createInstaller({ app, stage, target, version, identity, notaryProfile, keychain, associations })]);
+    } else await publishPackages(stage, output, [createInstaller({ app, stage, target, version, identity, notaryProfile, keychain, associations })]);
   }
+} catch (error) {
+  keepStage = error instanceof PackageRestoreError;
+  throw error;
 } finally {
   if (!keepStage) rmSync(stage, { recursive: true, force: true, maxRetries: 5 });
 }

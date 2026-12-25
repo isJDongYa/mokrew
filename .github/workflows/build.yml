@@ -124,7 +124,7 @@ jobs:
       - name: Test Windows file, document, and desktop tools
         if: runner.os == 'Windows'
         run: |
-          node --test tests/licenses.test.mjs tests/third-party.test.mjs tests/document-private-identifiers.test.mjs tests/contracts.test.mjs tests/platform-tools.test.mjs tests/platform-runtime.test.mjs tests/document-pages.test.mjs tests/computer.test.mjs tests/skills.test.mjs
+          node --test tests/onboarding.test.mjs tests/package-publication.test.mjs tests/terminal-output.test.mjs tests/licenses.test.mjs tests/third-party.test.mjs tests/document-private-identifiers.test.mjs tests/contracts.test.mjs tests/platform-tools.test.mjs tests/platform-runtime.test.mjs tests/document-pages.test.mjs tests/computer.test.mjs tests/skills.test.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node dist/cli.js tui --help
       - name: Test Windows Agent tool dispatch

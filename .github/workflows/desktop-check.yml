@@ -27,10 +27,28 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
-      - run: node --test tests/terminal-output.test.mjs
+      - run: node --test tests/terminal-output.test.mjs tests/package-publication.test.mjs
       - run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4608
+        id: compiled
+      - run: node --test tests/onboarding.test.mjs
+        if: "!cancelled() && steps.compiled.outcome == 'success'"
       - run: node scripts/package.mjs --isolated dist/desktop-check
+        if: "!cancelled() && steps.compiled.outcome == 'success'"
+        id: isolated
       - name: Check the isolated desktop, CLI and TUI
+        if: "!cancelled() && steps.isolated.outcome == 'success'"
         run: node scripts/check-packaged.mjs dist/desktop-check/mokrew-win32-x64
+      - name: Check the Windows installation lifecycle on a disposable runner
+        if: "!cancelled() && steps.compiled.outcome == 'success'"
+        env:
+          MOKREW_TEST_RUNNER: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:MOKREW_MAKENSIS = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          node scripts/package.mjs --release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/check-windows-installer.ps1
