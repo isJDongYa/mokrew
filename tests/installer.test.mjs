@@ -42,11 +42,11 @@ function sample(t, platform, formats, arch = 'x64') {
   return { app, stage, version, target: { platform, arch }, associations: fileAssociations({ browser: true, formats }) };
 }
 
-test('only the four shipped platform pairs are accepted and local builds follow the host', () => {
+test('only the five shipped platform pairs are accepted and local builds follow the host', () => {
   for (const platform of ['darwin', 'win32', 'linux']) {
     for (const arch of ['arm', 'ia32', 'arm64', 'x64']) {
       const target = { platform, arch };
-      if (['darwin-arm64', 'win32-x64', 'linux-x64', 'linux-arm64'].includes(platform + '-' + arch)) {
+      if (['darwin-arm64', 'darwin-x64', 'win32-x64', 'linux-x64', 'linux-arm64'].includes(platform + '-' + arch)) {
         assert.deepEqual(validateTarget(target), target);
       } else assert.throws(() => validateTarget(target), /Mokrew/);
     }

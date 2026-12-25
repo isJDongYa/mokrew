@@ -25,7 +25,7 @@ const workspaces = ['growth.web', 'growth.mcp', 'document', 'growth.document.pdf
   .map(name => lock['packages/' + name]);
 
 test('the release omits only the audited dependency edges, across platforms', () => {
-  for (const [platform, arch] of [['darwin', 'arm64'], ['linux', 'x64'], ['linux', 'arm64'], ['win32', 'x64']]) {
+  for (const [platform, arch] of [['darwin', 'arm64'], ['darwin', 'x64'], ['linux', 'x64'], ['linux', 'arm64'], ['win32', 'x64']]) {
     const names = new Set(runtimeDependencies(lock, workspaces, { platform, arch }).map(item => item.name));
     for (const name of ['commander', 'node-addon-api', 'adler-32', 'crc-32', 'require-from-string', '@types/trusted-types']) {
       assert.ok(!names.has(name), platform + ' ' + name);
@@ -38,6 +38,14 @@ test('the release omits only the audited dependency edges, across platforms', ()
   const key = 'node_modules/katex';
   const upgraded = { ...lock, [key]: { ...lock[key], version: '1.0.0' } };
   assert.ok(runtimeDependencies(upgraded, [web], target).some(item => item.name === 'commander'));
+});
+
+test('each Mac distribution selects only its own native canvas binary', () => {
+  for (const arch of ['arm64', 'x64']) {
+    const deps = runtimeDependencies(lock, [lock['packages/sand.canvas']], { platform: 'darwin', arch });
+    const binaries = deps.filter(item => item.name.startsWith('@napi-rs/canvas-'));
+    assert.deepEqual(binaries.map(item => item.name), ['@napi-rs/canvas-darwin-' + arch]);
+  }
 });
 
 test('the installed vendors serve dynamic assets and run without development files', t => {

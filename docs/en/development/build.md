@@ -6,7 +6,7 @@ Build the complete desktop application and terminal clients when working on Mokr
 
 Open a system terminal in the Mokrew repository root. Look for `tree.json`, `package.json`, `package-lock.json` and `packages/` together. If you are in the `text.stats` project, change to the Mokrew repository first.
 
-Use the Node.js version specified in `.node-version` and its npm. Local builds use the host architecture. Supported targets are macOS on Apple silicon (ARM64), Windows x64, Linux x64 (amd64) and Linux ARM64 (arm64). On macOS, install Xcode Command Line Tools. Native dependencies may require platform-specific compilers.
+Use the Node.js version specified in `.node-version` and its npm. Local builds use the host architecture. Supported targets are macOS on Apple silicon (ARM64) or Intel (x64), Windows x64, Linux x64 (amd64) and Linux ARM64 (arm64). On macOS, install Xcode Command Line Tools. Native dependencies may require platform-specific compilers.
 
 ## Build and launch the desktop app
 

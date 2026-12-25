@@ -22,9 +22,9 @@ Go to the [download page](https://mokrew.com/?lang=en#download) and sign in when
 
 | Computer | Installation |
 | --- | --- |
-| Mac with Apple silicon | Open the DMG, drag Mokrew into Applications and open it from there. |
+| Mac | Choose the Apple silicon (ARM64) or Intel (x64) DMG. Open it, drag Mokrew into Applications and open it from there. |
 | Windows x64 | Run the installer, follow the prompts and open Mokrew from the Start menu. |
-| Ubuntu x64 | Open the DEB package with your software installer. After installation, launch Mokrew from the applications list. |
+| Debian or Ubuntu | Open the DEB package for x64 (amd64) or ARM64 (arm64) with your software installer. After installation, launch Mokrew from the applications list. |
 
 On first launch, choose a language, theme and default workspace. A workspace is a folder containing the files you want to work with. Create a folder called **Office Practice** so you can easily find the files in this guide.
 

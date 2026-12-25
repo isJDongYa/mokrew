@@ -25,9 +25,8 @@ on:
       - 'scripts/*xlsx*'
       - 'scripts/check-document-checklists.mjs'
       - '.github/workflows/xlsx-engine.yml'
-  push:
-    branches: [main, 'chenjiandong/xlsx-visual-interactions']
-    tags: ['v*']
+  # Check new version tags once. Updating an existing ref does not create a release.
+  create:
   schedule:
     - cron: '27 18 * * 6'
   workflow_dispatch:
@@ -40,6 +39,7 @@ env:
 
 jobs:
   xlsx:
+    if: github.event_name != 'create' || (github.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -64,7 +64,7 @@ jobs:
     needs: xlsx
     if: >-
       (github.event_name == 'schedule' ||
-       (github.event_name == 'push' && github.ref_type == 'tag') ||
+       (github.event_name == 'create' && github.ref_type == 'tag') ||
        (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch))
       && vars.XLSX_LIBRARY != ''
     runs-on: [self-hosted, xlsx-offline]
@@ -114,7 +114,9 @@ jobs:
           node scripts/check-xlsx-tier.mjs release "$EVIDENCE/$GITHUB_REF_NAME"
 
   release-requirements:
-    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.XLSX_LIBRARY == ''
+    if: >-
+      github.event_name == 'create' && github.ref_type == 'tag' &&
+      startsWith(github.ref_name, 'v') && vars.XLSX_LIBRARY == ''
     runs-on: ubuntu-24.04
     steps:
       - name: Fail closed without local review
