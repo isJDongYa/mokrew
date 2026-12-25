@@ -211,6 +211,17 @@ async function checkWorkspaceTypography(evaluate, request) {
     await request('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   };
   const focusTerminal = () => run(() => document.querySelector('.terminal-pane .xterm-helper-textarea').focus());
+  const terminalStatus = () => run(async () => {
+    const { token } = await window.mokrew.connection();
+    const response = await fetch('/api/action', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', 'x-mokrew-entry': 'desktop' },
+      body: JSON.stringify({ action: 'terminal.read', args: { id: window.themeFixture.terminalId } }),
+    });
+    const { result } = await response.json();
+    return result?.status;
+  });
+  const shellReady = () => waitFor(async () => await terminalStatus() === 'idle', '终端提示符已恢复');
   const measureColumns = async (mixed, latin, description) => {
     const { file, rows, done } = terminalWidthFixture(env.MOKREW_DEFAULT_WORKSPACE_DIR, mixed, latin);
     await focusTerminal();
@@ -243,10 +254,19 @@ async function checkWorkspaceTypography(evaluate, request) {
     await enter();
     await waitFor(() => evaluate(`[...document.querySelectorAll('.terminal-pane .xterm-rows > div')]
       .some(row => row.textContent.trim() === ${JSON.stringify(done)})`), '终端完成列宽测量');
+    await shellReady();
     return measured;
   };
   const originalColumns = await measureColumns('A中文B', 'ABCDEF', '默认字号下中英占用相同列宽');
-  await request('Input.insertText', { text: 'echo mokrew-typography-input' });
+  // A long echo can wrap when the terminal gets narrower. Verify both the
+  // visible output and exactly one execution after the user presses Enter.
+  const proof = join(env.MOKREW_DEFAULT_WORKSPACE_DIR, 'input-proof.txt');
+  writeFileSync(join(env.MOKREW_DEFAULT_WORKSPACE_DIR, 'edit.cjs'),
+    "require('node:fs').appendFileSync('input-proof.txt','1'); console.log('mk-ok');\n");
+  await focusTerminal();
+  await request('Input.insertText', { text: 'node edit.cjs' });
+  await waitFor(async () => await terminalStatus() === 'busy'
+    && await run(() => document.querySelector('.terminal-pane .xterm-rows').textContent.includes('edit.cjs')), '终端已收到待提交命令');
   await run(() => {
     const { editor, terminal, terminalId } = window.themeFixture;
     editor.setValue(Array.from({ length: 90 }, (_, line) => '// Line ' + (line + 1)).join('\n'));
@@ -291,10 +311,14 @@ async function checkWorkspaceTypography(evaluate, request) {
   await waitFor(() => run(() => !window.typographyFixture.editor.getValue().includes('// Unsaved // Line 48')), '修改字号后仍可撤销编辑');
   await run(() => window.typographyFixture.editor.trigger('typography-test', 'redo', null));
   await waitFor(() => run(() => window.typographyFixture.editor.getValue().includes('// Unsaved // Line 48')), '修改字号后仍可重做编辑');
+  assert.equal(existsSync(proof), false, '调整字号不提交终端输入');
   await focusTerminal();
   await enter();
+  await waitFor(() => existsSync(proof), '回车执行字号调整前的输入');
+  await shellReady();
+  assert.equal(readFileSync(proof, 'utf8'), '1', '待提交命令只执行一次');
   await waitFor(() => run(() => [...document.querySelectorAll('.terminal-pane .xterm-rows > div')]
-    .some(row => row.textContent.trim() === 'mokrew-typography-input')), '未提交的终端命令在调整字号后可以继续执行');
+    .some(row => row.textContent.trim() === 'mk-ok')), '终端显示待提交命令的输出');
   const resizedColumns = await measureColumns('C中文D', 'GHIJKL', '字体变化后中英混排继续对齐');
   assert.ok(resizedColumns[0] > originalColumns[0], '新字号扩大了终端的字符格');
 }

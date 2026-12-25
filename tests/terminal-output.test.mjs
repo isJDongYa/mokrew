@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { spawn } from 'node-pty';
 import { terminalWidthFixture } from '../scripts/terminal-width-fixture.mjs';
 import { tuiScreen } from '../scripts/tui-screen.mjs';
@@ -33,6 +34,8 @@ test('native terminal preserves mixed Chinese and ASCII rows and their cell posi
     await t.test(name, async () => {
       const pty = spawn(file, args, { cwd, cols: 32, rows: 12, name: 'xterm-256color' });
       const screen = tuiScreen(pty, 32, 12);
+      let exited = false;
+      const closed = new Promise(resolve => pty.onExit(result => { exited = true; resolve(result) }));
       let raw = '';
       pty.onData(data => { raw += data });
       try {
@@ -45,9 +48,11 @@ test('native terminal preserves mixed Chinese and ASCII rows and their cell posi
         }
         pty.write('\r');
         await screen.wait(text => text.includes(done), 'Terminal producer did not finish');
+        const exit = await Promise.race([closed, delay(8000, null, { ref: false })]);
+        assert.equal(exit?.exitCode, 0, 'The terminal producer must exit normally');
       } finally {
         screen.dispose();
-        pty.kill();
+        if (!exited) pty.kill();
       }
     });
   }
