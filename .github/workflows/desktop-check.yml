@@ -27,6 +27,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+      - run: node --test tests/terminal-output.test.mjs
       - run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4608

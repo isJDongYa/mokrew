@@ -1,0 +1,52 @@
+/*!
+ * Mokrew
+ * Copyright (c) 2026 Chen Jiandong
+ * SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+ *
+ * Licensed under the Mokrew License 1.0.
+ * Free for personal, non-commercial use. Commercial use requires prior authorization.
+ * Third-party materials retain their own terms.
+ * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+ */
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { spawn } from 'node-pty';
+import { tuiScreen } from '../scripts/tui-screen.mjs';
+
+// Verify the full-width characters in the PTY itself, before measuring the
+// desktop renderer. Keep the producer alive until the screen has consumed it.
+test('native terminal preserves mixed Chinese and ASCII rows and their cell positions', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'mokrew-width-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5 }));
+  const output = '\r\nA中文B|\r\nABCDEF|\r\n';
+  writeFileSync(join(cwd, 'width.cjs'), 'process.stdout.write(' + JSON.stringify(output) + ');\nprocess.stdin.resume();\n');
+  const shells = [['Node', process.execPath, ['width.cjs']]];
+  if (process.platform === 'win32') {
+    shells.push(['CMD', 'cmd.exe', ['/d', '/c', 'chcp 65001 >nul && node width.cjs']]);
+    shells.push(['PowerShell', 'powershell.exe', ['-NoProfile', '-Command',
+      '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); node width.cjs']]);
+  }
+  for (const [name, file, args] of shells) {
+    await t.test(name, async () => {
+      const pty = spawn(file, args, { cwd, cols: 32, rows: 12, name: 'xterm-256color' });
+      const screen = tuiScreen(pty, 32, 12);
+      let raw = '';
+      pty.onData(data => { raw += data });
+      try {
+        await screen.wait(text => text.includes('ABCDEF|'), 'Missing ASCII reference');
+        const lines = screen.lines();
+        for (const text of ['A中文B|', 'ABCDEF|']) {
+          const row = lines.indexOf(text);
+          assert.ok(row >= 0, JSON.stringify({ raw, lines }));
+          assert.equal(screen.cell(6, row)?.getChars(), '|');
+        }
+      } finally {
+        screen.dispose();
+        pty.kill();
+      }
+    });
+  }
+});

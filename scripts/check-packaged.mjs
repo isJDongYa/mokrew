@@ -236,7 +236,7 @@ async function checkWorkspaceTypography(evaluate, request) {
           }
           return null;
         });
-        const samples = rows.map(row => row.textContent.trim()).filter(line => line.includes('|')).slice(-4);
+        const samples = rows.map(row => row.textContent.trim()).filter(line => line.startsWith(${JSON.stringify(mixed[0])}) || line.includes('|')).slice(-5);
         return { columns, samples };
       })()`);
       assert.ok(columns.every(Number.isFinite), JSON.stringify({ columns, samples }));
