@@ -305,7 +305,21 @@ jobs:
           pattern: mokrew-${{ needs.prepare.outputs.tag }}-${{ needs.prepare.outputs.commit }}-*
           path: assets
           merge-multiple: true
-      - name: Publish verified artifacts or select a stable release
+      - name: Check source, notices, SBOMs and audit reports before publication
+        if: inputs.operation != 'stable'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_BUILD: ${{ needs.prepare.outputs.build }}
+        run: node scripts/github-release.mjs archive
+      - name: Archive distribution records in Actions
+        if: inputs.operation != 'stable'
+        uses: actions/upload-artifact@v6
+        with:
+          name: mokrew-archive-${{ needs.prepare.outputs.tag }}-${{ needs.prepare.outputs.commit }}-${{ github.run_attempt }}
+          path: assets/archive/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Publish installers and checksums or select a stable release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}

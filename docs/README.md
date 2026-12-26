@@ -12,6 +12,10 @@ Use **Build Mokrew** on the default branch for an explicit release. Ordinary pus
 - **development** accepts a full commit on the default branch. Leave the target empty to use the dispatch commit. One `dev` pre-release carries the current build. The build number and commit prefix appear in `mk version`.
 - **stable** takes an existing published version tag. It changes GitHub Latest without rebuilding.
 
+For fixed and development builds, the workflow uploads five installers and their SHA-256 checksums to GitHub Releases. GitHub adds the source links for the tag. Each installer includes its notices and component inventory.
+
+Before publishing, the workflow saves the exact source archive, five sets of notices, software bills of materials (SBOMs), audit reports and a separate checksum file in the run’s `mokrew-archive-*` artifact. Download it from Actions within 90 days for long-term retention.
+
 Retry failed jobs on the original run. The workflow summary identifies the website synchronization command. Website publication verifies all five installers before switching downloads.
 
 # 墨伴版本管理
@@ -27,5 +31,9 @@ Retry failed jobs on the original run. The workflow summary identifies the websi
 - **release** 使用已存在且匹配 `package.json` 的版本标签，例如 `v0.1.0`。创建标签前写好双语发布文章。正式发布后保留原标签和原文件。
 - **development** 可以填写默认分支上的完整提交哈希，留空时使用启动工作流时的提交。所有开发构建共用一个 `dev` 预发布。运行 `mk version` 可以查看构建号和提交摘要。
 - **stable** 只接受已发布的正式版本标签，切换 GitHub Latest 时不重新构建。
+
+正式版和开发版都只向 GitHub Releases 上传五个安装包和一份 SHA-256 校验文件。GitHub 自动提供标签对应的源码下载链接。每个安装包都包含第三方声明和组件清单。
+
+发布前，工作流将构建所用提交的源码包、五个平台的第三方声明包、软件物料清单（SBOM）、检查报告和独立的校验文件归入本次运行的 `mokrew-archive-*`。如需长期保存，请在 90 天内从 Actions 下载归档。
 
 失败时在原工作流中重试失败的任务。工作流摘要会给出对应的官网同步命令。官网核验五份安装包后再切换下载入口。

@@ -25,7 +25,6 @@ const platforms = [
 const fullSha = /^[a-f0-9]{40}$/u;
 const fixedTag = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const root = 'https://mokrew.com';
-const formats = ['third-party-notices.zip', 'sbom.cdx.json', 'audit.txt'];
 
 function requireCondition(value, message) {
   if (!value) throw new Error(message);
@@ -47,11 +46,7 @@ function github(repo) {
 }
 
 export function releaseNames(version) {
-  const files = platforms.map(([, , , suffix]) => 'mokrew-' + version + '-' + suffix);
-  for (const [target] of platforms) {
-    for (const extension of formats) files.push(`mokrew-${version}-${target}-full-${extension}`);
-  }
-  return [...files, 'mokrew-v' + version + '-source.zip'];
+  return platforms.map(([, , , suffix]) => 'mokrew-' + version + '-' + suffix);
 }
 
 function verifyStable(release, tag) {
@@ -115,14 +110,27 @@ function fixedNotes(api, version, commit) {
     '<details>\n<summary>简体中文</summary>', summary('zh-CN'), '[发布说明和下载](' + link + '?lang=zh-CN)', '</details>'].join('\n\n');
 }
 
-export async function prepareFiles(folder, version, build) {
-  const output = join(folder, 'publish');
+export function prepareArchive(folder, version, build = version) {
+  const formats = ['third-party-notices.zip', 'sbom.cdx.json', 'audit.txt'];
+  const inputs = platforms.flatMap(([target]) => formats.map(extension =>
+    join('compliance', `mokrew-${version}-${target}-full-${extension}`)));
+  inputs.push(`mokrew-v${version}-source.zip`);
+  return stageFiles(folder, 'archive', inputs, version, build);
+}
+
+export function prepareFiles(folder, version, build = version) {
+  const inputs = releaseNames(version).map(name => join('installers', name));
+  return stageFiles(folder, 'publish', inputs, version, build);
+}
+
+async function stageFiles(folder, destination, inputs, version, build) {
+  const output = join(folder, destination);
   await mkdir(output);
   const files = [];
-  for (const name of releaseNames(version)) {
-    const sub = name.endsWith('-source.zip') ? '' : name.includes('-full-') ? 'compliance' : 'installers';
+  for (const input of inputs) {
+    const name = basename(input);
     const file = join(output, name.replace(version, build));
-    await rename(join(folder, sub, name), file);
+    await rename(join(folder, input), file);
     const { size } = await stat(file);
     requireCondition(size > 0, 'Empty asset ' + name);
     const hash = createHash('sha256');
@@ -203,7 +211,7 @@ export async function publishRelease(env, api) {
     return;
   }
   requireCondition(action === 'release', 'Invalid operation');
-  const files = await prepareFiles('assets', version, version);
+  const files = await prepareFiles('assets', version);
   const notes = fixedNotes(api, version, commit);
   api.release('create', tag, '--verify-tag', '--latest', '--title', 'Mokrew ' + version, '--notes', notes,
     ...files.map(item => item.file));
@@ -218,9 +226,11 @@ if (fileURLToPath(import.meta.url) === process.argv[1]) {
       await appendFile(env.GITHUB_OUTPUT, key + '=' + (Array.isArray(value) ? JSON.stringify(value) : value) + '\n');
     }
     await appendFile(env.GITHUB_STEP_SUMMARY, `Retry failed jobs with \`gh run rerun ${env.GITHUB_RUN_ID} --failed\`.\n`);
+  } else if (process.argv[2] === 'archive') {
+    await prepareArchive('assets', env.RELEASE_VERSION, env.RELEASE_BUILD || env.RELEASE_VERSION);
   } else if (process.argv[2] === 'publish') {
     await publishRelease(env, api);
     const command = env.RELEASE_ACTION === 'stable' ? 'stable' : env.RELEASE_TAG;
     await appendFile(env.GITHUB_STEP_SUMMARY, `Synchronize the website with \`npm run release:sync -- ${command}\`.\n`);
-  } else throw new Error('Expected prepare or publish');
+  } else throw new Error('Expected prepare, archive or publish');
 }

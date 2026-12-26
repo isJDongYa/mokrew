@@ -43,7 +43,7 @@ npm run license:verify -- dist/tree-headless
 
 `license:report` 保持原有工作区条款报告用途。`license:release` 输出本次构建的双语核验结果、声明包与 SBOM。源码链接按组件选取。固定文件记录 SHA-256，动态生成的归档按对应的上游修订核对。打包机还需检查安装后的目录，例如 `npm run license:verify -- --installed /opt/mokrew`。
 
-For a designated release, build from a clean commit. Verify each installed application, the headless tree, official standalone Growth archives and npm tarballs. Publish checksums together with the exact project archive, notices, versioned third-party source links and platform bills of materials. Test access from the recipient’s distribution channel. A local checkout or a hash alone does not establish that a recipient has access. Private contracts, grants and signing keys stay outside this directory.
+For a designated release, build from a clean commit. Verify each installed application, the headless tree, official standalone Growth archives and npm tarballs. Publish the installers with their checksums. Each installer carries the notices, versioned third-party source links and platform bill of materials. Verify that recipients can retrieve these materials and the source for the exact commit through their distribution channel. The [release workflow](../../docs/README.md) archives a separate copy and the audit reports in Actions. Private contracts, grants and signing keys stay outside this directory.
 
 ### 重建 PDF 资源 / Rebuilding PDF assets
 
