@@ -35,6 +35,7 @@ export interface SavedAccount {
 
 export interface AccountAuthorization {
   methods: AccountMethod[];
+  passwordLogin?: boolean;
   code: string;
   url: string;
   browserUrl: string;

@@ -122,7 +122,11 @@ export class AccountService {
     return {
       deviceCode: stringMatching(reply.device_code, tokenPattern),
       interval: reply.interval === undefined ? 5000 : seconds(reply.interval, 120),
-      authorization: { methods, code, url: url.href, browserUrl: browser.href, expiresAt: began + seconds(reply.expires_in, 1800) },
+      authorization: {
+        // Older clients validate each entry in sign_in_methods. Passwords stay on the website.
+        methods, ...(reply.password_login === true && { passwordLogin: true }),
+        code, url: url.href, browserUrl: browser.href, expiresAt: began + seconds(reply.expires_in, 1800),
+      },
     };
   }
 

@@ -51,7 +51,7 @@ export const words = {
   account: ['墨伴账号', 'Mokrew account'],
   accountSignedOut: ['未登录', 'Signed out'],
   accountLogin: ['登录', 'Sign in'],
-  accountContinue: ['前往官网确认并登录', 'Review and sign in on the website'],
+  accountContinue: ['前往官网登录或注册', 'Sign in or register on the website'],
   accountTerms: ['账号服务协议', 'Account Service Agreement'],
   accountPrivacy: ['隐私政策', 'Privacy Policy'],
   accountPolicyRequired: ['请重新登录，在官网确认最新的账号服务协议和隐私政策。', 'Sign in again to review the current Account Service Agreement and Privacy Policy.'],
@@ -60,11 +60,14 @@ export const words = {
   accountCopyLink: ['复制授权链接', 'Copy authorization link'],
   accountLinkCopied: ['已复制授权链接', 'Authorization link copied'],
   accountCode: ['授权码', 'Authorization code'],
+  accountEmailPassword: ['邮箱 + 密码', 'Email and password'],
+  accountForgotPassword: ['忘记密码？', 'Forgot password?'],
   accountEmailCode: ['邮箱验证码', 'Email code'],
   accountSmsCode: ['短信验证码', 'SMS code'],
   accountCheckCode: ['请在官网确认协议、核对授权码并授权登录。', 'Review the policies, match the code and approve sign-in on the website.'],
   accountCancel: ['取消授权', 'Cancel authorization'],
   accountManage: ['管理账号', 'Manage account'],
+  accountSecurity: ['密码与安全', 'Password & security'],
   accountLogout: ['退出登录', 'Sign out'],
   accountOffline: ['账号暂时离线', 'Account temporarily offline'],
   accountUnavailable: ['目前无法连接墨伴官网，请稍后重试。', 'Unable to reach the Mokrew website. Try again shortly.'],
@@ -653,18 +656,35 @@ export const words = {
   configured: ['已配置', 'Configured'],
 } as const;
 export type Label = keyof typeof words;
+function accountLanguage(language: Language): string {
+  return language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+}
+
+export function accountSecurityUrl(website: string, language: Language): string {
+  return accountSiteOrigin(website) + '/account/security?lang=' + accountLanguage(language);
+}
+
+export function accountRecoveryUrl(website: string, language: Language, code: string): string {
+  const url = new URL('/forgot-password', accountSiteOrigin(website));
+  url.searchParams.set('next', 'activate-' + code);
+  url.searchParams.set('lang', accountLanguage(language));
+  return url.href;
+}
+
 export function accountPolicyLinks(website: string, language: Language): { label: Label; url: string }[] {
   const origin = accountSiteOrigin(website);
-  const lang = language.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+  const lang = accountLanguage(language);
   return [
     { label: 'accountTerms', url: origin + '/terms?lang=' + lang },
     { label: 'accountPrivacy', url: origin + '/privacy?lang=' + lang },
   ];
 }
 
-export function accountMethods(methods: readonly AccountMethod[], tr: (key: Label) => string): string {
+export function accountMethods(methods: readonly AccountMethod[], tr: (key: Label) => string, passwordLogin = false): string {
   const labels: Record<AccountMethod, string> = { email: tr('accountEmailCode'), phone: tr('accountSmsCode'), github: 'GitHub', google: 'Google' };
-  return methods.map(method => labels[method]).join(' · ');
+  const names = methods.map(method => labels[method]);
+  if (passwordLogin) names.unshift(tr('accountEmailPassword'));
+  return names.join(' · ');
 }
 
 type Translation = Partial<Record<Label, string>>;

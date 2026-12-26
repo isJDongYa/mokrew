@@ -45,7 +45,7 @@ export const readRuntimeConnection = reader(shape<RuntimeConnection>({
 export const isAccountProfile = shape<NonNullable<AccountStatus['profile']>>({ id: text, name: text, avatar: stringField });
 export const isAccountStatus = shape<AccountStatus>({
   state: choice('signed-out', 'authorizing', 'signed-in', 'offline'), website: text, profile: optional(isAccountProfile),
-  authorization: optional(shape({ methods: isAccountMethods, code: text, url: text, browserUrl: text, expiresAt: finite })),
+  authorization: optional(shape({ methods: isAccountMethods, passwordLogin: flagField, code: text, url: text, browserUrl: text, expiresAt: finite })),
   issue: optional(choice('unavailable', 'denied', 'expired', 'cancelled', 'credentials', 'revocation', 'policy')),
 });
 export const readAccountStatus = reader(isAccountStatus, '账号状态');

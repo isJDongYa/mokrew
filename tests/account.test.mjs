@@ -25,7 +25,7 @@ import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 import { accountSiteOrigin, canonicalAccountOrigin } from '../dist/tree/node_modules/@mokrew/contracts/dist/account.js';
 import { Account } from '../dist/tree/node_modules/@mokrew/growth.account/dist/index.js';
 import { AccountService } from '../dist/tree/node_modules/@mokrew/growth.account/dist/service.js';
-import { accountPolicyLinks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench-ui.js';
+import { accountMethods, accountPolicyLinks, accountRecoveryUrl, accountSecurityUrl, say } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench-ui.js';
 import { stageLocalLaunchers } from '../scripts/local-launchers.mjs';
 
 const run = promisify(execFile);
@@ -63,13 +63,35 @@ test('all launchers use the canonical site and saved credentials stay bound to t
   }
 });
 
-test('policy links are localized and never accept origins with credentials or injected paths', () => {
+test('account links are localized and never accept origins with credentials or injected paths', () => {
   for (const [locale, expected] of [['zh-CN','zh-CN'], ['en-US','en'], ['de','en']]) {
     assert.deepEqual(accountPolicyLinks('https://mokrew.com', locale).map(item => item.url),
       ['https://mokrew.com/terms?lang=' + expected, 'https://mokrew.com/privacy?lang=' + expected]);
+    assert.equal(accountSecurityUrl(canonicalAccountOrigin, locale), 'https://mokrew.com/account/security?lang=' + expected);
+    assert.equal(accountRecoveryUrl(canonicalAccountOrigin, locale, 'ABCD-2345'),
+      'https://mokrew.com/forgot-password?next=activate-ABCD-2345&lang=' + expected);
   }
   assert.throws(() => accountPolicyLinks('https://user@mokrew.com', 'en'));
   assert.throws(() => accountPolicyLinks('https://mokrew.com/other', 'en'));
+  assert.throws(() => accountSecurityUrl('https://user@mokrew.com', 'en'));
+  assert.throws(() => accountSecurityUrl('https://mokrew.com/other', 'en'));
+  assert.throws(() => accountRecoveryUrl('https://user@mokrew.com', 'en', 'ABCD-2345'));
+});
+
+test('password sign-in stays on the website and is advertised only when supported', async () => {
+  for (const password_login of [undefined, false, 'true', true]) {
+    const service = new AccountService(canonicalAccountOrigin, { request: async (url, init) => {
+      assert.equal(url.href, 'https://mokrew.com/api/oauth/device/code');
+      assert.deepEqual([...init.body.keys()].sort(), ['client_id', 'device_name']);
+      return Response.json({ password_login, sign_in_methods: ['email', 'phone', 'github', 'google'],
+        device_code: token(), user_code: 'ABCD-2345', expires_in: 60,
+        verification_uri: 'https://mokrew.com/activate', verification_uri_complete: 'https://mokrew.com/activate?user_code=ABCD-2345' });
+    } });
+    const { authorization } = await service.begin(new AbortController().signal);
+    assert.equal(authorization.browserUrl, 'https://mokrew.com/activate?user_code=ABCD-2345');
+    assert.equal(accountMethods(authorization.methods, key => say('en-US', key), authorization.passwordLogin),
+      (password_login === true ? 'Email and password · ' : '') + 'Email code · SMS code · GitHub · Google');
+  }
 });
 
 test('a missing or expired confirmation requires a new sign-in without retaining an offline profile', async t => {
@@ -125,7 +147,7 @@ test('the local runtime shares one encrypted device credential across CLI and GU
     switch (request.url) {
       case '/api/oauth/device/code':
         attempts++;
-        reply(200, { sign_in_methods: ['email', 'github', 'google'], device_code: device, user_code: 'ABCD-2345', verification_uri: origin + '/activate',
+        reply(200, { password_login: true, sign_in_methods: ['email', 'github', 'google'], device_code: device, user_code: 'ABCD-2345', verification_uri: origin + '/activate',
           verification_uri_complete: origin + '/activate?user_code=ABCD-2345', expires_in: 60, interval: 1 });
         return;
       case '/api/oauth/token':
@@ -184,13 +206,14 @@ test('the local runtime shares one encrypted device credential across CLI and GU
   assert.ok(instructions.includes(origin + '/terms?lang=zh-CN'));
   assert.ok(instructions.includes(origin + '/privacy?lang=zh-CN'));
   assert.match(instructions, /确认协议/u);
-  assert.match(instructions, /邮箱验证码 · GitHub · Google/u);
+  assert.ok(instructions.includes('邮箱 + 密码 · 邮箱验证码 · GitHub · Google'));
   assert.doesNotMatch(instructions, /短信/u);
   assert.doesNotMatch(instructions, new RegExp(device));
   const dispatch = (action, entry = 'web') => host.runtime.dispatch(action, {}, undefined, entry);
   const shared = await dispatch('account.login', 'desktop');
   assert.equal(shared.authorization.code, 'ABCD-2345');
   assert.deepEqual(shared.authorization.methods, ['email', 'github', 'google']);
+  assert.equal(shared.authorization.passwordLogin, true);
   assert.equal(attempts, 1);
   approved = true;
   assert.equal((await exited)[0], 0, instructions);
@@ -200,6 +223,9 @@ test('the local runtime shares one encrypted device credential across CLI and GU
   assert.equal(host.runtime.snapshot().account.profile.id, id);
   assert.deepEqual(await dispatch('account.avatar'), { mime: 'image/png', data: avatar.toString('base64') });
   assert.equal((await command('status')).account.profile.id, id);
+  const { stdout: signedInInfo } = await run(process.execPath, ['dist/tree/cli.js', 'login', '--no-browser'], { env, timeout: 25_000 });
+  assert.ok(signedInInfo.includes(origin + '/account/security?lang=zh-CN'));
+  assert.equal(attempts, 1);
   const saved = host.runtime.store.read().account;
   assert.equal(readdirSync(join(host.runtime.store.paths.credentials, 'entries')).length, 1);
   assert.doesNotMatch(JSON.stringify(host.runtime.snapshot()), new RegExp(seen.refresh_token));

@@ -48,7 +48,7 @@ import { ApprovalPanel } from './approval-panel.js';
 import { QuestionPanel } from './question-panel.js';
 import { QuestionForms } from '@mokrew/workbench/question-ui';
 import { pendingQuestions } from '@mokrew/contracts/questions';
-import { accountMethods, accountPolicyLinks, say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
+import { accountMethods, accountPolicyLinks, accountSecurityUrl, say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import { palettes } from '@mokrew/workbench/theme/theme';
 import { ConversationBody, clean, goalTone } from './conversation.js';
@@ -1202,7 +1202,7 @@ class Tui {
         state.issue === 'denied' ? 'accountDenied' : state.issue === 'expired' ? 'accountExpired' :
           state.issue === 'cancelled' ? 'accountCancelled' : 'accountUnavailable')]);
       const link = accountPage(auth.url, state.website, '/activate').href;
-      const methods = accountMethods(auth.methods, key => this.tr(key));
+      const methods = accountMethods(auth.methods, key => this.tr(key), auth.passwordLogin);
       const policies = accountPolicyLinks(state.website, this.language()).map(({ label, url }) => this.tr(label) + '  ' + url);
       return [...textRows([methods, this.tr('accountCheckCode'), link, this.tr('accountCode') + '  ' + auth.code, ...policies].filter(Boolean)),
         { id: 'copy-link', label: this.tr('accountCopyLink'), close: false, use: () => this.copyText(link) },
@@ -1219,8 +1219,10 @@ class Tui {
     const info = await this.call('runtime.status').then(reader(shape({ pid: finite, version: text, mode: optional(text), directory: optional(text) })));
     const target = this.ssh?.state.target;
     const host = target ? this.tr('runtimeRemote', { host: target.host }) : this.ssh ? this.tr('runtimeLocal') : 'Mokrew';
+    const account = this.accountState();
     this.textDialog(this.tr('tuiRuntime'), [host, 'Mokrew ' + info.version + ' · PID ' + info.pid, info.mode ?? '', info.directory ?? '',
-      this.tr('account') + ' · ' + (this.accountState()?.profile?.name ?? this.tr('accountSignedOut'))].filter(Boolean));
+      this.tr('account') + ' · ' + (account?.profile?.name ?? this.tr('accountSignedOut')),
+      account?.profile ? this.tr('accountSecurity') + '  ' + accountSecurityUrl(account.website, this.language()) : ''].filter(Boolean));
   }
   runtimeChoices(): Choice[] {
     const state = this.accountState();

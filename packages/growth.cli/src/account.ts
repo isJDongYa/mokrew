@@ -13,7 +13,7 @@ import { execFile } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { accountPage } from '@mokrew/contracts/account';
 import type { AccountStatus } from '@mokrew/contracts/account';
-import { accountMethods, accountPolicyLinks, say } from '@mokrew/workbench/workbench-ui';
+import { accountMethods, accountPolicyLinks, accountSecurityUrl, say } from '@mokrew/workbench/workbench-ui';
 import type { Client } from '@mokrew/tree/transport';
 import type { Result } from './conversation.js';
 import { safeTerminal } from './conversation.js';
@@ -40,7 +40,7 @@ export async function signIn(client: Client, browser: boolean, signal: AbortSign
   if (pending) {
     const url = accountPage(pending.url, state.website, '/activate');
     const direct = accountPage(pending.browserUrl, state.website, '/activate');
-    const methods = accountMethods(pending.methods, key => say('zh-CN', key));
+    const methods = accountMethods(pending.methods, key => say('zh-CN', key), pending.passwordLogin);
     if (methods) process.stderr.write(methods + '\n');
     for (const { label, url } of accountPolicyLinks(state.website, 'zh-CN')) {
       process.stderr.write(safeTerminal(say('zh-CN', label) + '  ' + url + '\n'));
@@ -53,7 +53,8 @@ export async function signIn(client: Client, browser: boolean, signal: AbortSign
       state = await request('account.status');
     }
   }
-  if (state.profile) return { data: state, text: '墨伴账号  ' + accountLabel(state) };
+  if (state.profile) return { data: state, text: '墨伴账号  ' + accountLabel(state)
+    + '\n' + say('zh-CN', 'accountSecurity') + '  ' + accountSecurityUrl(state.website, 'zh-CN') };
   const notice = {
     policy: say('zh-CN', 'accountPolicyRequired'),
     denied: '已拒绝授权。', expired: '授权已过期，请重新运行 mokrew login。',

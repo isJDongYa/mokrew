@@ -12,7 +12,7 @@ import { readAccountStatus } from '@mokrew/contracts/action-results';
 import { choice, nullable, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { accountPage } from '@mokrew/contracts/account';
 import type { AccountIssue, AccountProfile, AccountStatus } from '@mokrew/contracts/account';
-import { accountMethods, accountPolicyLinks, type Label } from '@mokrew/workbench/workbench-ui';
+import { accountMethods, accountPolicyLinks, accountRecoveryUrl, accountSecurityUrl, type Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, icon } from '@mokrew/workbench/ui/elements';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
@@ -145,12 +145,15 @@ export class AccountControl {
       copy.append(element('span', 'muted', profile.id));
       if (status?.state === 'offline') copy.append(element('span', 'muted', this.app.tr('accountOffline')));
       if (!this.onboarding) {
-        if (status?.website) actions.append(this.link('accountManage', accountPage(status.website + '/account', status.website, '/account').href));
+        if (status?.website) actions.append(
+          this.link('accountManage', accountPage(status.website + '/account', status.website, '/account').href),
+          this.link('accountSecurity', accountSecurityUrl(status.website, this.app.language)),
+        );
         actions.append(this.action('accountLogout', () => this.request('account.logout')));
       } else actions.append(icon('check'));
     } else if (status?.authorization) {
       const authorization = status.authorization;
-      const methods = accountMethods(authorization.methods, key => this.app.tr(key));
+      const methods = accountMethods(authorization.methods, key => this.app.tr(key), authorization.passwordLogin);
       if (methods) copy.append(element('span', 'muted', methods));
       copy.append(element('span', 'muted', this.app.tr('accountCheckCode')));
       const code = element('output', 'account-authorization-code', authorization.code);
@@ -168,7 +171,11 @@ export class AccountControl {
     center.replaceChildren(identity, actions);
     if (!profile && status?.website) {
       const policies = element('div', 'account-policy-links');
-      for (const { label, url } of accountPolicyLinks(status.website, this.app.language)) {
+      const links = accountPolicyLinks(status.website, this.app.language);
+      if (status.authorization?.passwordLogin) links.push({
+        label: 'accountForgotPassword', url: accountRecoveryUrl(status.website, this.app.language, status.authorization.code),
+      });
+      for (const { label, url } of links) {
         const link = this.link(label, url);
         link.className = 'account-policy-link';
         policies.append(link);
