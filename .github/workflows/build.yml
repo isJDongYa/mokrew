@@ -7,56 +7,42 @@
 # Third-party materials retain their own terms.
 # https://github.com/isJDongYa/mokrew/blob/main/LICENSE
 name: Build Mokrew
-
-run-name: Mokrew ${{ inputs.operation }} ${{ inputs.target }}
+run-name: Build Mokrew ${{ inputs.version }}.${{ github.run_number }}
 
 on:
   workflow_dispatch:
     inputs:
-      operation:
-        description: 'Publish a series or patch, refresh dev, or switch stable without rebuilding.'
-        type: choice
-        required: true
-        options: [series, patch, dev, stable]
-      target:
-        description: 'Series and patch take vX.Y.Z. Stable takes vX.Y. Dev accepts a full commit SHA or defaults to main.'
+      version:
+        description: 'Source version X.Y.Z. Build and verify only, without tags or publication.'
         type: string
-        required: false
-
-concurrency:
-  group: mokrew-publish
-  cancel-in-progress: false
+        required: true
 
 permissions:
   contents: read
 
 env:
-  RELEASE_ACTION: ${{ inputs.operation }}
-  RELEASE_TARGET: ${{ inputs.target }}
+  RELEASE_TARGET: ${{ inputs.version }}
 
 jobs:
   prepare:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/heads/chenjiandong/release/')
     runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: read
     outputs:
       commit: ${{ steps.release.outputs.commit }}
       targets: ${{ steps.release.outputs.targets }}
       version: ${{ steps.release.outputs.version }}
       build: ${{ steps.release.outputs.build }}
-      tag: ${{ steps.release.outputs.tag }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          sparse-checkout: scripts/github-release.mjs
+          sparse-checkout: |
+            scripts/github-release.mjs
+            package.json
+            docs/versions.json
           sparse-checkout-cone-mode: false
-      - name: Validate release and select unfinished platforms
+      - name: Pin one build number and one commit for all five installers
         id: release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: node scripts/github-release.mjs prepare
 
   build:
@@ -71,7 +57,7 @@ jobs:
     env:
       RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
       MOKREW_CI_TARGET: ${{ matrix.target }}
-      MOKREW_DEVELOPMENT_BUILD: ${{ needs.prepare.outputs.build }}
+      MOKREW_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -85,8 +71,7 @@ jobs:
         run: node -e "require('node:assert/strict').equal(process.platform + '-' + process.arch, process.env.MOKREW_CI_TARGET)"
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - run: npm run license:check
-      - if: inputs.operation != 'dev'
-        run: npm run version:check
+      - run: npm run version:check
       - run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4608
@@ -233,6 +218,12 @@ jobs:
           mokrew version --json
           mk tui --help
           node scripts/check-packaged.mjs "$application"
+      - name: Verify Windows upgrade, rollback and uninstall
+        if: runner.os == 'Windows'
+        env:
+          MOKREW_TEST_RUNNER: ${{ runner.environment }}
+        shell: pwsh
+        run: ./scripts/check-windows-installer.ps1
       - name: Verify Windows installer
         if: runner.os == 'Windows'
         run: |
@@ -260,10 +251,13 @@ jobs:
           mokrew version --json
           mk tui --help
           xvfb-run -a node scripts/check-packaged.mjs /opt/mokrew
+      - name: Record the verified platform, installer, license and lock
+        run: node scripts/github-release.mjs report
       - uses: actions/upload-artifact@v6
         with:
-          name: mokrew-${{ needs.prepare.outputs.tag }}-${{ needs.prepare.outputs.commit }}-${{ matrix.target }}
+          name: mokrew-platform-${{ github.run_id }}-${{ matrix.target }}
           path: |
+            dist/*.proof.json
             dist/installers/*.${{ matrix.extension }}
             dist/compliance/*-third-party-notices.zip
             dist/compliance/*-sbom.cdx.json
@@ -272,48 +266,37 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  publish:
+  verify:
     needs: [prepare, build]
-    if: >-
-      !cancelled() && needs.prepare.result == 'success' &&
-      (needs.build.result == 'success' ||
-       (needs.build.result == 'skipped' && needs.prepare.outputs.targets == '[]'))
     runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: write
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          sparse-checkout: scripts/github-release.mjs
+          sparse-checkout: |
+            scripts/github-release.mjs
+            package.json
+            docs/versions.json
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v5
-        if: inputs.operation != 'stable'
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ github.run_id }}
-          pattern: mokrew-${{ needs.prepare.outputs.tag }}-${{ needs.prepare.outputs.commit }}-*
+          pattern: mokrew-platform-${{ github.run_id }}-*
           path: assets
           merge-multiple: true
-      - name: Check source, notices, SBOMs and audit reports before publication
-        if: inputs.operation != 'stable'
-        env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          RELEASE_BUILD: ${{ needs.prepare.outputs.build }}
-        run: node scripts/github-release.mjs archive
-      - name: Archive distribution records in Actions
-        if: inputs.operation != 'stable'
+      - name: Match platform reports and checksums to the accepted commit and build
+        run: node scripts/github-release.mjs assemble
+      - name: Archive source, notices, SBOMs and audit reports
         uses: actions/upload-artifact@v6
         with:
-          name: mokrew-archive-${{ needs.prepare.outputs.tag }}-${{ needs.prepare.outputs.commit }}-${{ github.run_attempt }}
+          name: mokrew-archive-${{ github.run_id }}-${{ github.run_attempt }}
           path: assets/archive/
           if-no-files-found: error
           retention-days: 90
-      - name: Publish installers and checksums or select a stable release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
-        run: node scripts/github-release.mjs publish
+      - name: Save the verified installers for manual publication
+        uses: actions/upload-artifact@v6
+        with:
+          name: mokrew-candidate-${{ github.run_id }}
+          path: assets/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90

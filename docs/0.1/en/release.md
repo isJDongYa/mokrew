@@ -24,7 +24,8 @@ Compare the SHA-256 digest of the installer with the value shown for your platfo
 
 ## Release history
 
-### 0.1.0 · 2026-12-25
+### 0.1.0 · 2026-12-26
 
-- Initial release of the desktop app, command line and terminal workspace.
-- Edit DOCX, XLSX, PPTX and PDF files with an agent.
+- Chat with an agent, edit documents and write code in one workspace.
+- Share a workspace with an authorized phone to continue conversations and approve agent actions.
+- Improved Windows installation, removal and terminal output.

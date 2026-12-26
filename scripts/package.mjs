@@ -44,6 +44,11 @@ const built = read(join(tree, 'tree-lock.json'));
 if (built.version !== version || built.target?.platform !== target.platform || built.target.arch !== target.arch) {
   throw new Error('请先构建当前平台的 Mokrew');
 }
+const { build } = read(join(tree, 'package.json'));
+if (values.release && (build !== undefined || process.env.MOKREW_BUILD_NUMBER !== undefined)
+    && (!Number.isInteger(build) || build < 1 || build > 65535 || String(build) !== process.env.MOKREW_BUILD_NUMBER)) {
+  throw new Error('发行包必须使用本次验收构建号');
+}
 const headless = built.selection?.profile === 'headless';
 if (built.schema !== 3 || !built.launchers?.cli || (!headless && !built.launchers.desktop)) {
   throw new Error('安装组合缺少可运行的入口');
@@ -85,7 +90,7 @@ async function finishMacApp(app, program) {
   macInfo(info, 'CFBundleIconFile', 'mokrew.icns');
   rmSync(join(app, 'Contents/Resources/electron.icns'), { force: true });
   macInfo(info, 'CFBundleShortVersionString', version);
-  macInfo(info, 'CFBundleVersion', version);
+  macInfo(info, 'CFBundleVersion', build ? String(build) : version);
   run('/usr/bin/plutil', ['-replace', 'NSMicrophoneUsageDescription', '-string', '仅在选择录制讲解声音时使用麦克风。', info]);
   const plist = JSON.parse(run('/usr/bin/plutil', ['-convert', 'json', '-o', '-', info]));
   const key = 'NSHumanReadableCopyright';
@@ -196,7 +201,7 @@ try {
         const bin = registerDevelopmentCommands(join(output, basename(launchers[1])));
         console.log(`开发命令已注册到 ${bin} · mokrewd / mkd`);
       });
-    } else await publishPackages(stage, output, [createInstaller({ app, stage, target, version, identity, notaryProfile, keychain, associations })]);
+    } else await publishPackages(stage, output, [createInstaller({ app, stage, target, version, build, identity, notaryProfile, keychain, associations })]);
   }
 } catch (error) {
   keepStage = error instanceof PackageRestoreError;

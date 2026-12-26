@@ -1,0 +1,82 @@
+# Mokrew
+# Copyright (c) 2026 Chen Jiandong
+# SPDX-License-Identifier: LicenseRef-Mokrew-1.0
+#
+# Licensed under the Mokrew License 1.0.
+# Free for personal, non-commercial use. Commercial use requires prior authorization.
+# Third-party materials retain their own terms.
+# https://github.com/isJDongYa/mokrew/blob/main/LICENSE
+name: Publish Mokrew
+run-name: ${{ inputs.operation }} Mokrew ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        options: [publish, stable, withdraw]
+        required: true
+      version:
+        description: 'Exact X.Y.Z, without a v prefix'
+        type: string
+        required: true
+      build:
+        description: 'Original fourth number B'
+        type: string
+        required: true
+      run:
+        description: 'Build Mokrew run ID, from its verification summary'
+        type: string
+        required: true
+      sha256:
+        description: 'SHA-256 of the approved SHA256SUMS file'
+        type: string
+        required: true
+      confirmation:
+        description: 'Type Publish Mokrew X.Y.Z, Stabilize Mokrew X.Y.Z, or Withdraw Mokrew X.Y.Z'
+        type: string
+        required: true
+      reason:
+        description: 'Required for withdrawal'
+        type: string
+        required: false
+
+concurrency:
+  group: mokrew-publication
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/github-release.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v5
+        if: inputs.operation == 'publish'
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run }}
+          name: mokrew-candidate-${{ inputs.run }}
+          path: candidate
+      - name: Verify the approved release and apply only the requested transition
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MOKREW_RELEASE_MANAGER: ${{ vars.MOKREW_RELEASE_MANAGER }}
+          RELEASE_ACTION: ${{ inputs.operation }}
+          RELEASE_TARGET: ${{ inputs.version }}
+          RELEASE_BUILD: ${{ inputs.build }}
+          RELEASE_RUN: ${{ inputs.run }}
+          RELEASE_DIGEST: ${{ inputs.sha256 }}
+          RELEASE_CONFIRMATION: ${{ inputs.confirmation }}
+          RELEASE_REASON: ${{ inputs.reason }}
+        run: node scripts/github-release.mjs publish

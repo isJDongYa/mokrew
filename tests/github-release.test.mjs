@@ -10,213 +10,162 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
-import { planRelease, prepareArchive, prepareFiles, publishRelease, releaseNames, updateDevelopment, updatedRegistry, publishSeries, releaseArticle } from '../scripts/github-release.mjs';
+import { approval, assembleCandidate, planBuild, readCandidate, releaseArticle, releaseNames, publishRelease, verifyRelease } from '../scripts/github-release.mjs';
 
 const commit = 'b'.repeat(40);
-const installers = ['macos-arm64.dmg', 'macos-x64.dmg', 'windows-x64-setup.exe', 'linux-x64.deb', 'linux-arm64.deb']
-  .map(suffix => 'mokrew-0.1.0-' + suffix);
-const reports = ['darwin-arm64', 'darwin-x64', 'win32-x64', 'linux-x64', 'linux-arm64'].flatMap(target =>
-  ['third-party-notices.zip', 'sbom.cdx.json', 'audit.txt'].map(suffix => `mokrew-0.1.0-${target}-full-${suffix}`));
-const source = 'mokrew-v0.1.0-source.zip';
-const env = { RELEASE_ACTION: 'series', RELEASE_TARGET: 'v0.1.0', GITHUB_SHA: commit,
-  GITHUB_REF_NAME: 'main', GITHUB_RUN_ID: '20' };
-const state = { stable: '0.1', dev: null, series: { '0.1': { current: '0.1.0' } } };
-const marker = (version, sha) => '<!-- mokrew-series ' + version + ' ' + sha + ' 2026-12-25T09:22:57Z ' + sha + ' -->';
-const fixed = { id: 10, tag_name: 'v0.1', body: marker('0.1.0',commit), draft: false, prerelease: false,
-  assets: [...installers, 'SHA256SUMS'].map(name => ({ name, state: 'uploaded', size: 2 })) };
-const api = {
-  get: path => path.startsWith('releases/') ? fixed : path.startsWith('contents/') ?
-    { content: Buffer.from(JSON.stringify(state)).toString('base64') } : { sha: commit },
-  list: () => [],
-  content: (_, path) => path === 'package.json' ? '{"version":"0.1.0"}' : '# Mokrew 0.1\n\nSummary.\n\n## ' +
-    (path.includes('/en/') ? 'Release history' : '更新记录') + '\n\n### 0.1.0 · 2026-12-25\n\n- Initial.',
-};
+const hash = text => createHash('sha256').update(text).digest('hex');
+const version = '0.1.0';
+const tag = 'v' + version;
+const config = { schema:2, product:'mokrew', version, targets:['mac-arm64','mac-x64','win-x64','linux-x64','linux-arm64'] };
+const env = { GITHUB_SHA:commit, GITHUB_RUN_ID:'9554', GITHUB_RUN_NUMBER:'42', RELEASE_TARGET:version };
+const plan = planBuild(env,config,{version});
 
-async function fixture(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'mokrew-release-fixture-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  for (const name of ['installers', 'compliance']) await mkdir(join(dir, name));
-  for (const name of installers) await writeFile(join(dir, 'installers', name), name);
-  for (const name of reports) await writeFile(join(dir, 'compliance', name), name);
-  await writeFile(join(dir, source), source);
-  return dir;
+async function fixture(t, corrupt) {
+  const dir = await mkdtemp(join(tmpdir(),'mokrew-candidate-'));
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  for (const name of ['installers','compliance']) await mkdir(join(dir,name));
+  await writeFile(join(dir,'mokrew-v0.1.0-source.zip'),'src');
+  for (const [i, {target}] of plan.targets.entries()) {
+    for (const suffix of ['third-party-notices.zip','sbom.cdx.json','audit.txt']) {
+      await writeFile(join(dir,'compliance',`mokrew-0.1.0-${target}-full-${suffix}`),'audit');
+    }
+    const name = releaseNames(version)[i];
+    await writeFile(join(dir,'installers',name),name);
+    const proof = { ...plan, target:config.targets[i], signing:i < 2 ? 'adhoc' : 'unsigned', lock:hash('lock'),
+      tree:hash(target), license:hash('license'), file:{ name,size:name.length,sha256:hash(name) } };
+    if (i === 3 && corrupt) corrupt(proof);
+    await writeFile(join(dir,proof.target + '.proof.json'), JSON.stringify(proof));
+  }
+  const record = await assembleCandidate(dir,plan);
+  return { folder:join(dir,'candidate'), record };
 }
 
-test('release checksums cover only the five installers and the Actions archive has its own checksums', async t => {
-  const dir = await fixture(t);
-  await writeFile(join(dir, 'installers', 'debug.exe'), 'extra');
-  assert.deepEqual(releaseNames('0.1.0'), installers);
-  const archive = await prepareArchive(dir, '0.1.0');
-  const published = await prepareFiles(dir, '0.1.0');
-  for (const [folder, files, names] of [['archive', archive, [...reports, source]], ['publish', published, installers]]) {
-    const expected = [...names, 'SHA256SUMS'];
-    assert.deepEqual(files.map(item => basename(item.file)), expected);
-    assert.deepEqual((await readdir(join(dir, folder))).sort(), expected.sort());
-    const sums = names.map(name => createHash('sha256').update(name).digest('hex') + '  ' + name + '\n').join('');
-    assert.equal(await readFile(join(dir, folder, 'SHA256SUMS'), 'utf8'), sums);
-  }
-});
+function dispatch(record, action = 'publish') {
+  const command = { publish:'Publish', stable:'Stabilize', withdraw:'Withdraw' }[action];
+  return { GITHUB_ACTOR:'maintainer', GITHUB_REPOSITORY_OWNER:'maintainer', RELEASE_ACTION:action, RELEASE_TARGET:record.version,
+    RELEASE_RUN:record.run, RELEASE_BUILD:String(record.build), RELEASE_DIGEST:record.sha256,
+    RELEASE_CONFIRMATION:command + ' Mokrew ' + record.version, RELEASE_REASON:'Test withdrawal' };
+}
 
-test('an incomplete archive or installer set fails before publication', async t => {
-  const dir = await fixture(t);
-  await rm(join(dir, 'compliance', reports[0]));
-  await assert.rejects(prepareArchive(dir, '0.1.0'), /ENOENT/);
-  await writeFile(join(dir, 'installers', installers[0]), '');
-  await assert.rejects(prepareFiles(dir, '0.1.0'), /Empty asset/);
-});
+const article = lang => '# Mokrew 0.1\n\nSummary\n\n## ' + (lang === 'en' ? 'Release history' : '更新记录') +
+  '\n\n### 0.1.0 · 2026-12-26\n\n- Feature\n- Fix\n';
 
-test('manual release selects the five native targets and retries only incomplete jobs', () => {
-  const plan = planRelease(env, api);
-  assert.deepEqual(plan.targets.map(item => item.target), ['darwin-arm64', 'darwin-x64', 'win32-x64', 'linux-x64', 'linux-arm64']);
-  const artifacts = plan.targets.slice(1).map(({ target }) => ({
-    name: `mokrew-v0.1.0-${commit}-${target}`, workflow_run: { head_branch: 'main', id: 20 },
-  }));
-  const remote = { ...api, list: path => path.startsWith('actions/') ? [{ artifacts }] : [] };
-  assert.deepEqual(planRelease(env, remote).targets, plan.targets.slice(0, 1));
-  assert.throws(() => planRelease({ ...env, GITHUB_RUN_ID: '21' }, remote), /rerun 20 --failed/);
-  assert.throws(() => planRelease(env, { ...api, list: path => path.startsWith('actions/') ? [] : [fixed] }), /already exists/);
-  for (const target of ['dev', 'v0.1.1', 'main', 'v0.1.0\ncommand', 'v0.1.0-preview']) {
-    assert.throws(() => planRelease({ ...env, RELEASE_TARGET: target }, api));
-  }
-  const dev = { ...env, RELEASE_ACTION: 'dev', RELEASE_TARGET: '' };
-  assert.equal(planRelease(dev, remote).targets.length, 5);
-  assert.equal(planRelease(dev, remote).build, '0.1.0-dev.20.' + commit.slice(0, 12));
-  assert.throws(() => planRelease({ ...dev, RELEASE_TARGET: 'main' }, api));
-});
-
-test('stable selection builds nothing and accepts only complete published versions', async () => {
-  const select = { ...env, RELEASE_ACTION: 'stable', RELEASE_TARGET: 'v0.1' };
-  assert.deepEqual(planRelease(select, api).targets, []);
-  const legacy = { ...fixed, assets: [...fixed.assets, ...[...reports, source].map(name => ({ name, state: 'uploaded', size: 2 }))] };
-  assert.deepEqual(planRelease(select, { ...api, get: path => path.startsWith('releases/') ? legacy : { sha: commit } }).targets, []);
-  for (const override of [{ prerelease: true }, { draft: true }, { assets: fixed.assets.slice(1) }, { assets: fixed.assets.slice(0, -1) }]) {
-    assert.throws(() => planRelease(select, { ...api, get: path => path.startsWith('releases/') ? { ...fixed, ...override } : { sha: commit } }));
-  }
-  const calls = [];
-  await publishRelease({ ...select, RELEASE_TAG: fixed.tag_name, RELEASE_VERSION: '0.1.0', RELEASE_COMMIT: commit },
-    { ...api, release: (...args) => calls.push(args) });
-  assert.deepEqual(calls, [['edit', 'v0.1', '--latest', '--verify-tag']]);
-});
-
-test('development updates the same pre-release only after every uploaded asset matches its digest', async t => {
-  const dir = await fixture(t);
-  const build = '0.1.0-dev.20.' + commit.slice(0, 12);
-  const archive = await prepareArchive(dir, '0.1.0', build);
-  assert.equal(basename(archive.at(-2).file), 'mokrew-v' + build + '-source.zip');
-  const files = await prepareFiles(dir, '0.1.0', build);
-  const names = installers.map(name => name.replace('0.1.0', build));
-  assert.deepEqual(files.map(item => basename(item.file)), [...names, 'SHA256SUMS-' + build]);
-  const sums = await readFile(files.at(-1).file, 'utf8');
-  assert.deepEqual(sums.trim().split('\n').map(line => line.slice(66)), names);
-  const prior = { id: 17, tag_name: 'dev', prerelease: true };
-  const old = { id: 3, name: 'SHA256SUMS-0.1.0-dev.19.aaaaaaaaaaaa' };
-  const assets = [old, { id: 4, name: 'mokrew-v0.1.0-dev.19.aaaaaaaaaaaa-source.zip' },
-    { id: 5, name: 'mokrew-0.1.0-dev.19.aaaaaaaaaaaa-darwin-arm64-full-audit.txt' }, { id: 6, name: 'unrelated.txt' }];
-  const events = [];
-  const remote = {
-    list: path => path.startsWith('releases/17/assets') ? assets : [prior],
-    get: () => ({ sha: 'a'.repeat(40) }),
-    release: (...args) => events.push(args),
-    moveDev: sha => events.push(['move', sha]),
-    remove: id => events.push(['remove', id]),
+function mock(record) {
+  let ref;
+  let release;
+  const tagId = 'e'.repeat(40);
+  const writes = [];
+  const api = {
+    writes, get release() { return release },
+    get(path) {
+      if (path === 'commits/refs/tags/' + tag) return { sha: record.commit };
+      if (path === 'actions/runs/' + record.run) return { path:'.github/workflows/build.yml',event:'workflow_dispatch',
+        head_branch:'main',head_sha:record.commit,run_number:record.build,conclusion:'success',repository:{id:1},head_repository:{id:1} };
+      if (path === 'releases/7' || path === 'releases/latest' && !release.prerelease) return structuredClone(release);
+      throw Error('Unexpected API read ' + path);
+    },
+    list(path) {
+      if (path.startsWith('git/matching-refs/')) return ref ? [ref] : [];
+      if (path.startsWith('releases?')) return release ? [structuredClone(release)] : [];
+      throw Error(path);
+    },
+    content(source,path) {
+      assert.equal(source,commit);
+      return path === 'package-lock.json' ? 'lock' : article(path.includes('/en/') ? 'en':'zh-CN');
+    },
+    write(method,path,data) {
+      writes.push([method,path,data]);
+      if (path === 'git/tags') return {sha:tagId};
+      if (path === 'git/refs') return ref = {ref:data.ref,object:{type:'tag',sha:data.sha}};
+      if (path === 'releases') return release = { ...data,id:7,assets:[] };
+      if (path === 'releases/7') return release = { ...release, ...data };
+      throw Error(path);
+    },
+    upload(input,files) {
+      assert.equal(input,tag);
+      assert.ok(release.draft);
+      for (const file of files) {
+        const row = record.files.find(f => f.name === basename(file));
+        release.assets.push({id:release.assets.length+10,name:row.name,size:row.size,digest:'sha256:'+row.sha256,state:'uploaded'});
+      }
+    },
   };
-  const run = () => updateDevelopment(remote, files, build, commit, '2026-01-01T00:00:00Z');
-  assert.throws(run, /Unverified/);
-  assert.deepEqual(events.map(([action]) => action), ['upload']);
-  assets.push(...files.map(item => ({ name: basename(item.file),
-    size: item.size, digest: 'sha256:' + item.digest, state: 'uploaded' })));
-  remote.release = () => { throw new Error('offline'); };
-  assert.throws(run, /offline/);
-  assert.deepEqual(events.slice(-2), [['move', commit], ['move', 'a'.repeat(40)]]);
-  remote.release = (...args) => events.push(args);
-  run();
-  assert.deepEqual(events.slice(-5).map(([action]) => action), ['move', 'edit', 'remove', 'remove', 'remove']);
-  const edit = events.at(-4);
-  assert.ok(edit.includes('--prerelease'));
-  assert.ok(edit.includes('--latest=false'));
-  assert.ok(edit.join(' ').includes('/guide/dev?lang=zh-CN'));
-  assert.deepEqual(events.slice(-3), [['remove', 3], ['remove', 4], ['remove', 5]]);
-  prior.body = '<!-- mokrew-dev 0.1.0-dev.21.aaaaaaaaaaaa ' + commit + ' 2026-01-02T00:00:00Z -->';
-  assert.throws(run, /newer development run/);
+  return api;
+}
+
+test('a new candidate increments B independently of the public version and uses one native matrix', () => {
+  assert.equal(plan.targets.length,5);
+  assert.equal(plan.build,42);
+  assert.equal(planBuild({...env,GITHUB_RUN_NUMBER:'43'},config,{version}).build,43);
+  assert.equal(planBuild({...env,GITHUB_RUN_NUMBER:'44',RELEASE_TARGET:'0.2.0'},{...config,version:'0.2.0'},{version:'0.2.0'}).build,44);
+  for (const input of ['0','01','65536','1.5']) assert.throws(() => planBuild({...env,GITHUB_RUN_NUMBER:input},config,{version}));
+  assert.throws(() => planBuild({...env,RELEASE_TARGET:'0.1'},config,{version}));
+  assert.throws(() => planBuild(env,{...config,targets:config.targets.slice(1)},{version}));
 });
 
-test('series history is strictly descending, within one series and starts with the selected patch', () => {
-  const body = api.content(commit, 'docs/0.1/en/release.md');
-  const next = body.replace('### 0.1.0', '### 0.1.10 · 2026-12-27\n\n- Fix\n\n### 0.1.0');
-  assert.equal(releaseArticle(next,'0.1.10','en').history, '0.1.10@2026-12-27,0.1.0@2026-12-25');
-  for (const bad of ['0.2.0','0.1.10','0.1.12','0.1.2']) {
-    assert.throws(() => releaseArticle(next.replace('### 0.1.0','### ' + bad),'0.1.10','en'));
+test('machine records and English / Chinese histories match the actual candidate', () => {
+  const read = lang => releaseArticle(article(lang),version,lang);
+  assert.equal(read('en').history,read('zh-CN').history);
+  assert.throws(() => releaseArticle(article('en').replace('Feature','TODO'),version,'en'));
+  assert.throws(() => releaseArticle(article('en').replace('12-26','02-30'),version,'en'));
+  assert.throws(() => releaseArticle(article('en'),'0.2.0','en'));
+});
+
+test('reject mixed builds, modified archives or different signatures before release', async t => {
+  await assert.rejects(fixture(t,item => item.build++),/Inconsistent/);
+  await assert.rejects(fixture(t,item => item.signing = 'adhoc'),/Inconsistent/);
+  const {record,folder} = await fixture(t);
+  assert.deepEqual(await readCandidate(folder),record);
+  await writeFile(join(folder,record.files[0].name),'changed');
+  await assert.rejects(readCandidate(folder),/Changed artifact/);
+});
+
+test('development publication fixes a tag and six asset IDs, stability changes metadata only', async t => {
+  const {record,folder} = await fixture(t);
+  const api = mock(record);
+  await publishRelease(dispatch(record),api,folder);
+  const dev = verifyRelease(api.release);
+  assert.equal(dev.stableAt,null);
+  assert.equal(api.release.prerelease,true);
+  assert.equal(api.release.make_latest,'false');
+  assert.equal(api.release.assets.length,6);
+  assert.equal(api.release.name,'Mokrew 0.1.0');
+  assert.ok(!api.release.body.split('<!--')[0].includes('0.1.0.42'));
+  const count = api.writes.length;
+  await publishRelease(dispatch(record),api,folder);
+  await assert.rejects(publishRelease({...dispatch(record,'stable'),RELEASE_BUILD:'43'},api),/Stale/);
+  assert.equal(api.writes.length,count);
+  const stable = await publishRelease(dispatch(record,'stable'),api);
+  assert.deepEqual(stable.files,dev.files);
+  assert.equal(stable.tagObject,dev.tagObject);
+  assert.equal(api.release.make_latest,'true');
+  assert.equal(api.release.prerelease,false);
+  await publishRelease(dispatch(record,'stable'),api);
+  assert.equal(api.writes.length,count + 1);
+  await publishRelease(dispatch(record,'withdraw'),api);
+  assert.equal(api.release.draft,true);
+  await assert.rejects(publishRelease(dispatch(record,'stable'),api),/published version/);
+  await assert.rejects(publishRelease(dispatch(record),api,folder),/different draft/);
+});
+
+test('no implicit stability, broad version selectors, unapproved actor or changed assets', async t => {
+  const {record,folder} = await fixture(t);
+  const stable = dispatch(record,'stable');
+  for (const input of ['v0.1','0.1','main','latest','v0.1.0','dev']) {
+    assert.throws(() => approval({...stable,RELEASE_TARGET:input,RELEASE_CONFIRMATION:'Stabilize Mokrew ' + input}));
   }
-  assert.throws(() => releaseArticle(next.replace('Fix','TODO'),'0.1.10','en'));
-});
-
-test('a new patch must keep the previous published entries and dates', () => {
-  const prior = { ...fixed, body: '### 0.1.1 · 2026-12-26\n\n' + marker('0.1.1', commit),
-    assets: fixed.assets.map(asset => ({ ...asset, name:asset.name.replace('0.1.0','0.1.1') })) };
-  const patch = { ...env, RELEASE_ACTION:'patch', RELEASE_TARGET:'v0.1.2' };
-  const remote = entry => ({
-    get: path => path.startsWith('releases/') ? prior : { sha:commit },
-    list: path => path.startsWith('releases') ? [prior] : [],
-    content: (sha,path) => path === 'package.json' ? '{"version":"0.1.2"}' :
-      api.content(sha,path).replace('### 0.1.0', '### 0.1.2 · 2026-12-28\n\n- Fix.\n\n' + entry + '### 0.1.0'),
-  });
-  assert.throws(() => planRelease(patch, remote('')), /Keep published/);
-  assert.throws(() => planRelease(patch, remote('### 0.1.1 · 2026-12-27\n\n- Fix.\n\n')), /Keep published/);
-  assert.equal(planRelease(patch, remote('### 0.1.1 · 2026-12-26\n\n- Fix.\n\n')).targets.length,5);
-});
-
-test('patches, promotion and dev builds have independent channel pointers', () => {
-  const second = updatedRegistry(state,'series','0.2.0');
-  assert.equal(second.stable,'0.2');
-  const older = updatedRegistry(second,'patch','0.1.10');
-  assert.equal(older.series['0.1'].current,'0.1.10');
-  assert.equal(older.stable,'0.2');
-  assert.throws(() => updatedRegistry(older,'patch','0.1.9'));
-  const dev = updatedRegistry(older,'dev','0.2.0','0.2.0-dev.20.bbbbbbbbbbbb');
-  assert.deepEqual(updatedRegistry(dev,'stable','0.1.10'), { ...dev, stable:'0.1' });
-  assert.equal(state.series['0.1'].current,'0.1.0');
-});
-
-test('a series rotates only its own assets, rolls back failed edits and preserves the exact tag', async t => {
-  const next = 'c'.repeat(40);
-  for (const failure of ['upload', 'edit', null]) {
-    const dir = await fixture(t);
-    const files = await prepareFiles(dir,'0.1.0','0.1.1');
-    const sums = files.at(-1);
-    await rename(sums.file,join(dir,'SHA256SUMS'));
-    sums.file = join(dir,'SHA256SUMS');
-    const prior = structuredClone(fixed);
-    prior.assets.forEach((a,i) => a.id=i);
-    prior.assets.push({id:9,name:'custom.txt'});
-    let head = commit;
-    const api = {
-      get: path => path.startsWith('releases/') ? prior : { sha: path.endsWith('/v0.1') ? head : path.endsWith('.1.1') ? next : commit },
-      list: () => structuredClone(prior.assets),
-      release: (verb,tag,...args) => {
-        assert.equal(tag, 'v0.1');
-        if (verb === 'upload') {
-          prior.assets.push(...args.map((file,i) => ({id:10+i,name:basename(file),size:files[i].size,
-            state:'uploaded',digest:'sha256:'+(failure==='upload'?'bad':files[i].digest)})));
-        } else {
-          assert.equal(verb, 'edit');
-          assert.ok(args.includes('--latest=false'));
-          if (failure) throw Error('offline');
-          prior.body = args[args.indexOf('--notes')+1];
-        }
-      },
-      moveSeries: (tag,sha) => { assert.equal(tag,'v0.1'); head=sha; },
-      rename: (id,name) => prior.assets.find(item => item.id===id).name=name,
-      remove: id => prior.assets=prior.assets.filter(item => item.id!==id),
-    };
-    const run = publishSeries(api, prior, files, { version:'0.1.1',commit:next,notes:marker('0.1.1',next),stable:false,action:'patch' });
-    if (failure) await assert.rejects(run,/Unverified|offline/);
-    else await run;
-    assert.equal(head,failure ? commit : next);
-    assert.equal(prior.assets.find(a=>a.name==='SHA256SUMS').id,failure ? 5 : 15);
-    if (!failure) assert.deepEqual(prior.assets.map(a=>a.name).sort(),[...releaseNames('0.1.1'),'SHA256SUMS','custom.txt'].sort());
-  }
+  assert.throws(() => approval({...stable,GITHUB_ACTOR:'other'}));
+  assert.throws(() => approval({...stable,RELEASE_CONFIRMATION:''}));
+  const api = mock(record);
+  await assert.rejects(publishRelease(stable,api));
+  await publishRelease(dispatch(record),api,folder);
+  const count = api.writes.length;
+  await assert.rejects(publishRelease({...stable,RELEASE_DIGEST:hash('wrong')},api), /Stale/);
+  api.release.assets[0].id++;
+  await assert.rejects(publishRelease(stable,api),/assets changed/);
+  assert.equal(api.writes.length,count);
 });

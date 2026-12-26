@@ -23,12 +23,15 @@ if (args.length || !to) throw Error('Expected --check or X.Y.Z');
 const current = seriesOf(from);
 const next = seriesOf(to);
 const dir = join(root, 'docs', next);
-const registry = read(join(root, 'docs/versions.json'));
+const config = join(root, 'docs/versions.json');
+const registry = read(config);
+if (registry.schema !== 2 || registry.version !== from || registry.product !== 'mokrew') throw Error('Incorrect release configuration');
 if (!check && to.localeCompare(from, 'en', {numeric: true}) <= 0) throw Error('Choose a higher version on the target branch');
 if (!check && next !== current && !to.endsWith('.0')) throw Error('Start a new series at patch zero');
 const existing = existsSync(dir);
 if (!existing && (check || next === current)) throw Error('Missing guide ' + next);
 const pending = new Map();
+if (!check) pending.set(config, JSON.stringify({ ...registry, version: to }, null, 2) + '\n');
 function change(path, body) {
   if (body !== text(path)) pending.set(path,body);
 }
@@ -83,7 +86,7 @@ if (check) {
   console.log('Mokrew ' + to + ' · ' + (workspaces.length-1) + ' workspace packages · ' + next + ' guide');
 } else {
   // A new series inherits the working guide. Never change historical guides or the published channel selection.
-  const template = existsSync(join(root,'docs/dev')) ? 'dev' : current;
+  const template = current;
   const base = existing ? dir : join(root,'docs',template);
   const date = new Date().toISOString().slice(0,10);
   for (const lang of langs) {
@@ -101,14 +104,13 @@ if (check) {
     }
     for (const name of ['README.md', 'development/contribute.md']) {
       const updated = text(join(source,name)).replaceAll('docs/' + (existing ? next : template) + '/', 'docs/' + next + '/')
-        .replace(/\[(?:\d+\.\d+|dev) (Release notes|发布说明)\]/u, '[' + next + ' $1]');
+        .replace(/\[\d+\.\d+ (Release notes|发布说明)\]/u, '[' + next + ' $1]');
       pending.set(join(dir,lang,name),updated);
     }
   }
   const badge = 'assets/brand/version.svg';
   pending.set(join(dir,badge),text(join(base,badge)).replaceAll(/\d+\.\d+\.\d+/gu,to));
   if (!existing) {
-    if (registry.series[next]) throw Error('Published guide is missing');
     cpSync(base,dir,{recursive:true,errorOnExist:true,force:false});
   }
   for (const [path, body] of pending) writeFileSync(path,body);

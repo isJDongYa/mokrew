@@ -51,8 +51,18 @@ export interface OnboardingWindow {
   complete(): Promise<void>;
 }
 
+export type ReleaseStatus = 'dev' | 'stable';
+export interface DesktopUpdate {
+  version: string;
+  build?: number;
+  status?: ReleaseStatus;
+  result: 'current' | 'available' | 'unavailable' | 'unknown' | 'offline';
+  update?: { version: string; status: ReleaseStatus };
+}
+
 export interface DesktopBridge<Tab> extends SheetWindowBridge<Tab> {
   connection(): Promise<DesktopConnection<Tab>>;
+  checkApplicationUpdate?(): Promise<DesktopUpdate>;
   onboarding?: OnboardingWindow;
   localFilePath?(file: File): string;
   openLocalFiles?(paths: string[]): Promise<void>;

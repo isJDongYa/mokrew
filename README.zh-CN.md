@@ -21,6 +21,7 @@
 <p align="center">
   <a href="https://mokrew.com/?lang=zh-CN">官网</a> ·
   <a href="https://mokrew.com/?lang=zh-CN#download">下载</a> ·
+  <a href="https://mokrew.com/releases?lang=zh-CN">全部版本</a> ·
   <a href="docs/0.1/zh-CN/README.md">使用指南</a> ·
   <a href="docs/0.1/zh-CN/development/architecture.md">开发者指南</a> ·
   <a href="https://github.com/isJDongYa/seed-growth-tree">架构设计</a>

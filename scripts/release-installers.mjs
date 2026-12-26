@@ -20,7 +20,7 @@ function run(program, args) {
   execFileSync(program, args, { stdio: 'inherit' });
 }
 
-export function createInstaller({ app, stage, target, version, identity, notaryProfile, keychain, associations }) {
+export function createInstaller({ app, stage, target, version, build = 0, identity, notaryProfile, keychain, associations }) {
   validateTarget(target);
   const { windowsOpenWithExtensions, linuxOpenWithMimes } = associations;
   const platform = { darwin: 'macos', win32: 'windows', linux: 'linux' }[target.platform];
@@ -45,7 +45,7 @@ export function createInstaller({ app, stage, target, version, identity, notaryP
     const script = join(stage, 'installer.nsi');
     writeFileSync(join(stage, 'mokrew.ico'), Buffer.from(windowsIcon().generate()));
     const nsiPath = value => value.replaceAll('$', '$$');
-    writeFileSync(script, '\uFEFF' + windowsInstaller(nsiPath(app), nsiPath(file), version, windowsOpenWithExtensions));
+    writeFileSync(script, '\uFEFF' + windowsInstaller(nsiPath(app), nsiPath(file), version, build, windowsOpenWithExtensions));
     run(process.env.MOKREW_MAKENSIS || 'makensis', [script]);
     return file;
   }
@@ -83,7 +83,7 @@ export function createInstaller({ app, stage, target, version, identity, notaryP
   return file;
 }
 
-function windowsInstaller(app, output, version, windowsOpenWithExtensions) {
+function windowsInstaller(app, output, version, build, windowsOpenWithExtensions) {
   const appClass = 'Software\\Classes\\Applications\\mokrew.exe';
   const fileClass = 'Software\\Classes\\Mokrew.Document';
   const openCommand = '"$INSTDIR\\app\\mokrew.exe" -- "%1"';
@@ -153,7 +153,7 @@ ${moveApp('save_app', installed, '$PreviousApp', 'locked')}`;
   registration_done:`;
   return String.raw`Unicode True
 Name "Mokrew"
-VIProductVersion "${version}.0"
+VIProductVersion "${version}.${build}"
 VIAddVersionKey "ProductName" "Mokrew"
 VIAddVersionKey "FileDescription" "Mokrew Installer"
 VIAddVersionKey "FileVersion" "${version}"

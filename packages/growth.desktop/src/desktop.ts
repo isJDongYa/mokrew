@@ -27,6 +27,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, MenuItem, nativeTheme, screen, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { storagePaths } from '@mokrew/tree/transport';
+import { installedIdentity } from '@mokrew/tree/installation';
+import { checkApplicationUpdate } from './updates.js';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import type { InteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { errorText } from '@mokrew/contracts/schema';
@@ -481,6 +483,10 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
   });
   const presentationMenu=installPresentationMenu(installCli);
   ipcMain.handle('mokrew/presentation-menu',(event,payload:unknown)=>presentationMenu(authorize(event),payload));
+  ipcMain.handle('mokrew/check-application-update', event => {
+    authorize(event);
+    return checkApplicationUpdate(installedIdentity(), app.getPath('userData'));
+  });
   ipcMain.handle('mokrew/connection', event => {
     const terminal = [...terminalWindows.values()].find(item => item.child.webContents === event.sender);
     const owner = terminal && trustedFrame(event) ? terminal.owner : authorize(event);

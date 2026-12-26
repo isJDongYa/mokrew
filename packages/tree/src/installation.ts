@@ -60,21 +60,20 @@ const hash = (content: Buffer) => createHash('sha256').update(content).digest('h
 const scoped = /^@mokrew\/[a-z][a-z\d.-]*$/u;
 const checksum = /^[a-f0-9]{64}$/u;
 
-function installedIdentity(base: string) {
+export function installedIdentity(base = installDirectory) {
   const metadata: unknown = JSON.parse(readFileSync(join(base, 'package.json'), 'utf8'));
   if (!isPackageIdentity(metadata)) throw new Error('mokrew 启动声明无效');
   const { name, version } = metadata;
   if (name !== 'mokrew' || typeof version !== 'string' || !/^\d+\.\d+\.\d+$/u.test(version)) throw new Error('mokrew 启动声明无效');
-  const development = 'development' in metadata ? metadata.development : undefined;
-  if (development !== undefined && (typeof development !== 'string' || !development.startsWith(version + '-dev.')
-    || !/^\d+\.\d+\.\d+-dev\.[1-9]\d*\.[0-9a-f]{12}$/u.test(development))) {
-    throw new Error('Mokrew 开发版本标识无效');
+  const build = 'build' in metadata ? metadata.build : undefined;
+  if (build !== undefined && (typeof build !== 'number' || !Number.isInteger(build) || build < 1 || build > 65535)) {
+    throw new Error('Mokrew 构建号无效');
   }
-  return { version, display: development ?? version };
+  return { version, build };
 }
 
 export function installedVersion(base = installDirectory): string {
-  return installedIdentity(base).display;
+  return installedIdentity(base).version;
 }
 
 function material(base: string, path: string): string {
@@ -271,7 +270,7 @@ export function installation(directory = installDirectory) {
     }
   }
   return {
-    directory, version: identity.display, evidence, choices: release.choices, components,
+    directory, version: identity.version, evidence, choices: release.choices, components,
     bootstrap: [release.root, ...release.bootstrap],
     root: itemAt(roots, 0), seed: one('seed'), soil: one('soil'),
     legalMaterial(path: string): string {

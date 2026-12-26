@@ -232,7 +232,55 @@ export function createLicensePanel(app:Workbench, body:HTMLElement):Panel {
     if(!isObject(info)||typeof info.version!=='string'||typeof info.termsId!=='string'||typeof info.repository!=='string'
         ||typeof info.source!=='string'||typeof info.contact!=='string')throw new Error(t('许可信息无效','Invalid license information'));
     if (info.status === 'effective') termsId = info.termsId;
-    identity.append(element('strong','', 'Mokrew '+info.version),element('span','muted','© 2026 陈建东 · Chen Jiandong'));
+    const title = element('strong','', 'Mokrew '+info.version);
+    identity.append(title,element('span','muted','© 2026 陈建东 · Chen Jiandong'));
+    const check = window.mokrew?.checkApplicationUpdate;
+    if (check) {
+      const updates = element('div','legal-toolbar');
+      const status = element('span','muted');
+      status.setAttribute('role','status');
+      const label = (state:'dev'|'stable') => state === 'stable' ? t('稳定版','Stable') : t('开发版','Development');
+      const releases = (version:string) => 'https://mokrew.com/releases/' + version.slice(0,version.lastIndexOf('.'))
+        + '?lang=' + languageKey + '#v' + version;
+      const languageKey = app.language === 'en' ? 'en' : 'zh-CN';
+      const history = element('a','legal-link',t('更新记录','Release notes'));
+      history.href = releases(info.version);
+      history.target = '_blank';
+      history.rel = 'noopener noreferrer';
+      const website = element('a','legal-link',t('官方网站','Website'));
+      website.href = 'https://mokrew.com/?lang=' + languageKey;
+      website.target = '_blank';
+      website.rel = 'noopener noreferrer';
+      const action = textButton(t('检查更新','Check for updates'), () => { void refresh(true) }, 'refresh-cw');
+      const offline = t('暂时无法检查更新','Unable to check for updates right now');
+      async function refresh(manual:boolean) {
+        action.disabled = true;
+        status.replaceChildren(manual ? t('正在检查更新…','Checking for updates…') : '');
+        try {
+          if (!check) return;
+          const data = await check();
+          if (signal.aborted) return;
+          title.textContent = 'Mokrew ' + data.version + (data.status ? ' · ' + label(data.status) : '');
+          history.href = releases(data.version);
+          if (data.update) {
+            const next = data.update;
+            const download = element('a','legal-link', t('前往下载','View download'));
+            download.href = releases(next.version);
+            download.target = '_blank';
+            download.rel = 'noopener noreferrer';
+            status.append(t('可更新至 ','Update available · ') + next.version + ' · ' + label(next.status) + ' ', download);
+          } else if (manual || data.result === 'offline') {
+            status.textContent = data.result === 'current' ? t('已是最新版本','You’re up to date')
+              : data.result === 'unavailable' ? t('暂未开放下载','Downloads are not available yet')
+              : data.result === 'offline' ? offline : t('未找到对应的发布记录','No matching release found');
+          }
+        } catch { if (!signal.aborted) status.textContent = offline }
+        finally { action.disabled = false }
+      }
+      updates.append(action,history,website,status);
+      identity.append(updates);
+      void refresh(false);
+    }
     const links = element('div','legal-toolbar');
     for (const [url,label] of [[info.repository,t('官方 GitHub','Official GitHub')],[info.source,info.sourceType === 'working-copy' ? t('索取本地构建源码','Request build source') : t('对应源码','Source code')],[info.contact,t('授权联系','Licensing contact')]] as const) {
       const link = element('a','legal-link',label);

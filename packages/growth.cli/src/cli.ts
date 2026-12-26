@@ -20,7 +20,7 @@ import type { AccountStatus } from '@mokrew/contracts/account';
 import { sessionInputs } from '@mokrew/workbench/session-ui';
 import { selectedSystemPrompt } from '@mokrew/workbench/session-ui';
 import { errorText } from '@mokrew/contracts/schema';
-import { installation } from '@mokrew/tree/installation';
+import { installation, installedIdentity } from '@mokrew/tree/installation';
 import { appVersion } from '@mokrew/tree/startup';
 import { connect, connectLocal, dataDirectory } from '@mokrew/tree/transport';
 import type { Client } from '@mokrew/tree/transport';
@@ -215,7 +215,11 @@ async function main(args: string[]): Promise<number> {
   const input = parse(selected, args.slice(selected.path.length));
   const group = selected.path[0];
   if (group === 'license') return emit(licenseCommand(selected.path, input, dataDirectory()),input.json);
-  if (group === 'version') return emit({ data: appVersion, text: appVersion }, input.json);
+  if (group === 'version') {
+    const build = input.flags.has('diagnostic') && installedIdentity().build;
+    const version = build ? appVersion + '.' + build : appVersion;
+    return emit({ data: version, text: version }, input.json);
+  }
   if (group === 'tui') {
     if (input.json || !process.stdin.isTTY || !process.stdout.isTTY) throw new Error('请在交互式终端运行 mokrew tui');
     const path = installation().launcher('tui');

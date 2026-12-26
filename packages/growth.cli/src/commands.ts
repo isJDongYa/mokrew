@@ -561,7 +561,7 @@ export const commands = [
   ...([['pause', '暂停目标'], ['resume', '继续目标'], ['clear', '清除当前会话已提交的目标']] as const).map(([action, label]) =>
     composerCommand('goal ' + action, '', label, noArgs, async context =>
       showGoal((await context.call('goal.' + action, { session: context.needSession().id }).then(readSession)).goal))),
-  command('version', '', '显示 Mokrew 版本'),
+  command('version', '', '显示 Mokrew 版本', noArgs, undefined, [option('diagnostic', '显示含内部构建号的版本')]),
   command('license', '', '查看 Mokrew License 全文、声明和源码', noArgs, undefined, [
     option('lang', 'zh-CN 或 en', '语言'), option('third-party','第三方声明'),
     option('components','第三方组件、许可及对应源码'), option('sbom','CycloneDX 软件物料清单'), option('source','源码及发行信息'),

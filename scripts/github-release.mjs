@@ -11,7 +11,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { appendFile, mkdir, rename, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,32 +25,15 @@ const platforms = [
 const fullSha = /^[a-f0-9]{40}$/u;
 const fixedTag = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
 const root = 'https://mokrew.com';
+const digest = /^[a-f0-9]{64}$/u;
+const decimal = /^[1-9]\d*$/u;
+const buildNumber = n => Number.isInteger(n) && n > 0 && n <= 65535;
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const json = async path => JSON.parse(await readFile(path, 'utf8'));
+const targetIds = ['mac-arm64','mac-x64','win-x64','linux-x64','linux-arm64'];
 
 function requireCondition(value, message) {
   if (!value) throw new Error(message);
-}
-
-function github(repo) {
-  const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
-  const endpoint = path => 'repos/' + repo + '/' + path;
-  const get = path => JSON.parse(gh('api', endpoint(path)));
-  const list = path => JSON.parse(gh('api', endpoint(path), '--paginate', '--slurp')).flat();
-  return {
-    get, list,
-    content: (commit, path) => gh('api', endpoint('contents/' + path + '?ref=' + commit),
-      '--header', 'Accept: application/vnd.github.raw+json'),
-    release: (...args) => gh('release', ...args, '--repo', repo),
-    moveDev: sha => gh('api', endpoint('git/refs/tags/dev'), '--method', 'PATCH', '-f', 'sha=' + sha, '-F', 'force=true'),
-    moveSeries: (tag, sha) => {
-      requireCondition(/^v\d+\.\d+$/u.test(tag), 'Only a series tag can move');
-      gh('api', endpoint('git/refs/tags/' + tag), '--method', 'PATCH', '-f', 'sha=' + sha, '-F', 'force=true');
-    },
-    rename: (id, name) => gh('api', endpoint('releases/assets/' + id), '--method', 'PATCH', '-f', 'name=' + name),
-    putRegistry: (sha, content, branch) => gh('api', endpoint('contents/docs/versions.json'), '--method', 'PUT',
-      '-f', 'message=Record published Mokrew channels', '-f', 'branch=' + branch, '-f', 'sha=' + sha,
-      '-f', 'content=' + Buffer.from(content).toString('base64')),
-    remove: id => gh('api', endpoint('releases/assets/' + id), '--method', 'DELETE'),
-  };
 }
 
 export function releaseNames(version) {
@@ -84,306 +67,300 @@ export function releaseArticle(source, version, lang) {
   return { summary, history: history.join(','), changes: parts[1].trim() };
 }
 
-export function seriesNotes(api, version, commit, publishedAt, docsCommit = commit, builtFrom = commit) {
+// Only the candidate workflow consumes a run number. Re-running failed targets
+// keeps the original commit and build identity. A new dispatch always gets a new B.
+export function planBuild(env, config, manifest) {
+  const { GITHUB_SHA: commit, GITHUB_RUN_ID: run, GITHUB_RUN_NUMBER: number, RELEASE_TARGET: version } = env;
+  requireCondition(fullSha.test(commit) && decimal.test(run) && decimal.test(number) && buildNumber(Number(number)), 'Invalid candidate identity');
+  requireCondition(config.schema === 2 && config.product === 'mokrew' && config.version === version
+    && JSON.stringify(config.targets) === JSON.stringify(targetIds) && manifest.version === version
+    && fixedTag.test('v' + version) && version.split('.').every(n => Number(n) <= 65535), 'Select the exact source version');
+  const targets = platforms.map(([target, runner, extension, , deb_arch]) => ({ target, runner, extension, deb_arch }));
+  return { version, build: Number(number), run, commit, targets };
+}
+
+async function evidence(file) {
+  const { size } = await stat(file);
+  requireCondition(size > 0, 'Empty file ' + file);
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return { name: basename(file), size, sha256: hash.digest('hex') };
+}
+
+const provenance = ({ version, build, run, commit }) => ({ version, build, run, commit });
+const sameInput = (a, b) => JSON.stringify(provenance(a)) === JSON.stringify(provenance(b));
+const archiveInputs = version => [
+  ...platforms.flatMap(([target]) => ['third-party-notices.zip','sbom.cdx.json','audit.txt'].map(ext =>
+    join('compliance', `mokrew-${version}-${target}-full-${ext}`))),
+  `mokrew-v${version}-source.zip`,
+];
+
+async function platformReport(plan, env) {
+  const index = platforms.findIndex(([target]) => target === env.MOKREW_CI_TARGET);
+  const metadata = await json('dist/tree/package.json');
+  const release = await json('dist/tree/LICENSES/release.json');
+  requireCondition(index >= 0 && metadata.version === plan.version && metadata.build === plan.build
+    && release.commit === plan.commit, 'Native package does not match the candidate');
+  const signing = index < 2 ? (env.MOKREW_MAC_NOTARY_PROFILE ? 'developer-id-notarized' : 'adhoc') : 'unsigned';
+  const record = {
+    ...provenance(plan), target: targetIds[index], signing,
+    file: await evidence(join('dist/installers', releaseNames(plan.version)[index])),
+    lock: sha256(execFileSync('git', ['show', 'HEAD:package-lock.json'], { maxBuffer: 16 * 1024 * 1024 })),
+    tree: (await evidence('dist/tree/tree-lock.json')).sha256,
+    license: (await evidence('dist/tree/LICENSES/release.json')).sha256,
+  };
+  await writeFile('dist/' + record.target + '.proof.json', JSON.stringify(record) + '\n');
+}
+
+async function collect(folder, paths, output) {
+  await mkdir(output, { recursive: true });
+  const files = [];
+  for (const input of paths) {
+    const file = join(output, basename(input));
+    await rename(join(folder, input), file);
+    files.push(await evidence(file));
+  }
+  const sums = files.map(file => file.sha256 + '  ' + file.name + '\n').join('');
+  const path = join(output, 'SHA256SUMS');
+  await writeFile(path, sums);
+  return [...files, await evidence(path)];
+}
+
+export async function assembleCandidate(folder, plan) {
+  const archive = await collect(folder, archiveInputs(plan.version), join(folder, 'archive'));
+  const output = join(folder, 'candidate');
+  const files = await collect(folder, releaseNames(plan.version).map(name => join('installers', name)), output);
+  const reports = await Promise.all(targetIds.map(target => json(join(folder, target + '.proof.json'))));
+  const platforms = reports.map((report, i) => {
+    requireCondition(sameInput(report,plan) && report.target === targetIds[i] && report.lock === reports[0].lock
+      && [report.lock,report.tree,report.license].every(hash => digest.test(hash))
+      && JSON.stringify(report.file) === JSON.stringify(files[i])
+      && (i < 2 ? ['developer-id-notarized','adhoc'].includes(report.signing) : report.signing === 'unsigned'),
+    'Inconsistent platform evidence for ' + targetIds[i]);
+    return { target: report.target, signing: report.signing, tree: report.tree, license: report.license };
+  });
+  requireCondition(platforms[0].signing === platforms[1].signing, 'Mismatched macOS signing policies');
+  const record = { schema: 2, product: 'mokrew', ...provenance(plan), sha256: files.at(-1).sha256, files,
+    lock: reports[0].lock, platforms, archive: archive.at(-1).sha256 };
+  for (const dir of [output, join(folder,'archive')]) {
+    await writeFile(join(dir,'candidate.json'), JSON.stringify(record, null, 2) + '\n');
+  }
+  return record;
+}
+
+function assertCandidate(record) {
+  requireCondition(record.schema === 2 && record.product === 'mokrew' && fixedTag.test('v' + record.version)
+    && fullSha.test(record.commit) && buildNumber(record.build) && typeof record.run === 'string' && decimal.test(record.run)
+    && [record.lock,record.archive,record.sha256].every(v => digest.test(v))
+    && record.platforms?.length === 5 && record.platforms.every((p, i) => targetIds[i] === p.target
+      && digest.test(p.license) && digest.test(p.tree) && (i < 2 ? ['adhoc','developer-id-notarized'].includes(p.signing) : p.signing === 'unsigned')),
+  'Invalid candidate evidence');
+  const names = [...releaseNames(record.version),'SHA256SUMS'];
+  requireCondition(record.files?.length === names.length && names.every((name,i) => {
+    const file = record.files[i];
+    return file.name === name && Number.isSafeInteger(file.size) && file.size > 0 && digest.test(file.sha256);
+  }), 'Expected five native installers and SHA256SUMS');
+  const sums = record.files.slice(0,-1).map(file => file.sha256 + '  ' + file.name + '\n').join('');
+  requireCondition(record.sha256 === sha256(sums) && record.sha256 === record.files.at(-1).sha256
+    && record.files.at(-1).size === Buffer.byteLength(sums), 'Invalid checksum manifest');
+}
+
+export async function readCandidate(folder) {
+  const record = await json(join(folder, 'candidate.json'));
+  assertCandidate(record);
+  for (const expected of record.files) {
+    const actual = await evidence(join(folder, expected.name));
+    requireCondition(actual.size === expected.size && actual.sha256 === expected.sha256, 'Changed artifact ' + actual.name);
+  }
+  return record;
+}
+
+function github(repo) {
+  const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  const endpoint = path => 'repos/' + repo + '/' + path;
+  const get = path => JSON.parse(gh('api', endpoint(path)));
+  const write = (method, path, body) => JSON.parse(execFileSync('gh', ['api',endpoint(path),'--method',method,'--input','-'],
+    { input: JSON.stringify(body), encoding: 'utf8' }));
+  const list = path => JSON.parse(gh('api',endpoint(path),'--paginate','--slurp')).flat();
+  return {
+    get, list, write,
+    content: (commit, path) => gh('api', endpoint('contents/' + path + '?ref=' + commit),
+      '--header', 'Accept: application/vnd.github.raw+json'),
+    upload: (tag, files) => gh('release','upload',tag,...files,'--repo',repo),
+  };
+}
+
+const marker = /<!-- mokrew-release (\{[^\n]+\}) -->/u;
+const note = record => '<!-- mokrew-release ' + JSON.stringify(record) + ' -->';
+const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const matchingAsset = (item,file) => item?.name === file.name && item.state === 'uploaded'
+  && item.size === file.size && item.digest === 'sha256:' + file.sha256 && Number.isSafeInteger(item.id);
+
+export function verifyRelease(release, tag = release.tag_name) {
+  const record = JSON.parse(marker.exec(release.body)?.[1] ?? 'null');
+  requireCondition(record && !release.draft && tag === 'v' + record.version && release.tag_name === tag
+    && release.name === 'Mokrew ' + record.version && timestamp(record.publishedAt) && !record.withdrawnAt
+    && (release.prerelease ? record.stableAt === null : timestamp(record.stableAt) && !!record.confirmedBy),
+  'Unexpected release state for ' + tag);
+  assertCandidate(record);
+  requireCondition(release.id === record.releaseId && release.assets?.length === record.files.length
+    && record.files.every(file => matchingAsset(release.assets.find(a => a.id === file.id), file)), 'Release assets changed');
+  return record;
+}
+
+function notes(api, version, commit) {
   const series = seriesOf(version);
-  const link = root + '/releases/' + series;
-  const read = lang => releaseArticle(api.content(docsCommit, 'docs/' + series + '/' + lang + '/release.md'), version, lang);
+  const read = lang => releaseArticle(api.content(commit, 'docs/' + series + '/' + lang + '/release.md'), version, lang);
   const en = read('en');
   const zh = read('zh-CN');
   requireCondition(en.history === zh.history, 'Bilingual history mismatch');
-  return [en.summary, '[Release notes and downloads](' + link + '?lang=en) · [Guide](' + root + '/guide/' + series + '?lang=en)',
-    en.changes, '<details>\n<summary>简体中文</summary>', zh.summary,
-    '[发布说明和下载](' + link + '?lang=zh-CN) · [使用指南](' + root + '/guide/' + series + '?lang=zh-CN)',
-    zh.changes, '</details>', '[v' + version + '](https://github.com/isJDongYa/mokrew/tree/v' + version + ') · ' +
-    '[Build source](https://github.com/isJDongYa/mokrew/tree/' + builtFrom + ')',
-    '<!-- mokrew-series ' + version + ' ' + commit + ' ' + publishedAt + ' ' + builtFrom + ' -->'].join('\n\n');
+  const link = (lang, notes, guide) => `[${notes}](${root}/releases/${series}?lang=${lang}#v${version}) · [${guide}](${root}/guide/${series}?lang=${lang})`;
+  const changes = entry => entry.changes.split(/\n### /u)[0].split('\n').slice(1).join('\n').trim();
+  return [changes(en), link('en','Release notes and downloads','Guide'),
+    '<details>\n<summary>简体中文</summary>',changes(zh),link('zh-CN','发布说明和下载','使用指南'),'</details>'].join('\n\n');
 }
 
-export function verifySeries(release, tag) {
-  const match = release?.body?.match(/<!-- mokrew-series (\S+) ([0-9a-f]{40}) (\S+) ([0-9a-f]{40}) -->/u);
-  requireCondition(match && release.tag_name === tag && !release.draft && !release.prerelease &&
-    tag === 'v' + seriesOf(match[1]) && Number.isFinite(Date.parse(match[3])), 'Invalid published series ' + tag);
-  const names = new Set(release.assets.filter(a => a.state === 'uploaded' && a.size > 0).map(a => a.name));
-  for (const name of [...releaseNames(match[1]), 'SHA256SUMS']) {
-    requireCondition(names.has(name), 'Incomplete release, missing ' + name);
+function tagObject(api, tag, commit, create) {
+  const ref = api.list('git/matching-refs/tags/' + tag + '?per_page=100').find(item => item.ref === 'refs/tags/' + tag);
+  if (!ref && create) {
+    const object = api.write('POST','git/tags',{ tag, message: 'Mokrew ' + tag.slice(1), object: commit, type: 'commit' });
+    api.write('POST','git/refs',{ ref: 'refs/tags/' + tag, sha: object.sha });
+    return tagObject(api, tag, commit, false);
   }
-  return { version: match[1], commit: match[2], publishedAt: match[3], builtFrom: match[4] };
+  requireCondition(ref?.object.type === 'tag' && api.get('commits/refs/tags/' + tag).sha === commit,
+    'An annotated release tag must point to the verified commit');
+  return ref.object.sha;
 }
 
-function checkSeries(api, tag) {
-  const info = verifySeries(api.get('releases/tags/' + tag), tag);
-  for (const ref of [tag, 'v' + info.version]) requireCondition(api.get('commits/refs/tags/' + ref).sha === info.commit,
-    'Tag and release disagree ' + ref);
-  return info;
+export function approval(env) {
+  const { RELEASE_ACTION: action, RELEASE_TARGET: version, RELEASE_BUILD: build, RELEASE_RUN: run, RELEASE_DIGEST: hash,
+    RELEASE_CONFIRMATION: confirmation, RELEASE_REASON: reason, GITHUB_ACTOR: actor } = env;
+  const manager = env.MOKREW_RELEASE_MANAGER || env.GITHUB_REPOSITORY_OWNER;
+  const command = { publish:'Publish', stable:'Stabilize', withdraw:'Withdraw' }[action];
+  requireCondition(command && fixedTag.test('v' + version) && decimal.test(build) && buildNumber(Number(build))
+    && decimal.test(run) && digest.test(hash) && confirmation === `${command} Mokrew ${version}`,
+    'Confirm the exact action, version, run, build and manifest SHA-256');
+  requireCondition(actor && manager && manager.toLowerCase() === actor.toLowerCase()
+    && (!env.GITHUB_TRIGGERING_ACTOR || actor === env.GITHUB_TRIGGERING_ACTOR), 'Only the release manager can approve a release');
+  if (action === 'withdraw') requireCondition(reason?.trim() && reason.length <= 300 && !/[<>\r\n]/u.test(reason), 'Give a withdrawal reason');
+  return { action, version, run, build: Number(build), hash, actor, reason };
 }
 
-export function developmentBuild(version, run, commit) {
-  requireCondition(fixedTag.test('v' + version) && /^[1-9]\d*$/u.test(run) && fullSha.test(commit), 'Invalid development identity');
-  return `${version}-dev.${run}.${commit.slice(0, 12)}`;
+function approved(input, record) {
+  requireCondition(record?.version === input.version && record.build === input.build && record.run === input.run
+    && record.sha256 === input.hash, 'Stale approval or different candidate');
 }
 
-export function planRelease(env, api) {
-  const { RELEASE_ACTION: action, RELEASE_TARGET: target, GITHUB_RUN_ID: run, GITHUB_SHA: head } = env;
-  const dev = action === 'dev';
-  requireCondition(['series', 'patch', 'dev', 'stable'].includes(action), 'Unknown release operation');
-  if (action === 'stable') {
-    requireCondition(/^v\d+\.\d+$/u.test(target), 'Expected vX.Y');
-    const { commit, version } = checkSeries(api, target);
-    return { commit, tag: target, version, targets: [] };
-  }
-  requireCondition(dev ? !target || fullSha.test(target) : fixedTag.test(target), 'Expected vX.Y.Z or a full development commit');
-  const tag = dev ? 'dev' : target;
-  const commit = dev ? target || head : api.get('commits/refs/tags/' + tag).sha;
-  requireCondition(fullSha.test(commit) && /^\d+$/u.test(run), 'Invalid GitHub build identity');
-  if (dev && commit !== head) {
-    const comparison = api.get('compare/' + commit + '...' + head);
-    requireCondition(comparison.merge_base_commit.sha === commit, 'Select a commit on the default branch');
-  }
-  const { version } = JSON.parse(api.content(commit, 'package.json'));
-  requireCondition(fixedTag.test('v' + version) && (dev || tag === 'v' + version), 'Tag must match package.json');
-  let resuming = false;
-  if (!dev) {
-    const series = seriesOf(version);
-    const prior = api.list('releases?per_page=100').find(item => item.tag_name === 'v' + series);
-    requireCondition(!prior || !prior.immutable, 'The series release is immutable');
-    const notes = seriesNotes(api, version, commit, 'preview');
-    if (prior) {
-      const current = checkSeries(api, prior.tag_name);
-      resuming = current.version === version && current.commit === commit;
-      requireCondition(resuming || (action === 'patch' && BigInt(version.split('.')[2]) > BigInt(current.version.split('.')[2])),
-        'A patch must advance the series');
-      const history = new Set(notes.split('\n').filter(line => line.startsWith('### ')));
-      requireCondition(notes.includes('\n### ' + current.version + ' · ') &&
-        prior.body.split(/\r?\n/u).filter(line => /^### \d+\.\d+\.\d+ · /u.test(line)).every(line => history.has(line)),
-        'Keep published versions and dates in the series history');
-    } else {
-      requireCondition(action === 'series' && version.endsWith('.0'), 'A new series starts at X.Y.0');
-    }
-    if (head !== commit) requireCondition(notes === seriesNotes(api, version, commit, 'preview', head),
-      'Sync both release articles to the default branch first');
-  }
-  const prefix = `mokrew-${tag}-${commit}-`;
-  const artifacts = api.list('actions/artifacts?per_page=100').flatMap(page => page.artifacts)
-    .filter(item => !item.expired && item.name.startsWith(prefix) && item.workflow_run.head_branch === env.GITHUB_REF_NAME
-      && item.workflow_run.head_repository_id === item.workflow_run.repository_id);
-  const previous = Math.max(0, ...artifacts.map(item => item.workflow_run.id).filter(id => id < Number(run)));
-  if (previous && (!dev || api.get('actions/runs/' + previous).conclusion === 'failure')) {
-    throw new Error('Retry failed platforms in the original run with gh run rerun ' + previous + ' --failed');
-  }
-  const ready = new Set(artifacts.filter(item => String(item.workflow_run.id) === run).map(item => item.name));
-  const targets = platforms.filter(([target]) => !ready.has(prefix + target))
-    .map(([target, runner, extension, , deb_arch]) => ({ target, runner, extension, deb_arch }));
-  requireCondition(!resuming || targets.length === 0, 'Release already exists');
-  return { tag, commit, version, targets, build: dev ? developmentBuild(version, run, commit) : '' };
+function verifySource(api, record) {
+  const run = api.get('actions/runs/' + record.run);
+  requireCondition(run.path === '.github/workflows/build.yml' && run.event === 'workflow_dispatch'
+    && run.repository.id === run.head_repository.id && run.head_sha === record.commit && run.run_number === record.build
+    && run.conclusion === 'success' && (run.head_branch === 'main'
+      || run.head_branch === 'chenjiandong/release/' + seriesOf(record.version)), 'Unverified native build');
+  requireCondition(sha256(api.content(record.commit,'package-lock.json')) === record.lock, 'Input lock changed');
 }
 
-export function prepareArchive(folder, version, build = version) {
-  const formats = ['third-party-notices.zip', 'sbom.cdx.json', 'audit.txt'];
-  const inputs = platforms.flatMap(([target]) => formats.map(extension =>
-    join('compliance', `mokrew-${version}-${target}-full-${extension}`)));
-  inputs.push(`mokrew-v${version}-source.zip`);
-  return stageFiles(folder, 'archive', inputs, version, build);
+function readPublished(api, row) {
+  const release = api.get('releases/' + row.id);
+  const record = verifyRelease(release, row.tag_name);
+  requireCondition(tagObject(api, row.tag_name, record.commit, false) === record.tagObject, 'Tag object changed');
+  return { release, record };
 }
 
-export function prepareFiles(folder, version, build = version) {
-  const inputs = releaseNames(version).map(name => join('installers', name));
-  return stageFiles(folder, 'publish', inputs, version, build);
+function createRelease(api, prior, record, input, folder, now) {
+  assertCandidate(record);
+  approved(input, record);
+  verifySource(api, record);
+  const { version, commit } = record;
+  const tag = 'v' + version;
+  const name = 'Mokrew ' + version;
+  const article = notes(api, version, commit);
+  const tagId = tagObject(api, tag, commit, !prior);
+  // Keep partially uploaded files in a draft. Never overwrite or delete an asset.
+  const initial = { ...record, publishedAt: now, publishedBy: input.actor, stableAt: null, tagObject: tagId };
+  let draft = prior ? api.get('releases/' + prior.id) : api.write('POST','releases',{
+    name, tag_name: tag, target_commitish: commit, draft: true, prerelease: true, make_latest: 'false',
+    body: article + '\n\n' + note(initial),
+  });
+  const saved = JSON.parse(marker.exec(draft.body)?.[1] ?? 'null');
+  requireCondition(draft.draft && draft.prerelease && draft.name === name && saved && !saved.withdrawnAt
+    && sameInput(saved,record) && saved.sha256 === record.sha256 && saved.tagObject === tagId, 'A different draft exists');
+  const missing = record.files.filter(file => !draft.assets.some(a => a.name === file.name));
+  requireCondition(draft.assets.every(asset => record.files.some(file => matchingAsset(asset,file))), 'Unexpected draft attachment');
+  if (missing.length) api.upload(tag, missing.map(file => join(folder, file.name)));
+  draft = api.get('releases/' + draft.id);
+  requireCondition(draft.draft && draft.prerelease && draft.assets.length === record.files.length
+    && tagObject(api, tag, commit, false) === tagId, 'Draft changed during upload');
+  const files = record.files.map(file => {
+    const asset = draft.assets.find(a => matchingAsset(a,file));
+    requireCondition(asset, 'Unverified GitHub file ' + file.name);
+    return { ...file, id: asset.id };
+  });
+  const metadata = { ...initial, releaseId: draft.id, files };
+  const release = api.write('PATCH','releases/' + draft.id,{
+    body: article + '\n\n' + note(metadata), draft: false, prerelease: true, make_latest: 'false',
+  });
+  return readPublished(api,release).record;
 }
 
-async function stageFiles(folder, destination, inputs, version, build) {
-  const output = join(folder, destination);
-  await mkdir(output);
-  const files = [];
-  for (const input of inputs) {
-    const name = basename(input);
-    const file = join(output, name.replace(version, build));
-    await rename(join(folder, input), file);
-    const { size } = await stat(file);
-    requireCondition(size > 0, 'Empty asset ' + name);
-    const hash = createHash('sha256');
-    for await (const chunk of createReadStream(file)) hash.update(chunk);
-    files.push({ file, size, digest: hash.digest('hex') });
+export async function publishRelease(env, api, folder = 'candidate', now = new Date().toISOString()) {
+  const input = approval(env);
+  const { version, action, actor } = input;
+  const tag = 'v' + version;
+  const entries = api.list('releases?per_page=100');
+  const rows = entries.filter(item => item.tag_name === tag);
+  requireCondition(rows.length <= 1, 'Multiple releases found for ' + tag);
+  const prior = rows[0];
+  if (action === 'publish' && (!prior || prior.draft)) {
+    return createRelease(api, prior, await readCandidate(folder), input, folder, now);
   }
-  const sums = files.map(({ digest, file }) => digest + '  ' + basename(file) + '\n').join('');
-  const file = join(output, build === version ? 'SHA256SUMS' : 'SHA256SUMS-' + build);
-  await writeFile(file, sums);
-  files.push({ file, size: Buffer.byteLength(sums), digest: createHash('sha256').update(sums).digest('hex') });
-  return files;
-}
-
-function confirmAssets(api, id, files) {
-  const assets = api.list('releases/' + id + '/assets?per_page=100');
-  for (const { file, size, digest } of files) {
-    const asset = assets.find(item => item.name === basename(file));
-    requireCondition(asset?.state === 'uploaded' && asset.size === size && asset.digest === 'sha256:' + digest,
-      'Unverified GitHub asset ' + basename(file));
+  requireCondition(prior && !prior.draft, 'Select a published version');
+  const { release, record } = readPublished(api, prior);
+  approved(input,record);
+  if (action === 'publish' || action === 'stable' && !release.prerelease) return record;
+  const previous = sha256(JSON.stringify(record));
+  const stable = entries.filter(item => !item.draft && !item.prerelease && item.id !== prior.id && fixedTag.test(item.tag_name))
+    .map(item => readPublished(api,item)).sort((a,b) => b.record.version.localeCompare(a.record.version, 'en', {numeric: true}))[0];
+  const latest = !stable || version.localeCompare(stable.record.version, 'en', { numeric: true }) > 0;
+  const current = readPublished(api, prior);
+  requireCondition(previous === sha256(JSON.stringify(current.record)) && current.release.body === release.body,
+    'Release changed during approval');
+  const endpoint = 'releases/' + release.id;
+  if (action === 'withdraw') {
+    const data = { ...record, previous, withdrawnAt: now, withdrawnBy: actor, reason: input.reason.trim() };
+    api.write('PATCH',endpoint,{ draft:true, body:release.body.replace(marker, () => note(data)) });
+    requireCondition(api.get(endpoint).draft, 'Withdrawal failed');
+    if (!release.prerelease && latest && stable) api.write('PATCH','releases/' + stable.release.id,{ make_latest:'true' });
+    return data;
   }
-  return assets;
-}
-
-export function updateDevelopment(api, files, build, commit, now) {
-  const prior = api.list('releases?per_page=100').find(item => item.tag_name === 'dev');
-  requireCondition(!prior || (prior.prerelease && !prior.draft && !prior.immutable), 'Expected a mutable dev pre-release');
-  const notes = [
-    `Development build · ${now} · ` + commit.slice(0, 12),
-    '[Development guide](' + root + '/guide/dev?lang=en)',
-    '<details>\n<summary>简体中文</summary>', '开发版 · ' + now + ' · ' + commit.slice(0, 12),
-    '[开发版指南](' + root + '/guide/dev?lang=zh-CN)', '</details>',
-    `<!-- mokrew-dev ${build} ${commit} ${now} -->`,
-  ].join('\n\n');
-  const flags = ['--title', 'Mokrew Development Build', '--prerelease', '--latest=false', '--notes', notes];
-  if (!prior) {
-    api.release('create', 'dev', '--target', commit, ...flags, ...files.map(item => item.file));
-    confirmAssets(api, api.get('releases/tags/dev').id, files);
-    return;
-  }
-  // Never overwrite a live asset. Each generation has distinct names.
-  const publishedRun = prior.body?.match(/<!-- mokrew-dev \d+\.\d+\.\d+-dev\.(\d+)\./u)?.[1];
-  requireCondition(!publishedRun || BigInt(publishedRun) <= BigInt(build.split('-dev.')[1].split('.')[0]),
-    'A newer development run has already been published');
-  const original = api.get('commits/refs/tags/dev').sha;
-  const current = api.list('releases/' + prior.id + '/assets?per_page=100');
-  const missing = files.filter(item => !current.some(asset => asset.name === basename(item.file)));
-  if (missing.length) api.release('upload', 'dev', ...missing.map(item => item.file));
-  const verified = confirmAssets(api, prior.id, files);
-  requireCondition(api.get('commits/refs/tags/dev').sha === original, 'dev moved during upload');
-  if (original !== commit) api.moveDev(commit);
-  try {
-    api.release('edit', 'dev', '--verify-tag', ...flags);
-  } catch (error) {
-    if (original !== commit) api.moveDev(original);
-    throw error;
-  }
-  const keep = new Set(files.map(item => basename(item.file)));
-  for (const asset of verified) {
-    if (!keep.has(asset.name) && /^(?:mokrew-v?|SHA256SUMS-)\d+\.\d+\.\d+-dev\.\d+\.[0-9a-f]{12}(?:-|$)/u.test(asset.name)) {
-      api.remove(asset.id);
-    }
-  }
-}
-
-export function updatedRegistry(registry, action, version, devBuild) {
-  const next = structuredClone(registry);
-  if (action === 'dev') next.dev = devBuild;
-  else {
-    const series = seriesOf(version);
-    if (action === 'stable') {
-      requireCondition(next.series[series]?.current === version, 'Series is not registered at ' + version);
-      next.stable = series;
-    } else {
-      const prior = next.series[series]?.current;
-      requireCondition(!prior || BigInt(prior.split('.')[2]) <= BigInt(version.split('.')[2]), 'A newer patch is already registered');
-      next.series[series] = { current: version };
-      if (!next.stable || (action === 'series' && series.localeCompare(next.stable, 'en', { numeric: true }) > 0)) next.stable = series;
-    }
-  }
-  return next;
-}
-
-function removeSuperseded(api, assets, version) {
-  const base = seriesOf(version);
-  const patch = BigInt(version.split('.')[2]);
-  for (const asset of assets) {
-    const old = /^(?:mokrew-|SHA256SUMS-)(\d+\.\d+\.\d+)(?:-|$)/u.exec(asset.name)?.[1];
-    if (old && seriesOf(old) === base && BigInt(old.split('.')[2]) < patch &&
-      [...releaseNames(old), 'SHA256SUMS-' + old].includes(asset.name)) api.remove(asset.id);
-  }
-}
-
-// All installer names include the patch. Replace the shared checksum only after verifying the entire upload.
-export async function publishSeries(api, prior, files, { version, commit, notes, stable, action }) {
-  const series = seriesOf(version);
-  const tag = 'v' + series;
-  const flags = ['--title', 'Mokrew ' + series + ' (v' + version + ')', '--notes', notes, '--latest=' + stable];
-  if (!prior) {
-    requireCondition(action === 'series' && version.endsWith('.0'), 'Expected a new series');
-    api.release('create', tag, '--target', commit, ...flags, ...files.map(item => item.file));
-    const created = api.get('releases/tags/' + tag);
-    confirmAssets(api, created.id, files);
-    checkSeries(api, tag);
-    return;
-  }
-  requireCondition(!prior.immutable, 'The series release is immutable');
-  const current = checkSeries(api, tag);
-  if (version === current.version) {
-    requireCondition(commit === current.commit, 'Cannot replace an exact version');
-    removeSuperseded(api, confirmAssets(api, prior.id, files), version);
-    return;
-  }
-  requireCondition(action === 'patch' && BigInt(version.split('.')[2]) > BigInt(current.version.split('.')[2]),
-    'A patch must advance the series');
-  const sums = files.at(-1);
-  const staged = { ...sums, file: sums.file + '-' + version };
-  await rename(sums.file, staged.file);
-  const pending = [...files.slice(0, -1), staged];
-  const existing = api.list('releases/' + prior.id + '/assets?per_page=100');
-  const missing = pending.filter(item => !existing.some(asset => asset.name === basename(item.file)));
-  if (missing.length) api.release('upload', tag, ...missing.map(item => item.file));
-  const verified = confirmAssets(api, prior.id, pending);
-  const previous = verified.find(a => a.name === 'SHA256SUMS');
-  const replacement = verified.find(a => a.name === basename(staged.file));
-  requireCondition(checkSeries(api, tag).commit === current.commit && api.get('commits/refs/tags/v' + version).sha === commit,
-    'Tags moved during upload');
-  const undo = [];
-  try {
-    api.rename(previous.id, 'SHA256SUMS-' + current.version);
-    undo.push(() => api.rename(previous.id,'SHA256SUMS'));
-    api.rename(replacement.id, 'SHA256SUMS');
-    undo.push(() => api.rename(replacement.id,basename(staged.file)));
-    confirmAssets(api, prior.id, files);
-    api.moveSeries(tag, commit);
-    undo.push(() => api.moveSeries(tag,current.commit));
-    api.release('edit', tag, '--verify-tag', ...flags);
-  } catch (error) {
-    for (const restore of undo.reverse()) {
-      try { restore(); } catch (failure) { console.error('Rollback failed', failure.message); }
-    }
-    throw error;
-  }
-  requireCondition(checkSeries(api, tag).version === version, 'Series update was not confirmed');
-  removeSuperseded(api, confirmAssets(api, prior.id, files), version);
-}
-
-export async function publishRelease(env, api) {
-  const { RELEASE_ACTION: action, RELEASE_TAG: tag, RELEASE_COMMIT: commit, RELEASE_VERSION: version } = env;
-  const branch = env.GITHUB_REF_NAME;
-  const state = api.get('contents/docs/versions.json?ref=' + branch);
-  const registry = JSON.parse(Buffer.from(state.content, 'base64'));
-  const build = action === 'dev' ? developmentBuild(version, env.GITHUB_RUN_ID, commit) : undefined;
-  const next = updatedRegistry(registry, action, version, build);
-  if (action === 'dev') {
-    const files = await prepareFiles('assets', version, build);
-    updateDevelopment(api, files, build, commit, new Date().toISOString());
-  } else if (action === 'stable') {
-    const current = checkSeries(api, tag);
-    requireCondition(current.commit === commit && current.version === version, 'Stable target moved');
-    api.release('edit', tag, '--latest', '--verify-tag');
-  } else {
-    requireCondition(['series','patch'].includes(action) && tag === 'v' + version && fixedTag.test(tag), 'Invalid release');
-    requireCondition(api.get('commits/refs/tags/' + tag).sha === commit, 'Tag moved during the build');
-    const series = seriesOf(version);
-    const prior = api.list('releases?per_page=100').find(item => item.tag_name === 'v' + series);
-    const files = await prepareFiles('assets', version);
-    const notes = seriesNotes(api, version, commit, new Date().toISOString());
-    await publishSeries(api, prior, files, { version, commit, notes, stable: next.stable === series, action });
-  }
-  requireCondition(!next.stable || api.get('releases/latest').tag_name === 'v' + next.stable, 'Unexpected GitHub Latest');
-  if (JSON.stringify(next) !== JSON.stringify(registry)) api.putRegistry(state.sha, JSON.stringify(next, null, 2) + '\n', branch);
+  const data = { ...record, previous, stableAt: now, confirmedBy: actor };
+  api.write('PATCH',endpoint,{ prerelease:false, make_latest: String(latest), body:release.body.replace(marker, () => note(data)) });
+  const after = readPublished(api, prior);
+  requireCondition(!after.release.prerelease && after.record.previous === previous
+    && api.get('releases/latest').id === (latest ? release.id : stable.release.id), 'Stable recommendation was not confirmed');
+  return after.record;
 }
 
 if (fileURLToPath(import.meta.url) === process.argv[1]) {
   const env = process.env;
-  const api = github(env.GITHUB_REPOSITORY);
-  if (process.argv[2] === 'prepare') {
-    const result = planRelease(env, api);
-    for (const [key, value] of Object.entries(result)) {
-      await appendFile(env.GITHUB_OUTPUT, key + '=' + (Array.isArray(value) ? JSON.stringify(value) : value) + '\n');
-    }
-    await appendFile(env.GITHUB_STEP_SUMMARY, `Retry failed jobs with \`gh run rerun ${env.GITHUB_RUN_ID} --failed\`.\n`);
-  } else if (process.argv[2] === 'archive') {
-    await prepareArchive('assets', env.RELEASE_VERSION, env.RELEASE_BUILD || env.RELEASE_VERSION);
-  } else if (process.argv[2] === 'publish') {
-    await publishRelease(env, api);
-    await appendFile(env.GITHUB_STEP_SUMMARY, `Synchronize the website with \`npm run release -- sync\`.\n`);
-  } else throw new Error('Expected prepare, archive or publish');
+  const action = process.argv[2];
+  if (action === 'publish') {
+    const result = await publishRelease(env, github(env.GITHUB_REPOSITORY));
+    console.log('Verified Mokrew', result.version, '·', result.sha256);
+  } else {
+    const plan = planBuild(env, await json('docs/versions.json'), await json('package.json'));
+    if (action === 'prepare') {
+      for (const [key,value] of Object.entries(plan)) {
+        await appendFile(env.GITHUB_OUTPUT, key + '=' + (Array.isArray(value) ? JSON.stringify(value) : value) + '\n');
+      }
+    } else if (action === 'report') {
+      await platformReport(plan,env);
+    } else if (action === 'assemble') {
+      const built = await assembleCandidate('assets',plan);
+      const summary = [`## Mokrew ${built.version}.${built.build}`, `Source ` + built.commit, 'Run ' + built.run,
+        'SHA256SUMS · ' + built.sha256, ...built.platforms.map(p => '- ' + p.target + ' · ' + p.signing)].join('\n\n');
+      console.log(summary);
+      await appendFile(env.GITHUB_STEP_SUMMARY, summary + '\n');
+    } else throw Error('Expected prepare, report, assemble or publish');
+  }
 }

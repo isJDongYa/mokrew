@@ -21,6 +21,7 @@
 <p align="center">
   <a href="https://mokrew.com/?lang=en">Website</a> ·
   <a href="https://mokrew.com/?lang=en#download">Download</a> ·
+  <a href="https://mokrew.com/releases?lang=en">All releases</a> ·
   <a href="docs/0.1/en/README.md">Guide</a> ·
   <a href="docs/0.1/en/development/architecture.md">Developers</a> ·
   <a href="https://github.com/isJDongYa/seed-growth-tree">Architecture</a>

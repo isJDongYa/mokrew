@@ -1,9 +1,12 @@
 {
-  "stable": "0.1",
-  "dev": null,
-  "series": {
-    "0.1": {
-      "current": "0.1.0"
-    }
-  }
+  "schema": 2,
+  "product": "mokrew",
+  "version": "0.1.0",
+  "targets": [
+    "mac-arm64",
+    "mac-x64",
+    "win-x64",
+    "linux-x64",
+    "linux-arm64"
+  ]
 }

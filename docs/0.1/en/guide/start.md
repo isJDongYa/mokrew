@@ -20,6 +20,8 @@ Read a short report with an agent, find three figures and check them against the
 
 Go to the [download page](https://mokrew.com/?lang=en#download) and sign in when prompted. Choose a package that matches your computer. Check the page for currently available builds.
 
+Choose **Check for updates** in **Settings → About Mokrew** to see your installed version and release notes. Back up important files before using a development release. When your installed version is marked stable, there is no need to download it again.
+
 | Computer | Installation |
 | --- | --- |
 | Mac | Choose the Apple silicon (ARM64) or Intel (x64) DMG. Open it, drag Mokrew into Applications and open it from there. |

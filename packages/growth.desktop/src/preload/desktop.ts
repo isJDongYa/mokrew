@@ -10,9 +10,9 @@
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron';
 import type { IpcRendererEvent } from 'electron';
-import type { DesktopBridge, DesktopTab, WordWindow, WordWindowRequest } from '@mokrew/contracts/desktop-bridge';
+import type { DesktopBridge, DesktopUpdate, DesktopTab, WordWindow, WordWindowRequest } from '@mokrew/contracts/desktop-bridge';
 import { connection, notify, request } from './ipc.js';
-import { finite, flag, optionalText, text } from '../values.js';
+import { finite, flag, optionalText, record, text } from '../values.js';
 import { displays, grammar, pictures, printers, reveal, savePath, sheetPosition, sheetWindows, spelling, strings, wordWindows } from './replies.js';
 
 if (process.platform === 'win32') {
@@ -59,6 +59,12 @@ function canGrabFrame(capture: ImageCapture): capture is ImageCapture & { grabFr
 
 const bridge: DesktopBridge<DesktopTab> = {
   connection,
+  checkApplicationUpdate: request<[], DesktopUpdate>('mokrew/check-application-update', (value): value is DesktopUpdate =>
+    record(value) && text(value.version) && (value.build === undefined || finite(value.build))
+    && (value.status === undefined || value.status === 'dev' || value.status === 'stable')
+    && text(value.result) && ['current', 'available', 'unknown', 'offline', 'unavailable'].includes(value.result)
+    && (value.update === undefined || record(value.update) && text(value.update.version)
+      && (value.update.status === 'dev' || value.update.status === 'stable'))),
   wordWorkspace,
   onWordWorkspace: (update, activate) => {
     listen('mokrew/word-links', links => { if (wordWindows(links)) update(links); });
