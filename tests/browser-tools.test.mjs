@@ -242,10 +242,14 @@ test('real Chrome combines packaged Native Messaging with CDP for windows, tabs 
         env: { ...process.env, CFFIXED_USER_HOME: home }, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
       });
       child.stderr.on('data', chunk => { chromeError = (chromeError + chunk).slice(-9000); });
+      // A cold browser start can outlast the extension request's own deadline.
+      const marker = join(profile, 'DevToolsActivePort');
+      await waitFor(() => {
+        assert.equal(child.exitCode, null, 'Chrome exited before opening its debugging port');
+        return existsSync(marker) && /^\d+\r?\n/u.test(readFileSync(marker, 'utf8'));
+      }, 'Chrome starts with a fresh debugging profile', 40_000);
       const loaded = await loadUnpacked(child, path);
       assert.match(loaded.id, /^[a-p]{32}$/u);
-      const marker = join(profile, 'DevToolsActivePort');
-      await waitFor(() => existsSync(marker), 'Chrome starts with a fresh debugging profile');
       const port = readFileSync(marker, 'utf8').split(/\r?\n/u)[0];
       const address = 'http://127.0.0.1:' + port;
       const a = await runtime.dispatch('session.new', { name: 'Chrome fixture', permissionMode: 'full' });

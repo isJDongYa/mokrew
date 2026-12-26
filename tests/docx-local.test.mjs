@@ -706,7 +706,7 @@ test('DOCX can finish review in one undo step only after resolving every change'
 });
 
 test('DOCX comparison distinguishes tables, fields, text boxes, comments and notes without making stories writable', async()=>{
-  const {compareWordDocuments}=await import('../packages/growth.document.docx/dist/engine/docxRuntime/wordComparison.js');
+  const { compareWordDocuments } = await installed('growth.document.docx/dist/engine/docxRuntime/wordComparison.js');
   const example=(s)=>({
     blocks:[
       {type:'paragraph',id:'f',text:'1',runs:[{text:'1',field:'SEQ '+s}]},

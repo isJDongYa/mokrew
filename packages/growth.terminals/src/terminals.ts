@@ -130,7 +130,7 @@ export class Terminals {
 
   constructor(readonly tools: Pick<ToolKit, 'path' | 'plan' | 'register' | 'output' | 'capture'>, readonly catalog: Pick<Catalog, 'workspace'>,
     private readonly files: FileEnvironment, private readonly processes: ProcessEnvironment,
-    private readonly environment: Pick<Environment, 'prepareShell' | 'track'>,
+    private readonly environment: Pick<Environment, 'shellPath' | 'prepareShell' | 'track'>,
     readonly context: (args: Args, signal: AbortSignal) => ToolContext,
     private readonly probe: ProcessEnvironment['probeCommand'], store: Store) {
     this.external = new ExternalTerminals(processes, store, () => this.emit());
@@ -214,8 +214,9 @@ export class Terminals {
   }
 
   private readonly hasShell = async (context: ToolAvailability, signal: AbortSignal) => {
-    const { launch } = await this.environment.prepareShell(context.session?.workspaceId ?? context.homeWorkspaceId, undefined, signal);
-    const executable = this.files.statSync(launch.path);
+    const path = await this.environment.shellPath(context.session?.workspaceId ?? context.homeWorkspaceId, signal);
+    if (!path) return false;
+    const executable = this.files.statSync(path);
     return executable.isFile() && (process.platform === 'win32' || (executable.mode & 0o111) !== 0);
   };
 
@@ -534,19 +535,13 @@ export class Terminals {
     this.closing = true;
     this.stopWatchingPermissions();
     this.external.dispose();
-    const active = [...this.terminals.values()];
-    await Promise.allSettled(active.map(item => new Promise<void>(resolve => {
-      if (!item.active) { item.release(); resolve(); return }
-      const escalation = setTimeout(() => {
-        // Windows has already terminated the console tree in release(). Its
-        // ConPTY exit notification can arrive after the output drain timeout.
-        if (item.active && process.platform !== 'win32') item.shell.pty.kill('SIGKILL');
-        resolve();
-      }, 1000);
-      item.exitWaiters.add(() => { clearTimeout(escalation); resolve() });
-      item.release();
-    })));
+    const errors: Error[] = [];
+    await Promise.all([...this.terminals.values()].map(async item => {
+      try { await item.shutdown() }
+      catch (error) { errors.push(error instanceof Error ? error : new Error(String(error))) }
+    }));
     this.terminals.clear();
+    if (errors.length) throw new AggregateError(errors, '终端关闭失败');
   }
 }
 

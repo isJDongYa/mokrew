@@ -9,6 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { itemAt, isList } from '@mokrew/contracts/field-values';
+import { parseJson, type JsonValue } from '@mokrew/contracts/json-values';
 import { choice, flag, isObject, list, optional, shape, strings, text, valuesOf } from '@mokrew/contracts/response-checks';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
@@ -82,15 +83,17 @@ function material(base: string, path: string): string {
   }
   const full = resolve(base, path);
   let located: string;
-  try { located = realpathSync(full) }
+  try { located = realpathSync.native(full) }
   catch (error) { throw new Error('找不到发行材料 ' + path, { cause: error }) }
-  const basePath = realpathSync(base);
-  const within = relative(basePath, located);
+  const within = relative(base, located);
   if (within === '..' || within.startsWith('..' + sep) || isAbsolute(within)) throw new Error('发行材料路径越界 ' + path);
   return full;
 }
 
-export function installation(base = installDirectory) {
+export function installation(directory = installDirectory) {
+  // Resolve the installation root once per inspection. Every material still
+  // resolves its own links and is hashed again on each subsequent use.
+  const base = realpathSync.native(directory);
   const lock = readFileSync(material(base, 'tree-lock.json'));
   const evidence = hash(lock);
   if (readFileSync(material(base, 'tree-lock.sha256'), 'utf8').trim() !== evidence) throw new Error('Tree 发行清单摘要不符');
@@ -103,22 +106,28 @@ export function installation(base = installDirectory) {
     throw new Error('当前环境或版本与 Tree 发行清单不符');
   }
 
-  const verified = new Set<string>();
   const verify = (path: string) => {
     const expected = release.materials[path];
+    if (!expected || !checksum.test(expected)) throw new Error('发行材料摘要不符 ' + path);
     const full = material(base, path);
-    if (!expected || !checksum.test(expected) || hash(readFileSync(full)) !== expected) throw new Error('发行材料摘要不符 ' + path);
-    verified.add(path);
-    return full;
+    const bytes = readFileSync(full);
+    if (hash(bytes) !== expected) throw new Error('发行材料摘要不符 ' + path);
+    return { full, bytes };
   };
-  for (const path of Object.keys(release.materials)) verify(path);
+  const documents = new Map<string, JsonValue>();
+  for (const path of Object.keys(release.materials)) {
+    const { bytes } = verify(path);
+    if (/^node_modules\/@mokrew\/[^/]+\/(?:package|growth|soil|sand|seed)\.json$/u.test(path)) {
+      documents.set(path, parseJson(bytes.toString('utf8')));
+    }
+  }
 
   const rootOf = (name: string) => 'node_modules/' + name + '/';
   const manifests = new Map<string, PackageIdentity>();
   for (const [name, item] of Object.entries(release.packages)) {
     if (!scoped.test(name) || !item.files.includes('package.json')
       || new Set(item.files).size !== item.files.length
-      || item.files.some(file => !verified.has(rootOf(name) + file))) {
+      || item.files.some(file => !Object.hasOwn(release.materials, rootOf(name) + file))) {
       throw new Error('组件包材料不完整 ' + name);
     }
     if (packageEvidence(item.files.map(file => {
@@ -128,7 +137,7 @@ export function installation(base = installDirectory) {
     })) !== item.evidence) {
       throw new Error('组件包摘要不符 ' + name);
     }
-    const metadata: unknown = JSON.parse(readFileSync(material(base, rootOf(name) + 'package.json'), 'utf8'));
+    const metadata = documents.get(rootOf(name) + 'package.json');
     if (!isPackageIdentity(metadata)) throw new Error('组件包身份不符 ' + name);
     manifests.set(name, metadata);
     if (metadata.name !== name || metadata.version !== item.version) throw new Error('组件包身份不符 ' + name);
@@ -157,7 +166,7 @@ export function installation(base = installDirectory) {
     }
     ids.add(declaration.id);
     const descriptor = kind + '.json';
-    const declared: unknown = JSON.parse(readFileSync(material(base, rootOf(part.package) + descriptor), 'utf8'));
+    const declared = documents.get(rootOf(part.package) + descriptor);
     if (!item.files.includes(descriptor) || !isDeclaration(declared) || digest(declared) !== digest(declaration)) throw new Error('组件声明与制品不符 ' + declaration.id);
     const { plan, entries, resources } = componentEntries(declaration, kind, item.files);
     const moduleRoots = new Map<string, string>();
@@ -180,7 +189,7 @@ export function installation(base = installDirectory) {
         const root = moduleRoots.get(entry);
         if (!root || typeof file !== 'string' || !/^(?:[\w-]+\/)*[\w.-]+\.js$/u.test(file)) return;
         const path = rootOf(part.package) + root + file;
-        if (scripts.has(path)) return readFileSync(verify(path));
+        if (scripts.has(path)) return verify(path).bytes;
         return undefined;
       },
       entry(requested = declaration.entry): string {
@@ -191,7 +200,7 @@ export function installation(base = installDirectory) {
       },
       readResource(file: string): Uint8Array {
         if (!resources.has(file)) throw new Error('未登记的组件材料');
-        return readFileSync(verify(rootOf(part.package) + file));
+        return verify(rootOf(part.package) + file).bytes;
       },
     };
   });
@@ -224,7 +233,7 @@ export function installation(base = installDirectory) {
   }
   for (const file of browser) {
     const member = /^node_modules\/(@mokrew\/[a-z][a-z\d.-]*)\/(.+)$/u.exec(file);
-    if (!member || !verified.has(file)) throw new Error('浏览器材料未锁定 ' + file);
+    if (!member || !Object.hasOwn(release.materials, file)) throw new Error('浏览器材料未锁定 ' + file);
     if (scripts.has(file)) continue;
     const [, name, entry] = member;
     if (!name || !entry) throw new Error('浏览器材料未锁定 ' + file);
@@ -262,19 +271,19 @@ export function installation(base = installDirectory) {
     }
   }
   return {
-    directory: base, version: identity.display, evidence, choices: release.choices, components,
+    directory, version: identity.display, evidence, choices: release.choices, components,
     bootstrap: [release.root, ...release.bootstrap],
     root: itemAt(roots, 0), seed: one('seed'), soil: one('soil'),
     legalMaterial(path: string): string {
       if (!['LICENSE','LICENSE.zh-CN','NOTICE'].includes(path) && !path.startsWith('LICENSES/')) throw new Error('许可材料路径无效');
-      return verify(path);
+      return verify(path).full;
     },
-    browserMaterial(path: string): string | undefined { return browser.has(path) && !scripts.has(path) ? verify(path) : undefined },
+    browserMaterial(path: string): string | undefined { return browser.has(path) && !scripts.has(path) ? verify(path).full : undefined },
     launcher(name: Exclude<EntryName, 'web'>): string {
       const selected = release.launchers[name];
       if (!selected || !components.some(part => part.kind === 'growth' && part.package === selected.package)
         || !release.packages[selected.package]?.files.includes(selected.path)) throw new Error('平台入口未锁定 ' + name);
-      return verify(rootOf(selected.package) + selected.path);
+      return verify(rootOf(selected.package) + selected.path).full;
     },
   };
 }

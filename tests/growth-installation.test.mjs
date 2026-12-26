@@ -16,8 +16,7 @@ import { join } from 'node:path';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 import { openInteractiveRuntime } from '../dist/tree/node_modules/@mokrew/tree/dist/runtime-service.js';
 import { createServer } from 'node:http';
-import { once } from 'node:events';
-import { setTimeout as delay } from 'node:timers/promises';
+import { EventEmitter, once } from 'node:events';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'mokrew-growths-'));
@@ -103,13 +102,12 @@ test('version selection requires consent and a failed process update restores th
   await assert.rejects(call('enable', { evidence: b.evidence, revision: 0 }), /刷新/);
 });
 
-async function until(check) {
-  const signal = AbortSignal.timeout(10000);
-  for (;;) {
-    const result = await check();
-    if (result) return result;
-    await delay(30, undefined, { signal });
-  }
+async function until(runtime, check, signal) {
+  const updates = new EventEmitter();
+  const unsubscribe = runtime.subscribe('cli', () => updates.emit('change'));
+  try {
+    while (!check()) await once(updates, 'change', { signal });
+  } finally { unsubscribe() }
 }
 
 test('workspace installs require an exact one-time grant and monitor changes without executing them', async t => {
@@ -137,7 +135,8 @@ test('workspace installs require an exact one-time grant and monitor changes wit
   const invoke = () => call('invoke', { growth: 'hot', action: 'hello' });
   assert.equal(await invoke(), 2);
   edit(3);
-  await until(() => runtime.snapshot().extensions.updates?.some(item => item.id === 'hot' && item.update));
+  await until(runtime, () => runtime.snapshot().extensions.updates?.some(item => item.id === 'hot' && item.update),
+    AbortSignal.timeout(10_000));
   assert.equal(await invoke(), 2);
   assert.equal((await (await prepare()).execute()).value.restart, false);
   assert.equal(await invoke(), 3);
@@ -174,10 +173,16 @@ for (const rollback of [false, true]) test('an approved agent installation resum
   await runtime.dispatch('provider.set', { id: 'local', protocol: 'openai-chat', url, key: 'test', modelId: 'fixture' });
   await runtime.dispatch('model.use', { modelId: 'fixture' });
   const { id } = await runtime.dispatch('session.new', { workspace: workspace.id, name: 'Development', permissionMode: 'full' });
-  const receipt = await runtime.dispatch('message.send', { session: id, text: 'Develop and verify' });
-  const current = () => runtime.sessions.status(receipt.requestId).turn;
-  const tool = () => current()?.steps.at(-1)?.tools?.[0];
-  await until(() => tool()?.state === 'permission');
+  const { requestId } = await runtime.dispatch('message.send', { session: id, text: 'Develop and verify' });
+  const current = () => runtime.sessions.status(requestId).turn;
+  const tool = (turn = current()) => turn?.steps.at(-1)?.tools?.[0];
+  const turnDeadline = () => AbortSignal.timeout(process.platform === 'win32' ? 30_000 : 10_000);
+  const waitingFor = state => until(runtime, () => {
+    const { receipt, turn } = runtime.sessions.status(requestId);
+    assert.ok(!['complete', 'failed', 'cancelled'].includes(receipt.state), 'turn ended before ' + state);
+    return turn?.status === 'waiting' && tool(turn)?.state === state;
+  }, turnDeadline());
+  await waitingFor('permission');
   assert.equal(tool().authorization.once, true);
   const accept = () => runtime.dispatch('approval.resolve', { sessionId: id, turnId: current().id,
     callId: tool().id, approvalId: tool().authorization.id, decision: 'allow' });
@@ -185,16 +190,16 @@ for (const rollback of [false, true]) test('an approved agent installation resum
   await assert.rejects(accept(), /目标已变化/);
   assert.equal((await call('list')).restart, false);
   await accept();
-  await until(() => tool()?.state === 'done');
+  await waitingFor('done');
   assert.equal(current().status, 'waiting');
   assert.equal(tool().result.summary.growthRestart, 'resume');
-  assert.equal((await runtime.dispatch('message.observe', { id: receipt.requestId })).waitingForRestart, true);
+  assert.equal((await runtime.dispatch('message.observe', { id: requestId })).waitingForRestart, true);
   assert.equal((await call('list')).restart, true);
   assert.equal(requests.length, 1);
   const turnId = current().id;
   const resumed = (await open()).runtime;
   assert.equal(resumed.snapshot().resumedGrowthSession, id);
-  const { turn } = await resumed.dispatch('message.wait', { requestId: receipt.requestId }, AbortSignal.timeout(8000));
+  const { turn } = await resumed.dispatch('message.wait', { requestId }, turnDeadline());
   assert.equal(turn.id, turnId);
   assert.equal(turn.status, 'complete');
   assert.equal(turn.steps[0].tools[0].result.ok, !rollback);
@@ -257,10 +262,10 @@ test('isolation, trust, modified materials and unsafe archive paths are checked 
   const file = join(root, 'invalid.growth');
   writeFileSync(file, JSON.stringify({ schema: 'mokrew.growth/1', files: [['../escape', '']] }));
   await assert.rejects(call('inspect', { path: file }), /路径/);
-  if (process.platform !== 'win32') {
-    symlinkSync(file, join(native, 'link'));
-    await assert.rejects(call('inspect', { path: native }), /链接/);
-  }
+  // Junctions exercise the same traversal guard without Windows Developer Mode.
+  if (process.platform === 'win32') symlinkSync(join(root, 'data'), join(native, 'link'), 'junction');
+  else symlinkSync(file, join(native, 'link'));
+  await assert.rejects(call('inspect', { path: native }), /链接/);
   await assert.rejects(install(plugin('unsafe', { needs: [{trait:{ id:'mokrew.skills', version:1, interaction:'call', operations:['skills'] }}] })), /需要/);
   await assert.rejects(install(plugin('unsafe.env', { environment: [{ trait: { id: 'sand.file', version: 1, interaction: 'call', operations: ['readFileSync'] } }] })), /受限/);
   const lock = (await call('list')).packages.find(p => p.id === 'mokrew.root');

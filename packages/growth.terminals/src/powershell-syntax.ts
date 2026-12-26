@@ -138,7 +138,9 @@ const parserArguments = ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCo
 
 export async function parsePowerShell(processes: Pick<ProcessEnvironment, 'spawn'>, shell: ShellLaunch, source: string,
   signal: AbortSignal): Promise<NativeShellSyntax> {
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
+  // Windows PowerShell 5.1 can take over ten seconds to cold-start under emulation.
+  const timer = AbortSignal.timeout(process.platform === 'win32' ? 20_000 : 6000);
+  const deadline = AbortSignal.any([signal, timer]);
   const child = processes.spawn(shell.path, parserArguments, {
     cwd: dirname(shell.path), env: shell.env, signal: deadline, windowsHide: true,
     stdio: ['pipe', 'pipe', 'ignore'],
@@ -153,8 +155,10 @@ export async function parsePowerShell(processes: Pick<ProcessEnvironment, 'spawn
         reject(new Error('PowerShell 语法检查结果过大'));
       } else output.push(chunk);
     });
-    child.on('error', reject);
-    child.stdin.on('error', reject);
+    const fail = (error: Error) => reject(timer.aborted && !signal.aborted
+      ? new Error('PowerShell 语法检查超时') : error);
+    child.on('error', fail);
+    child.stdin.on('error', fail);
     child.once('close', code => {
       if (code !== 0) { reject(new Error('PowerShell 语法检查失败')); return }
       try {

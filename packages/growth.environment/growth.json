@@ -7,7 +7,7 @@
       "id": "mokrew.environment",
       "version": 1,
       "interaction": "mixed",
-      "operations": ["resolveProgram", "prepareShell", "track", "snapshot", "subscribe"]
+      "operations": ["resolveProgram", "shellPath", "prepareShell", "track", "snapshot", "subscribe"]
     },
     {
       "id": "mokrew.environment.operations",

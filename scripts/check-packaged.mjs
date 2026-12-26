@@ -46,7 +46,11 @@ const env = { ...process.env, MOKREW_DATA_DIR: join(temp, 'state'), MOKREW_DEFAU
 delete env.ELECTRON_RUN_AS_NODE;
 const cliEnv = { ...env, ELECTRON_RUN_AS_NODE: '1' };
 const cli = join(program, 'cli.js');
-const call = (...args) => execFileSync(executable, [cli, ...args], { env: cliEnv, encoding: 'utf8', timeout: 30_000, windowsHide: true });
+const call = (...args) => execFileSync(executable, [cli, ...args], {
+  env: cliEnv, encoding: 'utf8', windowsHide: true,
+  // The initial version probe cold-starts the unpacked x64 Electron binary on Windows on Arm.
+  timeout: windows && args[0] === 'version' ? 90_000 : 30_000,
+});
 
 function checkFileAssociations() {
   const { selection } = JSON.parse(readFileSync(join(program, 'tree-lock.json'),'utf8'));
@@ -80,11 +84,17 @@ function checkFileAssociations() {
   }
 }
 
+const checkTimeout = 25_000;
+class DesktopProtocolError extends Error {}
+
 async function waitFor(check, description) {
-  const deadline = Date.now() + 25_000;
+  const deadline = Date.now() + checkTimeout;
   let lastError;
   while (Date.now() < deadline) {
-    try { const value = await check(); if (value) return value } catch (error) { lastError = error }
+    try { const value = await check(); if (value) return value } catch (error) {
+      if (error instanceof DesktopProtocolError) throw error;
+      lastError = error;
+    }
     await delay(100);
   }
   throw new Error(`未能验证 ${description}`, { cause: lastError });
@@ -103,7 +113,7 @@ async function checkTui(promote = false, expectedMode = 'tui') {
   terminal.onData(data => { screen += data });
   terminal.onExit(result => { exit = result });
   try {
-    await waitFor(() => /会话树|Sessions/u.test(display.text()), 'mokrew tui 打开会话树');
+    await display.wait(frame => /会话树|Sessions/u.test(frame) && frame.includes('F2'), 'mokrew tui 打开会话树');
     const start = JSON.parse(call('status', '--json')).runtime;
     assert.equal(start.mode, expectedMode);
     if (promote) {
@@ -115,12 +125,11 @@ async function checkTui(promote = false, expectedMode = 'tui') {
     terminal.write(':');
     // The palette can span several pages. Filter before checking the item,
     // then verify completion and invocation independently.
-    await waitFor(() => /可用命令|Available commands|Tab.+Esc/iu.test(display.text()), '冒号命令面板');
+    await display.wait(frame => /可用命令|Available commands|Tab.+Esc/iu.test(frame), '冒号命令面板', checkTimeout);
     terminal.write('qui');
-    await waitFor(() => /退出 TUI|Quit TUI/u.test(display.text()), '冒号命令面板列出 quit')
-      .catch(error => { throw new Error(display.text(), { cause: error }) });
+    await display.wait(frame => /退出 TUI|Quit TUI/u.test(frame), '冒号命令面板列出 quit', checkTimeout);
     terminal.write('\t');
-    await waitFor(() => /:\s*quit/u.test(display.text()), 'Tab 补全 quit');
+    await display.wait(frame => /:\s*quit/u.test(frame), 'Tab 补全 quit', checkTimeout);
     terminal.write('\r');
     await waitFor(() => exit, 'TUI 退出');
     assert.equal(exit.exitCode, 0, screen.slice(-2400));
@@ -434,18 +443,40 @@ async function checkDesktop(expectedMode = 'persistent', dockCheck, { mode = 'au
     let nextId = 0;
     function request(method, params) {
       const id = ++nextId;
+      const target = socket;
+      const operation = method + ' ' + (params.expression ?? params.type ?? '').replace(/\s+/gu, ' ').trim().slice(0, 140);
+      const started = performance.now();
       return new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => { socket.removeEventListener('message', respond); reject(new Error('桌面渲染超时')) }, 3000);
+        // Runtime.evaluate awaits real work, including IPC, layout and fetch.
+        // Give it the same bound as the operation and never replay a lost command.
+        const timeout = setTimeout(() => fail('桌面渲染超时'), checkTimeout);
+        function cleanup() {
+          clearTimeout(timeout);
+          target.removeEventListener('message', respond);
+          target.removeEventListener('close', disconnected);
+          target.removeEventListener('error', disconnected);
+        }
+        function fail(reason) {
+          cleanup();
+          reject(new DesktopProtocolError(reason + ' ' + operation));
+        }
+        function disconnected() { fail('桌面调试连接已断开') }
         function respond(event) {
           const reply = JSON.parse(event.data);
           if (reply.id !== id) return;
-          clearTimeout(timeout);
-          socket.removeEventListener('message', respond);
-          if (reply.error) reject(new Error(method + ': ' + reply.error.message));
+          if (reply.error) return fail(reply.error.message);
+          cleanup();
+          const elapsed = Math.round(performance.now() - started);
+          if (elapsed >= 3000) console.log('桌面操作耗时 ' + elapsed + ' ms ' + operation);
+          const exception = reply.result.exceptionDetails;
+          if (exception) reject(new Error(operation + '\n' + (exception.exception?.description ?? exception.text)));
           else resolve(reply.result);
         }
-        socket.addEventListener('message', respond);
-        socket.send(JSON.stringify({ id, method, params }));
+        if (target.readyState !== WebSocket.OPEN) return disconnected();
+        target.addEventListener('message', respond);
+        target.addEventListener('close', disconnected);
+        target.addEventListener('error', disconnected);
+        target.send(JSON.stringify({ id, method, params }));
       });
     }
     const evaluate = async expression => (await request('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.value;

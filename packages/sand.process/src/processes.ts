@@ -24,8 +24,10 @@ async function openTerminal(...args: Parameters<typeof import('node-pty')['spawn
 function startCommand(shell: string, args: string[], cwd: string, environment: NodeJS.ProcessEnv, windowsVerbatimArguments = false) {
   const runner = fileURLToPath(new URL('./command-process.js', import.meta.url));
   const env = process.versions.electron ? { ...environment, ELECTRON_RUN_AS_NODE: '1' } : environment;
-  return spawn(process.execPath, [runner, windowsVerbatimArguments ? 'verbatim' : 'standard', shell, ...args],
-    { cwd, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
+  // Keep the supervisor out of libuv's Windows kill-on-close job. It must
+  // receive IPC disconnect after a runtime crash to terminate the shell tree.
+  return spawn(process.execPath, [runner, windowsVerbatimArguments ? 'cmd-console' : 'standard', shell, ...args],
+    { cwd, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true, detached: process.platform === 'win32' });
 }
 function probeCommand(path: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, timeout: number): number | null {
   return spawnSync(path, args, { cwd, env, timeout, killSignal: 'SIGKILL', stdio: 'ignore', windowsHide: true }).status;

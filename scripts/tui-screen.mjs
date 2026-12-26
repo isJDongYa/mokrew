@@ -16,28 +16,44 @@ import xterm from '@xterm/xterm';
 export const terminalStartupTimeout = 30_000;
 
 /** Reconstruct the live screen from both full frames and incremental ANSI writes. */
-export function tuiScreen(pty, columns, rows) {
+export function tuiScreen(pty, columns, rows, { platform = process.platform } = {}) {
   const terminal = new xterm.Terminal({ cols: columns, rows, scrollback: 0, allowProposedApi: true });
   const events = new EventEmitter();
   let bytes = 0;
   let disposed = false;
   let complete = true;
   let tail = '';
+  let pending = 0;
+  let redraw;
   let exit;
+  const publish = () => {
+    complete = true;
+    events.emit('screen');
+    if (exit) events.emit('stopped');
+  };
   const lifecycle = pty.onExit(result => {
     exit = result;
-    // When data was received, xterm may still be parsing the last write.
-    if (bytes === 0) events.emit('empty-exit');
+    clearTimeout(redraw);
+    // A process can exit while xterm is still parsing the last write.
+    if (!bytes) events.emit('stopped');
+    else if (!pending) publish();
   });
   const subscription = pty.onData(data => {
     bytes += Buffer.byteLength(data);
+    clearTimeout(redraw);
+    pending++;
+    complete = false;
     terminal.write(data, () => {
       if (disposed) return;
       // A PTY can split the new page number from the rest of the redraw. TerminalRuntime.draw
       // ends each TUI frame with cursor visibility, which can itself span two chunks.
       tail = (tail + data).slice(-6);
-      complete = terminal.buffer.active.type !== 'alternate' || /\x1b\[\?25[hl]$/u.test(tail);
-      if (complete) events.emit('screen');
+      if (--pending) return;
+      if (exit || terminal.buffer.active.type !== 'alternate' || /\x1b\[\?25[hl]$/u.test(tail)) publish();
+      // ConPTY repaints the console instead of forwarding our escape sequences.
+      // An unchanged cursor mode may disappear entirely. Coalesce that repaint
+      // until the parser and the input pipe have both been quiet for a frame.
+      else if (platform === 'win32') redraw = setTimeout(publish, 32);
     });
   });
   const lines = () => {
@@ -57,23 +73,25 @@ export function tuiScreen(pty, columns, rows) {
     wait(test, label, timeout = bytes ? 8000 : terminalStartupTimeout) {
       if (exit && !bytes) return Promise.reject(failure(label));
       if (complete && test(text())) return Promise.resolve();
+      if (exit && !pending) return Promise.reject(failure(label));
       return new Promise((resolve, reject) => {
         const finish = error => {
           clearTimeout(timer);
           events.off('screen', check);
-          events.off('empty-exit', fail);
+          events.off('stopped', fail);
           if (error) reject(error);
           else resolve();
         };
         const check = () => { if (test(text())) finish() };
         const fail = () => finish(failure(label));
         const timer = setTimeout(fail, timeout);
-        events.on('empty-exit', fail);
+        events.on('stopped', fail);
         events.on('screen', check);
       });
     },
     dispose() {
       disposed = true;
+      clearTimeout(redraw);
       lifecycle.dispose();
       subscription.dispose();
       terminal.dispose();

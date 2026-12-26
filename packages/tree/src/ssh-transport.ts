@@ -309,7 +309,7 @@ export async function serveSshRuntime(endpoint: ServerConnection, follow: (signa
       stream.end();
       return;
     }
-    const proxy = httpRequest({ socketPath: endpoint.address.socket, path, method, headers: {
+    const proxy = httpRequest({ socketPath: endpoint.address.socket, agent: false, path, method, headers: {
       authorization: 'Bearer ' + endpoint.token,
       'x-mokrew-entry': entry === 'desktop' ? 'web' : entry,
       'x-mokrew-ssh-relay': '1',

@@ -13,15 +13,42 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 import { stageLocalLaunchers } from '../scripts/local-launchers.mjs';
 
-test('development launchers separate user workspaces from private runtime data', { skip: process.platform === 'win32' }, t => {
+const windows = process.platform === 'win32';
+
+test('development launchers separate user workspaces from private runtime data', t => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew dev home-')));
   t.after(() => rmSync(home, { recursive: true, force: true }));
+  if (windows) {
+    // onboarding.test.mjs exercises the three GUI launchers. Check their development CLI route here.
+    const bin = join(home, 'test-app', 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'mokrew.cmd'), [
+      '@echo off',
+      'if defined MOKREW_LAUNCH_CLI exit /b 1',
+      'if not "%MOKREW_DATA_DIR%"=="%EXPECTED_DATA%" exit /b 2',
+      'if not "%MOKREW_DEFAULT_WORKSPACE_DIR%"=="%EXPECTED_WORKSPACE%" exit /b 3',
+      'if not "%~1"=="space argument" exit /b 4',
+      'echo cli-ok',
+    ].join('\r\n'));
+    const env = { ...process.env, USERPROFILE: home, MOKREW_LAUNCH_CLI: '1' };
+    delete env.MOKREW_DATA_DIR;
+    delete env.MOKREW_DEFAULT_WORKSPACE_DIR;
+    for (const entry of stageLocalLaunchers(home, 'test-app', 'win32').slice(1)) {
+      const launch = overrides => execFileSync(join(process.env.SystemRoot, 'System32', 'cmd.exe'),
+        ['/d', '/v:off', '/c', basename(entry), '"space argument"'],
+        { cwd: home, env: { ...env, ...overrides }, encoding: 'utf8', windowsVerbatimArguments: true, timeout: 15_000 });
+      const data = join(home, '.mokrew-dev');
+      assert.equal(launch({ EXPECTED_DATA: data, EXPECTED_WORKSPACE: join(home, 'Documents', 'mokrew-dev') }).trim(), 'cli-ok');
+      assert.equal(launch({ MOKREW_DEFAULT_WORKSPACE_DIR: home, EXPECTED_DATA: data, EXPECTED_WORKSPACE: home }).trim(), 'cli-ok');
+    }
+    return;
+  }
   for (const platform of ['darwin', 'linux']) {
     const bundle = join(home, 'test-app');
     const program = join(bundle, platform === 'darwin' ? 'Contents/MacOS' : '', 'mokrew');
@@ -75,10 +102,11 @@ test('correcting the dev default keeps the session and private storage boundary 
   writeFileSync(join(target, 'sample.txt'), 'test');
   const invoke = (name, input) => runtime.dispatch('tool.invoke', { name, input, session: session.id });
   assert.equal((await invoke('file_list', { path: '.' })).value[0].name, 'sample.txt');
-  if (process.platform !== 'win32') assert.equal((await invoke('terminal_run', { command: 'pwd' })).text.trim(), target);
+  const command = windows ? 'cd' : 'pwd';
+  assert.equal((await invoke('terminal_run', { command })).text.trim(), target);
   assert.equal((await runtime.dispatch('workspace.browse', { workspace: original.id })).path, target);
   await assert.rejects(invoke('file_list', { path: data }), /运行端数据目录/);
-  await assert.rejects(invoke('terminal_run', { command: 'pwd', cwd: data }), /运行端数据目录/);
+  await assert.rejects(invoke('terminal_run', { command, cwd: data }), /运行端数据目录/);
   assert.equal((await open(join(home, 'some-other-default'))).path, target);
 });
 
@@ -158,6 +186,8 @@ test('the default only applies to unscoped chats and never moves existing sessio
 
 test('local previews are shared by canonical path without a durable copy, and editor preferences survive restart', () => fixture(
   async ({ call, project, first, second, restart, runtime }) => {
+    const linkedProject = join(dirname(project), 'linked project');
+    if (windows) symlinkSync(project, linkedProject, 'junction');
     for (const format of ['docx', 'xlsx', 'pptx', 'pdf']) {
       const path = join(project, 'original.' + format);
       await call('tool.invoke', { name: 'document_create', session: first.id, input: { path } });
@@ -178,11 +208,9 @@ test('local previews are shared by canonical path without a durable copy, and ed
         assert.equal(inspected.value.path, path);
         assert.equal((await call('document.open', { path: caseAlias, ...secondView })).id, two.id);
       }
-      if (process.platform !== 'win32') {
-        const alias = join(project, 'alias.' + format);
-        symlinkSync(path, alias);
-        assert.equal((await call('document.open', { path: alias, ...secondView })).id, two.id);
-      }
+      const alias = windows ? join(linkedProject, basename(path)) : join(project, 'alias.' + format);
+      if (!windows) symlinkSync(path, alias);
+      assert.equal((await call('document.open', { path: alias, ...secondView })).id, two.id);
       await call('document.mode', { id: two.id, session: second.id, edit: true });
       assert.equal((await call('document.status', { id: two.id, session: second.id })).mode, 'edit');
       assert.equal((await call('document.status', { id: one.id, session: first.id })).mode, format === 'pdf' ? 'read' : 'edit');

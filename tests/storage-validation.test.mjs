@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { strict as assert } from 'node:assert'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -102,14 +102,15 @@ test('unsupported state and evidence versions release the writer without convers
   }
 })
 
-test('data writes cannot follow a linked profile directory', { skip: process.platform === 'win32' }, t => {
+test('data writes cannot follow a linked profile directory', t => {
   const root = mkdtempSync(join(tmpdir(), 'mokrew-data-link-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const external = join(root, 'external')
   mkdirSync(external)
-  symlinkSync(external, join(root, 'data'))
+  symlinkSync(external, join(root, 'data'), process.platform === 'win32' ? 'junction' : 'dir')
   assert.throws(() => new Store(root), /数据目录无效/)
-  assert.equal(existsSync(join(external, 'app.sqlite3')), false)
+  assert.deepEqual(readdirSync(external), [])
+  assert.equal(existsSync(join(storagePaths(root).run, 'runtime.lock')), false)
 })
 
 test('MCP requires a current global registration and never infers launch approval', t => {

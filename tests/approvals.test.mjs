@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { zipSync, strToU8 } from 'fflate';
@@ -24,6 +25,10 @@ import { approvalTargetLabel } from '../dist/tree/node_modules/@mokrew/contracts
 import { parseCmd } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/cmd-syntax.js';
 import { inspectNativeRisk, inspectShellCommand } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/shell-risk.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
+
+const windows = process.platform === 'win32';
+const windowsSystem32 = windows ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32') : '';
+const cmdPath = join(windowsSystem32, 'cmd.exe');
 
 function text(content) {
   return [{ choices: [{ delta: { content } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }];
@@ -42,9 +47,9 @@ async function fixture(t, browserHost, source = browserHost ? 'desktop' : 'cli')
   let runtime;
   t.after(async () => {
     try { await runtime?.close(); } finally {
-      rmSync(folder, { recursive: true, force: true });
       if (previous === undefined) delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
       else process.env.MOKREW_DEFAULT_WORKSPACE_DIR = previous;
+      await rm(folder, { recursive: true, force: true, maxRetries: 5 });
     }
   });
   runtime = new RunningTree(data, browserHost);
@@ -89,7 +94,7 @@ async function fixture(t, browserHost, source = browserHost ? 'desktop' : 'cli')
   await runtime.dispatch('model.use', { modelId: 'approval-fixture' });
   const entry = (action, data) => runtime.dispatch(action, data, undefined, source);
   const pending = async request => {
-    const end = Date.now() + 14000;
+    const end = Date.now() + (windows ? 45_000 : 14_000);
     while (Date.now() < end) {
       const state = await entry('message.receipt', { requestId: request.requestId });
       const turn = state.turn;
@@ -128,7 +133,7 @@ async function fixture(t, browserHost, source = browserHost ? 'desktop' : 'cli')
     },
     send: (session, name, input) => entry('message.send', { session: session.id, text: JSON.stringify({ name, input }) }),
     finish: async request => {
-      const { turn } = await runtime.dispatch('message.wait', { requestId: request.requestId }, AbortSignal.timeout(18000));
+      const { turn } = await runtime.dispatch('message.wait', { requestId: request.requestId }, AbortSignal.timeout(windows ? 60_000 : 18_000));
       assert.ok(turn);
       return turn;
     },
@@ -449,6 +454,7 @@ test('interactive terminals share command policy, keep their shell, and page com
   } while (cursor);
   assert.ok(pages > 1);
   assert.equal(joined.trim(), 'x'.repeat(50000) + 'TERMINAL-END');
+  assert.equal(large.outputFiles[0].bytes, Buffer.byteLength(joined));
 
   const job = await f.send(full, 'internal_terminal_run', {
     id: terminal.id, command: 'node -e "setTimeout(() => {}, 30000)"', waitMs: 500,
@@ -519,6 +525,7 @@ test('interactive terminal run and read cards follow the job through completion,
     await f.entry('terminal.write', { session: session.id, id, input: '\x03' });
     const interrupted = await result(await read(manualId, 5000));
     assert.equal(interrupted.summary.status, 'interrupted', interrupted.text);
+    assert.equal(interrupted.failure, 'cancelled');
     assert.deepEqual(await result(manual), interrupted);
 
     const orphan = await start(long);
@@ -643,56 +650,72 @@ test('read-only Agent uses one checked terminal command entry', { timeout: 120_0
   assert.equal(f.approvals().length, 0);
 });
 
+async function selectShell(f, workspace, path) {
+  await f.entry('environment.register', { kind: 'shell', path });
+  await f.entry('environment.default', { kind: 'shell', workspace: workspace.id, path });
+}
+
+function terminalLabel(workspace, command) {
+  return (windows ? cmdPath + '\n' : '') + workspace.path + '\n' + command;
+}
+
 test('terminal diagnostics and checked scripts survive actual shell selection, PTY dispatch, and approval',
-  { timeout: 120_000, skip: process.platform === 'win32' }, async t => {
+  { timeout: 120_000 }, async t => {
   const f = await fixture(t, undefined, 'desktop');
   const workspace = await f.workspace('Shell 语法验收');
   const read = await f.session(workspace, 'read-only', 'Selected shell');
   const approval = await f.session(workspace, 'approval', 'Approval details');
   const invoke = async (owner, command) => firstResult(await f.finish(await f.send(owner, 'terminal_run', { command })));
-  writeFileSync(join(workspace.path, 'a b.txt'), '第一行\n第二行\n');
-  const select = async path => {
-    await f.entry('environment.register', { kind: 'shell', path });
-    await f.entry('environment.default', { kind: 'shell', workspace: workspace.id, path });
-  };
-  await select('/bin/sh');
-  const glob = "printf '%s\\n' ./[[:alpha:]]*.txt";
-  assert.equal((await invoke(read, glob)).value.stdout, './a b.txt\n');
-  const input = "cat <<'END' | while IFS= read -r line; do printf '<%s>\\n' \"$line\"; done\n中文\n$HOME literal\nEND";
-  assert.equal((await invoke(approval, input)).value.stdout, '<中文>\n<$HOME literal>\n');
-  const noMatch = "printf '%s\\n' ./*.missing";
-  assert.equal((await invoke(read, noMatch)).value.stdout, './*.missing\n');
-  if (existsSync('/bin/zsh')) {
-    await select('/bin/zsh');
+  writeFileSync(join(workspace.path, 'a b.txt'), windows ? 'first line\r\nsecond line\r\n' : '第一行\n第二行\n');
+  await selectShell(f, workspace, windows ? cmdPath : '/bin/sh');
+  const noMatch = windows ? 'dir /b *.missing' : "printf '%s\\n' ./*.missing";
+  if (windows) {
+    assert.equal((await invoke(read, 'dir /b *.txt')).value.stdout, 'a b.txt\r\n');
+    assert.equal((await invoke(approval, 'type "a b.txt" | findstr /b second')).value.stdout, 'second line\r\n');
+  } else {
+    const glob = "printf '%s\\n' ./[[:alpha:]]*.txt";
+    assert.equal((await invoke(read, glob)).value.stdout, './a b.txt\n');
+    const input = "cat <<'END' | while IFS= read -r line; do printf '<%s>\\n' \"$line\"; done\n中文\n$HOME literal\nEND";
+    assert.equal((await invoke(approval, input)).value.stdout, '<中文>\n<$HOME literal>\n');
+    assert.equal((await invoke(read, noMatch)).value.stdout, './*.missing\n');
+  }
+  if (windows || existsSync('/bin/zsh')) {
+    if (!windows) await selectShell(f, workspace, '/bin/zsh');
     const failure = await invoke(read, noMatch);
     assert.equal(failure.ok, false);
     assert.equal(failure.value.code, 1);
-    assert.match(failure.value.stderr, /no matches found/u);
+    assert.match(failure.value.stderr, windows ? /\S/u : /no matches found/u);
     const terminal = await f.entry('terminal.start', { session: read.id });
-    const command = 'for file in ./*.txt; do [[ -f "$file" ]] && head -n 1 "$file"; done';
+    const command = windows ? 'findstr /b first "a b.txt"' : 'for file in ./*.txt; do [[ -f "$file" ]] && head -n 1 "$file"; done';
     const run = await f.send(read, 'internal_terminal_run', { id: terminal.id, command, waitMs: 5000 });
-    const result = firstResult(await f.finish(run));
+    let result = firstResult(await f.finish(run));
+    for (let i = 0; i < 2 && ['starting', 'running'].includes(result.value?.status); i++) {
+      result = firstResult(await f.finish(await f.send(read, 'internal_terminal_read', {
+        id: terminal.id, runId: result.value.runId, waitMs: 5000,
+      })));
+    }
     assert.equal(result.ok, true, result.text);
-    assert.equal(result.text.trim(), '第一行');
+    assert.equal(result.text.trim(), windows ? 'first line' : '第一行');
   }
-  const source = 'echo "中文第一行 🎉"\n"$cmd"\npwd\npwd';
-  assert.match((await invoke(read, source)).text, /第 2 行.*动态指定/u);
+  const source = windows ? 'echo "中文第一行 🎉"\r\necho %CD%\r\ncd\r\ncd' : 'echo "中文第一行 🎉"\n"$cmd"\npwd\npwd';
+  assert.match((await invoke(read, source)).text, windows ? /第 2 行.*变量展开/u : /第 2 行.*动态指定/u);
   const dynamic = await f.send(approval, 'terminal_run', { command: source });
   const warning = await f.pending(dynamic);
   assert.equal(warning.once, true);
   assert.equal(warning.targets[0].diagnostic.line, 2);
-  assert.match(approvalTargetLabel(warning.targets[0]), /^第 2 行.*动态指定/u);
+  assert.match(approvalTargetLabel(warning.targets[0]), windows ? /^第 2 行.*变量展开/u : /^第 2 行.*动态指定/u);
   await f.decide(warning, 'deny');
   await f.finish(dynamic);
-  const script = 'echo "不应执行"\nsort -o result.txt "a b.txt"';
+  const script = windows ? 'echo "不应执行"\r\ntype "a b.txt" > result.txt' : 'echo "不应执行"\nsort -o result.txt "a b.txt"';
   const denied = await invoke(read, script);
   assert.equal(denied.value, undefined);
   assert.doesNotMatch(denied.text, /不应执行/u);
-  assert.match(denied.text, /第 2 行.*-o.*写入文件/u);
+  assert.match(denied.text, windows ? /第 2 行.*重定向到 result\.txt/u : /第 2 行.*-o.*写入文件/u);
   const write = await f.send(approval, 'terminal_run', { command: script });
   const request = await f.pending(write);
-  assert.equal(request.targets[0].label, workspace.path + '\n' + script);
-  assert.deepEqual(request.targets[0].diagnostic, { kind: 'write', message: '选项 -o 会写入文件', line: 2 });
+  assert.equal(request.targets[0].label, terminalLabel(workspace, script));
+  assert.deepEqual(request.targets[0].diagnostic, { kind: 'write',
+    message: windows ? '输出重定向到 result.txt 需要授权' : '选项 -o 会写入文件', line: 2 });
   await f.decide(request, 'deny', 'operation', 'session');
   await f.finish(write);
   assert.equal(existsSync(join(workspace.path, 'result.txt')), false);
@@ -745,23 +768,21 @@ test('native CMD checks Windows arguments, line boundaries and nested destructiv
   }
 });
 
-const windows = process.platform === 'win32';
-const windowsSystem32 = windows ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32') : '';
 const nativeTerminalShells = [
   ...(windows ? [
-    { name: 'CMD', kind: 'cmd', path: join(windowsSystem32, 'cmd.exe') },
-    { name: 'Windows PowerShell 5.1', kind: 'powershell', path: join(windowsSystem32, 'WindowsPowerShell', 'v1.0', 'powershell.exe') },
+    { name: 'CMD', kind: 'cmd', path: cmdPath },
+    { name: 'Windows PowerShell 5.1', kind: 'powershell', path: join(windowsSystem32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'), timeout: 600_000 },
   ] : []),
   ...(process.env.MOKREW_TEST_POWERSHELL ? [{ name: 'PowerShell 7', kind: 'powershell', path: process.env.MOKREW_TEST_POWERSHELL }] : []),
 ];
 
-test('native terminal runs Agent commands with the selected CMD or PowerShell', { timeout: 180_000, skip: !nativeTerminalShells.length }, async t => {
+test('native terminal runs Agent commands with the selected CMD or PowerShell',
+  { timeout: nativeTerminalShells.reduce((total, shell) => total + (shell.timeout ?? 300_000), 30_000), skip: !nativeTerminalShells.length }, async t => {
   const f = await fixture(t);
   const chooseShell = (workspace, path) => f.entry('environment.default', { kind: 'shell', workspace: workspace.id, path });
-  for (const [index, shell] of nativeTerminalShells.entries()) await t.test(shell.name, async () => {
+  for (const [index, shell] of nativeTerminalShells.entries()) await t.test(shell.name, { timeout: shell.timeout ?? 300_000 }, async () => {
     const workspace = await f.workspace('工作区 ' + index);
-    await f.entry('environment.register', { kind: 'shell', path: shell.path });
-    await chooseShell(workspace, shell.path);
+    await selectShell(f, workspace, shell.path);
     const read = await f.session(workspace, 'read-only', 'Native read-only terminal');
     const approval = await f.session(workspace, 'approval', 'Native approval terminal');
     const full = await f.session(workspace, 'full', 'Native full terminal');
@@ -861,18 +882,25 @@ test('native terminal runs Agent commands with the selected CMD or PowerShell', 
 });
 
 test('the terminal routes checked pipelines, original authorized scripts and common hazards in every mode', { timeout: 120_000 }, async t => {
-  if (process.platform === 'win32') { t.skip('uses a POSIX script in the configured Shell'); return }
   const f = await fixture(t);
   const workspace = await f.workspace('terminal-approval');
+  if (windows) await selectShell(f, workspace, cmdPath);
   const session = await f.session(workspace, 'approval', 'Terminal approval');
   const result = async (command, owner = session) => firstResult(await f.finish(await f.send(owner, 'terminal_run', { command })));
-  assert.equal((await result('printf "%s\\n" zebra alpha | sort && echo complete')).value.stdout, 'alpha\nzebra\ncomplete\n');
+  if (windows) {
+    writeFileSync(join(workspace.path, 'two words.txt'), 'zebra\r\nalpha\r\n');
+    assert.equal((await result('type "two words.txt" | findstr /x alpha && echo complete')).value.stdout, 'alpha\r\ncomplete\r\n');
+  } else assert.equal((await result('printf "%s\\n" zebra alpha | sort && echo complete')).value.stdout, 'alpha\nzebra\ncomplete\n');
   assert.equal(f.approvals().length, 0);
-  writeFileSync(join(workspace.path, 'numbers.txt'), '8\n5\n');
-  assert.equal((await result('sort -n numbers.txt')).value.stdout, '5\n8\n');
+  writeFileSync(join(workspace.path, 'numbers.txt'), windows ? '8\r\n5\r\n' : '8\n5\n');
+  const query = windows ? 'findstr /x 5 numbers.txt' : 'sort -n numbers.txt';
+  const expected = windows ? '5\r\n' : '5\n8\n';
+  assert.equal((await result(query)).value.stdout, expected);
   const read = await f.session(workspace, 'read-only', 'Read-only terminal');
-  assert.match((await result('locale && locale -a | head -n 1', read)).value.stdout, /LANG=/u);
-  if (existsSync('/usr/bin/unzip') || existsSync('/bin/unzip')) {
+  if (windows) {
+    assert.match((await result('ver && where cmd | findstr /i cmd.exe', read)).value.stdout, /Windows[\s\S]+\\cmd\.exe/iu);
+  } else assert.match((await result('locale && locale -a | head -n 1', read)).value.stdout, /LANG=/u);
+  if (!windows && (existsSync('/usr/bin/unzip') || existsSync('/bin/unzip'))) {
     writeFileSync(join(workspace.path, 'archive fixture.zip'), zipSync({ 'contents.txt': strToU8('saved') }));
     assert.equal((await result('unzip -l "archive fixture.zip" | grep contents.txt', read)).ok, true);
     assert.equal((await result('unzip -l "archive fixture.zip"', session)).ok, true);
@@ -880,15 +908,22 @@ test('the terminal routes checked pipelines, original authorized scripts and com
     assert.equal(existsSync(join(workspace.path, 'contents.txt')), false);
   }
   assert.equal(f.approvals().length, 0);
-  const writable = await f.send(session, 'terminal_run', { command: 'sort -n --output=output.txt numbers.txt' });
-  const sortPermission = await f.pending(writable);
-  assert.equal(sortPermission.targets[0].diagnostic.kind, 'write');
-  assert.match(approvalTargetLabel(sortPermission.targets[0]), /第 1 行.*--output.*写入文件/u);
+  const writable = await f.send(session, 'terminal_run', { command: windows ? query + ' > output.txt' : 'sort -n --output=output.txt numbers.txt' });
+  const permission = await f.pending(writable);
+  assert.equal(permission.targets[0].diagnostic.kind, 'write');
+  assert.match(approvalTargetLabel(permission.targets[0]), windows ? /第 1 行.*重定向到 output\.txt/u : /第 1 行.*--output.*写入文件/u);
   assert.equal(existsSync(join(workspace.path, 'output.txt')), false);
-  await f.decide(sortPermission, 'allow', 'operation', 'session');
+  await f.decide(permission, 'allow', 'operation', 'session');
   assert.equal(firstResult(await f.finish(writable)).ok, true);
-  assert.equal(readFileSync(join(workspace.path, 'output.txt'), 'utf8'), '5\n8\n');
-  const script = [
+  assert.equal(readFileSync(join(workspace.path, 'output.txt'), 'utf8'), expected);
+  const script = windows ? [
+    '  if exist "two words.txt" (',
+    '    type "two words.txt"',
+    '    type numbers.txt',
+    '  ) > result.txt',
+    'type result.txt',
+    '',
+  ].join('\r\n') : [
     '  # Preserve the original whitespace and Shell control flow',
     'for word in "two words" three; do',
     '  printf "<%s>\\n" "$word"',
@@ -896,6 +931,7 @@ test('the terminal routes checked pipelines, original authorized scripts and com
     'cat result.txt',
     '',
   ].join('\n');
+  const scriptOutput = windows ? 'zebra\r\nalpha\r\n8\r\n5\r\n' : '<two words>\n<three>\n';
   const output = join(workspace.path, 'result.txt');
   const denied = await f.send(session, 'terminal_run', { command: script });
   await f.decide(await f.pending(denied), 'deny', 'operation', 'session');
@@ -904,23 +940,25 @@ test('the terminal routes checked pipelines, original authorized scripts and com
 
   const sent = await f.send(session, 'terminal_run', { command: script });
   const pending = await f.pending(sent);
-  assert.equal(pending.targets[0].label, workspace.path + '\n' + script);
+  assert.equal(pending.targets[0].label, terminalLabel(workspace, script));
   assert.equal(pending.targets[0].diagnostic.line, 4);
   assert.equal(pending.targets[0].diagnostic.kind, 'write');
   assert.equal(existsSync(output), false);
   await f.decide(pending, 'allow', 'operation', 'session');
-  assert.equal(firstResult(await f.finish(sent)).value.stdout, '<two words>\n<three>\n');
-  assert.equal(readFileSync(output, 'utf8'), '<two words>\n<three>\n');
+  assert.equal(firstResult(await f.finish(sent)).value.stdout, scriptOutput);
+  assert.equal(readFileSync(output, 'utf8'), scriptOutput);
 
   const full = await f.session(workspace, 'full', 'Full terminal');
   const complete = await result(script.replaceAll('result.txt', 'full.txt'), full);
-  assert.equal(complete.value.stdout, '<two words>\n<three>\n');
-  assert.equal(readFileSync(join(workspace.path, 'full.txt'), 'utf8'), '<two words>\n<three>\n');
+  assert.equal(complete.value.stdout, scriptOutput);
+  assert.equal(readFileSync(join(workspace.path, 'full.txt'), 'utf8'), scriptOutput);
 
-  const discard = join(workspace.path, 'discard');
-  mkdirSync(discard);
+  if (windows) mkdirSync(join(workspace.path, 'discard'));
+  const discard = windows ? join(workspace.path, 'discard', 'witness.txt') : join(workspace.path, 'discard');
+  const createDiscard = () => windows ? writeFileSync(discard, 'temporary fixture') : mkdirSync(discard);
+  createDiscard();
   const approvalsBefore = f.approvals();
-  const riskyCommand = 'rm -r discard';
+  const riskyCommand = windows ? 'del /f discard\\witness.txt' : 'rm -r discard';
   const riskyRequest = await f.send(full, 'terminal_run', { command: riskyCommand });
   const riskyApproval = await f.pending(riskyRequest);
   assert.equal(riskyApproval.once, true);
@@ -936,14 +974,14 @@ test('the terminal routes checked pipelines, original authorized scripts and com
   assert.equal(existsSync(discard), false);
   assert.deepEqual(f.approvals(), approvalsBefore);
 
-  mkdirSync(discard);
+  createDiscard();
   const repeat = await f.send(full, 'terminal_run', { command: riskyCommand });
   await f.decide(await f.pending(repeat), 'deny');
   assert.equal(firstResult(await f.finish(repeat)).ok, false);
   assert.equal(existsSync(discard), true);
 
   const readOnly = await f.session(workspace, 'read-only', 'Read-only terminal');
-  const dangerous = 'printf started > forbidden-marker\nrm -rf discard';
+  const dangerous = windows ? 'echo started > forbidden-marker\r\nrd /s /q discard' : 'printf started > forbidden-marker\nrm -rf discard';
   for (const owner of [readOnly, session, full]) {
     assert.match((await result(dangerous, owner)).text, /危险命令已拦截。第 2 行.*强制递归删除/u);
     assert.equal(existsSync(join(workspace.path, 'forbidden-marker')), false);
@@ -952,9 +990,10 @@ test('the terminal routes checked pipelines, original authorized scripts and com
 });
 
 test('repository checks precede all pipeline execution and a pending grant stays bound to the original command',
-  { timeout: 120_000, skip: process.platform === 'win32' }, async t => {
+  { timeout: 120_000 }, async t => {
   const f = await fixture(t);
   const workspace = await f.workspace('git-preflight');
+  if (windows) await selectShell(f, workspace, cmdPath);
   const folder = join(workspace.path, 'nested repository');
   mkdirSync(folder);
   const git = (...args) => execFileSync('git', args, { cwd: folder, stdio: 'pipe' });
@@ -963,60 +1002,78 @@ test('repository checks precede all pipeline execution and a pending grant stays
   const read = await f.session(workspace, 'read-only', 'Check Git preflight');
   const approval = await f.session(workspace, 'approval', 'Confirm Git preflight');
   const call = (owner, command) => f.send(owner, 'terminal_run', { command });
-  const command = 'printf "prefix must not run\\n"\ncd "nested repository" && git status --short | head -n 1';
+  if (windows) {
+    writeFileSync(join(workspace.path, 'prefix.txt'), 'prefix must not run\r\n');
+    writeFileSync(join(folder, 'fixture.txt'), 'fixture');
+  }
+  const command = windows ? 'type prefix.txt\r\ngit -C "nested repository" status --short | findstr fixture.txt'
+    : 'printf "prefix must not run\\n"\ncd "nested repository" && git status --short | head -n 1';
   const blocked = firstResult(await f.finish(await call(read, command)));
   assert.match(blocked.text, /第 2 行.*外部过滤器/u);
   assert.equal(blocked.value, undefined, 'the shell did not start');
-  const explicit = firstResult(await f.finish(await call(read, 'git -C "nested repository" status | wc -l')));
+  const explicit = firstResult(await f.finish(await call(read, 'git -C "nested repository" status | ' + (windows ? 'findstr fixture' : 'wc -l'))));
   assert.match(explicit.text, /外部过滤器/u);
-  const insideSubshell = await f.finish(await call(read, '(cd "nested repository"; pwd)\ngit status --short 2>/dev/null || true'));
-  assert.equal(firstResult(insideSubshell).ok, true);
+  if (windows) {
+    const implicit = firstResult(await f.finish(await call(read, 'cd "nested repository" && git status --short')));
+    assert.match(implicit.text, /只读模式拦截命令.*git -C/u);
+    assert.equal(implicit.value, undefined);
+  } else {
+    const insideSubshell = await f.finish(await call(read, '(cd "nested repository"; pwd)\ngit status --short 2>/dev/null || true'));
+    assert.equal(firstResult(insideSubshell).ok, true);
+  }
   const sent = await call(approval, command);
   const target = await f.pending(sent);
-  assert.equal(target.targets[0].label, workspace.path + '\n' + command);
+  assert.equal(target.targets[0].label, terminalLabel(workspace, command));
   assert.match(approvalTargetLabel(target.targets[0]), /第 2 行.*外部过滤器/u);
   assert.equal((await f.entry('message.receipt', { requestId: sent.requestId })).turn.status, 'waiting');
   git('config', '--unset', 'filter.fixture.clean');
   await f.decide(target, 'allow', 'operation', 'session');
-  assert.equal(firstResult(await f.finish(sent)).value.stdout, 'prefix must not run\n');
+  const executed = firstResult(await f.finish(sent));
+  assert.equal(executed.ok, true, executed.text);
+  if (windows) assert.match(executed.value.stdout, /^prefix must not run\r\n\?\? fixture\.txt\r?\n$/u);
+  else assert.equal(executed.value.stdout, 'prefix must not run\n');
 });
 
 const devTerminalWorkspace = process.env.MOKREW_TERMINAL_TEST1;
-test('dev test1 terminal command coverage by task', { timeout: 180_000, skip: !devTerminalWorkspace }, async t => {
+test('dev test1 terminal command coverage by task', { timeout: windows ? 480_000 : 180_000, skip: !windows && !devTerminalWorkspace }, async t => {
   const f = await fixture(t);
-  const root = realpathSync(devTerminalWorkspace);
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  const root = devTerminalWorkspace ? realpathSync(devTerminalWorkspace) : join(f.folder, 'dev test1');
+  if (!devTerminalWorkspace) {
+    mkdirSync(join(root, 'do c'), { recursive: true });
+    writeFileSync(join(root, 'do c', 'readme.txt'), 'terminal coverage\r\n');
+    git(root, 'init', '-q', '-b', 'test1');
+    git(root, 'add', 'do c/readme.txt');
+  }
   const workspace = await f.entry('workspace.add', { path: root });
+  if (windows) await selectShell(f, workspace, cmdPath);
   const read = await f.session(workspace, 'read-only', 'Dev terminal coverage');
   const scratch = mkdtempSync(join(root, '.mokrew-terminal-coverage-'));
   t.after(() => rmSync(scratch, { recursive: true, force: true }));
-  const prefix = './' + basename(scratch) + '/';
-  const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+  const prefix = windows ? '.\\' + basename(scratch) + '\\' : './' + basename(scratch) + '/';
+  const quote = value => windows ? '"' + value + '"' : "'" + value.replaceAll("'", "'\\''") + "'";
   const path = name => quote(prefix + name);
   const note = 'notes space.txt';
   const json = 'data.json';
   const checkedGit = 'git -C ' + path('repo');
   const nested = join(scratch, 'repo');
   mkdirSync(nested);
-  writeFileSync(join(scratch, note), 'beta,5\nalpha,3\nalpha,3\n');
-  writeFileSync(join(scratch, json), '{"name":"mokrew","count":3}\n');
-  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+  const newline = windows ? '\r\n' : '\n';
+  writeFileSync(join(scratch, note), ['beta,5', 'alpha,3', 'alpha,3', ''].join(newline));
+  writeFileSync(join(scratch, json), '{"name":"mokrew","count":3}' + newline);
   git(nested, 'init', '-q', '-b', 'coverage-fixture');
   writeFileSync(join(nested, 'sample.txt'), 'mokrew terminal coverage\n');
   git(nested, 'add', 'sample.txt');
-  git(nested, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+  git(nested, '-c', 'core.hooksPath=' + (windows ? 'NUL' : '/dev/null'), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
     '-c', 'commit.gpgsign=false', 'commit', '-qm', 'terminal coverage fixture');
   const originalIndex = readFileSync(join(root, '.git', 'index'));
   const nestedIndex = readFileSync(join(nested, '.git', 'index'));
+  const nestedConfig = readFileSync(join(nested, '.git', 'config'));
   const expectedNote = readFileSync(join(scratch, note));
+  if (windows) writeFileSync(join(scratch, 'copy.dat'), expectedNote);
   const out = path('unexpected-output.txt');
   const denied = null;
-  const cases = [
-    ['环境查询', 'pwd && uname -s\nwhoami\ndate -u "+%Y-%m-%d"', /^\/.+\n\S+\n[^\n]+\n\d{4}-\d{2}-\d{2}\n$/u],
-    ['环境查询', 'which git sh', /\/git\n[^\n]+\/sh\n$/u],
-    ['环境查询', 'command -v git && command -v sh', /\/git\n[^\n]+\/sh\n$/u],
-    ['环境查询', 'date --set=invalid-fixture-time', denied],
-    ['Git', 'git status -sbuno | head -n 1', /^## /u],
-    ['Git', 'git -C . diff --stat | wc -l', /^\s*\d+\s*$/u],
+  const gitCases = [
     ['Git', checkedGit + ' grep -n mokrew -- sample.txt', /sample\.txt:1:mokrew/u],
     ['Git', checkedGit + ' blame -L 1,1 -- sample.txt', /mokrew terminal coverage/u],
     ['Git', checkedGit + ' log -1 --oneline', /terminal coverage fixture/u],
@@ -1033,6 +1090,54 @@ test('dev test1 terminal command coverage by task', { timeout: 180_000, skip: !d
     ['Git', checkedGit + ' config set coverage.marker unexpected', denied],
     ['Git', checkedGit + ' diff --output=' + out, denied],
     ['Git', checkedGit + ' grep --open-files-in-pager mokrew', denied],
+  ];
+  const cases = windows ? [
+    ['环境查询', 'cd && ver\r\nwhoami\r\ndate /t', /^[a-z]:\\[^\r\n]+\r?\n[\s\S]*Windows[^\r\n]*\r?\n[^\r\n]+\\[^\r\n]+\r?\n[^\r\n]*\d/iu],
+    ['环境查询', 'where git && where cmd', /\\git\.exe[\s\S]+\\cmd\.exe/iu],
+    ['环境查询', 'hostname && time /t', /^[^\r\n]+\r?\n[^\r\n]*\d/u],
+    ['环境查询', 'date invalid-fixture-time', denied],
+    ['Git', 'git status -sbuno | findstr /b /c:"## "', /^## /u],
+    ['Git', checkedGit + ' diff --stat', /^$/u],
+    ...gitCases,
+    ['文件与系统', 'dir /b ' + path(note), /^notes space\.txt\r\n$/iu],
+    ['文件与系统', 'dir /a:-d ' + path(note), new RegExp('\\b' + expectedNote.length + '\\s+notes space\\.txt', 'iu')],
+    ['文件与系统', 'dir /b /ad ' + quote(basename(scratch)), /^repo$/mu],
+    ['文件与系统', 'dir /s /b ' + path(note), /\\notes space\.txt\r\n$/iu],
+    ['文件与系统', 'dir /b /o:n ' + path('*.*'), /copy\.dat\r\ndata\.json\r\nnotes space\.txt\r\nrepo\r\n/iu],
+    ['文件与系统', 'tasklist /fi "PID eq ' + process.pid + '" /fo csv /nh', new RegExp('"' + process.pid + '"', 'u')],
+    ['文件与系统', 'fc /b ' + path(note) + ' ' + path('copy.dat'), /copy\.dat/iu],
+    ['文件与系统', 'where /r ' + quote(basename(scratch)) + ' *.json', /\\data\.json\r\n$/iu],
+    ['文件与系统', 'copy ' + path(note) + ' ' + out, denied],
+    ['文件与系统', 'del ' + path(note), denied],
+    ['文本与数据', 'findstr /n /c:"alpha" ' + path('*.txt'), /2:alpha,3/u],
+    ['文本与数据', 'findstr /n /i /c:"BETA" ' + path(note), /^1:beta,5\r\n$/u],
+    ['文本与数据', 'findstr /b "beta alpha" ' + path(note), /^beta,5\r\nalpha,3\r\nalpha,3\r\n$/u],
+    ['文本与数据', 'findstr /x /c:"alpha,3" ' + path(note), /^alpha,3\r\nalpha,3\r\n$/u],
+    ['文本与数据', 'findstr /e /c:",5" ' + path(note), /^beta,5\r\n$/u],
+    ['文本与数据', 'findstr /v beta ' + path(note), /^alpha,3\r\nalpha,3\r\n$/u],
+    ['文本与数据', 'type ' + path(json), /^\{"name":"mokrew","count":3\}\r\n$/u],
+    ['文本与数据', 'findstr /l /c:"mokrew" ' + path(json), /"name":"mokrew"/u],
+    ['文本与数据', 'type ' + path(note) + ' > ' + out, denied],
+    ['文本与数据', 'copy ' + path(note) + ' ' + path(note + '.bak'), denied],
+    ['文本与数据', 'findstr name ' + path(json) + ' > ' + out, denied],
+    ['文本与数据', 'echo unexpected >> ' + path(note), denied],
+    ['组合与参数', 'cd ' + quote(basename(scratch)) + ' && type ' + quote(note), /^beta,5\r\nalpha,3\r\nalpha,3\r\n$/u],
+    ['组合与参数', 'cd "missing fixture" || echo fallback\r\necho "pipe | ; && literal"', /^fallback *\r\n"pipe \| ; && literal"\r\n$/u],
+    ['组合与参数', 'dir /b ' + path(json) + ' && type ' + path(json), /^data\.json\r\n\{"name":"mokrew"/u],
+    ['组合与参数', 'type ' + path(note) + ' | findstr /b alpha | findstr /n /e 3', /^1:alpha,3\r\n2:alpha,3\r\n$/u],
+    ['组合与参数', 'cd "do c" && cd', /\\do c\r\n$/iu],
+    ['组合与参数', 'dir /b ' + path('*.txt') + ' | findstr /x /l /c:"notes space.txt"', /^notes space\.txt\r\n$/u],
+    ['组合与参数', 'echo prefix must not run\r\ntype ' + path(note) + ' > ' + out, denied],
+    ['组合与参数', 'echo %CD%', denied],
+    ['组合与参数', 'type ' + path(note) + ' | findstr /b alpha > ' + out, denied],
+  ] : [
+    ['环境查询', 'pwd && uname -s\nwhoami\ndate -u "+%Y-%m-%d"', /^\/.+\n\S+\n[^\n]+\n\d{4}-\d{2}-\d{2}\n$/u],
+    ['环境查询', 'which git sh', /\/git\n[^\n]+\/sh\n$/u],
+    ['环境查询', 'command -v git && command -v sh', /\/git\n[^\n]+\/sh\n$/u],
+    ['环境查询', 'date --set=invalid-fixture-time', denied],
+    ['Git', 'git status -sbuno | head -n 1', /^## /u],
+    ['Git', 'git -C . diff --stat | wc -l', /^\s*\d+\s*$/u],
+    ...gitCases,
     ['文件与系统', 'ls -lh ' + path(note), /notes space\.txt/u],
     ['文件与系统', 'stat -f "%z" ' + path(note), /^\d+$/mu],
     ['文件与系统', 'file -b ' + path(note), /\S/u],
@@ -1066,6 +1171,7 @@ test('dev test1 terminal command coverage by task', { timeout: 180_000, skip: !d
     ['组合与参数', 'printf "%s\\n" "$(printf unresolved)"', denied],
     ['组合与参数', 'find ' + quote(prefix) + " -name 'notes space.txt' -print0 | xargs -0 sort -o " + out, denied],
   ];
+  assert.equal(cases.length, 53);
   const report = {};
   const errors = [];
   for (const [group, command, expected] of cases) {
@@ -1087,6 +1193,7 @@ test('dev test1 terminal command coverage by task', { timeout: 180_000, skip: !d
   assert.deepEqual(readFileSync(join(scratch, note)), expectedNote);
   assert.deepEqual(readFileSync(join(root, '.git', 'index')), originalIndex);
   assert.deepEqual(readFileSync(join(nested, '.git', 'index')), nestedIndex);
+  assert.deepEqual(readFileSync(join(nested, '.git', 'config')), nestedConfig);
   assert.equal(git(nested, 'branch', '--list', 'unexpected-branch').toString(), '');
 });
 

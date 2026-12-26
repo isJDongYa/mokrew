@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { runInNewContext } from 'node:vm';
+import { windowsMenuLanguage } from '../packages/growth.desktop/dist/windows-menu.js';
 
 function load({ entry = 'desktop', platform = 'darwin', globals = {}, replies = {} } = {}) {
   const file = new URL('../packages/growth.desktop/assets/' + entry + '-preload.cjs', import.meta.url);
@@ -45,6 +46,48 @@ test('onboarding exposes just the connection and the two guide actions', async (
   await bridge.onboarding.ready();
   await bridge.onboarding.complete();
   assert.deepEqual(calls.map(([channel]) => channel), ['mokrew/connection', 'mokrew/onboarding-ready', 'mokrew/onboarding-complete']);
+});
+
+test('Windows uses the workbench language and explicit theme preference without exposing a new bridge method', () => {
+  const root = { lang: 'zh-CN', dataset: { themePreference: 'system', theme: 'dark' } };
+  let update;
+  const globals = {
+    document: { documentElement: root },
+    window: {
+      addEventListener(event, ready) { assert.equal(event, 'DOMContentLoaded'); ready() },
+    },
+    MutationObserver: class {
+      constructor(onChange) { update = onChange }
+      observe(element, options) {
+        assert.equal(element, root);
+        assert.deepEqual([...options.attributeFilter], ['lang', 'data-theme-preference']);
+      }
+    },
+  };
+  const { bridge, calls } = load({ platform: 'win32', globals });
+  assert.deepEqual(Object.keys(bridge), Object.keys(load({ platform: 'linux' }).bridge));
+  root.lang = 'en-US';
+  root.dataset.themePreference = 'light';
+  update();
+  assert.deepEqual(calls, [
+    ['mokrew/window-appearance', true, 'system'],
+    ['mokrew/window-appearance', false, 'light'],
+  ]);
+});
+
+test('Windows localizes native menu items in place and retains their shortcuts and handlers', () => {
+  const click = () => {};
+  const copy = { role: 'copy', label: 'Copy', accelerator: 'Ctrl+C', click };
+  const edit = { role: 'editmenu', label: '&Edit', submenu: { items: [copy, { type: 'separator' }] } };
+  const quit = { role: 'quit', label: 'Exit' };
+  const localize = windowsMenuLanguage({ items: [edit, quit] });
+  localize(true);
+  assert.equal(edit.label, '编辑(&E)');
+  assert.equal(quit.label, '退出(&X)');
+  assert.equal(edit.submenu.items[0], copy);
+  assert.deepEqual(copy, { role: 'copy', label: '复制', accelerator: 'Ctrl+C', click });
+  localize(false);
+  assert.deepEqual([edit.label, copy.label, quit.label], ['&Edit', 'Copy', 'Exit']);
 });
 
 test('office windows check nested native replies and preserve the tab and scroll position', async () => {

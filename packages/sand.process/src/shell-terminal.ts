@@ -140,7 +140,7 @@ export async function openShellTerminal(launch: ShellLaunch, kind: ShellKind, cw
         };
         try {
           if (kind !== 'cmd') writeFileSync(history, source, { flag: 'wx', mode: 0o600 });
-          writeFileSync(file, JSON.stringify({ ...command, cwd, source, id, marker, inherit }), { flag: 'wx', mode: 0o600 });
+          writeFileSync(file, JSON.stringify({ ...command, cwd, id, marker, inherit }), { flag: 'wx', mode: 0o600 });
           renameSync(file, plan);
           pty.write(kind === 'cmd'
             ? 'set "ELECTRON_RUN_AS_NODE=1" & "%MOKREW_TERMINAL_EXEC%" "%MOKREW_TERMINAL_RUNNER%"'

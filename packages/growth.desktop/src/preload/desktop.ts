@@ -15,6 +15,19 @@ import { connection, notify, request } from './ipc.js';
 import { finite, flag, optionalText, text } from '../values.js';
 import { displays, grammar, pictures, printers, reveal, savePath, sheetPosition, sheetWindows, spelling, strings, wordWindows } from './replies.js';
 
+if (process.platform === 'win32') {
+  const appearance = notify<[chinese: boolean, theme: string]>('mokrew/window-appearance');
+  window.addEventListener('DOMContentLoaded', () => {
+    const root = document.documentElement;
+    const sync = () => {
+      const theme = root.dataset.themePreference;
+      if (theme) void appearance(root.lang.startsWith('zh'), theme);
+    };
+    new MutationObserver(sync).observe(root, { attributeFilter: ['lang', 'data-theme-preference'] });
+    sync();
+  }, { once: true });
+}
+
 type Locate = [action: 'locate', tab: Partial<DesktopTab>];
 type Manage = WordWindowRequest<DesktopTab>;
 const locate = request<Locate, boolean>('mokrew/word-workspace', flag);

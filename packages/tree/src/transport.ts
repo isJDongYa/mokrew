@@ -97,7 +97,9 @@ export class Host {
 function localCall(socketPath: string, headers: Record<string, string>, action: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<JsonValue | undefined> {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify({ action, args });
-    const request = httpRequest({ socketPath, method: 'POST', path: '/api/action', signal,
+    // An idle pipe can close while the client is doing synchronous work. Open a
+    // fresh local connection instead of risking a stale write or replaying it.
+    const request = httpRequest({ socketPath, agent: false, method: 'POST', path: '/api/action', signal,
       headers: { ...headers, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } },
     response => {
       const chunks: Buffer[] = [];
@@ -117,7 +119,7 @@ function localCall(socketPath: string, headers: Record<string, string>, action: 
 }
 function localEvents(socketPath: string, headers: Record<string, string>, changed: (cursor: EventCursor) => void, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    const request = httpRequest({ socketPath, method: 'GET', path: '/api/events', signal, headers }, response => {
+    const request = httpRequest({ socketPath, agent: false, method: 'GET', path: '/api/events', signal, headers }, response => {
       if (response.statusCode !== 200) {
         response.resume();
         reject(new Error('状态订阅失败 HTTP ' + String(response.statusCode)));

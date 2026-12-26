@@ -218,8 +218,10 @@ async function shellInfo(path: string, signal: AbortSignal): Promise<Omit<Progra
     return version ? { version, shell: 'cmd' } : { problem: 'unrecognized' };
   }
   if (name === 'powershell' || name === 'pwsh') {
-    const version = /^\d+(?:\.\d+){1,}(?:[-+][\w.-]+)?$/u.exec(await probe(path,
-      commandArgs('powershell', '$PSVersionTable.PSVersion.ToString()'), signal, undefined, 6000))?.[0];
+    // Only request the ASCII version string. Cold Windows PowerShell startup
+    // can take several seconds, especially under x64 emulation on ARM.
+    const args = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '$PSVersionTable.PSVersion.ToString()'];
+    const version = /^\d+(?:\.\d+)+(?:[-+][\w.-]+)?$/u.exec(await probe(path, args, signal, undefined, windows ? 15_000 : 6000))?.[0];
     return version ? { version, shell: 'powershell' } : { problem: 'unrecognized' };
   }
   if (!shellNames.includes(name)) return { problem: 'unrecognized' };

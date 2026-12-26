@@ -235,7 +235,6 @@ async function main(args: string[]): Promise<number> {
       const stopped = await stopService();
       return emit({ data: { state: 'stopped', stopped }, text: stopped ? '运行端已停止' : '本机运行端未启动' }, input.json);
     }
-    const scope = createHash('sha256').update(terminalContext()).digest('hex');
     const runtimeUrl = process.env.MOKREW_RUNTIME_URL;
     const directory = dataDirectory();
     if (group === 'login' || group === 'logout') {
@@ -248,6 +247,8 @@ async function main(args: string[]): Promise<number> {
         return emit(outcome, input.json);
       } finally { await local.close() }
     }
+    const terminal = terminalContext();
+    const scope = createHash('sha256').update(terminal).digest('hex');
     if (group === 'connect' || group === 'disconnect') {
       const control = await connectLocal(directory, 'cli', { scope });
       if (!control) throw unavailable();
@@ -273,11 +274,10 @@ async function main(args: string[]): Promise<number> {
         text: '运行端  远程 · ' + target.host + ' · 已断线' + (target.error ? '\n' + target.error : '') +
           '\n墨伴账号  ' + accountLabel(account) }, input.json);
     }
-    const profile = new Profile(target ? 'ssh:' + target.host : runtimeUrl ? new URL(runtimeUrl).origin : undefined);
+    const profile = new Profile(terminal, target ? 'ssh:' + target.host : runtimeUrl ? new URL(runtimeUrl).origin : undefined);
     const client = target ? await connectLocal(directory, 'cli', { scope, route: target.route }) : base;
     if (!client) throw unavailable();
     if (group === 'status') {
-      installation();
       const local = target ? await base.call('runtime.status', {}, controller.signal).then(readRuntimeIdentity) : undefined;
       return emit(await status(client, profile, controller.signal, target, local, account), input.json);
     }

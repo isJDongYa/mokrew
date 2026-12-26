@@ -132,25 +132,23 @@ jobs:
             if [[ "$suite" != tests/account.test.mjs ]]; then suites+=("$suite"); fi
           done
           node --test "${suites[@]}"
-      - name: Test Windows file, document, and desktop tools
+      - name: Prepare Windows test and installer tools
         if: runner.os == 'Windows'
         run: |
-          node --test tests/onboarding.test.mjs tests/package-publication.test.mjs tests/terminal-output.test.mjs tests/licenses.test.mjs tests/third-party.test.mjs tests/document-private-identifiers.test.mjs tests/contracts.test.mjs tests/platform-tools.test.mjs tests/platform-runtime.test.mjs tests/document-pages.test.mjs tests/computer.test.mjs tests/skills.test.mjs
+          choco install nsis ripgrep ffmpeg --yes --no-progress
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node dist/cli.js tui --help
-      - name: Test Windows Agent tool dispatch
+          $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path $makensis)) { throw 'NSIS was not installed' }
+          "MOKREW_MAKENSIS=$makensis" >> $env:GITHUB_ENV
+      - name: Run the Windows test suites
         if: runner.os == 'Windows'
-        run: node --test --test-name-pattern="workspace replacement|file moves|file_read pages|local Agent can manage|peer collaboration|MCP " tests/agent.test.mjs
+        shell: pwsh
+        run: ./scripts/test-windows.ps1
       - name: Test Linux X11 desktop capabilities
         if: runner.os == 'Linux'
         run: xvfb-run -a env XDG_SESSION_TYPE=x11 MOKREW_TEST_X11_CAPTURE=1 node --test tests/computer.test.mjs
-      - name: Test native Windows terminal
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $env:MOKREW_TEST_POWERSHELL = (Get-Process -Id $PID).Path
-          node --test --test-name-pattern="native terminal|native CMD|file_delete" tests/approvals.test.mjs
       - name: Test external Chrome and its native messaging host
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           case "$RUNNER_OS" in
@@ -176,7 +174,6 @@ jobs:
                 browser="$(command -v google-chrome)"
               fi
               ;;
-            Windows) browser="C:/Program Files/Google/Chrome/Application/chrome.exe" ;;
           esac
           test -f "$browser"
           MOKREW_TEST_CHROME_EXTENSION="$browser" node --test tests/browser-tools.test.mjs
@@ -209,14 +206,6 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
           xcrun notarytool store-credentials mokrew-release --keychain "$keychain" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
           printf 'MOKREW_MAC_SIGNING_IDENTITY=%s\nMOKREW_MAC_NOTARY_PROFILE=mokrew-release\nMOKREW_MAC_KEYCHAIN=%s\n' "$APPLE_SIGNING_IDENTITY" "$keychain" >> "$GITHUB_ENV"
-      - name: Install NSIS
-        if: runner.os == 'Windows'
-        run: |
-          choco install nsis --yes --no-progress
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
-          if (-not (Test-Path $makensis)) { throw 'NSIS was not installed' }
-          "MOKREW_MAKENSIS=$makensis" >> $env:GITHUB_ENV
       - name: Assemble distribution
         run: node scripts/package.mjs --release
       - name: Verify macOS DMG

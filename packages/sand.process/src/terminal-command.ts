@@ -15,7 +15,7 @@ import type { ShellLaunch } from '@mokrew/contracts/programs';
 const path = process.argv[2];
 if (!path) throw new Error('终端任务缺少启动计划');
 type Job = ShellLaunch & {
-  cwd: string; id: string; marker: string; source: string; inherit: boolean;
+  cwd: string; id: string; marker: string; inherit: boolean;
 };
 function isJob(value: unknown): value is Job {
   const isList = (item: unknown): item is readonly unknown[] => Array.isArray(item);
@@ -23,7 +23,7 @@ function isJob(value: unknown): value is Job {
   return fields(value) && typeof value.path === 'string' && isList(value.args) && value.args.every(arg => typeof arg === 'string')
     && fields(value.env) && Object.values(value.env).every(item => typeof item === 'string')
     && (value.windowsVerbatimArguments === undefined || typeof value.windowsVerbatimArguments === 'boolean')
-    && [value.cwd, value.id, value.marker, value.source].every(item => typeof item === 'string') && typeof value.inherit === 'boolean';
+    && [value.cwd, value.id, value.marker].every(item => typeof item === 'string') && typeof value.inherit === 'boolean';
 }
 const plan: unknown = JSON.parse(readFileSync(path, 'utf8'));
 unlinkSync(path);
@@ -36,7 +36,6 @@ delete env.ELECTRON_RUN_AS_NODE;
 delete env.MOKREW_RUNTIME_TOKEN;
 for (const key of Object.keys(env)) if (/^MOKREW_TERMINAL_/u.test(key)) delete env[key];
 process.on('SIGINT', () => {});
-process.stdout.write('\x1b[36m[Agent]\x1b[0m $ ' + job.source.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu, '') + '\n');
 frame('start;' + job.id);
 let finished = false;
 const complete = (code: number | null, signal: string | null) => {

@@ -52,7 +52,7 @@ test('the execution host advertises background terminals without GUI, rechecks P
   await assert.rejects(invoke('open', {}), /无法使用/u);
   terminals.processes = processes;
   assert.ok((await catalog('tui')).has('internal_terminal_open'));
-  terminals.environment = { prepareShell: async () => { throw new Error('no shell') } };
+  terminals.environment = { shellPath: async () => undefined };
   const none = await catalog('web');
   assert.ok(!none.has('terminal_run') && !none.has('internal_terminal_open') && none.has('file_read'));
 });

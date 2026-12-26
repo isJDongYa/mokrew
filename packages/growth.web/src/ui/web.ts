@@ -735,6 +735,7 @@ export class Workbench {
       if (matches.length === 1 && matches[0]) { event.preventDefault(); matches[0].open() }
     });
     document.documentElement.dataset.theme = this.theme;
+    document.documentElement.dataset.themePreference = this.themePreference;
     document.documentElement.lang = this.language;
     installTypography(this.fonts);
     this.renderStatus();
@@ -1765,6 +1766,7 @@ export class Workbench {
   }
   private showPreferences(preference: Preferences): boolean {
     this.themePreference = preference.theme;
+    document.documentElement.dataset.themePreference = this.themePreference;
     const theme = displayTheme(preference.theme);
     if (this.theme !== theme) {
       this.theme = theme;

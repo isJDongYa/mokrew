@@ -539,14 +539,15 @@ test('an abnormal exit retains identity and committed facts, recovers a stale lo
 });
 
 test('local command resources are released after the owning process crashes', async t => {
-  if (process.platform === 'win32') { t.skip('uses a POSIX Shell fixture'); return }
   const home = scratch(t);
   const data = join(home, 'state');
   const pidFile = join(home, 'fixture.pid');
   const fixture = join(home, 'hold.cjs');
-  writeFileSync(fixture, 'require("node:fs").writeFileSync("fixture.pid", String(process.pid)); setInterval(() => {}, 60000);');
-  const shellWord = word => "'" + word.replaceAll("'", "'\"'\"'") + "'";
-  const command = 'exec ' + shellWord(process.execPath) + ' ' + shellWord(fixture);
+  writeFileSync(fixture, 'require("node:fs").writeFileSync("fixture.pid", String(process.pid)); setTimeout(() => {}, 60000);');
+  // CMD stays alive as an intermediate process, so its child must be reaped too.
+  const command = process.platform === 'win32'
+    ? 'chcp > console.txt && echo 子进程>> console.txt && node hold.cjs'
+    : 'exec node hold.cjs';
   const source = `
     import { RunningTree } from './dist/tree/node_modules/@mokrew/tree/dist/startup.js';
     const [area, state, command] = process.argv.slice(1);
@@ -560,25 +561,30 @@ test('local command resources are released after the owning process crashes', as
     stdio: ['ignore', 'pipe', 'inherit'],
   });
   const exited = once(owner, 'exit');
-  const waitFor = async condition => {
-    for (let attempt = 0; attempt < 100; attempt++) {
-      if (await condition()) return;
+  const waitFor = async (condition, phase, timeout) => {
+    const signal = AbortSignal.timeout(timeout);
+    while (!condition()) {
+      if (signal.aborted) assert.fail('Timed out waiting for ' + phase);
       await delay(50);
     }
-    throw new Error('Fixture timed out waiting for owned resources');
   };
   let recovered;
   try {
     await Promise.race([once(owner.stdout, 'data', { signal: AbortSignal.timeout(15_000) }),
       exited.then(() => { throw new Error('Fixture supervisor exited before startup') })]);
-    await waitFor(() => existsSync(pidFile) && /^\d+$/u.test(readFileSync(pidFile, 'utf8')));
+    await waitFor(() => existsSync(pidFile) && /^\d+$/u.test(readFileSync(pidFile, 'utf8')),
+      'the terminal command to start', process.platform === 'win32' ? 30_000 : 5_000);
     const commandPid = Number(readFileSync(pidFile, 'utf8'));
+    process.kill(commandPid, 0);
+    if (process.platform === 'win32') {
+      assert.match(readFileSync(join(home, 'console.txt'), 'utf8').trimEnd(), /65001\r?\n子进程$/u);
+    }
     owner.kill('SIGKILL');
     await exited;
     await waitFor(() => {
       try { process.kill(commandPid, 0); return false }
       catch (error) { if (error.code !== 'ESRCH') throw error; return true }
-    });
+    }, 'the terminal command to be reaped', 5_000);
     recovered = await Host.open(data);
     assert.deepEqual(await recovered.runtime.dispatch('browser.list'), []);
   } finally {
@@ -591,20 +597,29 @@ test('local command resources are released after the owning process crashes', as
   }
 });
 
-test('the same local client rediscovers a restarted runtime after losing its original socket', async t => {
+test('the same local client rediscovers a restarted runtime after losing its original connection', async t => {
   const home = scratch(t);
   const first = await Host.open(home);
-  let client;
+  let client, prior;
   try {
     client = await connectLocal(home, 'tui');
     assert.ok(client);
     assert.equal((await client.call('runtime.snapshot')).tree, first.runtime.store.read().treeId);
+    prior = await client.call('runtime.status');
+    assert.equal(prior.boot, first.runtime.tree.seed.identity().boot);
   } finally { await first.close() }
   await assert.rejects(client.call('runtime.snapshot'));
   const next = await Host.open(home);
   try {
-    assert.notEqual(first.address.socket, next.address.socket);
+    // Windows reuses a named pipe derived from the data directory. Unix sockets
+    // have a new private directory for each boot.
+    if (process.platform === 'win32') assert.equal(first.address.socket, next.address.socket);
+    else assert.notEqual(first.address.socket, next.address.socket);
     assert.equal((await client.call('runtime.snapshot')).tree, next.runtime.store.read().treeId);
+    const current = await client.call('runtime.status');
+    assert.equal(current.boot, next.runtime.tree.seed.identity().boot);
+    assert.notEqual(current.boot, prior.boot);
+    assert.equal(current.runGeneration, prior.runGeneration + 1);
   } finally { await client.close(); await next.close() }
 });
 

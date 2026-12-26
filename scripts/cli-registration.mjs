@@ -74,18 +74,57 @@ function pathRegistrations(directory) {
   return [[join(home, '.profile'), exportPath]];
 }
 
-function addWindowsPath(directory) {
+function updateWindowsPath(directory, install) {
+  const marker = join(dirname(directory), '.mokrew-cli-path');
+  const owned = entry(marker)?.isFile() && readFileSync(marker, 'utf8') === directory;
+  if (!install && !owned) return;
   const program = join(process.env.SystemRoot || 'C:\\Windows', 'System32/WindowsPowerShell/v1.0/powershell.exe');
-  const command = [
-    "$current = [Environment]::GetEnvironmentVariable('Path', 'User')",
-    "if (($current -split ';') -notcontains $env:MOKREW_COMMAND_BIN) {",
-    "  $updated = (@($current, $env:MOKREW_COMMAND_BIN) | Where-Object { $_ }) -join ';'",
-    "  [Environment]::SetEnvironmentVariable('Path', $updated, 'User')",
-    '}',
-  ].join('\n');
+  // Environment.GetEnvironmentVariable expands references such as %USERPROFILE%.
+  // Preserve the raw value and registry type, even for PATHs longer than setx supports.
+  const command = String.raw`
+$ErrorActionPreference = 'Stop'
+$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+try {
+  $current = $key.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+  $kind = if ($null -eq $current) { [Microsoft.Win32.RegistryValueKind]::ExpandString } else { $key.GetValueKind('Path') }
+  if ($kind -notin 'String', 'ExpandString') { throw 'Unsupported user PATH type' }
+  $entries = [string]$current -split ';'
+  $bin = $env:MOKREW_COMMAND_BIN
+  $marker = $env:MOKREW_PATH_MARKER
+  if (${install ? '$true' : '$false'}) {
+    foreach ($entry in $entries) {
+      $value = $entry.Trim().Trim([char]34).TrimEnd('\', '/')
+      if ($kind -eq 'ExpandString') { $value = [Environment]::ExpandEnvironmentVariables($value) }
+      if ($value -eq $bin) { return }
+    }
+    $updated = if ($current) { $current + ';' + $bin } else { $bin }
+    if ($marker) {
+      $writer = [IO.StreamWriter]::new([IO.File]::Open($marker, [IO.FileMode]::CreateNew))
+      try { $writer.Write($bin) } finally { $writer.Dispose() }
+    }
+    try { $key.SetValue('Path', $updated, $kind) }
+    catch { if ($marker) { [IO.File]::Delete($marker) }; throw }
+  } else {
+    if (@($entries | Where-Object { $_ -ceq $bin }).Count -ne 1) { return }
+    $updated = ($entries | Where-Object { $_ -cne $bin }) -join ';'
+    if ($updated) { $key.SetValue('Path', $updated, $kind) } else { $key.DeleteValue('Path') }
+  }
+} finally { $key.Dispose() }
+# Notify shell
+try {
+  Add-Type -Namespace Mokrew -Name Shell -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern System.IntPtr SendMessageTimeout(System.IntPtr window, uint message, System.IntPtr wParam,
+  string lParam, uint flags, uint timeout, out System.IntPtr result);
+'@
+  $result = [IntPtr]::Zero
+  $null = [Mokrew.Shell]::SendMessageTimeout([IntPtr]0xffff, 0x1a, [IntPtr]::Zero, 'Environment', 2, 1000, [ref]$result)
+} catch { Write-Warning $_ }
+`;
   execFileSync(program, ['-NoProfile', '-NonInteractive', '-Command', command], {
-    env: { ...process.env, MOKREW_COMMAND_BIN: directory }, windowsHide: true,
+    env: { ...process.env, MOKREW_COMMAND_BIN: directory, MOKREW_PATH_MARKER: owned ? '' : marker }, windowsHide: true,
   });
+  if (!install) rmSync(marker);
 }
 
 export function registerCli(bundleBin) {
@@ -131,7 +170,7 @@ export function registerEntries(commands) {
       write(change.file, change.value);
       written.push(change);
     }
-    if (process.platform === 'win32') addWindowsPath(directory);
+    if (process.platform === 'win32') updateWindowsPath(directory, true);
   } catch (error) {
     for (const change of written.reverse()) {
       if (change.old === undefined) rmSync(change.file);
@@ -144,16 +183,23 @@ export function registerEntries(commands) {
 
 function unregisterCli(bundleBin) {
   const directory = join(homedir(), '.local', 'bin');
-  let removed = false;
-  for (const name of cliNames) {
-    const file = join(directory, commandFile(name));
-    if (entry(file)?.isFile() && readFileSync(file, 'utf8') === launcher(resolve(bundleBin, commandFile(name)))) {
-      rmSync(file);
-      removed = true;
+  const removed = [];
+  try {
+    for (const name of cliNames) {
+      const file = join(directory, commandFile(name));
+      const contents = launcher(resolve(bundleBin, commandFile(name)));
+      if (entry(file)?.isFile() && readFileSync(file, 'utf8') === contents) {
+        rmSync(file);
+        removed.push({ file, contents });
+      }
     }
+    // Other commands (including a separate development installation) can share this directory.
+    if (!removed.length || readdirSync(directory).length) return;
+    if (process.platform === 'win32') return updateWindowsPath(directory, false);
+  } catch (error) {
+    for (const { file, contents } of removed) writeFileSync(file, contents, { mode: 0o755, flag: 'wx' });
+    throw error;
   }
-  // Other commands (including a separate development installation) can share this directory.
-  if (!removed || process.platform === 'win32' || readdirSync(directory).length) return;
   for (const [file, line] of pathRegistrations(directory)) {
     const profile = entry(file);
     if (!profile?.isFile() || profile.nlink !== 1) continue;

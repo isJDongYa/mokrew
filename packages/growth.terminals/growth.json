@@ -84,6 +84,7 @@
         "version": 1,
         "interaction": "mixed",
         "operations": [
+          "shellPath",
           "prepareShell",
           "track"
         ]

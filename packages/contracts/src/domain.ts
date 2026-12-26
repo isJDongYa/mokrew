@@ -74,7 +74,8 @@ export const documentSelection = trait<Pick<Documents, 'readReferenceSelection'>
 export const settings = trait<Pick<Settings, 'apply' | 'protect' | 'snapshot'>>('mokrew.settings', 'call', 'apply', 'protect', 'snapshot');
 export const environment = trait<Pick<Environment, 'snapshot' | 'subscribe'>>('mokrew.environment', 'mixed', 'snapshot', 'subscribe');
 export const managedPrograms = trait<Pick<Environment, 'resolveProgram' | 'track'>>('mokrew.environment', 'mixed', 'resolveProgram', 'track');
-export const managedShells = trait<Pick<Environment, 'prepareShell' | 'track'>>('mokrew.environment', 'mixed', 'prepareShell', 'track');
+export const managedShells = trait<Pick<Environment, 'shellPath' | 'prepareShell' | 'track'>>(
+  'mokrew.environment', 'mixed', 'shellPath', 'prepareShell', 'track');
 export const mcpSettings = trait<Pick<Mcp, 'list' | 'configurations' | 'writeConfigurations' | 'validateConnections'>>(
   'mokrew.mcp', 'call', 'list', 'configurations', 'writeConfigurations', 'validateConnections');
 export const mcp = trait<Pick<Mcp, 'list' | 'configurations' | 'writeConfigurations' | 'validateConnections' | 'subscribe' | 'inputs' | 'warm'>>(

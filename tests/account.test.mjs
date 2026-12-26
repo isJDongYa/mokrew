@@ -232,17 +232,16 @@ test('the local runtime shares one encrypted device credential across CLI and GU
   const screen = tuiScreen(terminal, 110, 32);
   try {
     const started = performance.now();
-    await screen.wait(frame => frame.includes('F2'), 'TUI online', terminalStartupTimeout);
+    await screen.wait(frame => frame.includes('F2 页面') && frame.includes('未登录'), 'TUI online', terminalStartupTimeout);
     t.diagnostic('Account TUI ready in ' + Math.round(performance.now() - started) + ' ms');
     terminal.write(':login\r');
-    await screen.wait(frame => frame.includes('ABCD-2345') && frame.includes('/activate'), 'TUI displays local device instructions');
+    await screen.wait(frame => frame.includes('ABCD-2345') && frame.includes('/activate')
+      && frame.includes('/terms?lang=zh-CN') && frame.includes('/privacy?lang=zh-CN'), 'TUI displays local device instructions');
     assert.ok(!screen.text().includes(device));
-    assert.ok(screen.text().includes('/terms?lang=zh-CN'));
-    assert.ok(screen.text().includes('/privacy?lang=zh-CN'));
     approved = true;
     await screen.wait(frame => frame.includes('Shared account'), 'TUI observes sign-in');
     terminal.write('\x1b');
-    await delay(160);
+    await screen.wait(frame => frame.includes('Shared account') && !frame.includes('登录'), 'TUI closes the sign-in dialog');
     terminal.write(':logout\r');
     await screen.wait(frame => frame.includes('退出登录'), 'Confirm TUI sign-out');
     terminal.write('\x1b[B\r');

@@ -12,6 +12,7 @@ import { isList } from '@mokrew/contracts/field-values';
 import { finite, list, record } from './values.js';
 import { optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { bindWordMenu } from './word-menu.js';
+import { windowsMenuLanguage } from './windows-menu.js';
 import {checkPictureExport,savePictureFiles} from './sheet-picture-export.js';
 import {installOfficeWindows} from './office-windows.js';
 import { spawn } from 'node:child_process';
@@ -23,7 +24,7 @@ import { mkdirSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, MenuItem, screen, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, MenuItem, nativeTheme, screen, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { storagePaths } from '@mokrew/tree/transport';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
@@ -104,7 +105,14 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
   if (process.platform === 'darwin') {
     if (!app.isPackaged) app.dock?.setIcon(icon);
   } else {
-    app.on('browser-window-created', (_event, owner) => owner.setIcon(icon));
+    app.on('browser-window-created', (_event, owner) => {
+      owner.setIcon(icon);
+      if (process.platform === 'win32') {
+        // Retain native menu roles, accelerators and Alt access on every window.
+        owner.setAutoHideMenuBar(true);
+        owner.setMenuBarVisibility(false);
+      }
+    });
   }
   const scope = randomUUID();
   const connection = runtime = await openInteractiveRuntime('desktop', browser, scope);
@@ -120,6 +128,8 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
   };
   const webPreferences = {
     nodeIntegration: false, contextIsolation: true, sandbox: true,
+    // Hidden test windows still depend on animation frames and layout updates.
+    backgroundThrottling: !headless,
     // On macOS a hidden window entering native full screen can surface on a
     // user Space and race an immediate exit. Keep HTML fullscreen in the renderer.
     disableHtmlFullscreenWindowResize: headless,
@@ -180,6 +190,15 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
   const primary = createWorkbenchWindow();
   window?.destroy();
   window = primary;
+  if (process.platform === 'win32') {
+    const localize = windowsMenuLanguage(Menu.getApplicationMenu());
+    ipcMain.handle('mokrew/window-appearance', (event, chinese: unknown, theme: unknown) => {
+      if (primary.isDestroyed() || event.sender !== primary.webContents || !trustedFrame(event)) return;
+      if (typeof chinese !== 'boolean' || (theme !== 'light' && theme !== 'dark' && theme !== 'system')) return;
+      nativeTheme.themeSource = theme;
+      localize(chinese);
+    });
+  }
   if (app.isPackaged && process.platform === 'darwin') {
     const menu = Menu.getApplicationMenu() ?? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]);
     menu.append(new MenuItem({ label: '工具', submenu: [{ label: '安装命令行入口', click: () => { void installCli() } }] }));

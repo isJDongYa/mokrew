@@ -96,20 +96,95 @@ export function runtimeDependencies(packages, manifests, target) {
   return [...files.values()];
 }
 
-// node-pty 1.1.0 drains ConPTY on natural exit but leaves its worker listening.
-// Release the worker after the last output, without killing an already exited PID.
-// Revisit this change when the pinned upstream implementation changes.
-function prepareConpty(directory) {
-  const file = join(directory, 'lib/windowsPtyAgent.js');
+// Keep the upstream notices and verify the exact node-pty 1.1.0 sources, even
+// when a previous build has already applied some or all of the changes.
+function patchConptyFile(directory, name, digest, changes) {
+  const file = join(directory, 'lib', name);
   const source = readFileSync(file, 'utf8');
+  const original = changes.reduce((text, [from, to]) => text.replace(to, from), source);
+  if (createHash('sha256').update(original).digest('hex') !== digest) {
+    throw new Error('node-pty 已变更，请重新检查 Windows 终端退出流程 ' + name);
+  }
+  const updated = changes.reduce((text, [from, to]) => {
+    if (!text.includes(from)) throw new Error('无法应用 Windows 终端修复 ' + name);
+    return text.replace(from, to);
+  }, original);
+  if (updated !== source) writeFileSync(file, updated);
+}
+
+function prepareConpty(directory) {
   const end = '        this._outSocket.destroy();';
   const cleanup = [end, '        // Mokrew: release ConPTY resources after natural exit.',
     '        this._inSocket.destroy();', '        this._conoutSocketWorker.dispose();'].join('\n');
-  const original = source.replace(cleanup, end);
-  if (createHash('sha256').update(original).digest('hex') !== '8636d16b38266112204061a22b135734177c242837982fd3a4055be726efa64a') {
-    throw new Error('node-pty 已变更，请重新检查 Windows 终端退出时的资源释放');
-  }
-  if (original === source) writeFileSync(file, original.replace(end, cleanup));
+  // The console-list helper needs a live console to attach to. Closing it
+  // before the helper replies races AttachConsole and leaves a delayed PID kill.
+  const enumerate = '                this._getConsoleProcessList().then(function (consoleProcessList) {';
+  const terminate = `                });
+                this._ptyNative.kill(this._pty, this._useConptyDll);
+                this._conoutSocketWorker.dispose();`;
+  const exit = '        this._exitCode = exitCode;';
+  patchConptyFile(directory, 'windowsPtyAgent.js', '8636d16b38266112204061a22b135734177c242837982fd3a4055be726efa64a', [
+    [end, cleanup],
+    [enumerate, `                // Mokrew: enumerate before closing the console, at most once.
+                if (this._closing || this._exitCode !== undefined) return;
+                this._closing = true;
+${enumerate}
+                    if (_this._exitCode !== undefined) return;`],
+    [terminate, `                    _this._ptyNative.kill(_this._pty, _this._useConptyDll);
+                    _this._conoutSocketWorker.dispose();
+                });`],
+    [exit, exit + "\n        this._outSocket.emit('conpty-exit-code', exitCode);"],
+  ]);
+  // ConPTY closes its output pipe and delivers the native process exit code
+  // independently. Report an exit only after both, in either order.
+  const emit = "                _this.emit('exit', _this._agent.exitCode);";
+  const connected = "        _this._socket.on('ready_datapipe', function () {";
+  const kill = `        this._deferNoArgs(function () {
+            if (signal) {
+                throw new Error('Signals not supported on windows.');
+            }
+            _this._close();
+            _this._agent.kill();
+        });`;
+  patchConptyFile(directory, 'windowsTerminal.js', 'c3a65716f53fed0135a8a633373d5f9c2ab092544d651f27ef0a67096dd3bcd9', [
+    [connected, connected + '\n            _this._pipeReady = true;'],
+    [kill, `        // Mokrew: a silent shell may never write the first frame.
+        if (signal) throw new Error('Signals not supported on windows.');
+        const stop = () => {
+            _this._deferreds = [];
+            _this._close();
+            _this._agent.kill();
+        };
+        if (!this._agent._useConpty) this._deferNoArgs(stop);
+        else if (this._pipeReady) stop();
+        else this._socket.once('ready_datapipe', stop);`],
+    [emit, `                // Mokrew: the output pipe can close before the native exit callback.
+                if (_this._agent._useConpty && _this._agent.exitCode === undefined) {
+                    _this._socket.once('conpty-exit-code', code => _this.emit('exit', code));
+                } else {
+                    _this.emit('exit', _this._agent.exitCode);
+                }`],
+  ]);
+  // The parent can close its output pipe while the worker still has buffered
+  // ConPTY data. Stop forwarding on FIN, but keep draining the native pipe so
+  // ClosePseudoConsole cannot block on a full output buffer.
+  const forward = '        conoutSocket.pipe(workerSocket);';
+  patchConptyFile(directory, 'worker/conoutSocketWorker.js', '3e4bac095ac3870c3248a7302f5d10217de625f30c32b7000fe48a34788e47ac', [
+    [forward, `        // Mokrew: detach a closed consumer before the next output chunk.
+        const detach = () => {
+            conoutSocket.unpipe(workerSocket);
+            conoutSocket.resume();
+        };
+        workerSocket.once('end', detach);
+        workerSocket.once('close', detach);
+        workerSocket.on('error', error => {
+            if ((!workerSocket.readableEnded && !workerSocket.destroyed) ||
+                (error.code !== 'EPIPE' && error.code !== 'ECONNRESET')) throw error;
+            detach();
+        });
+        workerSocket.resume();
+${forward}`],
+  ]);
 }
 
 // Local builds and packaged apps launch the same native child.

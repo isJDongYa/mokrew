@@ -13,11 +13,12 @@ import type { ProgramEnvironment } from '@mokrew/contracts/environment-traits';
 import type { Operations } from '@mokrew/contracts/operations';
 import { programKinds, programSupports } from '@mokrew/contracts/programs';
 import type { EnvironmentCandidate, EnvironmentGroup, EnvironmentPreferences, EnvironmentReport,
-  EnvironmentRole, ProgramKind } from '@mokrew/contracts/programs';
+  EnvironmentRole, ProgramKind, ProgramLocation } from '@mokrew/contracts/programs';
 import { optionalString, string } from '@mokrew/contracts/schema';
 import type { Store } from '@mokrew/storage';
 
-type Inventory = { expires: number; candidates: Promise<EnvironmentCandidate[]> };
+type Candidate = ProgramLocation & { registered: boolean; inspection?: Promise<EnvironmentCandidate> };
+type Inventory = { expires: number; candidates: Map<string, Candidate> };
 const blank = (): EnvironmentPreferences => ({ revision: 0, registrations: [], defaults: {}, workspaces: {} });
 const kindOf = (role: EnvironmentRole): ProgramKind => role === 'extensionNode' ? 'node' : role;
 const programName = { node: 'Node.js', shell: 'Shell', chrome: 'Chrome', verapdf:'veraPDF' };
@@ -50,10 +51,10 @@ export class Environment {
     this.uses.clear();
   }
 
-  private candidates(prefs: EnvironmentPreferences, kind: ProgramKind): Promise<EnvironmentCandidate[]> {
+  private candidates(prefs: EnvironmentPreferences, kind: ProgramKind): Map<string, Candidate> {
     const cached = this.inventory.get(kind);
     if (cached && cached.expires > Date.now()) return cached.candidates;
-    const entries = new Map(this.programs.programCandidates(kind).map(item => [keyOf(item.path), { ...item, registered: false }]));
+    const entries = new Map<string, Candidate>(this.programs.programCandidates(kind).map(item => [keyOf(item.path), { ...item, registered: false }]));
     for (const item of prefs.registrations) {
       if (item.kind !== kind) continue;
       entries.set(keyOf(item.path), { path: item.path, source: 'manual', registered: true });
@@ -63,20 +64,38 @@ export class Environment {
       const path = scope[kind];
       if (path && !entries.has(keyOf(path))) entries.set(keyOf(path), { path, source: 'manual', registered: false });
     }
-    const candidates = Promise.all([...entries.values()].map(async ({ path, source, registered }) => ({
-      ...await this.programs.inspectProgram(kind, path, this.lifetime.signal), source, registered,
-    })));
-    const current = { expires: Date.now() + 30_000, candidates };
-    this.inventory.set(kind, current);
-    void candidates.catch(() => { if (this.inventory.get(kind) === current) this.inventory.delete(kind) });
-    return candidates;
+    this.inventory.set(kind, { expires: Date.now() + 30_000, candidates: entries });
+    return entries;
+  }
+  private inspect(kind: ProgramKind, candidate: Candidate): Promise<EnvironmentCandidate> {
+    if (candidate.inspection) return candidate.inspection;
+    const { path, source, registered } = candidate;
+    const inspection = this.programs.inspectProgram(kind, path, this.lifetime.signal)
+      .then(probe => ({ ...probe, source, registered }));
+    candidate.inspection = inspection;
+    void inspection.catch(() => { delete candidate.inspection });
+    return inspection;
   }
   private async resolve(prefs: EnvironmentPreferences, role: EnvironmentRole, workspaceId: string | undefined, signal: AbortSignal) {
     const kind = kindOf(role);
-    const compatible = (await this.candidates(prefs, kind)).filter(program => programSupports(role, program));
+    const entries = this.candidates(prefs, kind);
+    // A working CMD should not wait for PowerShell to start. Only the environment
+    // report needs every candidate, and it shares probes with concurrent requests.
+    const order = new Set<Candidate>();
+    const prefer = (path?: string) => {
+      const entry = path && entries.get(keyOf(path));
+      if (entry) order.add(entry);
+    };
+    if (workspaceId) prefer(prefs.workspaces[workspaceId]?.[kind]);
+    prefer(prefs.defaults[kind]);
+    for (const entry of entries.values()) order.add(entry);
     signal.throwIfAborted();
-    const find = (path?: string) => path && compatible.find(program => keyOf(program.path) === keyOf(path));
-    return (workspaceId ? find(prefs.workspaces[workspaceId]?.[kind]) : undefined) || find(prefs.defaults[kind]) || compatible[0];
+    for (const entry of order) {
+      const program = await this.inspect(kind, entry);
+      signal.throwIfAborted();
+      if (programSupports(role, program)) return program;
+    }
+    return undefined;
   }
   async resolveProgram(role: 'extensionNode' | 'chrome' | 'verapdf', signal: AbortSignal): Promise<EnvironmentCandidate> {
     const choice = await this.resolve(this.store.read().environment ?? blank(), role, undefined, signal);
@@ -84,6 +103,11 @@ export class Environment {
     if (role === 'extensionNode') throw new Error('扩展需要支持进程权限隔离的 Node.js 26 或更高版本，请在管理中心的环境页检查可用程序');
     if (role === 'verapdf') throw new Error('PDF/A 副本验证需要 veraPDF 1.30.4 或更高版本，可在管理中心的环境页检查可用程序');
     throw new Error('未找到可用的 Chrome，请在管理中心的环境页检查可用程序');
+  }
+  async shellPath(workspaceId: string | undefined, signal: AbortSignal): Promise<string | undefined> {
+    // Node only affects PATH at launch. Listing tools needs just a recognised shell.
+    const shell = await this.resolve(this.store.read().environment ?? blank(), 'shell', workspaceId, signal);
+    return shell?.shell ? shell.path : undefined;
   }
   async prepareShell(workspaceId: string | undefined, command: string | undefined, signal: AbortSignal) {
     const prefs = this.store.read().environment ?? blank();
@@ -108,7 +132,7 @@ export class Environment {
     const prefs = this.store.read().environment ?? blank();
     const generation = this.generation;
     const groups = await Promise.all(programKinds.map(async kind => {
-      const entries = await this.candidates(prefs, kind);
+      const entries = await Promise.all([...this.candidates(prefs, kind).values()].map(entry => this.inspect(kind, entry)));
       const override = workspaceId ? prefs.workspaces[workspaceId]?.[kind] : undefined;
       const fallback = prefs.defaults[kind];
       const preference: EnvironmentGroup['preference'] = override ? { path: override, scope: 'workspace' }
@@ -145,10 +169,10 @@ export class Environment {
     } else if (action === 'remove' || args.path !== null) {
       path = string(args.path, '程序路径');
       if (action === 'default') {
-        const requested = keyOf(path);
-        const candidate = (await this.candidates(current, kind)).find(item => keyOf(item.path) === requested && !item.problem);
-        if (!candidate) throw new Error('请从清单选择有效的 ' + programName[kind] + ' 程序');
-        path = candidate.path;
+        const candidate = this.candidates(current, kind).get(keyOf(path));
+        const program = candidate && await this.inspect(kind, candidate);
+        if (!program || program.problem) throw new Error('请从清单选择有效的 ' + programName[kind] + ' 程序');
+        path = program.path;
       }
     }
     signal.throwIfAborted();

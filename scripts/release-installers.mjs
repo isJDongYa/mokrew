@@ -105,18 +105,26 @@ function windowsInstaller(app, output, version, windowsOpenWithExtensions) {
     Goto association_loop
   associations_done:
   DeleteRegKey HKCU "${appClass}\SupportedTypes"`;
-  // The last CLI process or a virus scanner can hold a Windows handle for
-  // a short time. Never extract over, or partly uninstall, a locked app.
-  const moveApp = (label, from, to, failure) => String.raw`  StrCpy $4 20
+  // A scanner or the just-exited CLI can hold an image beyond ExecWait.
+  // A successful directory rename doesn't guarantee that every file can be deleted.
+  // Freshly installed x64 binaries can remain mapped for more than five seconds
+  // on Windows on Arm. Retry for up to 30 seconds before reporting a lock.
+  const retry = (label, operation, failure, deleted) => String.raw`  StrCpy $4 120
   ${label}:
     ClearErrors
-    Rename "${from}" "${to}"
-    IfErrors 0 ${label}_done
+    ${operation}
+    ${deleted ? `IfErrors ${label}_retry
+    IfFileExists "${deleted}" ${label}_retry ${label}_done
+  ${label}_retry:` : `IfErrors 0 ${label}_done`}
     StrCmp $4 0 ${failure}
     IntOp $4 $4 - 1
     Sleep 250
     Goto ${label}
   ${label}_done:`;
+  const moveApp = (label, from, to, failure) => retry(label, `Rename "${from}" "${to}"`, failure);
+  const removeApp = (label, directory, failure) => retry(label, `RMDir /r "${directory}"`, failure, directory);
+  const removePrevious = String.raw`  StrCmp $PreviousApp "" remove_previous_done
+${removeApp('remove_previous', '$PreviousApp', 'cleanup_failed')}`;
   const installed = String.raw`$INSTDIR\app`;
   const saveApp = String.raw`  ClearErrors
   GetTempFileName $PreviousApp "$INSTDIR"
@@ -130,7 +138,10 @@ ${moveApp('save_app', installed, '$PreviousApp', 'locked')}`;
     Abort "Close Mokrew and try again. Its files and registration were kept."
   restore_failed:
     SetErrorLevel 2
-    Abort "Restore Mokrew from $PreviousApp to $INSTDIR\app."`;
+    Abort "Restore Mokrew from $PreviousApp to $INSTDIR\app."
+  cleanup_failed:
+    SetErrorLevel 32
+    Abort "Unable to remove the previous Mokrew files at $PreviousApp."`;
   const command = (action, directory) => String.raw`  StrCpy $0 1
   System::Call 'Kernel32::SetEnvironmentVariableW(t "ELECTRON_RUN_AS_NODE", t "1") i .r1'
   StrCmp $1 0 registration_done
@@ -170,7 +181,8 @@ Section "Mokrew"
 ${saveApp}
   Goto extract
   check_new:
-    IfFileExists "$INSTDIR\app\*.*" location_error extract
+    IfFileExists "$INSTDIR\Uninstall.exe" location_error
+    IfFileExists "$INSTDIR\app" location_error extract
   location_error:
     SetErrorLevel 1
     Abort "The destination is in use or belongs to another installation."
@@ -184,15 +196,15 @@ ${command('install', installed)}
   StrCmp $0 0 registered
   restore:
     SetOutPath "$INSTDIR"
-    RMDir /r "$INSTDIR\app"
+${removeApp('remove_partial', installed, 'rollback_failed')}
     StrCmp $PreviousApp "" registration_failed
 ${restoreApp}
   registration_failed:
     SetErrorLevel 1
     Abort "Unable to install Mokrew and register its commands."
+  rollback_failed:
+    StrCmp $PreviousApp "" registration_failed restore_failed
   registered:
-  StrCmp $PreviousApp "" +2
-  RMDir /r "$PreviousApp"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew" "DisplayName" "Mokrew"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew" "DisplayIcon" '"$INSTDIR\app\mokrew.exe",0'
@@ -207,6 +219,7 @@ ${clearTypes}
   WriteRegStr HKCU "${fileClass}\shell\open\command" "" '${openCommand}'
 ${registerTypes}
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+${removePrevious}
 SectionEnd
 
 Section "Uninstall"
@@ -228,8 +241,13 @@ ${clearTypes}
   DeleteRegKey HKCU "${fileClass}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew"
-  RMDir /r "$PreviousApp"
-  Delete "$INSTDIR\Uninstall.exe"
+${retry('remove_uninstaller', String.raw`Delete "$INSTDIR\Uninstall.exe"`, 'uninstaller_failed', String.raw`$INSTDIR\Uninstall.exe`)}
+  Goto remove_files
+  uninstaller_failed:
+    SetErrorLevel 32
+    DetailPrint "Unable to delete $INSTDIR\Uninstall.exe."
+  remove_files:
+${removePrevious}
   RMDir "$INSTDIR"
 SectionEnd
 `;

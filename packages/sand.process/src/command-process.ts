@@ -15,6 +15,7 @@ const [argumentMode, shell, ...args] = process.argv.slice(2);
 if (!shell || !process.connected) throw new Error('命令缺少启动者');
 const grouped = process.platform !== 'win32';
 const verbatim = argumentMode === 'verbatim';
+const consoleHost = argumentMode === 'cmd-console';
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 if (!grouped && verbatim) {
@@ -22,8 +23,14 @@ if (!grouped && verbatim) {
   // private console first. Hiding chcp separately would give it its own console.
   execFileSync(join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'chcp.com'), ['65001'], { stdio: 'ignore', env });
 }
-const child = spawn(shell, args, { detached: grouped, env, stdio: ['ignore', 'inherit', 'inherit'],
-  argv0: verbatim ? '"' + shell + '"' : undefined, windowsVerbatimArguments: verbatim, windowsHide: true });
+// A detached Windows supervisor has no console. Give CMD a hidden console
+// host so chcp and CMD share a code page, without re-parsing the command.
+const child = consoleHost
+  ? spawn(process.execPath, [import.meta.filename, 'verbatim', shell, ...args], {
+    windowsHide: true, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
+  })
+  : spawn(shell, args, { detached: grouped, env, stdio: ['ignore', 'inherit', 'inherit'],
+    argv0: verbatim ? '"' + shell + '"' : undefined, windowsVerbatimArguments: verbatim, windowsHide: true });
 let finished = false;
 let escalation: NodeJS.Timeout | undefined;
 
@@ -63,4 +70,7 @@ process.once('SIGTERM', cancel);
 process.once('SIGINT', cancel);
 if (!process.connected) cancel();
 child.once('error', error => complete({ error: error.message }));
-child.once('close', (code, signal) => complete({ code, signal }));
+if (consoleHost) child.once('message', result => {
+  if (result && typeof result === 'object') complete(result);
+});
+child.once('close', (code, signal) => complete(consoleHost ? { error: 'CMD 控制台退出时未返回结果' } : { code, signal }));

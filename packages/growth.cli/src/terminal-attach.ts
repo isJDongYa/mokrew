@@ -19,6 +19,22 @@ const frameFields = { data: text, offset: finite, active: flag, title: optional(
 const readFrame = reader(shape<Frame>(frameFields), 'terminal frame');
 const readAttachment = reader(shape<Frame & { handle: string }>({ handle: text, ...frameFields }), 'terminal attachment');
 
+// The attach client owns raw stdin and Ctrl+]. Relaying ConPTY's private
+// Win32 input mode would switch this client's console from VT keystrokes
+// to encoded key-down/key-up records, including for Enter and Ctrl+C.
+const win32Input = '\x1b[?9001';
+export function attachedOutput(frame: Frame, offset: number, windows = process.platform === 'win32') {
+  let end = frame.data.length;
+  if (windows && frame.active) {
+    // Offsets count the original transcript. Defer a partial mode switch
+    // until the next snapshot supplies the rest of that control sequence.
+    const escape = frame.data.lastIndexOf('\x1b');
+    if (escape >= 0 && win32Input.startsWith(frame.data.slice(escape))) end = escape;
+  }
+  const raw = frame.data.slice(Math.max(0, offset - frame.offset), end);
+  return { text: windows ? raw.replace(/\x1b\[\?9001[hl]/gu, '') : raw, offset: frame.offset + end };
+}
+
 export async function attachTerminal(ticket: string): Promise<void> {
   const input = process.stdin;
   const output = process.stdout;
@@ -58,8 +74,9 @@ export async function attachTerminal(ticket: string): Promise<void> {
   };
   const display = async (frame: Frame) => {
     if (frame.offset > offset && offset > 0) output.write('\x1bc');
-    const text = frame.data.slice(Math.max(0, offset - frame.offset));
-    offset = frame.offset + frame.data.length;
+    const nextFrame = attachedOutput(frame, offset);
+    const { text } = nextFrame;
+    offset = nextFrame.offset;
     if (text && !output.write(text)) await once(output, 'drain', { signal: signal.signal }).then(() => undefined);
     const next = (frame.title ?? 'Mokrew').replace(/[\x00-\x1f\x7f-\x9f]/gu, '');
     if (next !== title || /\x1b\](?:0|2);/u.test(text)) {

@@ -9,13 +9,18 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node-pty';
+import headless from '@xterm/headless';
+import { attachedOutput } from '../dist/tree/node_modules/@mokrew/growth.cli/dist/terminal-attach.js';
+import { ConptyOutput } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/conpty-output.js';
+import { TerminalSession } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/terminal-session.js';
 import { ExternalTerminals } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/external-connection.js';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 import { describeTool, terminalShellStatus } from '../dist/tree/node_modules/@mokrew/workbench/dist/tool-ui.js';
@@ -23,6 +28,142 @@ import { say } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench-
 
 const cli = fileURLToPath(new URL('../dist/tree/cli.js', import.meta.url));
 const app = { id: 'test', name: 'Test Terminal', path: cli, placements: ['window'] };
+
+test('an external terminal displays the Agent heading once and preserves identical child output', async t => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-heading-')));
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5 }));
+  const marker = '\x1b]777;fixture;';
+  let deliver;
+  const pty = { cols: 80, rows: 24, onData(receive) { deliver = receive }, onExit() {}, write() {}, kill() {} };
+  const session = new TerminalSession({ pty, marker, run: () => () => {} },
+    { shell: { path: 'fixture' } }, {}, undefined, cwd, { presentation: 'external' }, () => {}, path => path);
+  t.after(() => session.release());
+  deliver(marker + 'cwd;' + cwd + '\x07');
+  const chunks = [];
+  const source = 'echo example';
+  const expected = '[Agent] $ ' + source;
+  const run = session.startRun({}, cwd, source, {
+    write: chunk => chunks.push(chunk), finish() {
+      const bytes = Buffer.concat(chunks);
+      return { text: bytes.toString(), bytes: bytes.length };
+    },
+  }, { readOnly: false });
+  const runner = fileURLToPath(new URL('../dist/tree/node_modules/@mokrew/sand.process/dist/terminal-command.js', import.meta.url));
+  const ticket = join(cwd, 'job.json');
+  writeFileSync(ticket, JSON.stringify({ cwd, marker, id: run.id, inherit: true, env: {}, path: process.execPath,
+    args: ['-e', 'process.stdout.write(' + JSON.stringify(expected) + ')'] }));
+  const stream = execFileSync(process.execPath, [runner, ticket], { cwd, encoding: 'utf8' });
+  // ConPTY can paint ordinary runner text after OSC start. The runner must
+  // leave the entire heading to the display and send only framed child data.
+  assert.equal(stream, marker + 'start;' + run.id + '\x07' + expected + marker + 'exit;' + run.id + ';0;\x07');
+  for (let offset = 0; offset < stream.length; offset += 13) deliver(stream.slice(offset, offset + 13));
+  const result = await session.runResult(run.id, 2000, t.signal);
+  assert.equal(result.text, expected);
+  assert.equal(result.summary.bytes, Buffer.byteLength(expected));
+  assert.equal((await session.text(true, 24)).trim(), expected + '\n' + expected);
+});
+
+test('an attached CLI retains raw keys across fragmented ConPTY mode changes and preserves other VT', () => {
+  const content = '\x1b[?1004h\x1b[32mhello\x1b[0m';
+  const data = '\x1b[?9001h' + content + '\x1b[?9001l';
+  let offset = 0;
+  let text = '';
+  for (let end = 1; end <= data.length; end++) {
+    const frame = attachedOutput({ active: true, data: data.slice(0, end), offset: 0 }, offset, true);
+    text += frame.text;
+    offset = frame.offset;
+  }
+  assert.equal(text, content);
+  assert.equal(offset, data.length);
+  assert.equal(attachedOutput({ active: true, data, offset: 0 }, 0, false).text, data);
+});
+
+test('ConPTY command text joins soft wraps after repaints while preserving hard lines and Unicode', async t => {
+  const display = new headless.Terminal({ cols: 12, rows: 4, allowProposedApi: true });
+  t.after(() => display.dispose());
+  display.write('private history\r\n'.repeat(5));
+  const chunks = [];
+  const output = new ConptyOutput(display, text => chunks.push(text));
+  const line = 'abcdefghijkZ';
+  const next = '0123456789AB';
+  // A bottom-margin scroll followed by CUP and the repeated last cell
+  // marks a soft wrap. Split both control sequences and text across writes.
+  const repaint = '\r\n\x1b[3;12H';
+  const vt = line + (repaint + 'Z' + next + repaint + 'B' + line).repeat(1200)
+    + '\r\n\r\n\x1b[35m中文\x1b[0m\r\nend';
+  for (let i = 0; i < vt.length; i += 17) output.write(vt.slice(i, i + 17));
+  await new Promise(done => output.finish(done));
+  assert.ok(chunks.length > 1, 'scrollback streams to the resource before completion');
+  assert.equal(chunks.join(''), line + (next + line).repeat(1200) + '\n\n中文\nend');
+});
+
+test('ConPTY captures trailing spaces, split Unicode and content below a moved cursor across resizes', async t => {
+  const display = new headless.Terminal({ cols: 20, rows: 6, allowProposedApi: true });
+  t.after(() => display.dispose());
+  const chunks = [];
+  const output = new ConptyOutput(display, text => chunks.push(text));
+  const text = '中文 👩‍💻 e\u0301  '.repeat(900);
+  for (let i = 0; i < text.length; i += 19) output.write(text.slice(i, i + 19));
+  output.resize(8, 4);
+  output.write('  \r\nnext  ');
+  output.resize(40, 8);
+  output.write('\r\nend   \x1b[A');
+  await new Promise(done => output.finish(done));
+  assert.equal(chunks.join(''), text + '  \nnext  \nend   ');
+});
+
+test('terminal Ctrl+C recognizes signed and unsigned Windows exits without cancelling handled keystrokes', async t => {
+  const cwd = realpathSync(tmpdir());
+  const marker = '\x1b]777;fixture;';
+  let deliver;
+  const pty = { cols: 80, rows: 24, onData(receive) { deliver = receive }, onExit() {}, write() {}, kill() {} };
+  const session = new TerminalSession({ pty, marker, run: () => () => {} },
+    { shell: { path: 'fixture' } }, {}, undefined, cwd, { presentation: 'external' }, () => {}, path => path);
+  t.after(() => session.release());
+  const frame = text => deliver(marker + text + '\x07');
+  for (const [code, input, expected] of [
+    [3221225786, '\x03', 'interrupted'], [-1073741510, '\x03', 'interrupted'],
+    [0, '\x03', 'exited'], [1, '\x03', 'exited'], [130, 'x', 'exited'],
+  ]) {
+    frame('cwd;' + cwd);
+    const run = session.startRun({}, cwd, 'test', { finish: () => ({ text: '', bytes: 0 }) }, { readOnly: true });
+    frame('start;' + run.id);
+    session.write(input);
+    frame('exit;' + run.id + ';' + code + ';');
+    const { summary } = await session.runResult(run.id, 2000, t.signal);
+    assert.equal(summary.status, expected);
+    assert.equal(summary.code, code);
+  }
+});
+
+test('terminal shutdown waits for the real PTY exit and final capture past the escalation deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const cwd = realpathSync(tmpdir());
+  const marker = '\x1b]777;fixture;';
+  const events = [];
+  let deliver, exit;
+  const pty = {
+    cols: 80, rows: 24, onData(receive) { deliver = receive }, onExit(report) { exit = report },
+    kill(signal) { events.push(signal ?? 'release') },
+  };
+  const session = new TerminalSession({ pty, marker, run: () => () => {}, dispose: () => events.push('dispose') },
+    { shell: { path: 'fixture' } }, {}, undefined, cwd, { presentation: 'external' }, () => {}, path => path);
+  deliver(marker + 'cwd;' + cwd + '\x07');
+  const run = session.startRun({}, cwd, 'test', {
+    write() {}, finish() { events.push('finish'); return { text: '', bytes: 0 } },
+  }, { readOnly: true });
+  deliver(marker + 'start;' + run.id + '\x07');
+  const closed = session.shutdown().then(() => events.push('closed'));
+  t.mock.timers.tick(1500);
+  await Promise.resolve();
+  assert.deepEqual(events, process.platform === 'win32' ? ['release'] : ['release', 'SIGKILL']);
+  t.mock.timers.reset();
+  exit({ exitCode: 1 });
+  await closed;
+  assert.ok(events.includes('dispose'));
+  assert.ok(events.includes('finish'));
+  assert.equal(events.at(-1), 'closed');
+});
 
 test('external terminal cards distinguish shell, window and command status after the terminal is gone', () => {
   const tr = (key, args) => say('zh-CN', key, args);
@@ -147,6 +288,7 @@ test('external terminal clients exit cleanly while reconnect preserves the owner
     initial.pty.write('cd logs\r');
     const cwd = join(project, 'logs');
     await until(async () => (await read()).cwd === cwd && initial.text.includes((await read()).title), 'new window title');
+    assert.equal((await read()).status, 'idle', 'a completed directory change releases the prompt');
     const job = await invoke('run', { connectionId, id, command: 'node -e "setTimeout(() => {}, 60000)"', waitMs: 200 });
     const { runId } = job.value;
     assert.ok(runId);

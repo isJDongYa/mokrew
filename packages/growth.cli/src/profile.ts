@@ -15,7 +15,6 @@ import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { PermissionMode, Receipt, Thinking, Workspace } from '@mokrew/contracts/schema';
 import { storagePaths } from '@mokrew/tree/transport';
-import { terminalContext } from './terminal-context.js';
 
 interface Focus {
   version: string;
@@ -78,9 +77,9 @@ export class Profile {
   private readonly file: string;
   private readonly key: string;
 
-  constructor(endpoint?: string) {
+  constructor(terminal: string, endpoint?: string) {
     this.file = join(storagePaths().profiles, 'cli', 'state.sqlite3');
-    this.key = digest(endpoint, terminalContext());
+    this.key = digest(endpoint, terminal);
   }
 
   private readFrom(db: DatabaseSync) {

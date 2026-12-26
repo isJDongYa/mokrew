@@ -14,13 +14,21 @@ $setup = @(Get-ChildItem -Path 'dist/installers/*-setup.exe')
 if ($setup.Count -ne 1) { throw 'Expected exactly one Windows installer' }
 $version = (Get-Content -Raw -LiteralPath package.json | ConvertFrom-Json).version
 $bin = Join-Path $env:USERPROFILE '.local\bin'
+$marker = Join-Path $env:USERPROFILE '.local\.mokrew-cli-path'
+$shared = (Test-Path -LiteralPath $bin) -and @(Get-ChildItem -LiteralPath $bin -Force).Count -gt 0
+$environment = Get-Item -LiteralPath 'HKCU:\Environment'
+$priorPath = $environment.GetValue('Path', $null, 'DoNotExpandEnvironmentNames')
+$priorKind = if ($null -ne $priorPath) { $environment.GetValueKind('Path') }
+$existing = @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' |
+  Where-Object { $_.Trim().Trim([char]34).TrimEnd('\', '/') -eq $bin }).Count
+$withBin = if ($existing) { $priorPath } elseif ($priorPath) { "$priorPath;$bin" } else { $bin }
 $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Mokrew'
 $location = Join-Path $env:RUNNER_TEMP "Mokrew 测试 $([guid]::NewGuid())"
 $uninstaller = Join-Path $location 'Uninstall.exe'
 $exe = Join-Path $location 'app\mokrew.exe'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Mokrew.lnk'
 $commands = @('mk.cmd', 'mokrew.cmd') | ForEach-Object { Join-Path $bin $_ }
-foreach ($path in @($location, $shortcut, $entry) + $commands) {
+foreach ($path in @($location, $shortcut, $entry, $marker) + $commands) {
   if (Test-Path -LiteralPath $path) { throw "Unexpected existing installation at $path" }
 }
 
@@ -29,10 +37,58 @@ function Invoke-MokrewSetup([string]$destination, $temporaryLock = $null) {
   $process = Start-Process -FilePath $setup[0].FullName -ArgumentList "/S /D=$destination" -PassThru
   if ($temporaryLock) {
     try {
-      if ($process.WaitForExit(2000)) { throw "Setup did not wait for the directory lock (exit $($process.ExitCode))" }
+      if ($process.WaitForExit(6500)) { throw "Setup did not wait for the directory lock (exit $($process.ExitCode))" }
     } finally { $temporaryLock.Dispose() }
   }
   $process.WaitForExit()
+  return $process.ExitCode
+}
+
+function Invoke-MokrewUninstall([switch]$holdImage) {
+  # Otherwise the launcher returns its own exit code instead of the worker's.
+  # Run a temporary copy so the installer can delete the original executable.
+  $worker = Join-Path $env:RUNNER_TEMP "uninstall-$([guid]::NewGuid()).exe"
+  Copy-Item -LiteralPath $uninstaller -Destination $worker
+  try {
+    $process = Start-Process -FilePath $worker -ArgumentList "/S _?=$location" -PassThru
+    if ($holdImage) {
+      # Lock the renamed image, not the live app directory. The CLI can still run.
+      $timer = [Diagnostics.Stopwatch]::StartNew()
+      $handle = $null
+      do {
+        foreach ($stage in [IO.Directory]::GetDirectories($location)) {
+          if ($stage -eq $app -or $stage -eq $foreign.FullName) { continue }
+          $image = Join-Path $stage 'mokrew.exe'
+          if ([IO.File]::Exists($image)) {
+            $handle = [InstallerProbe]::Hold($image)
+            break
+          }
+        }
+        if (!$handle -and ($process.WaitForExit(10) -or $timer.Elapsed.TotalSeconds -gt 30)) {
+          throw 'Could not observe the staged executable during removal'
+        }
+      } until ($handle)
+      try {
+        # Once the other files are gone, only a retry can remove the locked image.
+        while ([IO.Directory]::GetFileSystemEntries($stage).Length -gt 1) {
+          if ($process.WaitForExit(20) -or $timer.Elapsed.TotalSeconds -gt 90) {
+            throw 'Uninstaller failed to clean the other files around the locked image'
+          }
+        }
+        if ($process.WaitForExit(500)) { throw 'Uninstaller did not wait for the locked executable' }
+      } finally { $handle.Dispose() }
+    }
+  } finally {
+    if ($process) { $process.WaitForExit() }
+    # The image can stay mapped briefly after WaitForExit on Windows on Arm.
+    for ($attempt = 0; ; $attempt++) {
+      try { Remove-Item -LiteralPath $worker -Force -ErrorAction Stop; break }
+      catch {
+        if ($attempt -ge 50) { throw }
+        Start-Sleep -Milliseconds 100
+      }
+    }
+  }
   return $process.ExitCode
 }
 
@@ -63,6 +119,23 @@ function Assert-MokrewRegistration([bool]$installed) {
       throw "Wrong Open With registration for $ext"
     }
   }
+  $expectedPath = if ($installed -or $shared) { $withBin } else { $priorPath }
+  if ($environment.GetValue('Path', $null, 'DoNotExpandEnvironmentNames') -cne $expectedPath) {
+    throw 'User PATH did not match the original entries and expected Mokrew command path'
+  }
+  if ($null -ne $priorKind -and $environment.GetValueKind('Path') -ne $priorKind) {
+    throw 'The installer changed the registry type of the user PATH'
+  }
+  if ((Test-Path -LiteralPath $marker) -ne (!$existing -and ($installed -or $shared))) {
+    throw 'Incorrect ownership of the Mokrew command path'
+  }
+  $expected = @('用户文件.txt', 'nscABCD.tmp')
+  if ($installed) { $expected += @('app', 'Uninstall.exe') }
+  $actual = @(Get-ChildItem -Force -LiteralPath $location -Name)
+  if (Compare-Object $expected $actual) { throw "Unexpected installation directory contents: $actual" }
+  if ((Get-Content -LiteralPath $note) -ne 'preserve' -or (Get-Content -LiteralPath $foreignExe) -ne 'keep') {
+    throw 'An unrelated file in the installation directory was changed'
+  }
 }
 
 # A pre-existing app directory must not be replaced by a fresh install.
@@ -73,15 +146,25 @@ Set-Content -LiteralPath $original -Value 'keep'
 if ((Invoke-MokrewSetup $occupied) -eq 0 -or (Get-Content -LiteralPath $original) -ne 'keep') {
   throw 'The installer did not protect a foreign application directory'
 }
+$otherUninstaller = Join-Path $occupied 'Uninstall.exe'
+Rename-Item -LiteralPath $otherApp.FullName -NewName 'other'
+Set-Content -LiteralPath $otherUninstaller -Value 'other uninstaller'
+if ((Invoke-MokrewSetup $occupied) -eq 0 -or (Get-Content -LiteralPath $otherUninstaller) -ne 'other uninstaller') {
+  throw 'The installer did not protect a foreign uninstaller'
+}
 $note = Join-Path $location '用户文件.txt'
+$app = Join-Path $location 'app'
+$foreign = New-Item -ItemType Directory -Path (Join-Path $location 'nscABCD.tmp') -Force
+$foreignExe = Join-Path $foreign.FullName 'mokrew.exe'
+Set-Content -LiteralPath $foreignExe -Value 'keep'
+Set-Content -LiteralPath $note -Value 'preserve'
 foreach ($cycle in 1, 2) {
   $lock = $null
   if ($cycle -eq 2) {
-    $app = Join-Path $location 'app'
     $lock = [InstallerProbe]::Hold($app)
     try {
       if ((Invoke-MokrewSetup $location) -eq 0) { throw 'Setup replaced a locked installation' }
-      $null = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+      if ((Invoke-MokrewUninstall) -eq 0) { throw 'Uninstall reported success on a locked installation' }
       Assert-MokrewRegistration $true
     } finally { $lock.Dispose() }
     Write-Host 'A persistent lock preserved the installation on update and removal.'
@@ -109,19 +192,13 @@ foreach ($cycle in 1, 2) {
   if ($registration.InstallLocation -ne $location -or $registration.DisplayVersion -ne $version) {
     throw 'Unexpected installation path or version'
   }
-  $entries = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
-  if (@($entries | Where-Object { $_ -eq $bin }).Count -ne 1) { throw 'Missing or duplicate CLI PATH entry' }
   foreach ($command in $commands) {
     $actual = & $command version --json
     if ($LASTEXITCODE -ne 0 -or ($actual | ConvertFrom-Json) -ne $version) { throw "Wrong version from $command" }
   }
-  if ($cycle -eq 1) { Set-Content -LiteralPath $note -Value 'preserve' }
-  if ((Get-Content -LiteralPath $note) -ne 'preserve') { throw 'Reinstallation changed an unrelated file' }
   Write-Host "Verified installation pass $cycle with a Unicode path and spaces."
 }
-$removed = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
-if ($removed.ExitCode -ne 0) { throw 'Uninstallation failed' }
+$code = Invoke-MokrewUninstall -holdImage
+if ($code -ne 0) { throw "Uninstallation failed with exit code $code" }
 Assert-MokrewRegistration $false
-if (@(Get-ChildItem -Force -LiteralPath $location).Count -ne 1) { throw 'Uninstall left staging files behind' }
-if ((Get-Content -LiteralPath $note) -ne 'preserve') { throw 'Uninstallation changed an unrelated file' }
 Write-Host 'Verified removal of Mokrew files, CLI entries, shortcut and file associations. Unrelated files were kept.'

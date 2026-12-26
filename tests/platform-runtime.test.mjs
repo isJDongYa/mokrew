@@ -10,11 +10,11 @@
  */
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { open as processes } from '../dist/tree/node_modules/@mokrew/sand.process/dist/index.js';
 import { listPdfSystemFontCandidates } from '../dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/font/pdfSystemFonts.js';
@@ -120,63 +120,145 @@ test('Windows launchers open installed entry points with Unicode paths', { skip:
   assert.equal(stdout.trim(), 'command-ok');
 });
 
-test('CLI registration follows an installer reached through a symbolic link', { skip: windows }, async t => {
+// Use the installer's PowerShell path handling with a file-backed key. The test
+// never opens the user's registry or broadcasts environment changes.
+function isolateWindowsPath(root) {
+  const preload = join(root, 'isolate-path.mjs');
+  const key = `
+    class TemporaryKey {
+      [object] GetValue([string]$name, [object]$fallback, [string]$options) {
+        if ($name -ne 'Path' -or $options -ne 'DoNotExpandEnvironmentNames') { throw 'Expected a raw PATH read' }
+        if (![IO.File]::Exists($env:MOKREW_TEST_PATH)) { return $fallback }
+        return [IO.File]::ReadAllText($env:MOKREW_TEST_PATH)
+      }
+      [string] GetValueKind([string]$name) { return 'ExpandString' }
+      [void] SetValue([string]$name, [string]$value, [string]$kind) {
+        if ($name -ne 'Path' -or $kind -ne 'ExpandString') { throw 'Expected an expandable PATH' }
+        [IO.File]::WriteAllText($env:MOKREW_TEST_PATH, $value)
+      }
+      [void] DeleteValue([string]$name) {
+        if ($name -ne 'Path') { throw 'Unexpected key' }
+        [IO.File]::Delete($env:MOKREW_TEST_PATH)
+      }
+      [void] Dispose() {}
+    }
+  `;
+  writeFileSync(preload, `
+    import assert from 'node:assert/strict';
+    import child from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { homedir } from 'node:os';
+    import { basename } from 'node:path';
+
+    assert.equal(homedir(), process.env.MOKREW_TEST_HOME);
+    const execute = child.execFileSync;
+    child.execFileSync = (program, args, options) => {
+      assert.equal(basename(program).toLowerCase(), 'powershell.exe');
+      assert.equal(args.at(-2), '-Command');
+      const [script] = args.at(-1).split('# Notify shell');
+      const open = "[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)";
+      assert.ok(script.includes(open));
+      const isolated = script.replace(open, '[TemporaryKey]::new()');
+      assert.doesNotMatch(isolated, /CurrentUser|LocalMachine|HKCU|HKLM|SetEnvironmentVariable|Add-Type/i);
+      return execute(program, [...args.slice(0, -1), ${JSON.stringify(key)} + isolated], options);
+    };
+    syncBuiltinESMExports();
+  `);
+  return ['--import', pathToFileURL(preload).href];
+}
+
+function cliFixture(t, linked = false) {
   const root = mkdtempSync(join(tmpdir(), 'mokrew-cli-registration-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = join(root, "home ' 用户");
+  const directory = join(home, '.local', 'bin');
   const bin = join(root, 'bundle');
-  const home = join(root, 'home');
+  mkdirSync(home);
   mkdirSync(bin);
-  for (const name of ['mokrew', 'mk']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  const installer = join(root, 'register.mjs');
-  symlinkSync(fileURLToPath(new URL('../scripts/cli-registration.mjs', import.meta.url)), installer);
-  const entry = join(home, '.local', 'bin', 'mk');
-  const env = { ...process.env, HOME: home, PATH: join(home, '.local', 'bin') + ':' + process.env.PATH };
-  await run(process.execPath, [installer, 'install', bin], { env, timeout: 10_000 });
-  assert.ok(existsSync(entry));
-  await run(process.execPath, [installer, 'uninstall', bin], { env, timeout: 10_000 });
-  assert.equal(existsSync(entry), false);
+  for (const name of ['mokrew', 'mk']) {
+    if (windows) writeFileSync(join(bin, name + '.cmd'), '@echo off\r\nif "%~1"=="space argument" echo command-ok\r\n');
+    else writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  }
+  let installer = fileURLToPath(new URL('../scripts/cli-registration.mjs', import.meta.url));
+  if (linked) {
+    const link = join(root, windows ? 'linked scripts' : 'register.mjs');
+    if (windows) {
+      const original = join(root, 'scripts');
+      mkdirSync(original);
+      copyFileSync(installer, join(original, basename(installer)));
+      symlinkSync(original, link, 'junction');
+    } else symlinkSync(installer, link);
+    installer = windows ? join(link, basename(installer)) : link;
+  }
+  const pathFile = join(root, 'user-path');
+  const args = windows ? isolateWindowsPath(root) : [];
+  const env = { ...process.env, HOME: home, USERPROFILE: home, ZDOTDIR: home, XDG_CONFIG_HOME: home,
+    MOKREW_TEST_HOME: home, MOKREW_TEST_PATH: pathFile };
+  const apply = (action, target = bin) => run(process.execPath, [...args, installer, action, target], {
+    env: windows ? env : { ...env, PATH: (linked || action === 'uninstall' ? directory + ':' : '') + '/bin:/usr/bin' },
+    timeout: windows ? 30_000 : 10_000,
+  });
+  return { root, home, directory, pathFile, apply };
+}
+
+test('CLI registration follows a linked installer and preserves an existing command path', async t => {
+  const { root, directory, pathFile, apply } = cliFixture(t, true);
+  const prior = [join(root, 'first'), '%USERPROFILE%\\.LOCAL\\BIN\\', join(root, 'last')].join(';');
+  if (windows) writeFileSync(pathFile, prior);
+  await apply('install');
+  const entries = ['mokrew', 'mk'].map(name => join(directory, windows ? name + '.cmd' : name));
+  for (const entry of entries) {
+    assert.ok(existsSync(entry));
+    if (windows) {
+      const { stdout } = await run(join(process.env.SystemRoot, 'System32', 'cmd.exe'),
+        ['/d', '/v:off', '/c', basename(entry), '"space argument"'],
+        { cwd: directory, windowsVerbatimArguments: true, windowsHide: true, timeout: 10_000 });
+      assert.equal(stdout.trim(), 'command-ok');
+    }
+  }
+  if (windows) assert.equal(readFileSync(pathFile, 'utf8'), prior);
+  await apply('uninstall');
+  for (const entry of entries) assert.equal(existsSync(entry), false);
+  if (windows) assert.equal(readFileSync(pathFile, 'utf8'), prior);
 });
 
-test('CLI removal cleans only its exact shell block when the last entry leaves', { skip: windows }, async t => {
-  const root = mkdtempSync(join(tmpdir(), 'mokrew-cli-cleanup-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const installer = fileURLToPath(new URL('../scripts/cli-registration.mjs', import.meta.url));
-  const home = join(root, "home ' 用户");
-  const directory = join(home, '.local/bin');
-  const bin = join(root, 'bundle');
-  const profile = join(home, ({ zsh: '.zshrc', bash: '.bashrc', fish: 'fish/conf.d/mokrew.fish' })[
+test('CLI removal cleans only its own path registration when the last entry leaves', async t => {
+  const { root, home, directory, pathFile, apply } = cliFixture(t);
+  const profile = windows ? pathFile : join(home, ({ zsh: '.zshrc', bash: '.bashrc', fish: 'fish/conf.d/mokrew.fish' })[
     basename(userInfo().shell ?? process.env.SHELL ?? 'sh')] ?? '.profile');
-  mkdirSync(join(home, 'fish/conf.d'), { recursive: true });
-  mkdirSync(bin);
-  for (const name of ['mokrew', 'mk']) writeFileSync(join(bin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  const env = { ...process.env, HOME: home, ZDOTDIR: home, XDG_CONFIG_HOME: home, PATH: '/bin:/usr/bin' };
-  const apply = (action, target = bin) => run(process.execPath, [installer, action, target], {
-    env: action === 'install' ? env : { ...env, PATH: directory + ':' + env.PATH }, timeout: 10_000,
-  });
-  const prior = '# before\nexport CUSTOM=1';
-  const after = '\n# after\n';
+  if (!windows) mkdirSync(join(home, 'fish/conf.d'), { recursive: true });
+  const prior = windows ? Array.from({ length: 60 }, (_, i) => '%USERPROFILE%\\other tools ' + i).join(';') : '# before\nexport CUSTOM=1';
+  const after = windows ? ';' + join(root, 'added later') : '\n# after\n';
+  if (windows) {
+    await apply('install');
+    assert.equal(readFileSync(profile, 'utf8'), directory);
+    await apply('uninstall');
+    assert.equal(existsSync(profile), false);
+  }
   writeFileSync(profile, prior);
   await apply('install');
   await apply('install');
   const read = () => readFileSync(profile, 'utf8');
   const installed = read();
-  assert.equal(installed.split('# Mokrew command path').length, 2);
+  if (windows) assert.equal(installed, prior + ';' + directory);
+  else assert.equal(installed.split('# Mokrew command path').length, 2);
   await apply('uninstall', join(root, 'previous'));
-  assert.ok(existsSync(join(directory, 'mk')));
+  assert.ok(existsSync(join(directory, windows ? 'mk.cmd' : 'mk')));
   assert.equal(read(), installed);
   writeFileSync(profile, installed + after);
   await apply('uninstall');
   assert.equal(read(), prior + after);
   writeFileSync(profile, prior);
   await apply('install');
-  const other = join(directory, 'my-command');
+  const other = join(directory, windows ? 'my-command.cmd' : 'my-command');
   writeFileSync(other, 'other');
   await apply('uninstall');
   assert.equal(read(), installed);
   assert.equal(readFileSync(other, 'utf8'), 'other');
   rmSync(other);
   await apply('install');
-  const modified = installed.replace('# End Mokrew', '# edited by user\n# End Mokrew');
+  const modified = windows ? prior + ';' + directory.toUpperCase()
+    : installed.replace('# End Mokrew', '# edited by user\n# End Mokrew');
   writeFileSync(profile, modified);
   await apply('uninstall');
   assert.equal(read(), modified);

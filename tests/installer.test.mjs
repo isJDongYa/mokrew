@@ -125,12 +125,20 @@ test('NSIS compiles per-installation associations, update and removal with a spa
     for (const section of [setup, removal]) {
       assert.ok(section.includes('Rename "$INSTDIR\\app" "$PreviousApp"'));
       assert.ok(section.includes('Rename "$PreviousApp" "$INSTDIR\\app"'));
-      assert.ok(section.indexOf('IfErrors 0 save_app_done') < section.indexOf('ExecWait '));
+      assert.match(section, /IfErrors 0 save_app_done[^]*ExecWait /u);
       assert.match(section, /Sleep 250\s+Goto save_app/u);
+      assert.match(section, /StrCmp \$PreviousApp "" remove_previous_done\s+StrCpy \$4 120\s+remove_previous:/u);
+      assert.match(section, /RMDir \/r "\$PreviousApp"\s+IfErrors remove_previous_retry\s+IfFileExists "\$PreviousApp" remove_previous_retry remove_previous_done/u);
+      assert.match(section, /StrCmp \$4 0 cleanup_failed[^]*Sleep 250\s+Goto remove_previous/u);
+      assert.match(section, /cleanup_failed:\s+SetErrorLevel 32\s+Abort /u);
     }
+    assert.match(setup, /IfFileExists "\$INSTDIR\\Uninstall\.exe" location_error/u);
+    assert.match(setup, /RMDir \/r "\$INSTDIR\\app"[^]*Sleep 250\s+Goto remove_partial[^]*restore_app:/u);
     assert.ok(program.indexOf('Rename "$INSTDIR\\app" "$PreviousApp"') < program.indexOf('File /r'));
     assert.ok(removal.includes('"$PreviousApp\\mokrew.exe"'));
-    assert.ok(!removal.includes('RMDir /r "$INSTDIR\\app"'));
+    assert.match(removal, /Delete "\$INSTDIR\\Uninstall\.exe"[^]*Sleep 250\s+Goto remove_uninstaller/u);
+    assert.deepEqual(removal.match(/RMDir \/r .*/gu), ['RMDir /r "$PreviousApp"']);
+    assert.ok(removal.includes('RMDir "$INSTDIR"'));
   }
 });
 

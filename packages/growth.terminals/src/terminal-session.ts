@@ -19,6 +19,7 @@ import type { PermissionMode, ToolResult } from '@mokrew/contracts/schema';
 import type { ToolContext } from '@mokrew/contracts/tool';
 import type { CapturedText, TextCapture } from '@mokrew/growth.resources/resources';
 import type { PreparedShell } from './command-policy.js';
+import { ConptyOutput } from './conpty-output.js';
 
 export type TerminalOwner = { sessionId?: string; homeWorkspaceId?: string };
 export type Presentation = 'background' | 'dock' | 'window' | 'external';
@@ -30,7 +31,7 @@ type RunStatus = 'starting' | 'running' | 'exited' | 'interrupted' | 'uncertain'
 interface Run {
   id: string; cwd: string; status: RunStatus; capture: TextCapture; tail: string; bytes: number;
   exit?: Exit; output?: CapturedText; captureError?: string; interruption?: 'cancelled' | 'timed-out';
-  permission?: PermissionMode; sentInterrupt?: boolean;
+  permission?: PermissionMode; sentInterrupt?: boolean; conpty?: ConptyOutput; heading?: string;
   timer?: NodeJS.Timeout; cancelTicket?: () => void; done: Promise<void>; complete(): void;
 }
 const maxDisplayCharacters = 240_000;
@@ -115,6 +116,7 @@ export class TerminalSession {
     const id = randomUUID();
     const { promise: done, resolve: complete } = Promise.withResolvers<void>();
     const run: Run = { id, cwd, status: 'starting', capture, tail: '', bytes: 0, done, complete, ...optionalField('permission', options.permission) };
+    run.heading = '\x1b[36m[Agent]\x1b[0m $ ' + source.replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/gu, '').replaceAll('\n', '\r\n') + '\r\n';
     this.runs.set(id, run);
     if (this.runs.size > 128) evictOldest(this.runs);
     this.job = run;
@@ -158,12 +160,13 @@ export class TerminalSession {
 
   private result(run: Run): ToolResult {
     const output = run.output;
+    const preview = run.conpty?.preview() ?? '';
     const resource = output?.resource;
     const summary = { id: this.id, number: this.location.number, runId: run.id, status: run.status, cwd: run.cwd, code: run.exit?.code ?? null,
-      signal: run.exit?.signal ?? null, bytes: output?.bytes ?? run.bytes };
+      signal: run.exit?.signal ?? null, bytes: output?.bytes ?? run.bytes + Buffer.byteLength(preview) };
     const pending = run.status === 'starting' || run.status === 'running';
     const ok = !run.captureError && (pending || run.status === 'exited' && run.exit?.code === 0);
-    const text = output?.text ?? run.tail;
+    const text = output?.text ?? (run.tail + preview).slice(-6000);
     return { ok, summary, value: summary,
       ...(!(ok) && { failure: run.status === 'interrupted' ? run.interruption ?? 'cancelled' : 'failed' }),
       text: [text, run.captureError, pending ? '命令正在执行，可按 runId 继续读取。' : undefined,
@@ -200,6 +203,7 @@ export class TerminalSession {
     if (!this.active || this.columns === cols && this.rows === rows) return;
     this.shell.pty.resize(cols, rows);
     this.display.resize(cols, rows);
+    this.job?.conpty?.resize(cols, rows);
     this.changed();
   }
   interrupt(runId?: string, reason: 'cancelled' | 'timed-out' = 'cancelled'): void {
@@ -218,7 +222,21 @@ export class TerminalSession {
     if (this.closed) return;
     this.closed = true;
     this.stop();
-    this.display.dispose();
+    this.display.write('', () => this.display.dispose());
+  }
+  async shutdown(): Promise<void> {
+    // ConPTY enumerates the attached processes asynchronously before killing
+    // them. Only the exit event confirms the shell has released its cwd.
+    const exited = this.active ? new Promise<void>(done => this.exitWaiters.add(done)) : undefined;
+    const escalate = exited && process.platform !== 'win32' ? setTimeout(() => {
+      if (this.active) this.shell.pty.kill('SIGKILL');
+    }, 1000) : undefined;
+    try {
+      this.release();
+      await exited;
+      // An exit frame may already have queued the last xterm write.
+      await Promise.all([...this.runs.values()].map(run => run.done));
+    } finally { clearTimeout(escalate) }
   }
 
   private consume(value: string): void {
@@ -255,6 +273,11 @@ export class TerminalSession {
     if (!this.closed) this.display.write(text);
     const run = this.job;
     if (run?.status !== 'running') return;
+    if (run.conpty) run.conpty.write(text);
+    else this.save(run, text);
+  }
+  private save(run: Run, text: string): void {
+    if (!text) return;
     const bytes = Buffer.from(text);
     run.bytes += bytes.length;
     run.tail = (run.tail + text).slice(-6000);
@@ -282,27 +305,45 @@ export class TerminalSession {
     const [action, id, code, signal] = value.split(';');
     const run = this.job;
     if (!run || run.id !== id) return;
-    if (action === 'start') {
+    if (action === 'start' && run.status === 'starting') {
       clearTimeout(run.timer);
+      if (process.platform === 'win32' && !this.closed) {
+        run.conpty = new ConptyOutput(this.display, text => this.save(run, text));
+      }
+      // ConPTY may deliver OSC before earlier painted cells. Render our own
+      // heading at this boundary, outside both the PTY and the job capture.
+      if (run.heading) this.output(run.heading);
+      delete run.heading;
       run.status = 'running';
       if (run.interruption) this.shell.pty.write('\x03');
     } else if (action === 'exit' && run.status === 'running') {
       run.exit = { code: code && /^[+-]?\d+$/u.test(code) ? Number(code) : null, signal: signal || null };
-      const interrupted = run.interruption || signal === 'SIGINT' || run.sentInterrupt && run.exit.code === 130;
+      // Windows reports STATUS_CONTROL_C_EXIT as a 32-bit process exit code.
+      // Preserve the actual code and don't treat a Ctrl+C handled by the app
+      // (for instance a raw-mode keystroke) as an interrupted command.
+      const result = run.exit.code;
+      const interrupted = run.interruption || signal === 'SIGINT' || run.sentInterrupt
+        && result !== null && (result === 130 || (result >>> 0) === 0xc000013a);
       this.finish(run, interrupted ? 'interrupted' : 'exited');
     }
   }
   private finish(run: Run, status: RunStatus): void {
     clearTimeout(run.timer);
+    if (this.job === run) this.job = undefined;
+    try { run.cancelTicket?.() }
+    catch (error) { run.captureError ??= '终端任务清理失败。' + String(error) }
+    if (run.conpty) run.conpty.finish(() => this.complete(run, status));
+    else this.complete(run, status);
+  }
+  private complete(run: Run, status: RunStatus): void {
+    delete run.conpty;
     run.status = status;
     try {
-      run.cancelTicket?.();
       if (!run.captureError) run.output = run.capture.finish();
     } catch (error) {
       run.captureError ??= '终端输出保存失败。' + String(error);
     } finally {
       if (run.captureError) { try { run.capture.discard() } catch { /* Keep the original output error. */ } }
-      if (this.job === run) this.job = undefined;
       run.complete();
     }
   }

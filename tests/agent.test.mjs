@@ -11,8 +11,8 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { EventEmitter, once } from 'node:events';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir, release as kernelRelease, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -32,7 +32,11 @@ import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup
 import { connectLocal, Host, storagePaths } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 
 const run = promisify(execFile);
-const wait = () => AbortSignal.timeout(8000);
+const windows = process.platform === 'win32';
+// The first turn probes installed programs before the fake provider receives
+// anything. On Windows this includes starting PowerShell and Node helpers.
+const turnTimeout = windows ? 30_000 : 8_000;
+const wait = () => AbortSignal.timeout(turnTimeout);
 const defaultWorkspace = mkdtempSync(join(tmpdir(), 'mokrew-agent-workspace-'));
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = defaultWorkspace;
 test.after(() => rmSync(defaultWorkspace, { recursive: true, force: true }));
@@ -52,16 +56,16 @@ const cliSequence = { timeout: 4 * 60_000 };
 
 function makeCli(env) {
   const launcher = 'dist/tree/cli.js';
-  const options = { env, timeout: 18_000 };
+  const options = { env, timeout: windows ? terminalStartupTimeout : 18_000 };
   const command = (...args) => run(process.execPath, [launcher, ...args, '--json'], options).then(({ stdout }) => JSON.parse(stdout));
   const start = (...args) => {
-    const child = spawn(process.execPath, [launcher, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [launcher, ...args], { ...options, stdio: 'pipe' });
     const stdout = [];
     const stderr = [];
     child.stdout.on('data', chunk => stdout.push(chunk));
     child.stderr.on('data', chunk => stderr.push(chunk));
-    const done = once(child, 'close', { signal: AbortSignal.timeout(18_000) }).then(([code]) => {
-      assert.equal(code, 0, Buffer.concat(stderr).toString());
+    const done = once(child, 'close').then(([code, signal]) => {
+      assert.equal(code, 0, Buffer.concat(stderr).toString() || 'CLI closed with ' + (signal ?? code));
       return Buffer.concat(stdout).toString();
     });
     return { child, done };
@@ -76,19 +80,23 @@ function makeCli(env) {
 
 function startTerminal(env, ...args) {
   const child = spawnTerminal(process.execPath, ['dist/tree/cli.js', ...args], { env, name: 'xterm-256color', cols: 110, rows: 24 });
+  const changes = new EventEmitter();
   let output = '';
   let exited = false;
-  child.onData(chunk => { output += chunk });
-  const done = new Promise(resolve => child.onExit(result => { exited = true; resolve(result) }));
+  let ready = false;
+  child.onData(chunk => { output += chunk; changes.emit('change') });
+  const done = new Promise(resolve => child.onExit(result => { exited = true; changes.emit('change'); resolve(result) }));
   return {
     child, done, output: () => output,
     close() { if (!exited) child.kill() },
     async visible(text) {
-      const signal = AbortSignal.timeout(output ? 10_000 : terminalStartupTimeout);
+      // ConPTY can emit control codes before the first interactive prompt.
+      const signal = AbortSignal.timeout(ready ? 10_000 : terminalStartupTimeout);
       while (!output.includes(text)) {
         assert.equal(exited, false, output);
-        await delay(30, undefined, { signal });
+        await once(changes, 'change', { signal });
       }
+      ready = true;
     },
   };
 }
@@ -353,7 +361,7 @@ test('a goal verifies each main turn in a hidden read-only session and continues
   await choose(runtime, url);
   const session = await runtime.dispatch('session.new', { name: 'Goal fixture', workspace: workspace.id, permissionMode: 'full' });
   await runtime.dispatch('message.send', { session: session.id, directive: 'goal', text: 'Write goal-proof.txt with READY' });
-  await Promise.race([checkStarted.promise, delay(8000).then(() => { throw new Error('The checker did not start') })]);
+  await Promise.race([checkStarted.promise, delay(turnTimeout, undefined, { ref: false }).then(() => assert.fail('The checker did not start'))]);
   const verifying = await runtime.dispatch('session.show', { id: session.id });
   assert.equal(verifying.activeTurnId, undefined);
   assert.equal(verifying.goal.checkingTurnId, verifying.turns[0].id);
@@ -1492,7 +1500,7 @@ test('directory system prompts retain their ID when moved and existing chats ren
     if (prompts.length === 1) {
       began.resolve();
       await release.promise;
-      return called('terminal_run', { command: 'pwd' });
+      return called('terminal_run', { command: windows ? 'cd' : 'pwd' });
     }
     return text('Completed');
   });
@@ -2544,13 +2552,18 @@ test('standalone CLI saves input, detaches from a live reply and waits again', c
     assert.equal((await cli.command('session', 'status')).running, true);
 
     const waiting = startTerminal(env, 'ss', 'wait');
+    const screen = tuiScreen(waiting.child, 110, 24);
     try {
       await waiting.visible('退出等待');
       proceed.resolve();
+      // ConPTY can erase the rest of the old status line after the reply.
+      // Check the rendered lines, including the time, in either redraw order.
+      const completed = /^已收到\n结束于 (?:\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}$/u;
+      await screen.wait(value => completed.test(value.trim()), 'reply after reattaching');
       assert.equal((await waiting.done).exitCode, 0);
-      assert.match(waiting.output(), /已收到\r?\n/u);
-      if (process.platform !== 'win32') assert.match(waiting.output(), /\r\x1b\[2K已收到/u);
-    } finally { waiting.close() }
+      assert.match(screen.text().trim(), completed);
+      if (!windows) assert.match(waiting.output(), /\r\x1b\[2K已收到/u);
+    } finally { screen.dispose(); waiting.close() }
 
     const content = await cli.command('ss', 'ct');
     assert.equal(content[0].input, '来自标准输入\n第二行');
@@ -2615,7 +2628,7 @@ test('read-only and full sessions expose different tools and return paired resul
     const input = userText(last.content);
     if (input === 'write') return called('file_write', { path: 'effect.txt', mode: 'create', content: 'workspace effect' });
     if (input === 'read') return called('file_read', { path: 'source.txt' });
-    if (input === 'shell') return called('terminal_run', { command: 'printf altered > prohibited.txt' });
+    if (input === 'shell') return called('terminal_run', { command: 'echo altered > prohibited.txt' });
     return text('edited');
   });
   await choose(runtime, url);
@@ -3413,7 +3426,7 @@ test('global MCP registrations retain revisions, launch approval and working dir
   } finally { await restored.close() }
 });
 
-test('MCP uses a local OAuth callback and sends an explicit form response through the active tool call', { timeout: 90_000 }, async t => {
+test('MCP uses a local OAuth callback and sends an explicit form response through the active tool call', cliSequence, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-mcp-oauth-'));
   const host = await Host.open(join(folder, 'data'));
   const { runtime } = host;
@@ -3765,15 +3778,17 @@ test('Growth modules installed from the inbox use the same declarations, can cal
 });
 
 test('program registrations and scoped defaults survive restarts and select compatible programs',
-  { skip: process.platform === 'win32' }, async t => {
+  async t => {
     const { runtime, folder } = runtimeFixture(t);
     const workspace = await runtime.dispatch('workspace.add', { path: folder });
     const session = await runtime.dispatch('session.new', { name: 'Environment fixture', workspace: workspace.id });
     const alias = name => {
       const bin = join(folder, name);
       mkdirSync(bin);
-      const executable = join(bin, 'node');
-      symlinkSync(process.execPath, executable);
+      const executable = join(bin, windows ? 'node.exe' : 'node');
+      // File symlinks require extra privileges on Windows.
+      if (windows) copyFileSync(process.execPath, executable);
+      else symlinkSync(process.execPath, executable);
       return executable;
     };
     const first = alias('node-a');
@@ -3785,7 +3800,7 @@ test('program registrations and scoped defaults survive restarts and select comp
     const group = (report, kind) => report.groups.find(item => item.kind === kind);
     await assert.rejects(change('default', 'chrome', null), /整个运行端/);
     await assert.rejects(change('register', 'node', join(folder, 'missing')), /路径不可用/);
-    await change('default', 'shell', '/bin/sh');
+    await change('default', 'shell', windows ? join(process.env.SystemRoot, 'System32', 'cmd.exe') : '/bin/sh');
     const registered = await change('register', 'node', first);
     assert.equal(group(registered, 'node').preference, undefined);
     assert.equal(group(registered, 'node').programs.find(item => item.path === first).registered, true);
@@ -3798,18 +3813,17 @@ test('program registrations and scoped defaults survive restarts and select comp
     assert.equal(group(secondReport, 'node').programs.find(item => item.path === first).active, 1);
     await assert.rejects(change('default', 'node', first, firstReport.revision), /清单已更新/);
 
-    const request = { name: 'terminal_run', session: session.id, input: { command: 'command -v node' } };
+    const locate = windows ? 'node -p "process.execPath"' : 'command -v node';
+    const request = { name: 'terminal_run', session: session.id, input: { command: locate } };
     const execution = await runtime.dispatch('tool.invoke', request);
     assert.equal(execution.value.stdout.trim(), second);
-    await runtime.dispatch('terminal.write', { id: terminal.id, session: session.id, input: 'command -v node; exit 0\r' });
-    const terminalExit = AbortSignal.timeout(8_000);
-    let finished;
-    do {
-      terminalExit.throwIfAborted();
-      finished = await runtime.dispatch('terminal.read', { id: terminal.id, session: session.id });
-      if (finished.active) await new Promise(resolve => setTimeout(resolve, 30));
-    } while (finished.active);
-    assert.ok(finished.data.includes(first), 'the previous terminal kept its original PATH');
+    const target = { id: terminal.id, session: session.id };
+    const read = () => runtime.dispatch('terminal.read', target);
+    await eventually(async () => (await read()).status === 'idle');
+    // Capture the full path before the PTY wraps long lines or adds cursor movements.
+    await runtime.dispatch('terminal.write', { ...target, input: locate + ' > node-path.txt && exit 0\r' });
+    await eventually(async () => !(await read()).active);
+    assert.equal(readFileSync(join(folder, 'node-path.txt'), 'utf8').trim(), first, 'the previous terminal kept its original PATH');
     assert.equal(group(await runtime.dispatch('environment.list', scope), 'node').programs.find(item => item.path === first).active, 0);
     assert.equal(group(await runtime.dispatch('environment.list'), 'node').preference, undefined);
 
@@ -3834,9 +3848,11 @@ test('program registrations and scoped defaults survive restarts and select comp
       assert.equal(node.preference.path, first);
       assert.ok(node.programs.some(item => item.path === first && item.registered));
       assert.deepEqual(group(await restored.dispatch('environment.list', scope), 'node').preference, { path: first, scope: 'runtime' });
-      const olderNode = join(folder, 'older-node');
-      writeFileSync(olderNode, '#!/bin/sh\n[ "$1" = "--version" ] && echo v24.0.0\n', { mode: 0o700 });
-      await restored.dispatch('environment.register', { kind: 'node', path: olderNode });
+      const olderNode = join(folder, windows ? 'older-node.cmd' : 'older-node');
+      writeFileSync(olderNode, windows ? '@echo off\r\nif "%~1"=="--version" echo v24.0.0\r\n'
+        : '#!/bin/sh\n[ "$1" = "--version" ] && echo v24.0.0\n', { mode: 0o700 });
+      const older = await restored.dispatch('environment.register', { kind: 'node', path: olderNode });
+      assert.equal(group(older, 'node').programs.find(item => item.path === olderNode).version, '24.0.0');
       await restored.dispatch('environment.default', { kind: 'node', path: olderNode });
       if (Number(process.versions.node.split('.')[0]) >= 26) {
         const environment = restored.tree.startById('mokrew.environment');
@@ -4187,7 +4203,7 @@ test('explicit user file and terminal operations run directly without Agent appr
   await assert.rejects(runtime.dispatch('grant.list'), /未知操作/u);
 
   const term = { name: 'terminal_run', workspace: workspace.id,
-    input: { command: "printf 'output'; printf 'diagnostic' >&2; exit 7" } };
+    input: { command: `node -e "process.stdout.write('output'); process.stderr.write('diagnostic'); process.exitCode = 7"` } };
   const report = await runtime.dispatch('tool.invoke', term);
   assert.equal(report.value.code, 7);
   assert.equal(report.value.stdout, 'output');
@@ -4294,11 +4310,8 @@ test('large command stdout and stderr are retained before a failing result is re
     '  process.exitCode = 7;',
     '}',
   ].join('\n'));
-  const node = process.execPath;
-  const windows = process.platform === 'win32';
-  const command = windows ? '& "' + node + '" output.mjs' : "'" + node.replaceAll("'", "'\\''") + "' output.mjs";
   const runCommand = (args = '') => runtime.dispatch('tool.invoke', { workspace: workspace.id, name: 'terminal_run',
-    input: { command: command + args + (windows ? '; exit $LASTEXITCODE' : '') } });
+    input: { command: 'node output.mjs' + args } });
   const report = await runCommand();
   assert.equal(report.ok, false);
   assert.equal(report.value.code, 7);
@@ -4330,8 +4343,7 @@ test('large command stdout and stderr are retained before a failing result is re
 
 test('standalone CLI cites a local image by path and can reuse an image observation', async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-image-'));
-  const { writeFileSync } = await import('node:fs');
-  const source = join(folder, 'illustration.png');
+  const source = join(folder, '示例 illustration.png');
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMZkAAAAASUVORK5CYII=';
   writeFileSync(source, Buffer.from(png, 'base64'));
   let observation;
@@ -4339,12 +4351,16 @@ test('standalone CLI cites a local image by path and can reuse an image observat
     const parts = request.messages.at(-1).content;
     if (typeof parts === 'string') {
       assert.ok(!JSON.stringify(request.messages).includes(png));
+      const block = /^\[REFERENCES\]\n([^\n]+)\n/mu.exec(parts);
+      assert.ok(block, 'the user message contains a reference');
+      const reference = JSON.parse(block[1]);
       if (observation) {
-        assert.ok(parts.includes(observation));
-        return called('image_view', { resource: observation });
+        assert.equal(reference.kind, 'resource');
+        assert.equal(reference.id, observation);
+        return called('image_view', { resource: reference.id });
       }
-      assert.ok(parts.includes(realpathSync(source)));
-      return called('image_view', { path: realpathSync(source) });
+      assert.equal(reference.path, realpathSync(source));
+      return called('image_view', { path: reference.path });
     }
     assert.equal(parts[1].image_url.url, 'data:image/png;base64,' + png);
     return text('image attached');
@@ -4370,7 +4386,7 @@ test('standalone CLI cites a local image by path and can reuse an image observat
   assert.ok(readFileSync(detail.resources[0].path).equals(Buffer.from(png, 'base64')));
 });
 
-test('start and stop manage one background service with a reusable Web address', { timeout: 45_000 }, async () => {
+test('start and stop manage one background service with a reusable Web address', cliSequence, async () => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-service-'));
   const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '',
     MOKREW_TEST_RUNTIME_LOCK_PORT: await runtimeLockPort() };
@@ -4492,9 +4508,24 @@ test('media generation routes only explicit prompts, returns one resource and sk
   assert.deepEqual(turn.steps[0].tools[0].result.resources, [block.resource]);
 });
 
+// Use the same overrides as MediaDecoder so a provisioned Windows build does
+// not need to modify PATH. A broken configured binary must fail the test.
+async function mediaTools(t) {
+  for (const name of ['ffmpeg', 'ffprobe']) {
+    const configured = process.env['MOKREW_' + name.toUpperCase()];
+    try { await run(configured || name, ['-version']) }
+    catch (error) {
+      if (configured || error.code !== 'ENOENT') throw error;
+      t.skip(name + ' required');
+      return;
+    }
+  }
+  return process.env.MOKREW_FFMPEG || 'ffmpeg';
+}
+
 test('media tools preserve sample boundaries, presentation frames and native clip scope', async t => {
-  try { await run('ffmpeg', ['-version']); await run('ffprobe', ['-version']) }
-  catch { t.skip('FFmpeg and ffprobe required'); return }
+  const ffmpeg = await mediaTools(t);
+  if (!ffmpeg) return;
   const { folder, invoke, send, requests, bytes } = await mediaFixture(t, (_, n) => n === 1 ?
     called('audio_listen', { path: 'impulses.wav', unit: 'sample', start: 48000, end: 52800, channel: 0 }) : text('heard'),
   { audioInput: true, videoInput: true, videoAudio: true });
@@ -4503,7 +4534,7 @@ test('media tools preserve sample boundaries, presentation frames and native cli
     raw.writeInt16LE(16384, rate * 4);
     raw.writeInt16LE(-8192, rate * 4 + 2);
     writeFileSync(join(folder, 'pcm'), raw);
-    await run('ffmpeg', ['-v', 'error', '-y', '-ar', String(rate), '-ac', '2', '-f', 's16le', '-i', 'pcm', 'impulses.wav'], { cwd: folder });
+    await run(ffmpeg, ['-v', 'error', '-y', '-ar', String(rate), '-ac', '2', '-f', 's16le', '-i', 'pcm', 'impulses.wav'], { cwd: folder });
     const path = 'impulses.wav';
     const single = await invoke('audio_listen', { path, sample: rate });
     assert.deepEqual(single.value.data[0].values, [.5, -.25]);
@@ -4527,7 +4558,7 @@ test('media tools preserve sample boundaries, presentation frames and native cli
   assert.equal(wav.length, 44 + 4800 * 2);
   assert.equal(wav.readInt16LE(44), 16384);
   const path = 'flash.mp4';
-  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=64x36:r=10:d=1', '-i', 'impulses.wav',
+  await run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=64x36:r=10:d=1', '-i', 'impulses.wav',
     '-vf', "drawbox=color=white:t=fill:enable='eq(n,4)',setpts='if(gte(N,5),PTS+2,PTS)'", '-fps_mode', 'vfr',
     '-c:v', 'libx264', '-bf', '2', '-c:a', 'aac', path], { cwd: folder });
   const info = await invoke('media_inspect', { path, index: true });
@@ -4595,11 +4626,11 @@ test('media dedicated selection only routes explicit generation, never a private
 });
 
 test('media input honors capability and byte limits, leaves numeric evidence and denies another session', async t => {
-  try { await run('ffmpeg', ['-version']); await run('ffprobe', ['-version']) }
-  catch { t.skip('FFmpeg and ffprobe required'); return }
+  const ffmpeg = await mediaTools(t);
+  if (!ffmpeg) return;
   const { requests, runtime, folder, send, invoke, id } = await mediaFixture(t, (_, n) =>
     n % 2 === 1 ? called('audio_listen', { path: 'tone.wav', duration: .05 }) : text('ok'));
-  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=1500:sample_rate=48000:duration=1', 'tone.wav'], { cwd: folder });
+  await run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=1500:sample_rate=48000:duration=1', 'tone.wav'], { cwd: folder });
   const turn = await send('listen');
   assert.match(requests[1].messages.at(-1).content, /未发送/);
   assert.doesNotMatch(JSON.stringify(requests[1].messages), /input_audio/);

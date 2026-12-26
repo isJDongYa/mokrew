@@ -31,10 +31,16 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4608
         id: compiled
-      - run: node --test tests/terminal-output.test.mjs tests/package-publication.test.mjs
-        timeout-minutes: 2
-      - run: node --test tests/onboarding.test.mjs
-        if: "!cancelled() && steps.compiled.outcome == 'success'"
+      - name: Prepare Windows test and installer tools
+        run: |
+          choco install nsis ripgrep ffmpeg --yes --no-progress
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $makensis = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+          if (-not (Test-Path $makensis)) { throw 'NSIS was not installed' }
+          "MOKREW_MAKENSIS=$makensis" >> $env:GITHUB_ENV
+      - name: Run the Windows test suites
+        shell: pwsh
+        run: ./scripts/test-windows.ps1
       - run: node scripts/package.mjs --isolated dist/desktop-check
         if: "!cancelled() && steps.compiled.outcome == 'success'"
         id: isolated
@@ -47,9 +53,6 @@ jobs:
           MOKREW_TEST_RUNNER: ${{ runner.environment }}
         shell: pwsh
         run: |
-          choco install nsis --yes --no-progress
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:MOKREW_MAKENSIS = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
           node scripts/package.mjs --release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/check-windows-installer.ps1

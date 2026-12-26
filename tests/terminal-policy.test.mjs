@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { shellLaunch } from '../dist/tree/node_modules/@mokrew/sand.process/dist/programs.js';
 import { openShellTerminal } from '../dist/tree/node_modules/@mokrew/sand.process/dist/shell-terminal.js';
 import { approvalTargetLabel } from '../dist/tree/node_modules/@mokrew/contracts/dist/schema.js';
 import { checkTerminalCommand } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/command-policy.js';
@@ -22,8 +23,11 @@ import { parseCmd } from '../dist/tree/node_modules/@mokrew/growth.terminals/dis
 import { checkNativeShell } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/native-shell-policy.js';
 import { checkedGit, checkReadCommand } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/read-commands.js';
 import { TerminalSession } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/terminal-session.js';
+import { windowsGitRoots } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/windows-git.js';
 
 const posix = process.platform !== 'win32';
+const cmd = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe');
+const defaultShell = posix ? '/bin/sh' : cmd;
 const shells = posix ? ['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/dash'].filter(path => fs.existsSync(path)) : [];
 const locale = process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8';
 const environment = { PATH: process.env.PATH, LANG: locale, LC_CTYPE: locale, TZ: 'UTC' };
@@ -169,15 +173,21 @@ function fixture(t) {
   return dir;
 }
 
+function launchFor(path, command, env = environment) {
+  if (path === cmd) return shellLaunch({ path, shell: 'cmd' }, undefined, command);
+  return { path, args: [...flags(path), '-c', command], env };
+}
+
 function plan(cwd, path, source, permissionMode = 'read-only', env = environment) {
   const context = { callId: 'check', signal: new AbortController().signal, session: { permissionMode } };
-  const forCommand = command => ({ path, args: [...flags(path), '-c', command], env });
-  const prepared = { shell: { path, shell: 'posix' }, launch: forCommand(source), forCommand };
+  const forCommand = command => launchFor(path, command, env);
+  const prepared = { shell: { path, shell: path === cmd ? 'cmd' : 'posix' }, launch: forCommand(source), forCommand };
   return checkTerminalCommand(fs, {}, probe, context, prepared, source, cwd, cwd, {});
 }
 
-function execute(cwd, path, args, env) {
-  const result = spawnSync(path, args, { cwd, env, encoding: 'utf8', timeout: 5000 });
+function execute(cwd, { path, args, env, windowsVerbatimArguments }) {
+  const result = spawnSync(path, args, { cwd, env, encoding: 'utf8', timeout: posix ? 5000 : 15000,
+    windowsVerbatimArguments, argv0: windowsVerbatimArguments ? '"' + path + '"' : undefined });
   assert.ifError(result.error);
   assert.equal(result.signal, null);
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -187,9 +197,12 @@ async function compare(cwd, path, source, env = environment) {
   const { readOnly, approvals, launch } = await plan(cwd, path, source, 'read-only', env);
   assert.equal(readOnly, true, source);
   assert.equal(approvals, undefined);
-  assert.equal(launch.path, path);
-  const expected = execute(cwd, path, [...flags(path), '-c', source], env);
-  const actual = execute(cwd, launch.path, launch.args, launch.env);
+  if (path === cmd && source.startsWith('git ')) {
+    const trusted = windowsGitRoots().map(root => join(root, 'cmd', 'git.exe')).find(candidate => fs.existsSync(candidate));
+    assert.equal(launch.path, trusted, source);
+  } else assert.equal(launch.path, path);
+  const expected = execute(cwd, launchFor(path, source, env));
+  const actual = execute(cwd, launch);
   assert.deepEqual(actual, expected, path + ' ' + source + '\n' + JSON.stringify({ actual, expected }));
   return actual;
 }
@@ -287,20 +300,20 @@ test('option arity is command-specific, including optional Git revisions and pat
   assert.doesNotThrow(() => checkReadCommand('sort', words('--', '-o')));
 });
 
-test('real Git list queries preserve refs, output and the selected Git version', { skip: !posix }, async t => {
+test('real Git list queries preserve refs, output and the selected Git version', async t => {
   const dir = fixture(t);
   const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'pipe', encoding: 'utf8' });
   git('init', '-q', '-b', 'query-fixture');
   git('add', 'notes 1.txt');
-  git('-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+  git('-c', 'core.hooksPath=' + (posix ? '/dev/null' : 'NUL'), '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
     '-c', 'commit.gpgsign=false', 'commit', '-qm', 'test query');
   const refs = git('show-ref');
   const index = fs.readFileSync(join(dir, '.git', 'index'));
   for (const query of ['--version', 'branch --merged', 'branch --no-merged HEAD', 'branch --contains',
     'branch --sort -committerdate', 'branch --sort=-committerdate', 'branch --list "query-*"',
-    'for-each-ref --sort -committerdate --format="%(refname:short)" refs/heads',
+    posix ? 'for-each-ref --sort -committerdate --format="%(refname:short)" refs/heads' : 'for-each-ref --sort -committerdate refs/heads',
     'tag --merged', 'grep -ne "-x" -- "notes 1.txt"']) {
-    const result = await compare(dir, '/bin/sh', 'git ' + query);
+    const result = await compare(dir, defaultShell, 'git ' + query);
     assert.equal(result.code, 0, query);
   }
   if (shells.includes('/bin/zsh')) {
@@ -312,17 +325,43 @@ test('real Git list queries preserve refs, output and the selected Git version',
   assert.deepEqual(fs.readFileSync(join(dir, '.git', 'index')), index);
 });
 
-test('ripgrep queries agree with the original arguments and exit status', { skip: !posix }, async t => {
+test('ripgrep queries agree with the original arguments and exit status', async t => {
   if (spawnSync('rg', ['--version']).status !== 0) return t.skip('no local ripgrep');
   const dir = fixture(t);
-  for (const query of ['--version', '--type-list', '--no-messages missing ./', '-ne "-x" "notes 1.txt"',
-    '--regexp=-x "notes 1.txt"', '--regexp "-x" "notes 1.txt"']) await compare(dir, '/bin/sh', 'rg ' + query);
+  for (const [query, args, status] of [
+    ['--version', ['--version'], 0],
+    ['--type-list', ['--type-list'], 0],
+    ['--no-messages missing ./', ['--no-messages', 'missing', './'], 1],
+    ['-ne "-x" "notes 1.txt"', ['-ne', '-x', 'notes 1.txt'], 0],
+    ['--regexp=-x "notes 1.txt"', ['--regexp=-x', 'notes 1.txt'], 0],
+    ['--regexp "-x" "notes 1.txt"', ['--regexp', '-x', 'notes 1.txt'], 0],
+  ]) {
+    const source = 'rg ' + query;
+    if (posix) {
+      assert.equal((await compare(dir, defaultShell, source)).code, status);
+      continue;
+    }
+    // A PATH installation of rg is not a trusted System32 utility. Only execute the approved launch.
+    const parsed = parseCmd(source);
+    assert.equal(parsed.singleCommand, true);
+    assert.deepEqual(parsed.calls[0].words, ['rg', ...args]);
+    checkReadCommand('rg', words(...args));
+    await assert.rejects(plan(dir, cmd, source), /程序 rg 未确认为只读/u);
+    const request = await plan(dir, cmd, source, 'approval');
+    assert.equal(request.readOnly, false);
+    assert.equal(request.approvals[0].diagnostic.kind, 'unsupported');
+    assert.equal(request.approvals[0].label, [cmd, dir, source].join('\n'));
+    assert.deepEqual(request.launch.args, launchFor(cmd, source).args);
+    const actual = execute(dir, request.launch);
+    assert.deepEqual(actual, execute(dir, { path: 'rg', args, env: request.launch.env }), source);
+    assert.equal(actual.code, status, source);
+  }
 });
 
-test('read-only and approval modes explain the same failure without altering the original command', { skip: !posix }, async t => {
+test('read-only and approval modes explain the same failure without altering the original command', async t => {
   const dir = fixture(t);
-  const prefix = 'echo "中文示例第一行 🌏"\n';
-  const checks = [
+  const prefix = 'echo "中文示例第一行 🌏"' + (posix ? '\n' : '\r\n');
+  const checks = posix ? [
     ['"$cmd"\npwd\npwd', 'risk', /动态指定/u],
     ['echo "unclosed', 'syntax', /解析/u],
     ['cat <<BAD\n$HOME\nBAD', 'dynamic', /Here-document/u],
@@ -345,23 +384,42 @@ test('read-only and approval modes explain the same failure without altering the
     ['if true; then f=next; fi', 'dynamic', /赋值/u],
     ['name="a b"; cat $name', 'dynamic', /双引号/u],
     ['echo {a,"b"}', 'dynamic', /花括号/u],
+  ] : [
+    ['echo %CD%', 'dynamic', /变量展开/u],
+    ['git for-each-ref --format="%(refname:short)" refs/heads', 'dynamic', /变量展开/u],
+    ['type "unclosed', 'syntax', /引号未闭合/u],
+    ['dir |', 'syntax', /连接符/u],
+    ['dir &&', 'syntax', /连接符/u],
+    ['type "notes 1.txt" >', 'syntax', /重定向缺少目标/u],
+    ['type "notes 1.txt" >> out.txt', 'write', /重定向到 out\.txt/u],
+    ['echo x > out.txt', 'write', /重定向到 out\.txt/u],
+    ['git diff --output=out.txt', 'write', /--output/u],
+    ['git add out.txt', 'write', /修改仓库/u],
+    ['copy "notes 1.txt" out.txt', 'write', /修改文件/u],
+    ['if exist "notes 1.txt" type "notes 1.txt"', 'unsupported', /控制语句/u],
+    ['(dir && ver)', 'unsupported', /命令块/u],
+    ['echo ^& literal', 'unsupported', /转义或续行/u],
+    ['findstr alpha < "notes 1.txt"', 'unsupported', /输入重定向/u],
+    ['del /f "notes 1.txt"', 'risk', /递归或强制删除/u],
   ];
   for (const [tail, kind, reason] of checks) {
     const source = prefix + tail;
-    const request = await plan(dir, '/bin/sh', source, 'approval');
+    const request = await plan(dir, defaultShell, source, 'approval');
     const target = request.approvals?.[0];
     assert.equal(request.readOnly, false, source);
-    assert.equal(request.launch.args.at(-1), source);
-    assert.equal(target.label, dir + '\n' + source);
+    assert.deepEqual(request.launch.args, launchFor(defaultShell, source).args);
+    assert.equal(target.label, (posix ? '' : cmd + '\n') + dir + '\n' + source);
     assert.equal(target.diagnostic.kind, kind, source);
     assert.equal(target.diagnostic.line, 2, source);
     assert.match(target.diagnostic.message, reason, source);
     assert.match(approvalTargetLabel(target), /^第 2 行/u);
-    await assert.rejects(plan(dir, '/bin/sh', source), error => {
+    await assert.rejects(plan(dir, defaultShell, source), error => {
       assert.ok(error.message.includes('第 2 行 ' + target.diagnostic.message), error.message);
       return true;
     });
   }
+  assert.equal(fs.existsSync(join(dir, 'out.txt')), false);
+  if (!posix) return;
   const source = 'echo "hello"';
   const continuation = prefix + 'sort -n \\\n  -o out.txt "notes 1.txt"';
   await assert.rejects(plan(dir, '/bin/sh', continuation), /第 3 行.*-o/u);
