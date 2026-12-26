@@ -1,6 +1,6 @@
 {
   "name": "@mokrew/growth.document.xlsx",
-  "version": "0.1.1",
+  "version": "0.1.0",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "Chen Jiandong",
@@ -26,14 +26,14 @@
     }
   },
   "dependencies": {
-    "@mokrew/xlsx-shared": "0.1.1",
-    "@mokrew/workbench": "0.1.1",
-    "@mokrew/contracts": "0.1.1",
-    "@mokrew/document": "0.1.1"
+    "@mokrew/xlsx-shared": "0.1.0",
+    "@mokrew/workbench": "0.1.0",
+    "@mokrew/contracts": "0.1.0",
+    "@mokrew/document": "0.1.0"
   },
   "devDependencies": {
     "fflate": "0.8.2",
-    "@mokrew/growth": "0.1.1"
+    "@mokrew/growth": "0.1.0"
   },
   "files": [
     "LICENSE",

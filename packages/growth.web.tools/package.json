@@ -1,6 +1,6 @@
 {
   "name": "@mokrew/growth.web.tools",
-  "version": "0.1.1",
+  "version": "0.1.0",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "Chen Jiandong",
@@ -13,11 +13,11 @@
   "scripts": { "build": "node ../../scripts/check-types.mjs --build-package" },
   "exports": { ".": { "types": "./src/index.ts", "default": "./dist/index.js" } },
   "dependencies": {
-    "@mokrew/contracts": "0.1.1",
+    "@mokrew/contracts": "0.1.0",
     "parse5": "8.0.1",
     "saxes": "6.0.0"
   },
-  "devDependencies": { "@mokrew/growth": "0.1.1" },
+  "devDependencies": { "@mokrew/growth": "0.1.0" },
   "files": [
     "LICENSE",
     "LICENSE.zh-CN",

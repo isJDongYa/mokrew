@@ -24,12 +24,6 @@ Compare the SHA-256 digest of the installer with the value shown for your platfo
 
 ## Release history
 
-### 0.1.1 · 2026-12-26
-
-- Fixed Windows installation and removal issues caused by locked files. Terminal output no longer includes shell prompts.
-- Share a workspace with an authorized Mokrew Go device to continue conversations and approve agent actions from your phone.
-- Sign in with your email and password on the Mokrew website and open password settings from the app.
-
 ### 0.1.0 · 2026-12-25
 
 - Initial release of the desktop app, command line and terminal workspace.
