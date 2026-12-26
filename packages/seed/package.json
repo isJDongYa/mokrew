@@ -1,6 +1,6 @@
 {
   "name": "@mokrew/seed",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "Chen Jiandong",
@@ -20,8 +20,8 @@
     }
   },
   "dependencies": {
-    "@mokrew/storage": "0.1.0",
-    "@mokrew/trait": "0.1.0"
+    "@mokrew/storage": "0.1.1",
+    "@mokrew/trait": "0.1.1"
   },
   "files": [
     "LICENSE",

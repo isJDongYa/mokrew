@@ -1,6 +1,6 @@
 {
   "name": "@mokrew/growth.root",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "Chen Jiandong",
@@ -20,8 +20,8 @@
     }
   },
   "dependencies": {
-    "@mokrew/contracts": "0.1.0",
-    "@mokrew/growth": "0.1.0"
+    "@mokrew/contracts": "0.1.1",
+    "@mokrew/growth": "0.1.1"
   },
   "files": [
     "LICENSE",

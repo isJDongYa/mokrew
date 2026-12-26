@@ -1,6 +1,6 @@
 {
   "name": "@mokrew/sand.canvas",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "author": "Chen Jiandong",
@@ -26,7 +26,7 @@
     "@napi-rs/canvas": "1.2.1"
   },
   "devDependencies": {
-    "@mokrew/soil": "0.1.0"
+    "@mokrew/soil": "0.1.1"
   },
   "files": [
     "LICENSE",
