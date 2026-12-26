@@ -28,4 +28,4 @@ For an independently published extension, follow the [distribution checklist](..
 
 ## Maintain the bilingual guide
 
-`docs/0.1.0/en/README.md` and `docs/0.1.0/zh-CN/README.md` set the chapter order. Keep paths and the order of sections within each chapter aligned across languages. Use relative Markdown links between chapters. Place English screenshots in `docs/0.1.0/assets/screenshots/en/` and Chinese screenshots in `docs/0.1.0/assets/screenshots/zh-CN/`. Check the language of the interface, conversation and file contents in each image. The website builds its navigation and articles from these two indexes and their chapters.
+`docs/0.1/en/README.md` and `docs/0.1/zh-CN/README.md` set the chapter order. Keep paths and the order of sections within each chapter aligned across languages. Use relative Markdown links between chapters. Place English screenshots in `docs/0.1/assets/screenshots/en/` and Chinese screenshots in `docs/0.1/assets/screenshots/zh-CN/`. Check the language of the interface, conversation and file contents in each image. The website builds its navigation and articles from these two indexes and their chapters.

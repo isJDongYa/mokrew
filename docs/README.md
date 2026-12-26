@@ -1,39 +1,57 @@
-# Mokrew versions
+# Mokrew releases and guides
 
-[Stable guide](https://mokrew.com/guide/stable?lang=en) · [Development guide](https://mokrew.com/guide/latest?lang=en) · [All versions](https://mokrew.com/releases?lang=en)
+[Stable guide](https://mokrew.com/guide/stable?lang=en) · [Development guide](https://mokrew.com/guide/dev?lang=en) · [All series](https://mokrew.com/releases?lang=en)
 
-Each fixed version has a directory such as [0.1.0](0.1.0/en/README.md). Keep both language indexes, Markdown chapters, examples, screenshots and release articles in that directory. The first paragraph after the title in each `release.md` becomes the short GitHub summary. The website renders the full article.
+An `X.Y` series has one guide, one release article per language and one GitHub Release. For example, [0.1](0.1/en/README.md) covers every `0.1.Z` build. The series tag `v0.1` follows its newest patch. Each build keeps its exact `vX.Y.Z` source tag and versioned installer filenames. The public downloads for each series always offer its current patch.
 
-`versions.json` selects the initial fixed guide and the development guide. Set `stable` to a numbered directory. Set `latest` to a numbered directory to share its content. When the development guide needs separate content, create `docs/latest/` with both languages and assets, then set `latest` to `"latest"`. This directory has no release article. The public stable guide follows the verified installer selected by GitHub Latest after publication.
+## Prepare a release
 
-Use **Build Mokrew** on the default branch for an explicit release. Ordinary pushes do not package the application.
+1. Run `npm run version:prepare -- 0.1.1` for a patch or `npm run version:prepare -- 0.2.0` for a new series. This updates the root and workspace versions, lockfile, component declarations, notices and guide links. A new series starts with a copy of the development guide if available, otherwise the current guide.
+2. Edit both `docs/X.Y/{en,zh-CN}/release.md` files. Keep the title `# Mokrew X.Y` and a one-paragraph summary. Under `## Release history` or `## 更新记录`, add the newest entry first with a heading such as `### 0.1.1 · 2026-12-26`. Preserve earlier entries. Update the guide and examples in the same directory.
+3. Run `npm run version:check` and `npm run license:check`, review the changes and push the commit. Use an annotated tag such as `v0.1.1` for that exact commit. Never move a published build tag. For a maintenance branch, also bring the series documentation to the default branch before release.
 
-- **release** takes an existing tag such as `v0.1.0` matching `package.json`. Prepare the bilingual articles before tagging. Keep published tags and their files fixed.
-- **development** accepts a full commit on the default branch. Leave the target empty to use the dispatch commit. One `dev` pre-release carries the current build. The build number and commit prefix appear in `mk version`.
-- **stable** takes an existing published version tag. It changes GitHub Latest without rebuilding.
+## Publish
 
-For fixed and development builds, the workflow uploads five installers and their SHA-256 checksums to GitHub Releases. GitHub adds the source links for the tag. Each installer includes its notices and component inventory.
+Ordinary pushes do not package the application. Run **Build Mokrew** on the default branch. The website maintainer can also start this workflow from the website repository.
 
-Before publishing, the workflow saves the exact source archive, five sets of notices, software bills of materials (SBOMs), audit reports and a separate checksum file in the run’s `mokrew-archive-*` artifact. Download it from Actions within 90 days for long-term retention.
+| Operation | Target | Effect |
+| --- | --- | --- |
+| `series` | `vX.Y.0` | Publish a new series. A newer series becomes stable. |
+| `patch` | `vX.Y.Z` | Replace the series downloads and append to its history. Patching an older series keeps the current stable selection. |
+| `dev` | Optional full commit on the default branch | Replace the single `dev` pre-release. Run `mk version` to check the build and commit. |
+| `stable` | `vX.Y` | Select an existing release as GitHub Latest without rebuilding. |
 
-Retry failed jobs on the original run. The workflow summary identifies the website synchronization command. Website publication verifies all five installers before switching downloads.
+The workflow records published versions in [versions.json](versions.json). The website takes its stable guide and downloads from `stable` and `series[X.Y].current`. The `dev` field holds the current development build or `null`. The development guide uses `docs/dev/` when a dev build and separate guide are available. Otherwise it shares the stable guide.
 
-# 墨伴版本管理
+Each release ships five installers and a SHA-256 checksum file. GitHub adds the source links. Each installer includes its notices and component inventory. The Actions artifact `mokrew-archive-*` keeps the build source, platform notices, SBOMs, audit reports and separate checksums for 90 days. Download it during that window for long-term retention.
 
-[稳定版指南](https://mokrew.com/guide/stable?lang=zh-CN) · [开发版指南](https://mokrew.com/guide/latest?lang=zh-CN) · [全部版本](https://mokrew.com/releases?lang=zh-CN)
+Retry failed jobs in the original run. After publication, synchronize the website from the verified release with `npm run release -- sync` in the website repository.
 
-每个固定版本独立存放中英文目录、章节、练习文件、截图和发布文章，参见 [0.1.0](0.1.0/zh-CN/README.md)。GitHub 使用两份 `release.md` 标题后的首段作为摘要，官网显示全文。
+# 墨伴发布与指南
 
-`versions.json` 中的 `stable` 指向固定版本目录。`latest` 可以指向同一个目录。需要单独维护开发版时，再创建包含两种语言和资源的 `docs/latest/`，将 `latest` 设为 `"latest"`，无需为它编写发布文章。正式发布后，官网稳定版指南与已核验的稳定版安装包同步切换。
+[稳定版指南](https://mokrew.com/guide/stable?lang=zh-CN) · [开发版指南](https://mokrew.com/guide/dev?lang=zh-CN) · [所有系列](https://mokrew.com/releases?lang=zh-CN)
 
-在默认分支手动运行 **Build Mokrew**。普通推送不会打包。
+每个 `X.Y` 系列共用一套指南、一篇双语发布说明和一个 GitHub Release。例如，[0.1](0.1/zh-CN/README.md) 涵盖全部 `0.1.Z` 版本。系列标签 `v0.1` 跟随最新补丁。每次构建都保留独立的 `vX.Y.Z` 源码标签，安装包文件名也包含完整版本号。每个系列只公开当前补丁的下载。
 
-- **release** 使用已存在且匹配 `package.json` 的版本标签，例如 `v0.1.0`。创建标签前写好双语发布文章。正式发布后保留原标签和原文件。
-- **development** 可以填写默认分支上的完整提交哈希，留空时使用启动工作流时的提交。所有开发构建共用一个 `dev` 预发布。运行 `mk version` 可以查看构建号和提交摘要。
-- **stable** 只接受已发布的正式版本标签，切换 GitHub Latest 时不重新构建。
+## 准备版本
 
-正式版和开发版都只向 GitHub Releases 上传五个安装包和一份 SHA-256 校验文件。GitHub 自动提供标签对应的源码下载链接。每个安装包都包含第三方声明和组件清单。
+1. 补丁运行 `npm run version:prepare -- 0.1.1`，新系列运行 `npm run version:prepare -- 0.2.0`。命令同步根包、工作区各包、依赖锁文件、组件声明、版权声明和指南链接。新系列优先复制开发版指南，未单独维护开发版时复制当前系列指南。
+2. 编辑 `docs/X.Y/{en,zh-CN}/release.md`。保留标题 `# Mokrew X.Y` 和首段摘要。在 `## 更新记录` 或 `## Release history` 下按新到旧排列补丁，标题如 `### 0.1.1 · 2026-12-26`。保留已有条目，在同一目录更新指南和示例。
+3. 运行 `npm run version:check` 和 `npm run license:check`，检查改动后提交并推送。为该提交创建带注释的完整标签，例如 `v0.1.1`。已发布的完整标签保持不变。维护旧分支时，在发布前将对应系列的文档也同步到默认分支。
 
-发布前，工作流将构建所用提交的源码包、五个平台的第三方声明包、软件物料清单（SBOM）、检查报告和独立的校验文件归入本次运行的 `mokrew-archive-*`。如需长期保存，请在 90 天内从 Actions 下载归档。
+## 发布版本
 
-失败时在原工作流中重试失败的任务。工作流摘要会给出对应的官网同步命令。官网核验五份安装包后再切换下载入口。
+普通推送不会打包。在默认分支运行 **Build Mokrew**，官网维护者也可以从官网仓库启动该工作流。
+
+| 操作 | 目标 | 结果 |
+| --- | --- | --- |
+| `series` | `vX.Y.0` | 建立新系列。系列号更高时设为稳定版。 |
+| `patch` | `vX.Y.Z` | 更新本系列的安装包和更新记录。维护旧系列时保留当前稳定版选择。 |
+| `dev` | 默认分支的完整提交哈希，可留空 | 更新唯一的 `dev` 预发布。运行 `mk version` 查看构建号和提交摘要。 |
+| `stable` | `vX.Y` | 将已发布系列设为 GitHub Latest，无需重新构建。 |
+
+工作流将发布结果写入 [versions.json](versions.json)。官网按 `stable` 和 `series[X.Y].current` 同步稳定版指南和下载。`dev` 保存当前开发构建号或 `null`。已有开发构建并单独维护 `docs/dev/` 时，开发版使用这份指南，其他情况下共用稳定版指南。
+
+每次发布提供五个安装包和一份 SHA-256 校验文件。GitHub 自动添加源码下载链接。每个安装包内含第三方声明和组件清单。工作流将构建所用源码、各平台第三方声明、软件物料清单（SBOM）、检查报告和独立校验文件保存到 Actions 的 `mokrew-archive-*`。如需长期保存，请在 90 天内下载归档。
+
+失败时在原工作流中重试失败的任务。发布成功后，在官网仓库运行 `npm run release -- sync` 核验并同步官网。

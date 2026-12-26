@@ -18,6 +18,8 @@
     "mk": "dist/cli.js"
   },
   "scripts": {
+    "version:prepare": "node scripts/prepare-version.mjs",
+    "version:check": "node scripts/prepare-version.mjs --check",
     "build": "node scripts/build-tree.mjs",
     "license:sync": "node scripts/sync-licenses.mjs",
     "license:check": "node scripts/check-licenses.mjs",

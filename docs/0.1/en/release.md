@@ -1,6 +1,6 @@
-# Mokrew 0.1.0
+# Mokrew 0.1
 
-Initial release for macOS, Windows and Linux.
+Mokrew 0.1 brings agent conversations, document editing and coding tools into one workspace on macOS, Windows and Linux.
 
 ## Choosing an installer
 
@@ -21,3 +21,10 @@ Compatibility testing for DOCX, XLSX, PPTX and PDF is ongoing. Work on a copy an
 ## Verifying the download
 
 Compare the SHA-256 digest of the installer with the value shown for your platform below. The GitHub release also includes `SHA256SUMS`. If the values differ, discard the file and download it again.
+
+## Release history
+
+### 0.1.0 · 2026-12-25
+
+- Initial release of the desktop app, command line and terminal workspace.
+- Edit DOCX, XLSX, PPTX and PDF files with an agent.

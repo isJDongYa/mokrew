@@ -41,6 +41,14 @@ function github(repo) {
       '--header', 'Accept: application/vnd.github.raw+json'),
     release: (...args) => gh('release', ...args, '--repo', repo),
     moveDev: sha => gh('api', endpoint('git/refs/tags/dev'), '--method', 'PATCH', '-f', 'sha=' + sha, '-F', 'force=true'),
+    moveSeries: (tag, sha) => {
+      requireCondition(/^v\d+\.\d+$/u.test(tag), 'Only a series tag can move');
+      gh('api', endpoint('git/refs/tags/' + tag), '--method', 'PATCH', '-f', 'sha=' + sha, '-F', 'force=true');
+    },
+    rename: (id, name) => gh('api', endpoint('releases/assets/' + id), '--method', 'PATCH', '-f', 'name=' + name),
+    putRegistry: (sha, content, branch) => gh('api', endpoint('contents/docs/versions.json'), '--method', 'PUT',
+      '-f', 'message=Record published Mokrew channels', '-f', 'branch=' + branch, '-f', 'sha=' + sha,
+      '-f', 'content=' + Buffer.from(content).toString('base64')),
     remove: id => gh('api', endpoint('releases/assets/' + id), '--method', 'DELETE'),
   };
 }
@@ -49,13 +57,64 @@ export function releaseNames(version) {
   return platforms.map(([, , , suffix]) => 'mokrew-' + version + '-' + suffix);
 }
 
-function verifyStable(release, tag) {
-  requireCondition(release?.tag_name === tag && !release.draft && !release.prerelease && fixedTag.test(tag),
-    'Only a published, fixed release can be stable');
-  const names = new Set(release.assets.filter(asset => asset.state === 'uploaded' && asset.size > 0).map(asset => asset.name));
-  for (const name of [...releaseNames(tag.slice(1)), 'SHA256SUMS']) {
+export function seriesOf(version) {
+  requireCondition(fixedTag.test('v' + version), 'Invalid release version ' + version);
+  return version.slice(0, version.lastIndexOf('.'));
+}
+
+export function releaseArticle(source, version, lang) {
+  const series = seriesOf(version);
+  const heading = lang === 'en' ? '## Release history' : '## 更新记录';
+  const article = source.replaceAll('\r\n', '\n').trim();
+  const [title, summary] = article.split(/\n\s*\n/u);
+  const parts = article.split('\n' + heading + '\n');
+  requireCondition(title === '# Mokrew ' + series && summary && !summary.startsWith('#') && parts.length === 2
+    && !/\bTODO\b/u.test(article), 'Complete the ' + lang + ' release article for ' + series);
+  const entries = parts[1].trim().split(/(?=^### )/mu);
+  let previous;
+  const history = entries.map(section => {
+    const match = section.match(/^### (\d+\.\d+\.\d+) · (\d{4}-\d\d-\d\d)\n\s*(\S[\s\S]*)$/u);
+    requireCondition(match && seriesOf(match[1]) === series && (previous ? BigInt(match[1].split('.')[2]) < previous : match[1] === version)
+      && Number.isFinite(Date.parse(match[2])) && new Date(match[2]).toISOString().startsWith(match[2]),
+    'Invalid or unordered ' + lang + ' history for ' + version);
+    previous = BigInt(match[1].split('.')[2]);
+    return match[1] + '@' + match[2];
+  });
+  requireCondition(previous === 0n, 'Missing initial release for ' + series);
+  return { summary, history: history.join(','), changes: parts[1].trim() };
+}
+
+export function seriesNotes(api, version, commit, publishedAt, docsCommit = commit, builtFrom = commit) {
+  const series = seriesOf(version);
+  const link = root + '/releases/' + series;
+  const read = lang => releaseArticle(api.content(docsCommit, 'docs/' + series + '/' + lang + '/release.md'), version, lang);
+  const en = read('en');
+  const zh = read('zh-CN');
+  requireCondition(en.history === zh.history, 'Bilingual history mismatch');
+  return [en.summary, '[Release notes and downloads](' + link + '?lang=en) · [Guide](' + root + '/guide/' + series + '?lang=en)',
+    en.changes, '<details>\n<summary>简体中文</summary>', zh.summary,
+    '[发布说明和下载](' + link + '?lang=zh-CN) · [使用指南](' + root + '/guide/' + series + '?lang=zh-CN)',
+    zh.changes, '</details>', '[v' + version + '](https://github.com/isJDongYa/mokrew/tree/v' + version + ') · ' +
+    '[Build source](https://github.com/isJDongYa/mokrew/tree/' + builtFrom + ')',
+    '<!-- mokrew-series ' + version + ' ' + commit + ' ' + publishedAt + ' ' + builtFrom + ' -->'].join('\n\n');
+}
+
+export function verifySeries(release, tag) {
+  const match = release?.body?.match(/<!-- mokrew-series (\S+) ([0-9a-f]{40}) (\S+) ([0-9a-f]{40}) -->/u);
+  requireCondition(match && release.tag_name === tag && !release.draft && !release.prerelease &&
+    tag === 'v' + seriesOf(match[1]) && Number.isFinite(Date.parse(match[3])), 'Invalid published series ' + tag);
+  const names = new Set(release.assets.filter(a => a.state === 'uploaded' && a.size > 0).map(a => a.name));
+  for (const name of [...releaseNames(match[1]), 'SHA256SUMS']) {
     requireCondition(names.has(name), 'Incomplete release, missing ' + name);
   }
+  return { version: match[1], commit: match[2], publishedAt: match[3], builtFrom: match[4] };
+}
+
+function checkSeries(api, tag) {
+  const info = verifySeries(api.get('releases/tags/' + tag), tag);
+  for (const ref of [tag, 'v' + info.version]) requireCondition(api.get('commits/refs/tags/' + ref).sha === info.commit,
+    'Tag and release disagree ' + ref);
+  return info;
 }
 
 export function developmentBuild(version, run, commit) {
@@ -65,9 +124,14 @@ export function developmentBuild(version, run, commit) {
 
 export function planRelease(env, api) {
   const { RELEASE_ACTION: action, RELEASE_TARGET: target, GITHUB_RUN_ID: run, GITHUB_SHA: head } = env;
-  const dev = action === 'development';
-  requireCondition(['release', 'development', 'stable'].includes(action), 'Unknown release operation');
-  requireCondition(dev ? !target || fullSha.test(target) : fixedTag.test(target), 'Expected a version tag or a full development commit');
+  const dev = action === 'dev';
+  requireCondition(['series', 'patch', 'dev', 'stable'].includes(action), 'Unknown release operation');
+  if (action === 'stable') {
+    requireCondition(/^v\d+\.\d+$/u.test(target), 'Expected vX.Y');
+    const { commit, version } = checkSeries(api, target);
+    return { commit, tag: target, version, targets: [] };
+  }
+  requireCondition(dev ? !target || fullSha.test(target) : fixedTag.test(target), 'Expected vX.Y.Z or a full development commit');
   const tag = dev ? 'dev' : target;
   const commit = dev ? target || head : api.get('commits/refs/tags/' + tag).sha;
   requireCondition(fullSha.test(commit) && /^\d+$/u.test(run), 'Invalid GitHub build identity');
@@ -77,13 +141,26 @@ export function planRelease(env, api) {
   }
   const { version } = JSON.parse(api.content(commit, 'package.json'));
   requireCondition(fixedTag.test('v' + version) && (dev || tag === 'v' + version), 'Tag must match package.json');
-  if (action === 'stable') {
-    verifyStable(api.get('releases/tags/' + tag), tag);
-    return { commit, tag, version, targets: [] };
-  }
+  let resuming = false;
   if (!dev) {
-    requireCondition(!api.list('releases?per_page=100').some(item => item.tag_name === tag), 'Release already exists');
-    fixedNotes(api, version, commit);
+    const series = seriesOf(version);
+    const prior = api.list('releases?per_page=100').find(item => item.tag_name === 'v' + series);
+    requireCondition(!prior || !prior.immutable, 'The series release is immutable');
+    const notes = seriesNotes(api, version, commit, 'preview');
+    if (prior) {
+      const current = checkSeries(api, prior.tag_name);
+      resuming = current.version === version && current.commit === commit;
+      requireCondition(resuming || (action === 'patch' && BigInt(version.split('.')[2]) > BigInt(current.version.split('.')[2])),
+        'A patch must advance the series');
+      const history = new Set(notes.split('\n').filter(line => line.startsWith('### ')));
+      requireCondition(notes.includes('\n### ' + current.version + ' · ') &&
+        prior.body.split(/\r?\n/u).filter(line => /^### \d+\.\d+\.\d+ · /u.test(line)).every(line => history.has(line)),
+        'Keep published versions and dates in the series history');
+    } else {
+      requireCondition(action === 'series' && version.endsWith('.0'), 'A new series starts at X.Y.0');
+    }
+    if (head !== commit) requireCondition(notes === seriesNotes(api, version, commit, 'preview', head),
+      'Sync both release articles to the default branch first');
   }
   const prefix = `mokrew-${tag}-${commit}-`;
   const artifacts = api.list('actions/artifacts?per_page=100').flatMap(page => page.artifacts)
@@ -96,18 +173,8 @@ export function planRelease(env, api) {
   const ready = new Set(artifacts.filter(item => String(item.workflow_run.id) === run).map(item => item.name));
   const targets = platforms.filter(([target]) => !ready.has(prefix + target))
     .map(([target, runner, extension, , deb_arch]) => ({ target, runner, extension, deb_arch }));
+  requireCondition(!resuming || targets.length === 0, 'Release already exists');
   return { tag, commit, version, targets, build: dev ? developmentBuild(version, run, commit) : '' };
-}
-
-function fixedNotes(api, version, commit) {
-  const link = root + '/releases/' + version;
-  const summary = lang => {
-    const article = api.content(commit, `docs/${version}/${lang}/release.md`).trim().split(/\r?\n\s*\r?\n/u);
-    requireCondition(article[0] === '# Mokrew ' + version && article[1] && !article[1].startsWith('#'), 'Missing ' + lang + ' summary');
-    return article[1];
-  };
-  return [summary('en'), '[Release notes and downloads](' + link + '?lang=en)',
-    '<details>\n<summary>简体中文</summary>', summary('zh-CN'), '[发布说明和下载](' + link + '?lang=zh-CN)', '</details>'].join('\n\n');
 }
 
 export function prepareArchive(folder, version, build = version) {
@@ -159,9 +226,9 @@ export function updateDevelopment(api, files, build, commit, now) {
   requireCondition(!prior || (prior.prerelease && !prior.draft && !prior.immutable), 'Expected a mutable dev pre-release');
   const notes = [
     `Development build · ${now} · ` + commit.slice(0, 12),
-    '[Development guide](' + root + '/guide/latest?lang=en)',
+    '[Development guide](' + root + '/guide/dev?lang=en)',
     '<details>\n<summary>简体中文</summary>', '开发版 · ' + now + ' · ' + commit.slice(0, 12),
-    '[开发版指南](' + root + '/guide/latest?lang=zh-CN)', '</details>',
+    '[开发版指南](' + root + '/guide/dev?lang=zh-CN)', '</details>',
     `<!-- mokrew-dev ${build} ${commit} ${now} -->`,
   ].join('\n\n');
   const flags = ['--title', 'Mokrew Development Build', '--prerelease', '--latest=false', '--notes', notes];
@@ -195,26 +262,113 @@ export function updateDevelopment(api, files, build, commit, now) {
   }
 }
 
+export function updatedRegistry(registry, action, version, devBuild) {
+  const next = structuredClone(registry);
+  if (action === 'dev') next.dev = devBuild;
+  else {
+    const series = seriesOf(version);
+    if (action === 'stable') {
+      requireCondition(next.series[series]?.current === version, 'Series is not registered at ' + version);
+      next.stable = series;
+    } else {
+      const prior = next.series[series]?.current;
+      requireCondition(!prior || BigInt(prior.split('.')[2]) <= BigInt(version.split('.')[2]), 'A newer patch is already registered');
+      next.series[series] = { current: version };
+      if (!next.stable || (action === 'series' && series.localeCompare(next.stable, 'en', { numeric: true }) > 0)) next.stable = series;
+    }
+  }
+  return next;
+}
+
+function removeSuperseded(api, assets, version) {
+  const base = seriesOf(version);
+  const patch = BigInt(version.split('.')[2]);
+  for (const asset of assets) {
+    const old = /^(?:mokrew-|SHA256SUMS-)(\d+\.\d+\.\d+)(?:-|$)/u.exec(asset.name)?.[1];
+    if (old && seriesOf(old) === base && BigInt(old.split('.')[2]) < patch &&
+      [...releaseNames(old), 'SHA256SUMS-' + old].includes(asset.name)) api.remove(asset.id);
+  }
+}
+
+// All installer names include the patch. Replace the shared checksum only after verifying the entire upload.
+export async function publishSeries(api, prior, files, { version, commit, notes, stable, action }) {
+  const series = seriesOf(version);
+  const tag = 'v' + series;
+  const flags = ['--title', 'Mokrew ' + series + ' (v' + version + ')', '--notes', notes, '--latest=' + stable];
+  if (!prior) {
+    requireCondition(action === 'series' && version.endsWith('.0'), 'Expected a new series');
+    api.release('create', tag, '--target', commit, ...flags, ...files.map(item => item.file));
+    const created = api.get('releases/tags/' + tag);
+    confirmAssets(api, created.id, files);
+    checkSeries(api, tag);
+    return;
+  }
+  requireCondition(!prior.immutable, 'The series release is immutable');
+  const current = checkSeries(api, tag);
+  if (version === current.version) {
+    requireCondition(commit === current.commit, 'Cannot replace an exact version');
+    removeSuperseded(api, confirmAssets(api, prior.id, files), version);
+    return;
+  }
+  requireCondition(action === 'patch' && BigInt(version.split('.')[2]) > BigInt(current.version.split('.')[2]),
+    'A patch must advance the series');
+  const sums = files.at(-1);
+  const staged = { ...sums, file: sums.file + '-' + version };
+  await rename(sums.file, staged.file);
+  const pending = [...files.slice(0, -1), staged];
+  const existing = api.list('releases/' + prior.id + '/assets?per_page=100');
+  const missing = pending.filter(item => !existing.some(asset => asset.name === basename(item.file)));
+  if (missing.length) api.release('upload', tag, ...missing.map(item => item.file));
+  const verified = confirmAssets(api, prior.id, pending);
+  const previous = verified.find(a => a.name === 'SHA256SUMS');
+  const replacement = verified.find(a => a.name === basename(staged.file));
+  requireCondition(checkSeries(api, tag).commit === current.commit && api.get('commits/refs/tags/v' + version).sha === commit,
+    'Tags moved during upload');
+  const undo = [];
+  try {
+    api.rename(previous.id, 'SHA256SUMS-' + current.version);
+    undo.push(() => api.rename(previous.id,'SHA256SUMS'));
+    api.rename(replacement.id, 'SHA256SUMS');
+    undo.push(() => api.rename(replacement.id,basename(staged.file)));
+    confirmAssets(api, prior.id, files);
+    api.moveSeries(tag, commit);
+    undo.push(() => api.moveSeries(tag,current.commit));
+    api.release('edit', tag, '--verify-tag', ...flags);
+  } catch (error) {
+    for (const restore of undo.reverse()) {
+      try { restore(); } catch (failure) { console.error('Rollback failed', failure.message); }
+    }
+    throw error;
+  }
+  requireCondition(checkSeries(api, tag).version === version, 'Series update was not confirmed');
+  removeSuperseded(api, confirmAssets(api, prior.id, files), version);
+}
+
 export async function publishRelease(env, api) {
   const { RELEASE_ACTION: action, RELEASE_TAG: tag, RELEASE_COMMIT: commit, RELEASE_VERSION: version } = env;
-  if (action === 'development') {
-    const build = developmentBuild(version, env.GITHUB_RUN_ID, commit);
+  const branch = env.GITHUB_REF_NAME;
+  const state = api.get('contents/docs/versions.json?ref=' + branch);
+  const registry = JSON.parse(Buffer.from(state.content, 'base64'));
+  const build = action === 'dev' ? developmentBuild(version, env.GITHUB_RUN_ID, commit) : undefined;
+  const next = updatedRegistry(registry, action, version, build);
+  if (action === 'dev') {
     const files = await prepareFiles('assets', version, build);
     updateDevelopment(api, files, build, commit, new Date().toISOString());
-    return;
-  }
-  requireCondition(fixedTag.test(tag) && tag === 'v' + version, 'Expected a fixed version');
-  requireCondition(api.get('commits/refs/tags/' + tag).sha === commit, 'Tag moved during the build');
-  if (action === 'stable') {
-    verifyStable(api.get('releases/tags/' + tag), tag);
+  } else if (action === 'stable') {
+    const current = checkSeries(api, tag);
+    requireCondition(current.commit === commit && current.version === version, 'Stable target moved');
     api.release('edit', tag, '--latest', '--verify-tag');
-    return;
+  } else {
+    requireCondition(['series','patch'].includes(action) && tag === 'v' + version && fixedTag.test(tag), 'Invalid release');
+    requireCondition(api.get('commits/refs/tags/' + tag).sha === commit, 'Tag moved during the build');
+    const series = seriesOf(version);
+    const prior = api.list('releases?per_page=100').find(item => item.tag_name === 'v' + series);
+    const files = await prepareFiles('assets', version);
+    const notes = seriesNotes(api, version, commit, new Date().toISOString());
+    await publishSeries(api, prior, files, { version, commit, notes, stable: next.stable === series, action });
   }
-  requireCondition(action === 'release', 'Invalid operation');
-  const files = await prepareFiles('assets', version);
-  const notes = fixedNotes(api, version, commit);
-  api.release('create', tag, '--verify-tag', '--latest', '--title', 'Mokrew ' + version, '--notes', notes,
-    ...files.map(item => item.file));
+  requireCondition(!next.stable || api.get('releases/latest').tag_name === 'v' + next.stable, 'Unexpected GitHub Latest');
+  if (JSON.stringify(next) !== JSON.stringify(registry)) api.putRegistry(state.sha, JSON.stringify(next, null, 2) + '\n', branch);
 }
 
 if (fileURLToPath(import.meta.url) === process.argv[1]) {
@@ -230,7 +384,6 @@ if (fileURLToPath(import.meta.url) === process.argv[1]) {
     await prepareArchive('assets', env.RELEASE_VERSION, env.RELEASE_BUILD || env.RELEASE_VERSION);
   } else if (process.argv[2] === 'publish') {
     await publishRelease(env, api);
-    const command = env.RELEASE_ACTION === 'stable' ? 'stable' : env.RELEASE_TAG;
-    await appendFile(env.GITHUB_STEP_SUMMARY, `Synchronize the website with \`npm run release:sync -- ${command}\`.\n`);
+    await appendFile(env.GITHUB_STEP_SUMMARY, `Synchronize the website with \`npm run release -- sync\`.\n`);
   } else throw new Error('Expected prepare, archive or publish');
 }

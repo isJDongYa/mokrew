@@ -1,6 +1,6 @@
 # 墨伴使用指南
 
-[English](../en/README.md) · **简体中文** · [墨伴 Mokrew](../../../README.zh-CN.md) · [0.1.0 发布说明](release.md)
+[English](../en/README.md) · **简体中文** · [墨伴 Mokrew](../../../README.zh-CN.md) · [0.1 发布说明](release.md)
 
 > [!WARNING]
 > **请在使用前备份原始文档及相关数据，避免数据丢失。**

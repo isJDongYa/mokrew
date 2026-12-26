@@ -10,11 +10,11 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
-import { planRelease, prepareArchive, prepareFiles, publishRelease, releaseNames, updateDevelopment } from '../scripts/github-release.mjs';
+import { planRelease, prepareArchive, prepareFiles, publishRelease, releaseNames, updateDevelopment, updatedRegistry, publishSeries, releaseArticle } from '../scripts/github-release.mjs';
 
 const commit = 'b'.repeat(40);
 const installers = ['macos-arm64.dmg', 'macos-x64.dmg', 'windows-x64-setup.exe', 'linux-x64.deb', 'linux-arm64.deb']
@@ -22,14 +22,18 @@ const installers = ['macos-arm64.dmg', 'macos-x64.dmg', 'windows-x64-setup.exe',
 const reports = ['darwin-arm64', 'darwin-x64', 'win32-x64', 'linux-x64', 'linux-arm64'].flatMap(target =>
   ['third-party-notices.zip', 'sbom.cdx.json', 'audit.txt'].map(suffix => `mokrew-0.1.0-${target}-full-${suffix}`));
 const source = 'mokrew-v0.1.0-source.zip';
-const env = { RELEASE_ACTION: 'release', RELEASE_TARGET: 'v0.1.0', GITHUB_SHA: commit,
+const env = { RELEASE_ACTION: 'series', RELEASE_TARGET: 'v0.1.0', GITHUB_SHA: commit,
   GITHUB_REF_NAME: 'main', GITHUB_RUN_ID: '20' };
-const fixed = { tag_name: 'v0.1.0', draft: false, prerelease: false,
+const state = { stable: '0.1', dev: null, series: { '0.1': { current: '0.1.0' } } };
+const marker = (version, sha) => '<!-- mokrew-series ' + version + ' ' + sha + ' 2026-12-25T09:22:57Z ' + sha + ' -->';
+const fixed = { id: 10, tag_name: 'v0.1', body: marker('0.1.0',commit), draft: false, prerelease: false,
   assets: [...installers, 'SHA256SUMS'].map(name => ({ name, state: 'uploaded', size: 2 })) };
 const api = {
-  get: path => path.startsWith('releases/tags/') ? fixed : { sha: commit },
+  get: path => path.startsWith('releases/') ? fixed : path.startsWith('contents/') ?
+    { content: Buffer.from(JSON.stringify(state)).toString('base64') } : { sha: commit },
   list: () => [],
-  content: (_, path) => path === 'package.json' ? '{"version":"0.1.0"}' : '# Mokrew 0.1.0\n\nSummary.\n\n## Details',
+  content: (_, path) => path === 'package.json' ? '{"version":"0.1.0"}' : '# Mokrew 0.1\n\nSummary.\n\n## ' +
+    (path.includes('/en/') ? 'Release history' : '更新记录') + '\n\n### 0.1.0 · 2026-12-25\n\n- Initial.',
 };
 
 async function fixture(t) {
@@ -74,18 +78,18 @@ test('manual release selects the five native targets and retries only incomplete
   const remote = { ...api, list: path => path.startsWith('actions/') ? [{ artifacts }] : [] };
   assert.deepEqual(planRelease(env, remote).targets, plan.targets.slice(0, 1));
   assert.throws(() => planRelease({ ...env, GITHUB_RUN_ID: '21' }, remote), /rerun 20 --failed/);
-  assert.throws(() => planRelease(env, { ...api, list: () => [fixed] }), /already exists/);
+  assert.throws(() => planRelease(env, { ...api, list: path => path.startsWith('actions/') ? [] : [fixed] }), /already exists/);
   for (const target of ['dev', 'v0.1.1', 'main', 'v0.1.0\ncommand', 'v0.1.0-preview']) {
     assert.throws(() => planRelease({ ...env, RELEASE_TARGET: target }, api));
   }
-  const dev = { ...env, RELEASE_ACTION: 'development', RELEASE_TARGET: '' };
+  const dev = { ...env, RELEASE_ACTION: 'dev', RELEASE_TARGET: '' };
   assert.equal(planRelease(dev, remote).targets.length, 5);
   assert.equal(planRelease(dev, remote).build, '0.1.0-dev.20.' + commit.slice(0, 12));
   assert.throws(() => planRelease({ ...dev, RELEASE_TARGET: 'main' }, api));
 });
 
 test('stable selection builds nothing and accepts only complete published versions', async () => {
-  const select = { ...env, RELEASE_ACTION: 'stable' };
+  const select = { ...env, RELEASE_ACTION: 'stable', RELEASE_TARGET: 'v0.1' };
   assert.deepEqual(planRelease(select, api).targets, []);
   const legacy = { ...fixed, assets: [...fixed.assets, ...[...reports, source].map(name => ({ name, state: 'uploaded', size: 2 }))] };
   assert.deepEqual(planRelease(select, { ...api, get: path => path.startsWith('releases/') ? legacy : { sha: commit } }).targets, []);
@@ -95,7 +99,7 @@ test('stable selection builds nothing and accepts only complete published versio
   const calls = [];
   await publishRelease({ ...select, RELEASE_TAG: fixed.tag_name, RELEASE_VERSION: '0.1.0', RELEASE_COMMIT: commit },
     { ...api, release: (...args) => calls.push(args) });
-  assert.deepEqual(calls, [['edit', 'v0.1.0', '--latest', '--verify-tag']]);
+  assert.deepEqual(calls, [['edit', 'v0.1', '--latest', '--verify-tag']]);
 });
 
 test('development updates the same pre-release only after every uploaded asset matches its digest', async t => {
@@ -134,8 +138,85 @@ test('development updates the same pre-release only after every uploaded asset m
   const edit = events.at(-4);
   assert.ok(edit.includes('--prerelease'));
   assert.ok(edit.includes('--latest=false'));
-  assert.ok(edit.join(' ').includes('/guide/latest?lang=zh-CN'));
+  assert.ok(edit.join(' ').includes('/guide/dev?lang=zh-CN'));
   assert.deepEqual(events.slice(-3), [['remove', 3], ['remove', 4], ['remove', 5]]);
   prior.body = '<!-- mokrew-dev 0.1.0-dev.21.aaaaaaaaaaaa ' + commit + ' 2026-01-02T00:00:00Z -->';
   assert.throws(run, /newer development run/);
+});
+
+test('series history is strictly descending, within one series and starts with the selected patch', () => {
+  const body = api.content(commit, 'docs/0.1/en/release.md');
+  const next = body.replace('### 0.1.0', '### 0.1.10 · 2026-12-27\n\n- Fix\n\n### 0.1.0');
+  assert.equal(releaseArticle(next,'0.1.10','en').history, '0.1.10@2026-12-27,0.1.0@2026-12-25');
+  for (const bad of ['0.2.0','0.1.10','0.1.12','0.1.2']) {
+    assert.throws(() => releaseArticle(next.replace('### 0.1.0','### ' + bad),'0.1.10','en'));
+  }
+  assert.throws(() => releaseArticle(next.replace('Fix','TODO'),'0.1.10','en'));
+});
+
+test('a new patch must keep the previous published entries and dates', () => {
+  const prior = { ...fixed, body: '### 0.1.1 · 2026-12-26\n\n' + marker('0.1.1', commit),
+    assets: fixed.assets.map(asset => ({ ...asset, name:asset.name.replace('0.1.0','0.1.1') })) };
+  const patch = { ...env, RELEASE_ACTION:'patch', RELEASE_TARGET:'v0.1.2' };
+  const remote = entry => ({
+    get: path => path.startsWith('releases/') ? prior : { sha:commit },
+    list: path => path.startsWith('releases') ? [prior] : [],
+    content: (sha,path) => path === 'package.json' ? '{"version":"0.1.2"}' :
+      api.content(sha,path).replace('### 0.1.0', '### 0.1.2 · 2026-12-28\n\n- Fix.\n\n' + entry + '### 0.1.0'),
+  });
+  assert.throws(() => planRelease(patch, remote('')), /Keep published/);
+  assert.throws(() => planRelease(patch, remote('### 0.1.1 · 2026-12-27\n\n- Fix.\n\n')), /Keep published/);
+  assert.equal(planRelease(patch, remote('### 0.1.1 · 2026-12-26\n\n- Fix.\n\n')).targets.length,5);
+});
+
+test('patches, promotion and dev builds have independent channel pointers', () => {
+  const second = updatedRegistry(state,'series','0.2.0');
+  assert.equal(second.stable,'0.2');
+  const older = updatedRegistry(second,'patch','0.1.10');
+  assert.equal(older.series['0.1'].current,'0.1.10');
+  assert.equal(older.stable,'0.2');
+  assert.throws(() => updatedRegistry(older,'patch','0.1.9'));
+  const dev = updatedRegistry(older,'dev','0.2.0','0.2.0-dev.20.bbbbbbbbbbbb');
+  assert.deepEqual(updatedRegistry(dev,'stable','0.1.10'), { ...dev, stable:'0.1' });
+  assert.equal(state.series['0.1'].current,'0.1.0');
+});
+
+test('a series rotates only its own assets, rolls back failed edits and preserves the exact tag', async t => {
+  const next = 'c'.repeat(40);
+  for (const failure of ['upload', 'edit', null]) {
+    const dir = await fixture(t);
+    const files = await prepareFiles(dir,'0.1.0','0.1.1');
+    const sums = files.at(-1);
+    await rename(sums.file,join(dir,'SHA256SUMS'));
+    sums.file = join(dir,'SHA256SUMS');
+    const prior = structuredClone(fixed);
+    prior.assets.forEach((a,i) => a.id=i);
+    prior.assets.push({id:9,name:'custom.txt'});
+    let head = commit;
+    const api = {
+      get: path => path.startsWith('releases/') ? prior : { sha: path.endsWith('/v0.1') ? head : path.endsWith('.1.1') ? next : commit },
+      list: () => structuredClone(prior.assets),
+      release: (verb,tag,...args) => {
+        assert.equal(tag, 'v0.1');
+        if (verb === 'upload') {
+          prior.assets.push(...args.map((file,i) => ({id:10+i,name:basename(file),size:files[i].size,
+            state:'uploaded',digest:'sha256:'+(failure==='upload'?'bad':files[i].digest)})));
+        } else {
+          assert.equal(verb, 'edit');
+          assert.ok(args.includes('--latest=false'));
+          if (failure) throw Error('offline');
+          prior.body = args[args.indexOf('--notes')+1];
+        }
+      },
+      moveSeries: (tag,sha) => { assert.equal(tag,'v0.1'); head=sha; },
+      rename: (id,name) => prior.assets.find(item => item.id===id).name=name,
+      remove: id => prior.assets=prior.assets.filter(item => item.id!==id),
+    };
+    const run = publishSeries(api, prior, files, { version:'0.1.1',commit:next,notes:marker('0.1.1',next),stable:false,action:'patch' });
+    if (failure) await assert.rejects(run,/Unverified|offline/);
+    else await run;
+    assert.equal(head,failure ? commit : next);
+    assert.equal(prior.assets.find(a=>a.name==='SHA256SUMS').id,failure ? 5 : 15);
+    if (!failure) assert.deepEqual(prior.assets.map(a=>a.name).sort(),[...releaseNames('0.1.1'),'SHA256SUMS','custom.txt'].sort());
+  }
 });

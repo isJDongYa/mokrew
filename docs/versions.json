@@ -1,4 +1,9 @@
 {
-  "stable": "0.1.0",
-  "latest": "0.1.0"
+  "stable": "0.1",
+  "dev": null,
+  "series": {
+    "0.1": {
+      "current": "0.1.0"
+    }
+  }
 }

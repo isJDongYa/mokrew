@@ -14,12 +14,12 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: 'Publish a version, update the rolling build, or promote an existing version without building.'
+        description: 'Publish a series or patch, refresh dev, or switch stable without rebuilding.'
         type: choice
         required: true
-        options: [release, development, stable]
+        options: [series, patch, dev, stable]
       target:
-        description: 'Release or stable requires vX.Y.Z. Development accepts a full commit SHA or defaults to main.'
+        description: 'Series and patch take vX.Y.Z. Stable takes vX.Y. Dev accepts a full commit SHA or defaults to main.'
         type: string
         required: false
 
@@ -85,6 +85,8 @@ jobs:
         run: node -e "require('node:assert/strict').equal(process.platform + '-' + process.arch, process.env.MOKREW_CI_TARGET)"
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - run: npm run license:check
+      - if: inputs.operation != 'dev'
+        run: npm run version:check
       - run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4608
