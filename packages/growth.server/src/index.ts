@@ -300,6 +300,10 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
         }
         const account = action.startsWith('account.');
         const fromSsh = req.headers['x-mokrew-ssh-relay'] === '1';
+        if (action === 'account.devices' && (target !== undefined || fromSsh || httpEnabled &&
+          (!loopbackHosts.has(req.socket.remoteAddress ?? '') || !(source === 'desktop' && requiresHost || directLocalWeb(req,localWebScheme))))) {
+          json(res,403,{error:'请在本机管理设备访问'}); return;
+        }
         if (account && fromSsh) {
           json(res, 403, { error: '墨伴账号由本机运行端管理' });
           return;

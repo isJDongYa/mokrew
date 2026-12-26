@@ -11,7 +11,7 @@
 import { optionalField } from '@mokrew/contracts/field-values';
 import { setTimeout as delay } from 'node:timers/promises';
 import { accountSiteOrigin, canonicalAccountOrigin } from '@mokrew/contracts/account';
-import type { AccountEvents, AccountIssue, AccountStatus, SavedAccount } from '@mokrew/contracts/account';
+import type { DeviceRoute, AccountEvents, AccountIssue, AccountStatus, SavedAccount } from '@mokrew/contracts/account';
 import type { ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
 import { managedCredential, net } from '@mokrew/contracts/environment-traits';
 import { operationsFor } from '@mokrew/contracts/operations';
@@ -58,6 +58,17 @@ export class Account implements AccountEvents {
       website: this.service?.origin ?? canonicalAccountOrigin, ...optionalField('profile', saved?.profile),
       ...optionalField('authorization', this.attempt?.grant?.authorization), ...optionalField('issue', this.issue),
     };
+  }
+
+  async deviceRequest(route: DeviceRoute, fields: Record<string, unknown>, signal: AbortSignal) {
+    const lifetime = this.session.signal;
+    if (!this.service || !this.saved()) throw new AccountServiceError('signed_out');
+    if (this.offline || !this.access || this.access.expiresAt-Date.now() < 20000) await this.refresh();
+    lifetime.throwIfAborted();
+    if (!this.access || this.offline) throw new AccountServiceError('unavailable');
+    const result = await this.service.devices(route, fields, this.access.access, AbortSignal.any([lifetime,signal]));
+    lifetime.throwIfAborted();
+    return result;
   }
 
   avatar() { return this.saved()?.avatar }

@@ -28,7 +28,7 @@
       }
     },
     {
-      "trait": { "id": "mokrew.account", "version": 1, "interaction": "mixed", "operations": ["snapshot", "subscribe", "recover"] }
+      "trait": { "id": "mokrew.account", "version": 1, "interaction": "mixed", "operations": ["snapshot", "subscribe", "recover", "deviceRequest"] }
     },
     {
       "trait": { "id": "mokrew.account.operations", "version": 1, "interaction": "mixed",
@@ -535,13 +535,16 @@
       }
     }
   ],
-  "environment": [],
+  "environment": [
+    { "trait": { "id": "sand.file", "version": 1, "interaction": "call", "operations": ["readFileSync", "readdirSync", "realpathSync", "statSync"] } }
+  ],
   "dependencies": [
     "mokrew.files",
     "mokrew.web.tools"
   ],
   "optionalDependencies": [],
   "actions": [
+    "account.devices",
     "runtime.status",
     "runtime.growths",
     "runtime.snapshot",

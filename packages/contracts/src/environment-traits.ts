@@ -15,6 +15,8 @@ export type ProgramEnvironment = typeof Programs;
 
 export const file = trait<FileEnvironment>('sand.file', 'call',
   'createReadStream', 'existsSync', 'mkdirSync', 'readFileSync', 'readdirSync', 'realpathSync', 'renameSync', 'rmSync', 'statSync', 'unlinkSync', 'atomicWrite');
+export const mobileFileReader = trait<Pick<FileEnvironment, 'readFileSync' | 'readdirSync' | 'realpathSync' | 'statSync'>>(
+  'sand.file', 'call', 'readFileSync', 'readdirSync', 'realpathSync', 'statSync');
 export const fileReader = trait<Pick<FileEnvironment, 'readFileSync'>>('sand.file', 'call', 'readFileSync');
 export const processSand = trait<ProcessEnvironment>('sand.process', 'mixed', 'spawn', 'openTerminal', 'startCommand');
 export const interactiveTerminalSand = trait<Pick<ProcessEnvironment, 'supportsPty' | 'openShellTerminal' | 'terminalApplications' | 'launchExternalTerminal'>>(

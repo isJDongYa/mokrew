@@ -209,6 +209,7 @@ test('the local runtime shares one encrypted device credential across CLI and GU
     body: JSON.stringify({ action: name }),
   });
   assert.equal((await action('account.status')).status, 403);
+  assert.equal((await action('account.devices')).status, 403);
   assert.equal((await (await action('runtime.snapshot')).json()).result.account, undefined);
 
   await host.close();

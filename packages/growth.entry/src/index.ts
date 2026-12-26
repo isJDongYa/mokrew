@@ -8,6 +8,8 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { DeviceHost } from './devices.js';
+import { mobileFileReader } from '@mokrew/contracts/environment-traits';
 import { accountEvents, browser, diagnosticReader, documentState, environment, extensions, fileChanges, mcp, modelSnapshot, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
 import { record } from '@mokrew/contracts/schema';
 import { type Operation, operationAt } from '@mokrew/contracts/operations';
@@ -83,6 +85,16 @@ export function start(wiring: Wiring, { tree, store, version }: EntryContext): E
       actions.set(action, operation);
     }
   }
+  const devices = new DeviceHost(owner.account, {
+    snapshot, files:wiring.use(mobileFileReader),
+    async run(op, args, signal) {
+      signal.throwIfAborted();
+      const fn=actions.get(op);
+      if (!fn) throw new Error('运行端不支持该操作');
+      return fn(clientBound.has(op) ? {...args,clientEntry:'cli'} : args,signal);
+    },
+  });
+  actions.set('account.devices',(args,signal)=>devices.manage(args,signal));
   actions.set('runtime.status', () => ({ version, ...tree.seed.identity(), pid: process.pid, state: 'ready' }));
   actions.set('runtime.growths', () => tree.declarations());
   actions.set('runtime.observeFiles', args => owner.files.observe(args.client, args.paths));
@@ -116,6 +128,7 @@ export function start(wiring: Wiring, { tree, store, version }: EntryContext): E
     asset: (id, signal, range) => owner.resources.stream(id, signal, range),
     acceptPeer: (identity, token, data, signal) => owner.peers.accept(identity, token, data, signal),
     release: () => {
+      devices.close();
       store.listeners.delete(publish);
       for (const stop of unsubscribe) stop();
       listeners.clear();

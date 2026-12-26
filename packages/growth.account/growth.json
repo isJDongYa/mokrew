@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "entry": "./dist/index.js",
   "provides": [
-    { "id": "mokrew.account", "version": 1, "interaction": "mixed", "operations": ["snapshot", "subscribe", "recover"] },
+    { "id": "mokrew.account", "version": 1, "interaction": "mixed", "operations": ["snapshot", "subscribe", "recover", "deviceRequest"] },
     { "id": "mokrew.account.operations", "version": 1, "interaction": "mixed",
       "operations": ["account.status", "account.login", "account.cancel", "account.logout", "account.avatar", "account.refresh"] }
   ],

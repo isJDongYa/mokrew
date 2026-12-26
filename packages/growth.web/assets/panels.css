@@ -1014,3 +1014,11 @@
 .legal-controls input:not([type="checkbox"]) { inline-size: min(100%, 380px); min-inline-size: 0 }
 .legal-consent { display: flex; gap: 8px; align-items: start }
 .legal-feedback { color: var(--secondary) }
+
+.device-sharing { margin-block-start: 24px; border-block-start: 1px solid var(--line); padding-block: 18px }
+.device-sharing > .runtime-actions { justify-content: space-between; gap: 12px }
+.device-sharing .setting-row { flex-wrap: wrap; gap: 12px; padding-block: 12px }
+.device-sharing .setting-row span { overflow-wrap: anywhere }
+.device-sharing .runtime-actions select { max-width: min(210px, 100%); }
+.device-sharing p { line-height: 1.6; margin-block: 8px }
+.device-sharing input { flex: 1; min-width: 100px }

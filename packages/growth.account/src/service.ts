@@ -11,7 +11,7 @@
 import { optionalField } from '@mokrew/contracts/field-values';
 import { createHash } from 'node:crypto';
 import { accountPage, isAccountMethods } from '@mokrew/contracts/account';
-import type { AccountAuthorization, AccountAvatar, AccountProfile } from '@mokrew/contracts/account';
+import type { DeviceRoute, AccountAuthorization, AccountAvatar, AccountProfile } from '@mokrew/contracts/account';
 import type { NetworkEnvironment } from '@mokrew/contracts/environment';
 import { decodeJson, obj } from '@mokrew/contracts/json-values';
 
@@ -89,6 +89,16 @@ export class AccountService {
       throw new AccountServiceError(typeof body.error === 'string' ? body.error : 'unavailable', interval);
     }
     return body;
+  }
+
+  async devices(route: DeviceRoute, fields: Record<string, unknown>, access: string, signal: AbortSignal) {
+    const path = { devices: '/api/devices', poll: '/api/devices/poll', reply: '/api/devices/reply' }[route];
+    const response = await this.request(path, signal, {method:'POST', body: JSON.stringify(fields),
+      headers: { authorization:'Bearer ' + access, 'content-type':'application/json' }});
+    const raw = await bytes(response, route === 'poll' ? 512 * 1024 : 192 * 1024);
+    const result = decodeJson(raw.toString('utf8'), obj);
+    if (!response.ok) throw new AccountServiceError(typeof result.error === 'string' ? result.error : 'unavailable');
+    return result;
   }
 
   private post(path: string, fields: Record<string, string>, signal: AbortSignal) {

@@ -8,6 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
+import { createDevicePanel } from './device-panel.js';
 import { choice, finite, optional, reader, shape, text } from '@mokrew/contracts/response-checks';
 import { errorText } from '@mokrew/contracts/schema';
 import type { RuntimeConnection, RuntimeMode, SshPrompt } from '@mokrew/contracts/server';
@@ -76,6 +77,7 @@ export function createRuntimePanel(app: Workbench, body: HTMLElement): Panel {
   const feedback = element('p', 'runtime-ssh-feedback');
   feedback.setAttribute('role', 'status');
   body.append(form, feedback, prompt);
+  createDevicePanel(app,body,signal);
 
   let state: RuntimeConnection | undefined;
   let busy = false;
