@@ -316,6 +316,13 @@ export class TerminalSession {
       delete run.heading;
       run.status = 'running';
       if (run.interruption) this.shell.pty.write('\x03');
+    } else if (action === 'drain' && run.status === 'running') {
+      // The child has closed. Releasing this one-use ticket acknowledges the
+      // frame without injecting input into the interactive console.
+      try { run.cancelTicket?.(); delete run.cancelTicket }
+      catch (error) { run.captureError = '终端任务清理失败。' + String(error) }
+    } else if (action === 'drain-timeout' && run.status === 'running') {
+      this.finish(run, 'uncertain');
     } else if (action === 'exit' && run.status === 'running') {
       run.exit = { code: code && /^[+-]?\d+$/u.test(code) ? Number(code) : null, signal: signal || null };
       // Windows reports STATUS_CONTROL_C_EXIT as a 32-bit process exit code.

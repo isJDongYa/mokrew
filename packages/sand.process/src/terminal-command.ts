@@ -9,7 +9,7 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { spawn } from 'node:child_process';
-import { readFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, statSync, unlinkSync } from 'node:fs';
 import type { ShellLaunch } from '@mokrew/contracts/programs';
 
 const path = process.argv[2];
@@ -41,8 +41,21 @@ let finished = false;
 const complete = (code: number | null, signal: string | null) => {
   if (finished) return;
   finished = true;
-  frame('exit;' + job.id + ';' + (code ?? '') + ';' + (signal ?? ''));
   process.exitCode = code ?? 1;
+  const exit = () => frame('exit;' + job.id + ';' + (code ?? '') + ';' + (signal ?? ''));
+  // ConPTY queues unknown OSC before the painted text of the same frame.
+  // Wait for the receiving end to acknowledge a separate frame before sending
+  // exit. This keeps the child attached to its TTY and the next prompt out.
+  const fence = path + '.drain';
+  if (!statSync(fence, { throwIfNoEntry: false })) { exit(); return }
+  const deadline = performance.now() + 2000;
+  frame('drain;' + job.id);
+  function acknowledged(): void {
+    if (!statSync(fence, { throwIfNoEntry: false })) exit();
+    else if (performance.now() >= deadline) frame('drain-timeout;' + job.id);
+    else setTimeout(acknowledged, 10);
+  }
+  acknowledged();
 };
 try {
   const child = spawn(job.path, job.args, { cwd: job.cwd, env, stdio: 'inherit',

@@ -16,7 +16,7 @@ import { test } from 'node:test';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 
 test('the execution host advertises background terminals without GUI, rechecks PTY and shell availability', async t => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-headless-')));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'mokrew-headless-')));
   const saved = process.env.MOKREW_HEADLESS;
   process.env.MOKREW_HEADLESS = '1';
   const runtime = new RunningTree(join(root, 'state'));
@@ -41,7 +41,10 @@ test('the execution host advertises background terminals without GUI, rechecks P
   }
   const { id, presentation } = (await invoke('open', {})).value;
   assert.equal(presentation, 'background');
-  assert.match((await invoke('run', { id, command: 'echo mokrew-background', waitMs: 5000 })).text, /mokrew-background/u);
+  const result = await invoke('run', { id, command: 'echo mokrew-background', waitMs: 5000 });
+  assert.equal(result.value.status, 'exited', JSON.stringify(result));
+  assert.equal(result.value.code, 0, result.text);
+  assert.match(result.text, /mokrew-background/u, JSON.stringify(result));
   await assert.rejects(invoke('control', { id, action: 'focus' }), /面板/u);
   await invoke('control', { id, action: 'close' });
   const terminals = runtime.tree.startById('mokrew.terminals');

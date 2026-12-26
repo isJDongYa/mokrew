@@ -29,12 +29,13 @@ foreach ($name in @('ffmpeg', 'ffprobe')) {
 }
 
 # Keep PTY timing and Chrome profile registration independent of the rest of the suite.
-foreach ($suite in @('account', 'browser-tools')) {
-    node --test "tests/$suite.test.mjs"
+$isolated = @('host-tools.test.mjs', 'external-terminal.test.mjs', 'account.test.mjs', 'browser-tools.test.mjs')
+foreach ($suite in $isolated) {
+    node --test "tests/$suite"
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 $files = Get-ChildItem tests/*.test.mjs, packages/growth.tui.framework/tests/*.test.mjs |
-    Where-Object { $_.Name -notin @('account.test.mjs', 'browser-tools.test.mjs') }
+    Where-Object { $_.Name -notin $isolated }
 node --test --test-concurrency=2 @($files.FullName)
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 node dist/cli.js tui --help

@@ -2166,7 +2166,7 @@ test('CLI goal set and unset only change the draft marker and preserve its text 
   const draft = await command('message');
   assert.equal(draft.directive, 'goal');
   assert.equal(draft.body, body);
-  assert.equal(draft.references[0].reference.path, realpathSync(file));
+  assert.equal(draft.references[0].reference.path, realpathSync.native(file));
   assert.match(await start('message').done, /^\^goal\nFirst line/u);
   assert.equal((await command('status')).draft.directive, 'goal');
   const unmarked = await command('goal', 'unset');
@@ -2185,7 +2185,7 @@ test('CLI goal set and unset only change the draft marker and preserve its text 
   assert.equal(session.goal, undefined);
   assert.equal(session.turns[0].input.directive, undefined);
   assert.equal(session.turns[0].input.text, body);
-  assert.equal(session.turns[0].input.references[0].path, realpathSync(file));
+  assert.equal(session.turns[0].input.references[0].path, realpathSync.native(file));
   await command('msg', 'Next draft');
   await command('goal', 'set');
   assert.equal((await command('msg')).directive, 'goal');
@@ -3319,7 +3319,7 @@ test('MCP shares one global stdio connection across workspaces while results and
   const [connection] = await runtime.dispatch('mcp.list');
   assert.equal(connection.id, 'notes');
   assert.ok(!('workspaceId' in connection));
-  assert.deepEqual(logs().filter(row => row[0] === 'start').map(row => [row[1], realpathSync(row[2])]), [['SHARED', first.path]]);
+  assert.deepEqual(logs().filter(row => row[0] === 'start').map(row => [row[1], realpathSync.native(row[2])]), [['SHARED', first.path]]);
 
   const name = key => 'mcp__notes__' + key;
   const model = await fakeProvider(t, body => {
@@ -3659,7 +3659,7 @@ test('runtime drafts protect credentials, retain references and reject stale rep
   assert.ok(!readFileSync(runtime.store.paths.app, 'utf8').includes('settings-fixture-key'));
   assert.deepEqual((await action('draft.submit', settings)).token, { hasCredential: true });
   const draft = { kind: 'message' };
-  const refs = [{ kind: 'file', path: realpathSync(path), name: 'notes.txt', workspaceId: runtime.snapshot().defaultWorkspaceId }];
+  const refs = [{ kind: 'file', path: realpathSync.native(path), name: 'notes.txt', workspaceId: runtime.snapshot().defaultWorkspaceId }];
   await action('draft.add', { ...draft, body: 'original' });
   await action('draft.attach', { ...draft, references: refs });
   assert.deepEqual((await action('draft.detach', { ...draft, paths: [refs[0].path] })).references, []);
@@ -3919,7 +3919,7 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   assert.equal(status.workspace.id, defaultId);
 
   const workspace = await command('ws', 'add', project, '--name', 'Command Project');
-  assert.equal(workspace.path, realpathSync(project));
+  assert.equal(workspace.path, realpathSync.native(project));
   const workspaces = await command('workspace', 'list');
   assert.deepEqual(workspaces.map(item => [item.number, item.id]), [[1, defaultId], [2, workspace.id]]);
   await command('ws', 'use', '2');
@@ -3981,7 +3981,7 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   assert.notEqual(sibling.sessionId, sent.sessionId);
   assert.equal((await command('status')).session.id, sent.sessionId);
   const round = (await command('ss', 'ct'))[0];
-  assert.equal(round.references[0].path, realpathSync(attachment));
+  assert.equal(round.references[0].path, realpathSync.native(attachment));
   assert.equal(round.references[1].id, skill.id);
   assert.equal((await command('session', 'content', 'list'))[0].number, 1);
   assert.equal((await command('ss', 'ct', '1'))[0].input, 'with a file');
@@ -4359,7 +4359,7 @@ test('standalone CLI cites a local image by path and can reuse an image observat
         assert.equal(reference.id, observation);
         return called('image_view', { resource: reference.id });
       }
-      assert.equal(reference.path, realpathSync(source));
+      assert.equal(reference.path, realpathSync.native(source));
       return called('image_view', { path: reference.path });
     }
     assert.equal(parts[1].image_url.url, 'data:image/png;base64,' + png);
@@ -4373,7 +4373,7 @@ test('standalone CLI cites a local image by path and can reuse an image observat
   await command('reference', source);
   const first = await command('message', 'send');
   assert.equal(first.reply, 'image attached');
-  assert.equal((await command('session', 'content'))[0].references[0].path, realpathSync(source));
+  assert.equal((await command('session', 'content'))[0].references[0].path, realpathSync.native(source));
   const detail = await host.runtime.dispatch('session.show', { session: first.sessionId });
   const [{ id }] = detail.resources;
   observation = id;

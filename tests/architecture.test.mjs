@@ -92,7 +92,7 @@ test('reopening the runtime preserves credentials, attachments and workspace own
     const snapshot = runtime.snapshot();
     assert.equal(snapshot.tree, identity);
     assert.equal(snapshot.defaultWorkspaceId, workspaceId);
-    assert.equal(snapshot.workspaces.find(workspace => workspace.id === workspaceId).path, realpathSync(defaultWorkspace));
+    assert.equal(snapshot.workspaces.find(workspace => workspace.id === workspaceId).path, realpathSync.native(defaultWorkspace));
     assert.equal(snapshot.sessions.find(session => session.id === sessionId).workspaceId, workspaceId);
     assert.equal(runtime.store.vault.get(credential), 'fixture-vault-value');
     assert.equal(runtime.resources.bytes(attachment.id).toString(), 'fixture attachment');

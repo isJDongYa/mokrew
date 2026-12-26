@@ -22,7 +22,7 @@ import { stageLocalLaunchers } from '../scripts/local-launchers.mjs';
 const windows = process.platform === 'win32';
 
 test('development launchers separate user workspaces from private runtime data', t => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew dev home-')));
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'mokrew dev home-')));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   if (windows) {
     // onboarding.test.mjs exercises the three GUI launchers. Check their development CLI route here.
@@ -68,7 +68,7 @@ test('development launchers separate user workspaces from private runtime data',
 });
 
 test('correcting the dev default keeps the session and private storage boundary across restarts', async t => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-dev-workspace-')));
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'mokrew-dev-workspace-')));
   const data = join(home, '.mokrew-dev');
   const old = join(data, 'workspace');
   const target = join(home, 'Documents', 'mokrew-dev');
@@ -111,7 +111,7 @@ test('correcting the dev default keeps the session and private storage boundary 
 });
 
 async function fixture(run) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-local-files-')));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'mokrew-local-files-')));
   const project = join(root, 'project');
   const data = join(root, 'runtime');
   mkdirSync(project);

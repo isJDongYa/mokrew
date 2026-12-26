@@ -40,7 +40,7 @@ function writeInput(path, content) {
 }
 
 async function fixture(t, browserHost, source = browserHost ? 'desktop' : 'cli') {
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-approval-test-')));
+  const folder = realpathSync.native(mkdtempSync(join(tmpdir(), 'mokrew-approval-test-')));
   const previous = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
   process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(folder, 'default');
   const data = join(folder, 'data');
@@ -1038,7 +1038,7 @@ const devTerminalWorkspace = process.env.MOKREW_TERMINAL_TEST1;
 test('dev test1 terminal command coverage by task', { timeout: windows ? 480_000 : 180_000, skip: !windows && !devTerminalWorkspace }, async t => {
   const f = await fixture(t);
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
-  const root = devTerminalWorkspace ? realpathSync(devTerminalWorkspace) : join(f.folder, 'dev test1');
+  const root = devTerminalWorkspace ? realpathSync.native(devTerminalWorkspace) : join(f.folder, 'dev test1');
   if (!devTerminalWorkspace) {
     mkdirSync(join(root, 'do c'), { recursive: true });
     writeFileSync(join(root, 'do c', 'readme.txt'), 'terminal coverage\r\n');

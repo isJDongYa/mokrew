@@ -133,12 +133,14 @@ export async function openShellTerminal(launch: ShellLaunch, kind: ShellKind, cw
         const plan = kind === 'cmd' ? join(directory, id + '.json') : ticket;
         const file = join(directory, 'next.tmp');
         const cancel = () => {
-          for (const path of [plan, history, file]) {
+          for (const path of [plan, history, file, plan + '.drain']) {
             try { unlinkSync(path) }
             catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error }
           }
         };
         try {
+          // The runner waits for its own PTY reader, never for a key on stdin.
+          if (process.platform === 'win32') writeFileSync(plan + '.drain', '', { flag: 'wx', mode: 0o600 });
           if (kind !== 'cmd') writeFileSync(history, source, { flag: 'wx', mode: 0o600 });
           writeFileSync(file, JSON.stringify({ ...command, cwd, id, marker, inherit }), { flag: 'wx', mode: 0o600 });
           renameSync(file, plan);

@@ -9,13 +9,13 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn as startProcess } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawn } from 'node-pty';
 import headless from '@xterm/headless';
 import { attachedOutput } from '../dist/tree/node_modules/@mokrew/growth.cli/dist/terminal-attach.js';
@@ -61,6 +61,52 @@ test('an external terminal displays the Agent heading once and preserves identic
   assert.equal(result.text, expected);
   assert.equal(result.summary.bytes, Buffer.byteLength(expected));
   assert.equal((await session.text(true, 24)).trim(), expected + '\n' + expected);
+});
+
+test('a ConPTY exit fence captures the final repaint without consuming input, and times out if unacknowledged', async t => {
+  const cwd = realpathSync.native(mkdtempSync(join(tmpdir(), 'mokrew-drain-')));
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 5 }));
+  const runner = fileURLToPath(new URL('../dist/tree/node_modules/@mokrew/sand.process/dist/terminal-command.js', import.meta.url));
+  const marker = '\x1b]777;fixture;';
+  for (const acknowledge of [true, false]) {
+    const ticket = join(cwd, 'job-' + acknowledge + '.json');
+    const fence = ticket + '.drain';
+    let deliver;
+    const pty = { cols: 80, rows: 24, onData(receive) { deliver = receive }, onExit() {}, write() { assert.fail('unexpected input') }, kill() {} };
+    const session = new TerminalSession({ pty, marker, run: () => () => { if (acknowledge) unlinkSync(fence) } },
+      { shell: { path: 'fixture' } }, {}, undefined, cwd, { presentation: 'background' }, () => {}, path => path);
+    t.after(() => session.release());
+    deliver(marker + 'cwd;' + cwd + '\x07');
+    const chunks = [];
+    const run = session.startRun({}, cwd, 'echo short', {
+      write: chunk => chunks.push(chunk), finish() {
+        const bytes = Buffer.concat(chunks);
+        return { text: bytes.toString(), bytes: bytes.length };
+      },
+    }, { readOnly: false });
+    writeFileSync(fence, '');
+    writeFileSync(ticket, JSON.stringify({ cwd, marker, id: run.id, inherit: true, env: {}, path: process.execPath, args: ['-e', ''] }));
+    const child = startProcess(process.execPath, [runner, ticket], { cwd });
+    t.after(() => { if (child.exitCode === null) child.kill() });
+    let stream = '';
+    const closed = new Promise((resolve, reject) => { child.once('close', resolve); child.once('error', reject) });
+    child.stdout.setEncoding('utf8').on('data', data => { stream += data });
+    const drain = marker + 'drain;' + run.id + '\x07';
+    await until(() => stream.includes(drain), 'command drain marker');
+    assert.ok(stream.endsWith(drain));
+    deliver(stream.slice(0,-1));
+    assert.ok(existsSync(fence), 'partial frames cannot acknowledge a command');
+    deliver('\x07short\r\n');
+    assert.equal(await closed, 0);
+    const end = stream.slice(stream.indexOf(drain) + drain.length);
+    assert.equal(end, marker + (acknowledge ? 'exit;' + run.id + ';0;' : 'drain-timeout;' + run.id) + '\x07');
+    deliver(end + 'next prompt');
+    const result = await session.runResult(run.id, 3000, t.signal);
+    assert.equal(result.value.status, acknowledge ? 'exited' : 'uncertain');
+    assert.equal(result.ok, acknowledge);
+    assert.match(result.text, /short/u);
+    assert.doesNotMatch(result.text, /next prompt/u);
+  }
 });
 
 test('an attached CLI retains raw keys across fragmented ConPTY mode changes and preserves other VT', () => {
@@ -217,7 +263,19 @@ async function until(check, description) {
 
 test('external terminal clients exit cleanly while reconnect preserves the owner, shell, cwd and job',
   { timeout: 120_000 }, async t => {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-attach-')));
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'mokrew-attach-')));
+    const windows = process.platform === 'win32';
+    const probe = join(root, 'title.mjs');
+    // A Windows console can consume OSC 0 itself. Observe the title written by
+    // the real attach process before ConPTY handles it, without changing the VT.
+    if (windows) writeFileSync(probe, `
+      import { appendFileSync } from 'node:fs';
+      const write = process.stdout.write.bind(process.stdout);
+      process.stdout.write = (chunk, ...rest) => {
+        if (typeof chunk === 'string' && chunk.startsWith('\\x1b]0;')) appendFileSync(process.env.MOKREW_TITLE_LOG, chunk);
+        return write(chunk, ...rest);
+      };
+    `);
     const previous = process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
     const project = join(root, 'project');
     mkdirSync(join(project, 'logs'), { recursive: true });
@@ -243,11 +301,13 @@ test('external terminal clients exit cleanly while reconnect preserves the owner
     external.bridge = {
       terminalApplications: () => [app],
       async launchExternalTerminal(_app, launch) {
-        const pty = spawn(process.execPath, [cli, '--terminal-attach', launch.ticket], {
+        const titles = join(root, 'titles-' + clients.length);
+        const monitor = windows ? ['--import', pathToFileURL(probe).href] : [];
+        const pty = spawn(process.execPath, [...monitor, cli, '--terminal-attach', launch.ticket], {
           name: 'xterm-256color', cols: 98, rows: 32, cwd: project,
-          env: { ...process.env, MOKREW_DATA_DIR: launch.directory, TERM: 'xterm-256color' },
+          env: { ...process.env, MOKREW_TITLE_LOG: titles, MOKREW_DATA_DIR: launch.directory, TERM: 'xterm-256color' },
         });
-        const client = { pty, text: '', title: launch.title };
+        const client = { pty, text: '', title: launch.title, titles };
         clients.push(client);
         pty.onData(data => { client.text += data });
         pty.onExit(event => { client.exit = event });
@@ -287,7 +347,13 @@ test('external terminal clients exit cleanly while reconnect preserves the owner
     await until(async () => (await read()).status === 'idle', 'first prompt');
     initial.pty.write('cd logs\r');
     const cwd = join(project, 'logs');
-    await until(async () => (await read()).cwd === cwd && initial.text.includes((await read()).title), 'new window title');
+    await until(async () => (await read()).cwd === cwd, 'new canonical working directory');
+    const title = (await read()).title;
+    assert.ok(title.endsWith(' · ' + cwd), title);
+    await until(() => {
+      const output = windows && existsSync(initial.titles) ? readFileSync(initial.titles, 'utf8') : initial.text;
+      return output.includes('\x1b]0;' + title + '\x07');
+    }, 'new window title emitted by the attached CLI');
     assert.equal((await read()).status, 'idle', 'a completed directory change releases the prompt');
     const job = await invoke('run', { connectionId, id, command: 'node -e "setTimeout(() => {}, 60000)"', waitMs: 200 });
     const { runId } = job.value;
