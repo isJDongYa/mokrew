@@ -1052,3 +1052,17 @@ body.growth-child { display: flex; block-size: 100vh; background: var(--canvas) 
 .growth-card { margin-block-start: 8px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden }
 .growth-card-title { display: block; font-size: var(--ui-font-secondary); padding: 6px 12px; background: var(--raised) }
 .growth-card .growth-module { min-block-size: 0; max-block-size: min(60vh, 480px); overflow: auto }
+
+.device-grants { padding-block: 8px }
+.device-grants[hidden], .device-workspace[hidden], .device-compose[hidden] { display: none }
+.device-grants label, .device-content label { display: flex; align-items: center; gap: 6px }
+.device-sharing .device-grants input { min-width: 0; flex: none; accent-color: var(--focus) }
+.device-workspace { display: grid; gap: 10px; margin-block-start: 16px; border: 1px solid var(--line); border-radius: 12px; padding: 14px }
+.device-content { max-block-size: min(46vh, 520px); overflow: auto; user-select: text; overscroll-behavior: contain }
+.device-content img { display: block; max-inline-size: 100%; margin-inline: auto }
+.device-content p, .device-content pre { white-space: pre-wrap; overflow-wrap: anywhere }
+.device-content .device-user { background: var(--raised); border-radius: 12px; margin-inline-start: 12%; padding: 8px 12px }
+.device-content .runtime-actions { padding-block: 4px; overflow-wrap: anywhere }
+.device-compose { display: grid; gap: 8px }
+.device-compose textarea { inline-size: 100%; resize: vertical; box-sizing: border-box }
+.device-compose > :last-child { justify-content: end }

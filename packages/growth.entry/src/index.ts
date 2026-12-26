@@ -9,8 +9,11 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { DeviceHost } from './devices.js';
-import { mobileFileReader } from '@mokrew/contracts/environment-traits';
-import { accountEvents, browser, diagnosticReader, documentState, environment, extensions, fileChanges, mcp, modelSnapshot, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
+import { mobileProjection } from './mobile-preview.js';
+import { versionOf } from '@mokrew/contracts/file-text';
+import { documentEngine } from '@mokrew/contracts/document-engine';
+import { canvasSand, mobileFileReader } from '@mokrew/contracts/environment-traits';
+import { accountEvents, browser, growthExports, skills, diagnosticReader, documentState, environment, extensions, fileChanges, mcp, modelSnapshot, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
 import { record } from '@mokrew/contracts/schema';
 import { type Operation, operationAt } from '@mokrew/contracts/operations';
 import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
@@ -85,13 +88,23 @@ export function start(wiring: Wiring, { tree, store, version }: EntryContext): E
       actions.set(action, operation);
     }
   }
+  const exports=wiring.use(growthExports), library=wiring.use(skills);
   const devices = new DeviceHost(owner.account, {
     snapshot, files:wiring.use(mobileFileReader),
+    project:mobileProjection(wiring.use(canvasSand),format=>wiring.optional(documentEngine(format))),
+    skillFile(id,path) {
+      const {bytes}=library.readSkillFile(id,path);
+      if (bytes.length>600000 || bytes.includes(0)) throw new Error('无法读取此技能资料');
+      return {body:bytes.toString('utf8'),version:versionOf(bytes)};
+    },
+    observePage:(session,id,action,signal)=>owner.browser.observePeer(session,id,action,signal),
+    peerExports:()=>exports.peerExports(),
+    readExport:(capability,input,signal)=>exports.readExport(capability,input,signal),
     async run(op, args, signal) {
       signal.throwIfAborted();
       const fn=actions.get(op);
       if (!fn) throw new Error('运行端不支持该操作');
-      return fn(clientBound.has(op) ? {...args,clientEntry:'cli'} : args,signal);
+      return fn(clientBound.has(op) ? {...args,clientEntry:'web'} : args,signal);
     },
   });
   actions.set('account.devices',(args,signal)=>devices.manage(args,signal));

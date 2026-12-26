@@ -19,6 +19,12 @@
     }
   ],
   "needs": [
+    {"trait": {"id": "mokrew.document.engine.pdf", "version": 1, "interaction": "mixed", "operations": ["probe", "open", "project", "editable", "apply", "undo", "redo", "serialize", "asset", "render", "saved", "discardSave", "close"]}, "optional": true},
+    {"trait": {"id": "mokrew.document.engine.pptx", "version": 1, "interaction": "mixed", "operations": ["probe", "open", "project", "editable", "preflight", "compare", "apply", "undo", "redo", "serialize", "asset", "render", "saved", "discardSave", "close"]}, "optional": true},
+    {"trait": {"id": "mokrew.document.engine.xlsx", "version": 1, "interaction": "mixed", "operations": ["probe", "open", "project", "editable", "apply", "undo", "redo", "serialize", "asset", "render", "saved", "discardSave", "close"]}, "optional": true},
+    {"trait": {"id": "mokrew.document.engine.docx", "version": 1, "interaction": "mixed", "operations": ["probe", "open", "project", "editable", "apply", "undo", "redo", "serialize", "asset", "render", "saved", "discardSave", "close"]}, "optional": true},
+    { "trait": { "id": "mokrew.skills", "version": 1, "interaction": "call", "operations": ["skills", "readSkill", "readSkillFile"] } },
+    { "trait": { "id": "mokrew.growth.exports", "version": 1, "interaction": "call", "operations": ["peerExports", "readExport"] } },
     {
       "trait": {
         "id": "mokrew.files.changes",
@@ -112,12 +118,14 @@
           "provider.catalog",
           "provider.show",
           "provider.set",
+          "provider.remove",
           "provider.use",
           "provider.test",
           "provider.check",
           "provider.link",
           "model.list",
           "model.add",
+          "model.remove",
           "model.show",
           "model.use",
           "model.media",
@@ -460,6 +468,7 @@
         "interaction": "mixed",
         "operations": [
           "list",
+          "observePeer",
           "externalBrowsers",
           "subscribe",
           "recover"
@@ -536,6 +545,7 @@
     }
   ],
   "environment": [
+    { "trait": { "id": "sand.canvas", "version": 1, "interaction": "call", "operations": ["context"] } },
     { "trait": { "id": "sand.file", "version": 1, "interaction": "call", "operations": ["readFileSync", "readdirSync", "realpathSync", "statSync"] } }
   ],
   "dependencies": [

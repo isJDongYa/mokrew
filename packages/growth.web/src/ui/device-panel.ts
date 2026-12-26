@@ -10,24 +10,35 @@
  */
 import { array, obj, str } from '@mokrew/contracts/json-values';
 import { button, element } from '@mokrew/workbench/ui/elements';
+import { remoteWorkspace } from './device-workspace.js';
+import type { Label } from '@mokrew/workbench/workbench-ui';
 import type { Workbench } from './web.js';
 
 type Fields=Record<string,unknown>;
 export function createDevicePanel(app: Workbench, body: HTMLElement, signal: AbortSignal) {
-  const t=(cn: string,en: string)=>app.language==='zh-CN'?cn:en;
+
   const roles=[
-    ['view',t('阅读','Read')],
-    ['chat',t('只读会话','Read-only sessions')],
-    ['agent',t('Agent 与审批','Agent and approvals')],
+    ['view',app.tr('deviceRead')],
+    ['chat',app.tr('deviceChat')],
+    ['agent',app.tr('deviceAgent')],
   ] satisfies [string,string][];
   const section=element('section','device-sharing');
   const heading=element('div','runtime-actions');
   const panel=element('div'), feedback=element('p','muted'), code=element('div','runtime-actions');
-  const refresh=button(t('刷新','Refresh'),()=>void update(), 'refresh-cw','text-button');
-  heading.append(element('strong','',t('我的设备与共享','My devices and sharing')),refresh);
+  const refresh=button(app.tr('deviceRefresh'),()=>void update(), 'refresh-cw','text-button');
+  heading.append(element('strong','',app.tr('deviceTitle')),refresh);
   feedback.setAttribute('role','status');
   section.append(heading,panel,code,feedback);
+  const join=element('div','runtime-actions'),invitation=element('input'),request=element('p','muted');
+  invitation.placeholder=app.tr('deviceInvitation');
+  invitation.setAttribute('aria-label',invitation.placeholder);
+  join.append(invitation,button(app.tr('deviceClaim'),()=>void update({action:'claim',invitation:invitation.value}),undefined,'flat-button'));
+  section.append(join,request);
   body.append(section);
+  const peer=remoteWorkspace(app,section,signal);
+  const checked=new Set<string>();
+  const features:[string,Label][]=[['models','model'],['templates','template'],['skills','skills'],['browser','deviceBrowser'],
+    ['growth','deviceGrowth'],['scripts','deviceScripts'],['workspaceApproval','deviceWorkspaceApproval']];
   let busy=false, current='', latest='', selected='', maximum='view';
   const call=(args: Fields)=>app.api('account.devices',args,signal,false,true).then(obj);
   function option(value: string,name: string) {
@@ -48,40 +59,55 @@ export function createDevicePanel(app: Workbench, body: HTMLElement, signal: Abo
     panel.replaceChildren();
     if (!epoch) {
       const workspace=element('select'), mode=element('select');
-      workspace.setAttribute('aria-label',t('共享工作区','Shared workspace'));
-      mode.setAttribute('aria-label',t('最高权限','Maximum access'));
+      workspace.setAttribute('aria-label',app.tr('deviceWorkspace'));
+      mode.setAttribute('aria-label',app.tr('deviceMaximum'));
       for (const w of scopes) workspace.append(option(String(w.id),String(w.name)));
       for (const [id,label] of roles) mode.append(option(id,label));
       if (selected && scopes.some(w=>w.id===selected)) workspace.value=selected;
       mode.value=maximum;
       workspace.onchange=()=>{selected=workspace.value};
-      mode.onchange=()=>{maximum=mode.value};
-      const start=button(t('允许其他设备连接','Allow connections'),()=>{
-        void update({action:'publish',workspace:workspace.value,mode:mode.value});
+      const grants=element('div','runtime-actions device-grants');
+      const configure=()=>{maximum=mode.value;grants.hidden=maximum!=='agent'};
+      for (const [value,label] of features) {
+        const check=element('input'),line=element('label');
+        check.type='checkbox';
+        check.checked=checked.has(value);
+        check.onchange=()=>check.checked?checked.add(value):checked.delete(value);
+        line.append(check,app.tr(label));
+        grants.append(line);
+      }
+      mode.onchange=configure;
+      configure();
+      const start=button(app.tr('devicePublish'),()=>{
+        void update({action:'publish',workspace:workspace.value,mode:mode.value,features:[...checked],workspaceApproval:checked.has('workspaceApproval')});
       },undefined,'primary-button');
       start.disabled=!workspace.value;
-      row(t('此电脑','This computer')).append(workspace,mode,start);
-      panel.append(element('p','muted',t('开启后，同账号设备可访问所选工作区。Agent 档允许手机提交任务和批准工具。其他账号需要逐台确认。',
-        'Devices signed into this account can access the selected workspace. Agent access includes tool approvals. Review other accounts individually.')));
+      row(app.tr('deviceLocal')).append(workspace,mode,start);
+      panel.append(grants,element('p','muted',app.tr('deviceHint')));
     } else {
-      const state=data.connected?t('已开启','Sharing'):t('离线','Offline');
+      const state=data.connected?app.tr('deviceSharing'):app.tr('deviceOffline');
       const active=roles.find(pair=>pair[0]===self.mode)?.[1]??'';
+      const grants=features.filter(([f])=>array(data.features).includes(f)||f==='workspaceApproval'&&data.workspaceApproval);
+      if (grants.length) panel.append(element('p','muted',grants.map(([,label])=>app.tr(label)).join(' · ')));
       const controls=row([state,scopes.find(w=>w.id===data.workspace)?.name,active].filter(Boolean).join(' · '));
-      if (data.connected) controls.append(button(t('邀请其他账号','Invite another account'),()=>void update({action:'invite',epoch}),undefined,'flat-button'));
-      controls.append(button(t('关闭共享','Stop sharing'),()=>void update({action:'close',epoch}),undefined,'flat-button'));
+      if (data.connected) controls.append(button(app.tr('deviceInvite'),()=>void update({action:'invite',epoch}),undefined,'flat-button'));
+      controls.append(button(app.tr('deviceClose'),()=>void update({action:'close',epoch}),undefined,'flat-button'));
       for (const guest of array(data.visitors).map(obj)) {
         const role=guest.role;
-        const label=role==='pending'?t('待确认','Pending'):role==='blocked'?t('已撤销','Revoked'):roles.find(r=>r[0]===role)?.[1];
-        const controls=row([guest.name,guest.own?t('同账号','My account'):guest.account,label].join(' · '));
+        const label=role==='pending'?app.tr('devicePending'):role==='blocked'?app.tr('deviceRevoked'):roles.find(r=>r[0]===role)?.[1];
+        const controls=row([guest.name,guest.own?app.tr('deviceOwn'):guest.account,label].join(' · '));
         const change=(value: string)=>void update({action:'decide',epoch,peer:guest.id,role:value});
         for (const [id,name] of roles.slice(0,roles.findIndex(r=>r[0]===self.mode)+1)) {
           if (id!==role && (guest.own || id!=='agent')) controls.append(button(name,()=>change(id),undefined,'flat-button'));
         }
-        if (role!=='blocked') controls.append(button(role==='pending'?t('拒绝','Deny'):t('撤销','Revoke'),()=>change('blocked'),undefined,'flat-button'));
+        if (role!=='blocked') controls.append(button(role==='pending'?app.tr('deviceDeny'):app.tr('deviceRevoke'),()=>change('blocked'),undefined,'flat-button'));
       }
     }
     for (const d of array(data.devices).map(obj)) {
-      row([d.name,d.platform].join(' · ')).append(element('span','muted',!d.open?t('未共享','Private'):d.online?t('在线','Online'):t('离线','Offline')));
+      const buttons=row([d.name,d.platform].join(' · '));
+      buttons.append(element('span','muted',!d.open?app.tr('devicePrivate'):d.online?app.tr('deviceOnline'):app.tr('deviceOffline')));
+      if (d.open && d.online && d.role!=='off') buttons.append(button(app.tr('connect'),()=>peer.connect(d),undefined,'primary-button'));
+      if (!d.own) buttons.append(button(app.tr('deviceForget'),()=>{ peer.close();void update({action:'forget',host:d.id}) },undefined,'flat-button'));
     }
   }
   async function update(args?: Fields) {
@@ -90,13 +116,14 @@ export function createDevicePanel(app: Workbench, body: HTMLElement, signal: Abo
     try {
       if (args) {
         const result=await call(args);
+        if (args.action==='claim') { invitation.value='';request.textContent=app.tr('deviceRequested') }
         if (args.action==='invite' && typeof result.code==='string') {
           const value='mokrew-account:1:'+result.code;
           const field=element('input');
           field.readOnly=true;field.value=value;
-          field.setAttribute('aria-label',t('五分钟内有效的一次性邀请','Single-use invitation, valid for five minutes'));
-          const copy=button(t('复制邀请','Copy invitation'),()=>app.act(()=>navigator.clipboard.writeText(value)),'copy','text-button');
-          code.replaceChildren(field,copy,element('span','muted',t('5 分钟内有效，领取后请核对账号','Expires in 5 minutes. Check the requesting account.')));
+          field.setAttribute('aria-label',app.tr('deviceCode'));
+          const copy=button(app.tr('deviceCopyCode'),()=>app.act(()=>navigator.clipboard.writeText(value)),'copy','text-button');
+          code.replaceChildren(field,copy,element('span','muted',app.tr('deviceExpires')));
         }
       }
       const data=await call({action:'list'});
@@ -105,7 +132,7 @@ export function createDevicePanel(app: Workbench, body: HTMLElement, signal: Abo
       feedback.textContent='';
     } catch {
       if (!args) {latest='';panel.replaceChildren();code.replaceChildren()}
-      feedback.textContent=t('请确认本机账号已登录，设备服务可用，然后刷新。','Check your local sign-in and device service, then refresh.');
+      feedback.textContent=app.tr('deviceUnavailable');
     } finally { busy=false }
   }
   void update();

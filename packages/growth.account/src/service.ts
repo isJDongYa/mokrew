@@ -74,7 +74,7 @@ export class AccountService {
 
   private request(path: string, signal: AbortSignal, init?: RequestInit) {
     return this.network.request(new URL(path, this.origin), {
-      ...init, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+      ...init, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(path==='/api/devices/send'?32000:8000)]),
     });
   }
 
@@ -92,10 +92,10 @@ export class AccountService {
   }
 
   async devices(route: DeviceRoute, fields: Record<string, unknown>, access: string, signal: AbortSignal) {
-    const path = { devices: '/api/devices', poll: '/api/devices/poll', reply: '/api/devices/reply' }[route];
+    const path = { devices: '/api/devices', poll: '/api/devices/poll', reply: '/api/devices/reply', send: '/api/devices/send' }[route];
     const response = await this.request(path, signal, {method:'POST', body: JSON.stringify(fields),
       headers: { authorization:'Bearer ' + access, 'content-type':'application/json' }});
-    const raw = await bytes(response, route === 'poll' ? 512 * 1024 : 192 * 1024);
+    const raw = await bytes(response, route === 'send' ? 17 * 1024 * 1024 : route === 'poll' ? 512 * 1024 : 192 * 1024);
     const result = decodeJson(raw.toString('utf8'), obj);
     if (!response.ok) throw new AccountServiceError(typeof result.error === 'string' ? result.error : 'unavailable');
     return result;

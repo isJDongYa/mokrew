@@ -605,6 +605,65 @@ export class Browser {
       return this.publicPage(page);
     }, signal);
   }
+  /** Device sharing can operate only on an already-open embedded page of this session.
+   * Reconstruct the visible control list on every action. Peers never supply executable
+   * code, DOM queries, external browser tab IDs, navigation URLs or local file paths. */
+  async observePeer(session:string,id:string,action:Obj,signal:AbortSignal) {
+    return this.run(id,async (wire,page)=>{
+      if (page.driver.kind!=='embedded'||page.sessionId!==session) throw new Error('页面不属于当前会话');
+      webAddress(page.url);
+      if (action.action==='snapshot') {
+        const frame=await wire.send('Page.captureScreenshot',{format:'png',fromSurface:true});
+        return {id,title:page.title,url:page.url,data:string(frame.data,'截图内容')};
+      }
+      const inspect=async()=>{
+        const frame=await wire.send('Runtime.evaluate',{returnByValue:true,expression:`(() => {
+          const controls=[];
+          const candidates=document.querySelectorAll('a[href],button,textarea,input,[role="button"]');
+          for (let index=0; index<candidates.length && controls.length<120 && index<3000; index++) {
+            const el=candidates[index],box=el.getBoundingClientRect();
+            if (el.disabled || !box.width || !box.height || box.bottom<=0 || box.top>=innerHeight ||
+                box.right<=0 || box.left>=innerWidth || getComputedStyle(el).visibility!=='visible') continue;
+            if (el.tagName==='INPUT' && !['text','search','email','url','tel'].includes(el.type)) continue;
+            if (el.tagName==='A' && !['http:','https:'].includes(el.protocol)) continue;
+            const editable=!el.readOnly && ['INPUT','TEXTAREA'].includes(el.tagName);
+            const label=(el.getAttribute('aria-label') || el.innerText || el.placeholder || el.title || el.tagName).slice(0,180);
+            controls.push({selector:'ref-'+index,label,editable,x:Math.round(box.left+box.width/2),y:Math.round(box.top+box.height/2)});
+          }
+          return {title:document.title,url:location.href,width:innerWidth,height:innerHeight,
+            text:document.body?.innerText?.slice(0,60000)||'',controls,epoch:performance.timeOrigin,scrollY};
+        })()`});
+        const value=obj(obj(frame.result).value);
+        webAddress(string(value.url,'网址'));
+        const token=createHash('sha256').update(JSON.stringify(value)).digest('base64url');
+        return {...value,token};
+      };
+      const previous=await inspect();
+      if (!action.action) return previous;
+      if (previous.token!==action.token) throw new Error('页面已变化，请重新查看');
+      if (action.action==='scroll') {
+        await wire.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:150,y:160,deltaX:0,deltaY:action.delta});
+      } else {
+        const target=array(obj(previous).controls).map(obj).find(t=>t.selector===action.selector);
+        if (!target||action.action==='type'&&!target.editable) throw new Error('控件已变化');
+        for (const type of ['mousePressed','mouseReleased']) {
+          await wire.send('Input.dispatchMouseEvent',{type,x:target.x,y:target.y,button:'left',clickCount:1});
+        }
+        if (action.action==='type') {
+          const focused=await wire.send('Runtime.evaluate',{returnByValue:true,expression:`(() => {
+            const el=document.activeElement;
+            if (!el||el.disabled||el.readOnly||!(el.tagName==='TEXTAREA'||el.tagName==='INPUT'&&
+              ['text','search','email','url','tel'].includes(el.type))) return null;
+            return 'ref-'+String([...document.querySelectorAll('a[href],button,textarea,input,[role="button"]')].indexOf(el));
+          })()`});
+          if (obj(focused.result).value!==target.selector) throw new Error('请重新选择输入框');
+          await wire.send('Input.insertText',{text:action.text});
+        }
+      }
+      this.emit();
+      return inspect();
+    },signal);
+  }
   async read(id: string, signal?: AbortSignal, fullText = false) {
     return this.run(id, async (wire, page) => {
       const text = fullText ? 'document.body?.innerText' : 'document.body?.innerText?.slice(0,60000)';

@@ -52,7 +52,7 @@ export interface AccountStatus {
   issue?: AccountIssue;
 }
 
-export type DeviceRoute = 'devices' | 'poll' | 'reply';
+export type DeviceRoute = 'devices' | 'poll' | 'reply' | 'send';
 export interface AccountEvents {
   deviceRequest(route: DeviceRoute, fields: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>>;
   recover(): void;

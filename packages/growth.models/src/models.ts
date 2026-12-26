@@ -308,6 +308,39 @@ export class Models {
     if (!providerModels(provider).some(item => item.id === model.id)) this.rememberModel(provider, model);
     return { ...model, providerId: provider.id };
   }
+  remove(reference:string,modelId?:string) {
+    const provider=this.withCatalog(this.provider(reference));
+    if (modelId!==undefined && !provider.manualModels.some(model=>model.id===modelId))
+      throw new Error('只能移除手动添加的模型');
+    const uses=(selection?:ModelSelection)=>selection?.providerId===provider.id && (!modelId || selection.modelId===modelId);
+    this.store.write(next=>{
+      const saved=next.providers.find(item=>item.id===provider.id);
+      if (!saved) throw new Error('提供商已变化');
+      for (const session of next.sessions) {
+        const active=session.turns.find(turn=>turn.id===session.activeTurnId);
+        if (!active && !session.queue.length && !session.replacement && !session.goal?.checkingTurnId && session.goal?.status!=='active') continue;
+        if (uses(active?.model) || uses(selectedModel(next,session.model)) || uses(session.model) ||
+          uses(session.replacement?.input.model) || session.queue.some(input=>uses(input.model)) ||
+          active?.supplements.some(input=>uses(input.model)) ||
+          active?.pendingMedia && uses(next.mediaModels?.[active.pendingMedia]))
+          throw new Error('会话仍在使用此配置，请先停止任务并处理待发送消息');
+      }
+      // Keep historical turns immutable. Idle sessions fall back to the remaining default.
+      for (const session of next.sessions) if (uses(session.model)) delete session.model;
+      for (const kind of ['image','audio'] as const)
+        if (next.mediaModels && uses(next.mediaModels[kind])) delete next.mediaModels[kind];
+      if (uses(next.defaultModel)) delete next.defaultModel;
+      if (modelId) {
+        saved.manualModels=saved.manualModels.filter(model=>model.id!==modelId);
+        if (saved.mediaOverrides) delete saved.mediaOverrides[modelId];
+      } else {
+        next.providers=next.providers.filter(item=>item.id!==provider.id);
+        if (next.activeProviderId===provider.id) delete next.activeProviderId;
+      }
+    });
+    if (!modelId) this.removeCredential(provider.secret);
+    return {removed:true,provider:provider.id,...optionalField('modelId',modelId)};
+  }
   private rememberModel(provider: Provider, model: Provider['models'][number]): void {
     if (provider.manualModels.some(item => item.id === model.id)) return;
     this.store.write(next => {
@@ -404,12 +437,14 @@ export const modelOperations = {
   'provider.catalog': owner => owner.catalog(),
   'provider.show': (owner, args) => owner.publicProvider(owner.provider(string(args.id, 'Provider'))),
   'provider.set': (owner, args) => owner.setProvider(args),
+  'provider.remove': (owner,args) => owner.remove(string(args.provider,'提供商')),
   'provider.use': (owner, args) => owner.useProvider(string(args.id, '提供商')),
   'provider.test': (owner, args, signal) => owner.checkConnection({ id: string(args.id, 'Provider'), modelId: args.modelId }, signal),
   'provider.check': (owner, args, signal) => owner.checkConnection(args, signal),
   'provider.link': (owner, args, signal) => owner.linkProvider(args, signal),
   'model.list': (owner, args) => owner.list(optionalString(args.provider, 'Provider')),
   'model.add': (owner, args) => owner.addModel(args),
+  'model.remove': (owner,args) => owner.remove(string(args.provider,'提供商'),string(args.modelId,'模型 ID')),
   'model.show': (owner, args) => owner.show(string(args.id, '模型 ID'), args.provider),
   'model.use': (owner, args) => owner.use(args),
   'model.media': (owner, args) => owner.configureMedia(args),

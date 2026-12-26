@@ -12,9 +12,10 @@ import { constants, createCipheriv, createDecipheriv, generateKeyPair, privateDe
 import type { KeyObject } from 'node:crypto';
 import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
-import { decodeJson, obj, str } from '@mokrew/contracts/json-values';
+import { array, decodeJson, obj, str } from '@mokrew/contracts/json-values';
 import type { AccountEvents } from '@mokrew/contracts/account';
-import { WorkspaceAccess } from './mobile-access.js';
+import { DevicePeers, token } from './device-peer.js';
+import { WorkspaceAccess, features, type Grants } from './mobile-access.js';
 import type { AccessPort } from './mobile-access.js';
 
 type Fields = Record<string,unknown>;
@@ -28,18 +29,14 @@ type Publication = {
   tree: string;
   root: string;
   lastPoll: number;
+  grants: Grants;
+  until: number;
 };
 function text(value: unknown) {
   const t=str(value);
   if (!t) throw new Error('设备请求无效');
   return t;
 }
-function token(value: unknown) {
-  const t=text(value);
-  if (!/^[A-Za-z0-9_-]{43}$/.test(t)) throw new Error('设备身份无效');
-  return t;
-}
-
 // One fresh AES key per exchange, wrapped with the current publication's RSA public key.
 // Both directions bind the authenticated role, device, publication and request ID.
 function openPacket(packet: Fields, privateKey: KeyObject) {
@@ -71,11 +68,14 @@ export class DeviceHost {
   private publication: Publication | undefined;
   private registered: string | undefined;
   private opening=false;
+  private readonly clients:DevicePeers;
   constructor(private readonly account: AccountEvents, private readonly port: AccessPort) {
+    this.clients=new DevicePeers(account);
     const changed=()=>{
       const auth=account.snapshot();
       if (auth.state!=='signed-in' || auth.profile?.id!==this.registered) {
         this.stop();
+        this.clients.close();
         this.registered=undefined;
       }
       if (auth.state==='signed-in' && !this.registered) void this.register(this.lifetime.signal).catch(()=>{});
@@ -98,6 +98,7 @@ export class DeviceHost {
     this.publication=undefined;
   }
   close() {
+    this.clients.close();
     this.unsubscribe();
     this.lifetime.abort();
     this.stop();
@@ -107,10 +108,15 @@ export class DeviceHost {
     const send=(data: Fields)=>this.account.deviceRequest('devices',data,signal);
     const active=this.publication;
     switch (args.action) {
+      case 'connect': return this.clients.connect(args.host,signal);
+      case 'remote': return this.clients.call(args,signal);
+      case 'disconnect': return this.clients.disconnect(args.connection);
+      case 'claim': return send({action:'claim',code:token(text(args.invitation).trim().replace(/^mokrew-account:1:/u,''))});
+      case 'forget': return send({action:'forget',host:token(args.host)});
       case 'list': {
         const state=await send({action:'list'});
         const scopes=this.port.snapshot().workspaces.filter(w=>w.path).map(({id,name})=>({id,name}));
-        return {...state,scopes,workspace:active?.workspace ?? '',connected:!!active && Date.now()-active.lastPoll<30000};
+        return {...state,scopes,until:active?.until,features:[...(active?.grants.features??[])],workspaceApproval:active?.grants.workspaceApproval,workspace:active?.workspace ?? '',connected:!!active && Date.now()-active.lastPoll<30000};
       }
       case 'publish': {
         if (this.opening || active) throw new Error('请先关闭共享再调整范围');
@@ -124,11 +130,14 @@ export class DeviceHost {
           if (owner!==this.registered || this.lifetime.signal.aborted) throw new Error('登录已变化');
           const publicKey=pair.publicKey.export({format:'der',type:'spki'}).toString('base64url');
           const data=await send({action:'publish',publicKey,mode:args.mode});
-          const publication: Publication={workspace:workspace.id,epoch:token(data.epoch),key:pair.privateKey,
+          const requested=args.mode==='agent'?array(args.features):[];
+          const grants={features:new Set(features.filter(f=>requested.includes(f))),
+            workspaceApproval:args.mode==='agent'&&args.workspaceApproval===true,tools:new Set(snapshot.available?.tools)};
+          const publication: Publication={grants,until:Date.now()+3600000,workspace:workspace.id,epoch:token(data.epoch),key:pair.privateKey,
             tree:snapshot.tree,root:workspace.path,controller:new AbortController(),peers:new Map<string, WorkspaceAccess>(),recent:new Map<string, number>(),lastPoll:Date.now()};
           this.publication=publication;
           void this.listen(publication);
-          return {epoch:publication.epoch};
+          return {epoch:publication.epoch,until:publication.until};
         } finally { this.opening=false }
       }
       case 'close': {
@@ -150,6 +159,11 @@ export class DeviceHost {
   private async listen(p: Publication) {
     const signal=p.controller.signal;
     while (!signal.aborted) {
+      if (Date.now()>=p.until) {
+        if (this.publication===p) this.stop();
+        await this.account.deviceRequest('devices',{action:'close',epoch:p.epoch},this.lifetime.signal).catch(()=>{});
+        break;
+      }
       try {
         const packet=await this.account.deviceRequest('poll',{epoch:p.epoch},signal);
         p.lastPoll=Date.now();
@@ -166,7 +180,7 @@ export class DeviceHost {
   }
   private async process(p: Publication, packet: Fields) {
     const signal=p.controller.signal, id=token(packet.id),peer=token(packet.peer),role=text(packet.role);
-    if (packet.epoch!==p.epoch || p!==this.publication || p.recent.has(id)) return;
+    if (Date.now()>=p.until || packet.epoch!==p.epoch || p!==this.publication || p.recent.has(id)) return;
     for (const [key,expiry] of p.recent) if (expiry<=Date.now()) p.recent.delete(key);
     if (p.recent.size>2000) return;
     p.recent.set(id,Date.now()+180000);
@@ -180,13 +194,14 @@ export class DeviceHost {
       let access=p.peers.get(peer);
       if (!access) {
         if (p.peers.size>=64) throw new Error('连接数量过多');
-        access=new WorkspaceAccess(this.port,workspace,p.tree);
+        access=new WorkspaceAccess(this.port,workspace,p.tree,p.grants);
         p.peers.set(peer,access);
       }
       const result=await access.call(role,text(request.op),obj(request.args),signal);
       body={result};
     } catch { body={error:'操作被拒绝，请核对工作区、会话权限和当前任务状态'} }
     signal.throwIfAborted();
+    if (p!==this.publication || !p.peers.has(peer) || Date.now()>=p.until) return;
     await this.account.deviceRequest('reply',{id,epoch:p.epoch,peer,payload:seal(body)},signal);
   }
 }

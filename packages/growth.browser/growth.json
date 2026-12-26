@@ -37,6 +37,7 @@
       "interaction": "mixed",
       "operations": [
         "list",
+        "observePeer",
         "externalBrowsers",
         "subscribe",
         "recover"

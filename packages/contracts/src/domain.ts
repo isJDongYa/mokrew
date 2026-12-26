@@ -80,8 +80,8 @@ export const mcpSettings = trait<Pick<Mcp, 'list' | 'configurations' | 'writeCon
   'mokrew.mcp', 'call', 'list', 'configurations', 'writeConfigurations', 'validateConnections');
 export const mcp = trait<Pick<Mcp, 'list' | 'configurations' | 'writeConfigurations' | 'validateConnections' | 'subscribe' | 'inputs' | 'warm'>>(
   'mokrew.mcp', 'call', 'list', 'configurations', 'writeConfigurations', 'validateConnections', 'subscribe', 'inputs', 'warm');
-export const browser = trait<Pick<Browser, 'list' | 'externalBrowsers' | 'subscribe' | 'recover'>>('mokrew.browser', 'mixed',
-  'list', 'externalBrowsers', 'subscribe', 'recover');
+export const browser = trait<Pick<Browser, 'list' | 'observePeer' | 'externalBrowsers' | 'subscribe' | 'recover'>>('mokrew.browser', 'mixed',
+  'list', 'observePeer', 'externalBrowsers', 'subscribe', 'recover');
 export const terminals = trait<Pick<Terminals, 'snapshot' | 'subscribe'>>('mokrew.terminals', 'mixed', 'snapshot', 'subscribe');
 export const peers = trait<Pick<Peers, 'display' | 'accept'>>('mokrew.peers', 'call', 'display', 'accept');
 export const growthExports = trait<Pick<Extensions, 'peerExports' | 'readExport'>>('mokrew.growth.exports', 'call', 'peerExports', 'readExport');
