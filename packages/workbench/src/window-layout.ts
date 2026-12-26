@@ -19,7 +19,12 @@ export type DockNumber = typeof dockNumbers[number];
 const defaultAssignments = {
   sessions: 1, session: 2, files: 1, search: 1, approvals: 1, skills: 1, templates: 1, editor: 3, terminal: 4, browser: 3, archived: 2, growth: 2,
 } as const satisfies Record<string, DockNumber>;
-export type WindowKind = keyof typeof defaultAssignments;
+export type GrowthWindow = `growth:${string}/${string}`;
+export type WindowKind = keyof typeof defaultAssignments | GrowthWindow;
+
+export function growthWindow(value: unknown): value is GrowthWindow {
+  return typeof value === 'string' && /^growth:[a-z][a-z0-9.-]+\/[a-zA-Z][a-zA-Z0-9_.-]{0,63}$/u.test(value);
+}
 export interface WindowDock {
   id: DockNumber;
   window?: WindowKind;
@@ -31,7 +36,7 @@ export interface OccupiedDock extends WindowDock {
 export interface WindowLayout {
   partition: Partition;
   docks: WindowDock[];
-  assignments: Record<WindowKind, DockNumber>;
+  assignments: Record<keyof typeof defaultAssignments, DockNumber> & Partial<Record<GrowthWindow, DockNumber>>;
   focus?: DockNumber;
   maximized?: DockNumber;
 }
@@ -50,7 +55,7 @@ export type WindowAction =
   | { type: 'reset'; sideWidth: number };
 
 export function windowKind(type: string): WindowKind | undefined {
-  if (type === 'document' || type === 'image' || type === 'editor-empty') return 'editor';
+  if (type === 'growth-editor' || type === 'document' || type === 'image' || type === 'editor-empty') return 'editor';
   if (type === 'webpage') return 'browser';
   return hasKey(defaultAssignments, type) ? type : undefined;
 }
@@ -80,8 +85,11 @@ export function validWindowLayout(value: unknown): value is WindowLayout {
   for (const window of tableKeys(defaultAssignments)) {
     if (!dockNumbers.some(id => id === assignments[window])) return false;
   }
+  for (const [key, id] of Object.entries(assignments)) {
+    if (!hasKey(defaultAssignments, key) && (!growthWindow(key) || !dockNumbers.some(n => n === id))) return false;
+  }
   if (!docks.every((dock, index): dock is WindowDock => isObject(dock) && dock.id === dockNumbers[index]
-    && (dock.window === undefined || hasKey(defaultAssignments, dock.window) && assignments[dock.window] === dock.id))) return false;
+    && (dock.window === undefined || (hasKey(defaultAssignments, dock.window) || growthWindow(dock.window)) && assignments[dock.window] === dock.id))) return false;
   if (!validPartition(partition, docks)) return false;
   return (docks.some(dock => dock.window) ? docks.some(dock => dock.id === focus && dock.window) : focus === undefined)
     && (maximized === undefined || maximized === focus);
@@ -124,7 +132,9 @@ export function changeWindowLayout(layout: WindowLayout, action: WindowAction): 
   const slot = (id: DockNumber) => itemAt(next.docks, id - 1);
   switch (action.type) {
     case 'show': {
-      const target = slot(action.dock ?? next.assignments[action.window]);
+      const id = action.dock ?? next.assignments[action.window] ?? next.docks.find(dock => !dock.window)?.id;
+      if (!id) throw new Error('八个 Dock 都已显示窗口');
+      const target = slot(id);
       const source = next.docks.find(dock => dock.window === action.window);
       next.partition = addSlot(next.partition, next, target.id);
       target.window = action.window;
@@ -157,8 +167,11 @@ export function changeWindowLayout(layout: WindowLayout, action: WindowAction): 
     case 'split': {
       const anchor = occupiedDocks(next).find(item => item.id === action.dock);
       if (!anchor || anchor.window === action.window) return layout;
-      const preferred = slot(next.assignments[action.window]);
-      const target = !preferred.window || preferred.window === action.window ? preferred : next.docks.find(dock => !dock.window);
+      const preferredId = next.assignments[action.window];
+      const preferred = preferredId && slot(preferredId);
+      const target = preferred && (!preferred.window || preferred.window === action.window) ? preferred
+        : next.docks.find(dock => !dock.window && dock.id > 4 && growthWindow(action.window))
+          ?? next.docks.find(dock => !dock.window);
       if (!target) throw new Error('八个 Dock 都已显示窗口');
       if (!target.window && ((action.direction === 'left' || action.direction === 'right') ? anchor.rect.width : anchor.rect.height) < 2 * minimumSpan) {
         throw new Error('Dock 太小，无法拆分');
@@ -176,6 +189,26 @@ export function changeWindowLayout(layout: WindowLayout, action: WindowAction): 
   else if (next.maximized !== undefined && next.focus !== layout.focus) setOptionalField(next, 'maximized', next.focus);
   if (!validWindowLayout(next)) throw new Error('Dock 布局无效，保留原布局');
   return next;
+}
+
+// Each view has its own stable dock identity. Honour an explicit move on reopen,
+// but do not displace an unrelated window which has since taken that slot.
+export function showGrowthWindow(layout: WindowLayout, window: GrowthWindow, surface: 'panel' | 'sidebar' | 'bottom') {
+  const saved = layout.assignments[window];
+  const assigned = saved && layout.docks[saved - 1]?.window;
+  if (saved && (!assigned || assigned === window)) return changeWindowLayout(layout, { type: 'show', window, dock: saved });
+  const docks = occupiedDocks(layout);
+  const side = surface === 'sidebar';
+  const direction = side ? 'left' : surface === 'bottom' ? 'down' : 'right';
+  if (side && (!layout.docks[0]?.window || layout.docks[0]?.window === 'sessions')) {
+    return changeWindowLayout(layout, { type: 'show', window, dock: 1 });
+  }
+  const space = (dock: OccupiedDock) => direction === 'down' ? dock.rect.height : dock.rect.width;
+  const candidates = docks.filter(dock => space(dock) >= 2 * minimumSpan);
+  const anchor = candidates.find(dock => dock.window === 'session')
+    ?? candidates.sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height)[0];
+  if (!anchor) return changeWindowLayout(layout, { type: 'show', window, dock: side ? 1 : 3 });
+  return changeWindowLayout(layout, { type: 'split', window, dock: anchor.id, direction });
 }
 
 export function editorTab(tab: Tab): boolean {

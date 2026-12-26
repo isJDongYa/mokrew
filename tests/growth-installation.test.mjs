@@ -287,11 +287,38 @@ test('trusted startup and dynamic clients use the same recursive UI loader and t
     children: [{ name: 'ui', when: 'browser', expose: [capability], declaration: {
       id: 'gallery.ui', entry, version: '1.0.0', provides: [capability], needs: [], environment: [], dependencies: [], optionalDependencies: [],
       browser: { clientOnly: true, entries: ['dist/ui/index.js'], assets: [] },
-    }}], views: ['gallery'], viewDefinitions: [{ id: 'gallery', operation: 'hello', label: 'Gallery', module: 'gallery' }] });
+    }}], views: ['gallery', 'report'], viewDefinitions: [
+      { id: 'gallery', operation: 'hello', label: 'Gallery', module: 'gallery', surface: 'sidebar', placement: 'navigation' },
+      { id: 'report', operation: 'hello', label: 'Report', module: 'gallery', surface: 'message' },
+    ] });
   mkdirSync(join(source, 'dist/ui'));
   const code = 'export function mount(host) { host.textContent = "Gallery" }';
   writeFileSync(join(source, entry), code);
+  const manifestPath = join(source, 'growth.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  const [side, card] = manifest.viewDefinitions;
+  for (const views of [
+    [side, { ...card, placement: 'navigation' }],
+    [side, { ...card, extensions: ['.stats'] }],
+    [side, card, { ...card, id: 'duplicate' }],
+    [side, { ...card, id: side.id }],
+  ]) {
+    writeFileSync(manifestPath, JSON.stringify({ ...manifest, views: views.map(view => view.id), viewDefinitions: views }));
+    await assert.rejects(call('inspect', { path: source }), /视图/);
+  }
+  writeFileSync(manifestPath, JSON.stringify(manifest));
   const client = await install(source, { trust: true });
+  const views = host.runtime.snapshot().extensions.entries.find(item => item.id === 'gallery').views;
+  assert.deepEqual(views.map(view => [view.id, view.surface, view.placement]), [
+    ['gallery', 'sidebar', 'navigation'], ['report', 'message', undefined],
+  ]);
+  const session = await host.runtime.dispatch('session.new', {});
+  const plan = await host.runtime.tools.prepare('gallery_hello', { value: 12 },
+    { session, turnId: 'turn', callId: 'card', signal: AbortSignal.timeout(5000) });
+  const receipt = await plan.execute();
+  assert.deepEqual(receipt.summary.growthView, { id: 'gallery', view: 'report', evidence: client.evidence });
+  assert.deepEqual(receipt.value, { value: 12 });
+  await assert.rejects(call('invoke', { growth: 'gallery', action: 'gallery', evidence: 'stale' }), /版本/);
   const response = () => fetch(new URL('/_ui/gallery/index.js', host.address.url), { headers: { authorization: 'Bearer ' + host.token } });
   assert.equal(await (await response()).text(), code);
   assert.ok((await call('list')).packages.find(p => p.id === 'gallery').bonds.some(b => b.provider === 'gallery/ui'));
@@ -441,4 +468,13 @@ test('HTTPS sources use the supplied network environment and recheck the approve
   assert.equal(installed.source, 'remote');
   assert.equal(installed.evidence, approved.evidence);
   assert.equal(requests, 3);
+});
+
+test('Growth rejects unsupported surfaces and never accepts a message without a trusted UI module', async t => {
+  const { plugin, open, call } = fixture(t);
+  await open();
+  for (const [id, surface] of [['unknown', 'native'], ['inline', 'message'], ['malformed', 0]]) {
+    const path = plugin(id, { views: ['main'], viewDefinitions: [{ id: 'main', operation: 'hello', label: id, surface }] });
+    await assert.rejects(call('inspect', { path }), /视图/);
+  }
 });

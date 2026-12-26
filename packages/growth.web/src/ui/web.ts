@@ -28,7 +28,7 @@ import { canOpenDocument, hasDocumentEditor, loadDocumentClient, loadDocumentWor
 import { pptxDirectoryErrorCode, pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
 import { extent, followEvents, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Direction, Rect, SessionHome, Tab, ToolOwner } from '@mokrew/workbench/workbench';
-import { captureWindowLayout, changeWindowLayout, displayedDocks, dockNumbers, editorTab, initialWindowLayout,
+import { captureWindowLayout, changeWindowLayout, displayedDocks, dockNumbers, editorTab, growthWindow, initialWindowLayout, showGrowthWindow,
   occupiedDocks, readWindowLayoutPresets, restoreWindowLayout, windowKind } from '@mokrew/workbench/window-layout';
 import type { OccupiedDock, WindowAction, WindowKind, WindowLayout, WindowLayoutPreset } from '@mokrew/workbench/window-layout';
 import { eventReader } from '@mokrew/contracts/entries';
@@ -47,6 +47,8 @@ import { eventElement, requiredElement, button, cursor, element, field, icon, in
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
 import { createSessionView, createTreeView } from './conversation.js';
 import type { ComposerDraft, DraftInput } from './composer.js';
+import { GrowthPopouts } from './growth-popouts.js';
+import { growthView } from './growth-views.js';
 import { createPanel } from './panels.js';
 import { invoke, fileInspection, fileVersion, type InspectedFile } from '@mokrew/workbench/ui/panel-tools';
 import type { Panel } from './panels.js';
@@ -124,8 +126,8 @@ const windowEntries = [
 type EditorFile = Tab & { pinned?: boolean };
 interface EditorTabs { files: EditorFile[]; activeFile?: string }
 type OpenDocument = { revision: number; readOnlyRecommended?: boolean; id: string; name: string; path?: string; mode: EditorMode; format: EditorFormat; dirty: boolean };
-interface WindowContent { session?: string; home?: SessionHome; editors: Record<string, EditorTabs>; extension?: Tab }
-interface MountedWindow { body: HTMLElement; panel: Panel; language?: string }
+interface WindowContent { session?: string; home?: SessionHome; editors: Record<string, EditorTabs>; panels?: Record<string, Tab> }
+interface MountedWindow { body: HTMLElement; panel: Panel; language?: string; growth?: string }
 function retained(key: string): JsonValue | undefined {
   try {
     const text = localStorage.getItem(key);
@@ -231,6 +233,9 @@ export class Workbench {
   private openingFiles = Promise.resolve();
   localRuntime = false;
   private browserHostToken: string | undefined;
+  // /_ui/ is served by this workbench's host. An SSH route switches API
+  // calls only, so the same module key can identify an unrelated local script.
+  get routedRuntime() { return Boolean(this.target) }
   get nativeBrowser() { return Boolean(!this.target && this.browserHostToken && window.mokrew?.presentBrowser) }
   private get entry() { return window.mokrew ? 'desktop' : 'web' }
   async licenseAction(request: Record<string,unknown>, signal: AbortSignal) {
@@ -281,6 +286,7 @@ export class Workbench {
     this.act(() => write);
   }
   popups = new Popups(requiredElement('overlays'));
+  private readonly popouts = new GrowthPopouts(this, tab => this.openGrowth(tab, 'panel'));
   private readonly windows = new Map<WindowKind, MountedWindow>();
   editors = new Map<string, EditorState>();
   private readonly editorLocations = new Map<string, EditorLocation>();
@@ -347,7 +353,11 @@ export class Workbench {
     this.replaceLayout(this.supportedLayout(preset.layout));
   }
   private supportedLayout(layout: WindowLayout): WindowLayout {
-    const windows = new Set(this.availableWindows().map(window => window.id));
+    const windows = new Set<WindowKind>(this.availableWindows().map(window => window.id));
+    for (const view of this.growthViews()) {
+      const key = 'growth:' + view.resource;
+      if (growthWindow(key)) windows.add(key);
+    }
     const docks = occupiedDocks(layout).filter(dock => !windows.has(dock.window)).map(dock => dock.id);
     return docks.length ? changeWindowLayout(layout, { type: 'hide', docks }) : layout;
   }
@@ -720,10 +730,12 @@ export class Workbench {
 
   private growthViews(placement?: string) {
     return (this.state?.extensions.entries ?? []).flatMap(entry => entry.views
-      .filter(view => !placement || view.placement === placement)
+      .filter(view => view.surface !== 'message' && (!placement || view.placement === placement))
       .map(view => ({ ...view, resource: entry.id + '/' + view.id,
-        open: (file?: Tab) => this.open({ type: 'growth', resource: entry.id + '/' + view.id, name: view.label,
-          ...optionalField('path', file?.path), ...optionalField('workspaceId', file?.workspaceId), ...optionalField('readOnly', file?.readOnly) }) })));
+        open: (file?: Tab) => this.open({ type: 'growth', resource: entry.id + '/' + view.id,
+          name: view.surface === 'editor' && file?.path ? file.name : view.label,
+          ...optionalField('path', file?.path), ...optionalField('workspaceId', file?.workspaceId), ...optionalField('readOnly', file?.readOnly),
+          ...optionalField('sessionId', file?.sessionId), ...optionalField('homeWorkspaceId', file?.homeWorkspaceId) }) })));
   }
 
   connect(): void {
@@ -746,6 +758,7 @@ export class Workbench {
       for (const view of this.windows.values()) view.panel.update?.();
     });
     window.addEventListener('pagehide', () => {
+      this.popouts.reconcile(true);
       for (const id of this.pendingDrafts.keys()) this.savePendingDraft(id);
     });
     window.addEventListener('resize', () => {
@@ -939,7 +952,11 @@ export class Workbench {
       if (isObject(content.home)) this.content.home = {
         ...((typeof content.home.workspace === 'string') && { workspace: content.home.workspace }),
       };
-      if (savedTab(content.extension) && content.extension.type === 'growth') this.content.extension = content.extension;
+      if (isObject(content.panels)) for (const [key, tab] of Object.entries(content.panels)) {
+        if (growthWindow(key) && savedTab(tab) && tab.type === 'growth' && key === 'growth:' + tab.resource) {
+          (this.content.panels ??= {})[key] = tab;
+        }
+      }
     }
     if (this.clientScope && this.localRuntime && !this.officeWindow && this.state) {
       const focus = isObject(content) && content.resumeGrowth === true && typeof content.session === 'string' ? content.session : undefined;
@@ -953,6 +970,7 @@ export class Workbench {
     this.content.editors = Object.fromEntries(Object.entries(this.storedEditors).map(([key, editor]) => [
       key, restoreEditor(editor, key.startsWith('home:') ? { homeWorkspaceId: key.slice(5) } : { sessionId: key }),
     ]));
+    this.reconcileGrowth();
     this.saveLayout();
     this.saveContent();
   }
@@ -980,6 +998,12 @@ export class Workbench {
     const previous = this.activeSession();
     const home = this.sessionHome();
     this.state = snapshot;
+    const growthChanged = prior?.extensions.revision !== snapshot.extensions.revision || prior?.cursor.boot !== snapshot.cursor.boot;
+    if (growthChanged) {
+      this.reconcileGrowth();
+      this.saveLayout();
+      this.saveContent();
+    }
     this.offerGrowthRestart();
     if (prior?.cursor.boot !== snapshot.cursor.boot) this.scheduleFileObservation();
     if (!this.target && snapshot.account) this.account.apply(snapshot.account);
@@ -1017,7 +1041,7 @@ export class Workbench {
       return;
     }
     if (relabel || sessionMissing || homeChanged || previous?.name !== session?.name || previous?.workspaceId !== session?.workspaceId
-      || filesChanged || prior?.extensions.revision !== snapshot.extensions.revision) { this.render(); return }
+      || filesChanged || growthChanged) { this.render(); return }
     this.renderStatus();
     for (const window of this.windows.values()) window.panel.update?.();
     this.management?.update();
@@ -1134,7 +1158,46 @@ export class Workbench {
       for (const surface of board.querySelectorAll<HTMLElement>('[data-dock]')) surface.dataset.focused = String(surface.dataset.dock === String(dock.id));
     }
   }
+  private reconcileGrowth() {
+    this.popouts.reconcile();
+    const valid = new Set(this.growthViews().map(view => view.resource));
+    const panels = this.content.panels;
+    if (panels) for (const [key, tab] of Object.entries(panels)) {
+      if (!tab.resource || !valid.has(tab.resource)) delete panels[key];
+    }
+    this.layout = this.supportedLayout(this.layout);
+    for (const editor of Object.values(this.content.editors)) {
+      const index = editor.files.findIndex(file => tabKey(file) === editor.activeFile);
+      editor.files = editor.files.filter(tab => tab.type !== 'growth-editor' || tab.resource && valid.has(tab.resource));
+      if (editor.activeFile && !editor.files.some(file => tabKey(file) === editor.activeFile)) {
+        const next = editor.files[Math.min(index, editor.files.length - 1)];
+        setOptionalField(editor, 'activeFile', next && tabKey(next));
+      }
+    }
+  }
+
+  private openGrowth(tab: Tab, destination?: 'panel' | 'editor' | 'floating' | 'window') {
+    const view = growthView(this, tab.resource);
+    const key = 'growth:' + tab.resource;
+    if (!view || view.surface === 'message' || !growthWindow(key)) return this.alert(this.tr('resourceUnavailable'));
+    if (this.routedRuntime && view.module) return this.alert(this.tr('growthRemoteView'));
+    const surface = destination ?? view.surface ?? 'panel';
+    if (surface === 'editor') {
+      this.act(() => this.openEditorTab({ ...tab, type: 'growth-editor' }));
+    } else if (surface === 'floating' || surface === 'window') {
+      this.act(() => this.popouts.show(tab, surface));
+    } else {
+      try {
+        const layout = showGrowthWindow(this.layout, key, surface);
+        (this.content.panels ??= {})[key] = tab;
+        this.saveContent();
+        this.replaceLayout(layout);
+      } catch (error) { this.alert(error) }
+    }
+  }
+
   open(tab: Tab): void {
+    if (tab.type === 'growth' && tab.resource) return this.openGrowth(tab);
     const page = centerPages[tab.type];
     if (page) { this.openManagement(page); return }
     const window = windowKind(tab.type);
@@ -1145,7 +1208,6 @@ export class Workbench {
       this.act(() => this.revealBrowserPage(tab));
       return;
     }
-    if (window === 'growth') { this.content.extension = tab; this.saveContent() }
     this.mutate({ type: 'show', window });
     if (window === 'editor') this.windows.get('editor')?.panel.reveal?.();
   }
@@ -1325,9 +1387,9 @@ export class Workbench {
     workspaceId ??= this.ownerWorkspace(owner);
     const file = await this.inspectPath(path, workspaceId);
     if (tree !== this.state?.tree) return;
-    const viewers = this.growthViews().filter(view => view.module && view.extensions?.some(ext => file.name.toLowerCase().endsWith(ext)));
+    const viewers = this.routedRuntime ? [] : this.growthViews().filter(view => view.module && view.extensions?.some(ext => file.name.toLowerCase().endsWith(ext)));
     if (viewers.length === 1 && viewers[0]) {
-      viewers[0].open({ type: 'file', name: file.name, path: file.path, ...(workspaceId !== undefined && { workspaceId }), ...optionalField('readOnly', readOnly || file.readOnly) });
+      viewers[0].open({ ...owner, type: 'file', name: file.name, path: file.path, ...(workspaceId !== undefined && { workspaceId }), ...optionalField('readOnly', readOnly || file.readOnly) });
       return;
     }
     if (file.kind === 'document' && !hasDocumentEditor(file.format)) throw new Error('未安装文档编辑器 ' + file.format);
@@ -1776,6 +1838,7 @@ export class Workbench {
     if (languageChanged) {
       this.language = preference.language;
       document.documentElement.lang = this.language;
+      this.popouts.relabel();
     }
     return languageChanged;
   }
@@ -1885,12 +1948,13 @@ export class Workbench {
     restore?.();
   }
   windowLabel(window: WindowKind): string {
+    if (growthWindow(window)) return growthView(this, window.slice(7))?.label ?? this.tr('extensions');
     const entry = windowEntries.find(item => item.id === window);
     return entry ? this.tr(entry.label) : window;
   }
   private availableWindows() {
     const enabled = new Set<string>(availableViews(this.state).map(view => view.id));
-    const extensions = this.content.extension || this.state?.extensions.entries.some(entry => entry.views.length);
+    const extensions = this.growthViews().length;
     return windowEntries.filter(entry => {
       if (entry.id === 'growth') return Boolean(extensions);
       if (entry.id === 'browser' && !this.nativeBrowser) return false;
@@ -1953,7 +2017,18 @@ export class Workbench {
       if (!extra && (entry.id === 'files' || entry.id === 'editor')) navigation.append(element('div', 'rail-separator'));
       (extra ? more.strip : navigation).append(control);
     }
-    for (const view of this.growthViews('navigation')) navigation.append(button(view.label, () => view.open(), 'puzzle'));
+    for (const view of this.growthViews('navigation')) {
+      const key = 'growth:' + view.resource;
+      const control = button(view.label, () => {
+        if (growthWindow(key) && displayedDocks(this.layout, this.compact).some(dock => dock.window === key)) this.activateRail(key);
+        else view.open();
+      }, 'puzzle');
+      if (growthWindow(key)) {
+        control.dataset.railView = key;
+        this.railControls.set(key, control);
+      }
+      navigation.append(control);
+    }
     utility.append(this.account.railButton());
     this.railMore = more.strip.childElementCount ? more : undefined;
     if (this.railMore) utility.append(more.root);
@@ -1990,7 +2065,18 @@ export class Workbench {
   }
   private dockMenu(dock: OccupiedDock, anchor: Anchor): void {
     const maximized = this.layout.maximized === dock.id;
+    const actions: MenuAction[] = [];
+    if (growthWindow(dock.window)) {
+      const tab = this.windowContent(dock.window);
+      actions.push({ label: this.tr('growthOpenTab'), run: () => this.openGrowth(tab, 'editor') },
+        { label: this.tr('growthFloat'), run: () => this.openGrowth(tab, 'floating') });
+      if (window.mokrew?.reserveGrowthWindow) actions.push({
+        label: this.tr('growthWindow'), run: () => this.openGrowth(tab, 'window'),
+      });
+      actions.push({ label: this.tr('close'), run: () => this.mutate({ type: 'hide', docks: [dock.id] }) });
+    }
     this.popups.menu(anchor, [
+      ...actions,
       { label: this.tr('moveToDock'), run: () => {}, children: this.dockChoices(dock.window) },
       { label: this.tr(maximized ? 'restoreDockSize' : 'maximize'), icon: maximized ? 'minimize-2' : 'maximize-2',
         run: () => this.toggleDockSize(dock) },
@@ -2796,27 +2882,26 @@ export class Workbench {
       const owner = this.toolOwner;
       return { type: window, name: this.windowLabel(window), ...optionalField('workspaceId', session?.workspaceId ?? owner.homeWorkspaceId), ...owner };
     }
-    if (window === 'growth' && this.content.extension) {
-      if (this.growthViews().some(view => view.resource === this.content.extension?.resource)) return this.content.extension;
-      delete this.content.extension;
+    if (growthWindow(window)) {
+      return { ...this.content.panels?.[window], type: 'growth', resource: window.slice(7), name: this.windowLabel(window) };
     }
     return { type: window, name: this.windowLabel(window) };
   }
   private mount(window: WindowKind, tab: Tab): MountedWindow {
     const home = this.sessionHome();
     const key = window === 'session' && !tab.resource ? this.homeDraftKey(home)
-      : window === 'growth' ? JSON.stringify([tabKey(tab), tab.path, tab.readOnly,
-        this.state?.extensions.entries.find(entry => entry.id === tab.resource?.split('/')[0])?.evidence]) : tabKey(tab);
-    const language = window === 'editor' && wordTab(tab)
-      ? this.language : undefined;
+      : growthWindow(window) ? JSON.stringify([tabKey(tab), tab.path, tab.readOnly]) : tabKey(tab);
+    const growth = growthWindow(window) || tab.type === 'growth-editor'
+      ? JSON.stringify([growthView(this, tab.resource)?.evidence, this.state?.cursor.boot]) : undefined;
+    const language = growth || window === 'editor' && wordTab(tab) ? this.language : undefined;
     const previous = this.windows.get(window);
-    if (previous?.panel.key === key && previous.language === language) return previous;
+    if (previous?.panel.key === key && previous.language === language && previous.growth === growth) return previous;
     previous?.panel.dispose?.();
     const body = element('div', 'view');
     const panel = window === 'sessions' ? createTreeView(this, body)
       : window === 'session' ? createSessionView(this, tab, body) : createPanel(this, tab, body);
     panel.key = key;
-    const mounted = { body, panel, ...(language !== undefined && { language }) };
+    const mounted = { body, panel, ...optionalField('growth', growth), ...(language !== undefined && { language }) };
     this.windows.set(window, mounted);
     return mounted;
   }
@@ -2832,6 +2917,12 @@ export class Workbench {
     }
     this.compact = innerWidth < compactWidth;
     const docks = displayedDocks(this.layout, this.compact);
+    for (const [key, mounted] of this.windows) {
+      if (mounted.growth && !docks.some(dock => dock.window === key)) {
+        mounted.panel.dispose?.();
+        this.windows.delete(key);
+      }
+    }
     const composerScope = docks.some(dock => dock.window === 'session') ? this.content.session ?? this.homeDraftKey() : undefined;
     if (composerScope !== this.composerScope) {
       const old = this.composerScope ? this.drafts.get(this.composerScope) : undefined;
@@ -2863,6 +2954,8 @@ export class Workbench {
         else if (!navigator) {
           heading.append(element('h2', 'window-title', tab.name));
           if (panel.headerAction) heading.append(panel.headerAction);
+          if (growthWindow(dock.window)) heading.append(button(this.tr('close'),
+            () => this.mutate({ type: 'hide', docks: [dock.id] }), 'x', 'window-action'));
           node.append(heading);
         }
         heading.querySelector('.dock-nav-menu')?.remove();
@@ -2877,7 +2970,10 @@ export class Workbench {
       }
       nodes.append(node);
     }
+    const sessionPanel = this.windows.get('session');
+    const hidingSession = sessionPanel?.body.isConnected && !docks.some(dock => dock.window === 'session');
     board.replaceChildren(nodes);
+    if (hidingSession) sessionPanel.panel.update?.();
     restoreEditor?.();
     // Chromium can clear nested scroll positions while a dock moves through the staging fragment.
     for (const dock of docks) this.windows.get(dock.window)?.panel.restoreViewport?.();

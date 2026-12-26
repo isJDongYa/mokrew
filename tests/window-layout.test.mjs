@@ -10,7 +10,8 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { captureWindowLayout, changeWindowLayout, displayedDocks, initialWindowLayout, occupiedDocks,
+import { tabKey } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
+import { showGrowthWindow, growthWindow, editorTab, captureWindowLayout, changeWindowLayout, displayedDocks, initialWindowLayout, occupiedDocks,
   readWindowLayoutPresets, restoreWindowLayout, validWindowLayout, windowKind } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
 
 const apply = changeWindowLayout;
@@ -169,5 +170,42 @@ test('invalid partitions cannot produce duplicate or unbounded dock layouts', ()
     const layout = { ...initialWindowLayout(), partition: invalid };
     assert.equal(validWindowLayout(layout), false);
     assert.deepEqual(restoreWindowLayout(layout, 1818), initialWindowLayout(1818));
+  }
+});
+
+test('Growth docks coexist with the session and retain individual positions across moves and restore', () => {
+  const first = 'growth:metrics/dashboard';
+  const second = 'growth:metrics/trace';
+  const sidebar = 'growth:files.custom/folders';
+  const start = initialWindowLayout();
+  const side = showGrowthWindow(start, sidebar, 'sidebar');
+  assert.equal(side.docks[0].window, sidebar);
+  const panel = showGrowthWindow(side, first, 'panel');
+  const both = showGrowthWindow(panel, second, 'bottom');
+  const find = (state, window) => occupiedDocks(state).find(dock => dock.window === window);
+  const session = find(both, 'session');
+  assert.ok(find(both, first).rect.x > session.rect.x);
+  assert.ok(find(both, second).rect.y >= session.rect.y + session.rect.height);
+  assert.equal(occupiedDocks(both).length, 4);
+  const moved = show(both, first, 8);
+  const restored = reopen(hide(moved, 8));
+  assert.equal(find(showGrowthWindow(restored, first, 'panel'), first).id, 8);
+  const replaced = show(restored, 'terminal', 8);
+  assert.equal(find(showGrowthWindow(replaced, first, 'panel'), 'terminal').id, 8);
+  for (const bad of ['growth:bad', 'growth:../bad', 'growth:a/b/c', 'growth:../bad/../path', 'growth:abc/', 'growth:abc/1']) {
+    assert.equal(growthWindow(bad), false);
+  }
+  for (const invalid of [0, '8', 9, {}]) {
+    assert.equal(validWindowLayout({ ...moved, assignments: { ...moved.assignments, [first]: invalid } }), false);
+  }
+});
+
+test('Growth editor tabs are scoped to files, owners, modes and the registered view', () => {
+  const tab = { type: 'growth-editor', resource: 'draw/canvas', path: '/tmp/a.cad', name: 'a.cad', sessionId: 'session' };
+  assert.equal(editorTab(tab), true);
+  assert.equal(windowKind(tab.type), 'editor');
+  assert.equal(editorTab({ ...tab, type: 'growth' }), false);
+  for (const edit of [{ path: '/tmp/b.cad' }, { resource: 'draw/inspect' }, { sessionId: 'other' }, { readOnly: true }]) {
+    assert.notEqual(tabKey(tab), tabKey({ ...tab, ...edit }));
   }
 });

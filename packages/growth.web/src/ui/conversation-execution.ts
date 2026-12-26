@@ -10,6 +10,7 @@
  */
 import type { Session, Turn } from '@mokrew/contracts/schema';
 import { executionElapsed, toolOutcome, turnActivity } from '@mokrew/workbench/tool-ui';
+import { messageCards } from './growth-views.js';
 import { renderToolExecution, type ToolExecution } from './conversation-tools.js';
 import { element, icon, syncChildren } from '@mokrew/workbench/ui/elements';
 import type { Workbench } from './web.js';
@@ -60,7 +61,9 @@ export function createExecution(app: Workbench) {
   toggle.append(icon('chevron-right'), label, elapsed);
   toggle.setAttribute('aria-controls', list.id);
   toggle.setAttribute('aria-expanded', 'false');
-  root.append(toggle, list);
+  const messages = element('div', 'growth-messages');
+  const cards = messageCards(app, messages);
+  root.append(toggle, list, messages);
   let tools = new Map<string, { stamp: string; view: ToolExecution }>();
   let thoughts = new Map<number, ReturnType<typeof thoughtView>>();
   let session: Session;
@@ -135,12 +138,13 @@ export function createExecution(app: Workbench) {
   }
   return {
     element: root,
-    update(current: Session, next: Turn) {
+    update(current: Session, next: Turn, visible: boolean) {
       session = current;
       turn = next;
       root.setAttribute('aria-label', app.tr('executionHistory'));
       const active = ['running', 'waiting', 'stopping'].includes(turn.status);
       const calls = turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools : []);
+      cards.update(visible ? calls : [], session.workspaceId);
       const failures = calls.filter(tool => {
         const status = toolOutcome(tool.completion ? { ...tool, result: tool.completion } : tool).status;
         return status === 'failed' || status === 'uncertain';
@@ -159,6 +163,6 @@ export function createExecution(app: Workbench) {
       else elapsed.textContent = '';
       if (!list.hidden) renderList();
     },
-    dispose() { clearInterval(clock); clear() },
+    dispose() { clearInterval(clock); cards.dispose(); clear() },
   };
 }

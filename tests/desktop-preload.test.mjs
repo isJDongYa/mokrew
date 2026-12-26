@@ -48,6 +48,16 @@ test('onboarding exposes just the connection and the two guide actions', async (
   assert.deepEqual(calls.map(([channel]) => channel), ['mokrew/connection', 'mokrew/onboarding-ready', 'mokrew/onboarding-complete']);
 });
 
+test('Growth window requests expose only a reserved frame name', async () => {
+  const frame = 'mokrew-growth-61200f81-14d7-4e62-8beb-2a001fd704ec';
+  const replies = { 'mokrew/growth-window': frame };
+  const { bridge, calls } = load({ replies });
+  assert.equal(await bridge.reserveGrowthWindow(), frame);
+  assert.deepEqual(calls, [['mokrew/growth-window']]);
+  replies['mokrew/growth-window'] = '_blank';
+  await assert.rejects(bridge.reserveGrowthWindow(), /growth-window/);
+});
+
 test('Windows uses the workbench language and explicit theme preference without exposing a new bridge method', () => {
   const root = { lang: 'zh-CN', dataset: { themePreference: 'system', theme: 'dark' } };
   let update;

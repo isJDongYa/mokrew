@@ -47,6 +47,7 @@ export function tabKey(tab: Tab): string {
   }
   if (tab.localFile) return JSON.stringify(['local-file', tab.localFile]);
   const key = [tab.type, tab.resource ?? '', tab.workspaceId ?? ''];
+  if (tab.type === 'growth-editor') key.push(tab.path ?? '', tab.readOnly ? 'read' : 'write');
   const owner = toolOwnerKey(tab);
   if (owner) key.push(owner);
   return JSON.stringify(key);

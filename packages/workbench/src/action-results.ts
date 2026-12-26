@@ -88,6 +88,7 @@ const snapshotFields = {
       views: list(shape({
         id: text, operation: text, label: text, module: optional(text), shortcut: optional(text),
         placement: optional(text), extensions: optional(strings),
+        surface: optional(choice('panel', 'sidebar', 'bottom', 'editor', 'floating', 'window', 'message')),
       })),
     })),
   }),

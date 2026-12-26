@@ -20,6 +20,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { Declaration, Wiring } from '@mokrew/growth';
 import { packageEvidence } from '@mokrew/growth/manifest';
 import { localMaterial, publicPackage } from '@mokrew/growth/catalogue';
+import type { ViewSurface } from '@mokrew/growth/sdk';
 import type { GrowthPackage } from '@mokrew/growth/catalogue';
 import { definition } from '@mokrew/growth/module';
 import type { ExtensionContext } from '@mokrew/growth/module';
@@ -34,7 +35,7 @@ import { activationTools } from './activation.js';
 import { DevelopmentFolders } from './development.js';
 
 type ExternalTool = { name: string; operation: string; description: string; parameters: Record<string, unknown>; readOnly: boolean };
-type ExternalView = { id: string; operation: string; label: string; module?: string; shortcut?: string; placement?: string; extensions?: string[] };
+type ExternalView = { surface?: ViewSurface; id: string; operation: string; label: string; module?: string; shortcut?: string; placement?: string; extensions?: string[] };
 type External = { exports: { operation: string; capability: string }[]; pack: GrowthPackage; declaration: Declaration; directory: string; file: string; tools: ExternalTool[]; views: ExternalView[] };
 
 function identifier(value: unknown, label: string): string {
@@ -53,6 +54,15 @@ function evidence(files: FileEnvironment, directory: string): string {
   });
   return packageEvidence(hashFiles(directory));
 }
+function viewSurface(value: unknown): ViewSurface | undefined {
+  switch (value) {
+    case undefined:
+    case 'panel': case 'sidebar': case 'bottom': case 'editor':
+    case 'floating': case 'window': case 'message': return value;
+    default: throw new Error('无效的 Growth 视图类型');
+  }
+}
+
 function external(pack: GrowthPackage): External {
   const { declaration: declared, id, directory = '' } = pack;
   const raw = record(declared);
@@ -70,17 +80,30 @@ function external(pack: GrowthPackage): External {
     return { name, operation: operation(specification.operation), description: string(specification.description, '工具说明'),
       readOnly: specification.readOnly === true, parameters };
   });
+  const messageOperations = new Set<string>();
   const views = (isList(raw.viewDefinitions) ? raw.viewDefinitions : []).map(item => {
     const specification = record(item);
     const module = typeof specification.module === 'string' ? specification.module : undefined;
+    if (specification.module !== undefined && !module) throw new Error('无效的 Growth 界面模块');
     if (module && (pack.isolation !== 'local' || !declared.children?.some(child => child.declaration.browser?.clientOnly &&
       child.expose?.some(trait => trait.id === 'mokrew.web.module' && trait.key === module)))) throw new Error('未开放此界面模块 ' + module);
     const extensions = strings(specification.extensions, '文件扩展名');
     if (extensions.some(ext => !/^\.[a-z0-9]+$/u.test(ext))) throw new Error('无效的文件扩展名');
-    return { id: identifier(specification.id, '视图 ID'), operation: operation(specification.operation), label: string(specification.label, '视图名'),
+    const surface = viewSurface(specification.surface);
+    const target = operation(specification.operation);
+    if (surface === 'message') {
+      if (!module || !tools.some(tool => tool.operation === target) || messageOperations.has(target)
+        || extensions.length || specification.placement !== undefined || specification.shortcut !== undefined) {
+        throw new Error('会话视图需要唯一的工具操作和界面模块，不能设置额外入口');
+      }
+      messageOperations.add(target);
+    }
+    return { id: identifier(specification.id, '视图 ID'), operation: target, label: string(specification.label, '视图名'),
+      ...optionalField('surface', surface),
       ...(module !== undefined && { module }), extensions, ...(typeof specification.shortcut === 'string' ? { shortcut: specification.shortcut } : {}),
       ...(typeof specification.placement === 'string' ? { placement: specification.placement } : {}) };
   });
+  if (new Set(views.map(view => view.id)).size !== views.length) throw new Error('重复的 Growth 视图 ID');
   if ((declared.isolation === 'process' || raw.toolDefinitions) && JSON.stringify(declared.tools ?? []) !== JSON.stringify(tools.map(tool => tool.name))
     || (declared.isolation === 'process' || raw.viewDefinitions) && JSON.stringify(declared.views ?? []) !== JSON.stringify(views.map(view => view.id))) {
     throw new Error('扩展 Growth 的工具或视图与声明不符 ' + id);
@@ -279,7 +302,9 @@ export class Extensions {
         canRetry: value.readOnly,
         execute: async () => {
           const response = await this.call(entry, value.operation, params, context.signal);
-          return { ok: true, text: typeof response === 'string' ? response : JSON.stringify(response ?? null), value: response };
+          const card = entry.views.find(view => view.surface === 'message' && view.operation === value.operation);
+          return { ok: true, text: typeof response === 'string' ? response : JSON.stringify(response ?? null), value: response,
+            ...(card && { summary: { growthView: { id, view: card.id, evidence: entry.pack.evidence } } }) };
         },
       }), value.readOnly),
       parameters: value.parameters,

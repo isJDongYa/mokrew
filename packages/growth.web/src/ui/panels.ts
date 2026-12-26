@@ -9,7 +9,6 @@
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
 import { readTemplate } from '@mokrew/contracts/action-results';
-import { optionalField, isObject } from '@mokrew/contracts/field-values';
 import { parentDirectory } from '@mokrew/contracts/file-observation';
 import { decodeBase64 } from '@mokrew/workbench/ui/values';
 import { invoke, fileInspection } from '@mokrew/workbench/ui/panel-tools';
@@ -19,6 +18,7 @@ import type { Tab } from '@mokrew/workbench/workbench';
 import { archivedSessionTreeRows, tabKey, toolOwnerKey } from '@mokrew/workbench/workbench';
 import { eventElement, button, element, icon, input } from '@mokrew/workbench/ui/elements';
 import type { Anchor, MenuAction } from '@mokrew/workbench/ui/elements';
+import { growthSurface, mountGrowth } from './growth-views.js';
 import { createEditorPanel } from './editor.js';
 import { createFilePanel, createSearchPanel } from './explorer.js';
 import { createApprovalsPanel } from './approvals-panel.js';
@@ -29,9 +29,6 @@ import type { Workbench } from './web.js';
 
 import type { WordTabPosition } from '@mokrew/contracts/desktop-bridge';
 export type { WordTabPosition } from '@mokrew/contracts/desktop-bridge';
-function viewClient(value: unknown): value is import('@mokrew/growth/sdk').ViewClient {
-  return isObject(value) && typeof value.mount==='function';
-}
 
 export interface Panel {
   wordWindowPosition?: (target:Tab) => WordTabPosition | undefined;
@@ -390,12 +387,13 @@ function createWorkspaceFilePanel(app: Workbench, tab: Tab, host: HTMLElement): 
 
 export function createPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel {
   switch (tab.type) {
+    case 'growth-editor':
     case 'growth': {
       if (!tab.resource) {
         const list = element('div', 'panel library-panel');
         let stamp = '';
         const update = () => {
-          const views = (app.state?.extensions.entries ?? []).flatMap(entry => entry.views.map(view =>
+          const views = (app.state?.extensions.entries ?? []).flatMap(entry => entry.views.filter(view => view.surface !== 'message').map(view =>
             ({ id: entry.id + '/' + view.id, label: view.label })));
           const next = JSON.stringify(views);
           if (stamp === next) return;
@@ -407,45 +405,7 @@ export function createPanel(app: Workbench, tab: Tab, host: HTMLElement): Panel 
         update();
         return { key: '', update };
       }
-      const [growth, action] = tab.resource?.split('/') ?? [];
-      const entry = app.state?.extensions.entries.find(item => item.id === growth);
-      const view = entry?.views.find(item => item.id === action);
-      if (view?.module && entry) {
-        const lifetime = new AbortController();
-        const panel = element('div', 'panel growth-module');
-        host.append(panel);
-        let dispose: (() => void) | undefined;
-        const { signal } = lifetime;
-        app.act(async () => {
-          try {
-            const url = '/_ui/' + view.module + '/index.js?v=' + entry.evidence;
-            const client:unknown = await import(url);
-            signal.throwIfAborted();
-            if (!viewClient(client)) throw new Error('Growth UI 缺少 mount');
-            const cleanup = await client.mount(panel, Object.freeze({
-              signal, language: app.language, ...optionalField('path', tab.path), ...optionalField('workspace', tab.workspaceId), ...optionalField('readOnly', tab.readOnly),
-              invoke: (input: unknown, operation = action) => app.api('growth.invoke',
-                { growth, action: operation, input, evidence: entry.evidence }, signal),
-            }));
-            if (typeof cleanup === 'function') {
-              if (signal.aborted) cleanup(); else dispose = cleanup;
-            }
-          } catch (error) {
-            if (!signal.aborted) panel.textContent = error instanceof Error ? error.message : String(error);
-          }
-        });
-        return { key: '', dispose() { lifetime.abort(); dispose?.() } };
-      }
-      const body = element('pre', 'panel');
-      const load = () => app.act(async () => {
-        try {
-          const result = await app.api('growth.invoke', { growth, action });
-          body.textContent = typeof result === 'string' ? result : JSON.stringify(result, null, 2);
-        } catch (error) { body.textContent = error instanceof Error ? error.message : String(error) }
-      });
-      host.append(button(app.tr('reload'), load, 'refresh-cw'), body);
-      load();
-      return { key: '' };
+      return { key: '', dispose: mountGrowth(app, host, tab, growthSurface(tab, app)) };
     }
     case 'files': return createFilePanel(app, tab, host);
     case 'search': return createSearchPanel(app, tab, host);

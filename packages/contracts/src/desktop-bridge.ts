@@ -70,6 +70,7 @@ export interface DesktopBridge<Tab> extends SheetWindowBridge<Tab> {
   prepareFileWindow?(local: boolean): Promise<void>;
   fileWindowReady?(local: boolean): Promise<void>;
   restartGrowth?(revision: number, english: boolean): Promise<void>;
+  reserveGrowthWindow?(): Promise<string>;
   setPresentationMenu?(value:string|null):Promise<void>;
   onPresentationCommand?(callback:(token:string,id:string)=>void):()=>void;
   onLocalFiles?(handler: () => void): void;

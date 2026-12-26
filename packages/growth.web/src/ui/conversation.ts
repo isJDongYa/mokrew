@@ -519,7 +519,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     const terminal = id ? app.state?.terminalStreams[id] : undefined;
     const openPages = app.state?.browser.filter(page => page.sessionId === id).map(page => page.id) ?? [];
     const today = localCalendarDay();
-    const stamp = JSON.stringify([app.language, today, session?.workspaceId, session?.turns, session?.queue, session?.goal?.id, session?.goal?.status, stream, terminal, openPages,
+    const extensions = [app.state?.cursor.boot, app.state?.extensions.revision, host.isConnected];
+    const stamp = JSON.stringify([app.language, today, extensions, session?.workspaceId, session?.turns, session?.queue, session?.goal?.id, session?.goal?.status, stream, terminal, openPages,
       retryableTurnId, diagnostics && [...diagnostics]]);
     if (stamp === latest && !older) return;
     latest = stamp;
@@ -540,7 +541,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         const retryable = turn.id === retryableTurnId;
         const notices = diagnostics?.get(turn.id);
         const edit = turn.input.directive === 'goal' ? Boolean(turn.goalId && turn.goalId === session.goal?.id) : turn === editable;
-        const turnStamp = JSON.stringify([app.language, today, turn, session.workspaceId, edit, turn === completed, stream?.turnId === turn.id ? stream : undefined,
+        const turnStamp = JSON.stringify([app.language, today, extensions, turn, session.workspaceId, edit, turn === completed, stream?.turnId === turn.id ? stream : undefined,
           terminal?.turnId === turn.id ? terminal : undefined, turnPages, retryable, notices]);
         const last = renderedTurns.get(turn.id);
         if (last?.stamp === turnStamp) { groups.push(last.group); continue }
@@ -582,7 +583,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           || (stream?.turnId === turn.id && stream.reasoning?.trim());
         if (hasActivity) {
           current.execution = last?.execution ?? createExecution(app);
-          current.execution.update(session, turn);
+          current.execution.update(session, turn, host.isConnected);
           rows.push(current.execution.element);
         }
         for (const [index, step] of turn.steps.entries()) {

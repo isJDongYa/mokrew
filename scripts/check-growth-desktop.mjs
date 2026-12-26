@@ -119,7 +119,7 @@ async function desktop() {
     }
     const row = '[data-growth="my.calendar"]';
     await click(row + ' .environment-actions .text-button');
-    await wait('document.querySelector("[data-window=growth] pre")?.textContent.includes("Hello, Mokrew")');
+    await wait('document.querySelector(\'.growth-module[data-growth="my.calendar"] pre\')?.textContent.includes("Hello, Mokrew")');
     await manage();
     await click(row + ' .environment-actions button:last-child');
     await click('.growth-preview .primary-button');

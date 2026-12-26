@@ -58,3 +58,25 @@ mk growth invoke text.stats measure '{"text":"Hi\nA"}'
 ```
 
 The first command should display the instructions. The second should still return four code points and two lines. Neither operation needs file access. To store a display preference, continue to [Isolation and permissions](permissions.md).
+
+## Choose where a view opens
+
+To open the usage instructions from the navigation rail and show them in the sidebar, edit the item in `viewDefinitions`.
+
+```json
+{ "id": "help", "label": "Usage", "operation": "help", "placement": "navigation", "surface": "sidebar" }
+```
+
+Use `placement` to add a launcher to navigation, the status bar, settings or a context menu. Use `surface` to choose where the view appears.
+
+| Value | Behavior |
+|---|---|
+| `panel` (default) | Each view has its own dock. Drag the header to rearrange panels or use the window menu to open a floating window or editor tab. |
+| `sidebar`, `bottom` | Open along the side or below the main work area. Useful for trees and logs. |
+| `editor` | Open a tab in the current conversation or workspace. File associations with a UI module can open separate tabs for different files. |
+| `floating`, `window` | Use a floating panel or a separate desktop window. If native windows are unavailable, Mokrew opens a floating panel. |
+| `message` | Show an interactive card in the conversation after a successful tool call. Viewing the result does not repeat the call. |
+
+A text or JSON view calls its operation on open. Choose a read-only operation without side effects. For buttons, forms or charts, ask the agent to add an interactive module with `/growth`. Custom UI requires [in-process trust](permissions.md). Each view in an extension can use a different surface.
+
+A message card must use a UI module and the same `operation` as its tool. It has no separate launcher. The card loads only while the exact extension artifact that produced the result is active. After an update or deactivation, you can still inspect the original tool result in the conversation. When connected over SSH, view tool results in the conversation and open custom UI modules on the host where they are installed.

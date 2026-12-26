@@ -202,9 +202,10 @@ export function createManagement(app: Workbench, dismiss: () => void) {
       row.replaceChildren(emblem, text, icon('chevron-right'));
       body.append(row);
     }
-    if (app.state?.extensions.entries.length || app.state?.extensions.errors.length) {
+    if (app.state?.extensions.entries.some(entry => entry.views.some(view => view.surface !== 'message'))
+      || app.state?.extensions.errors.length) {
       body.append(textButton(app.tr('extensions'), event => {
-        const views = app.state?.extensions.entries.flatMap(growth => growth.views.map(view => ({
+        const views = app.state?.extensions.entries.flatMap(growth => growth.views.filter(view => view.surface !== 'message').map(view => ({
           label: view.label, run: () => { dismiss(); app.open({ type: 'growth', name: view.label, resource: growth.id + '/' + view.id }) },
         }))) ?? [];
         const errors = (app.state?.extensions.errors ?? []).map(message => ({ label: message, disabled: true, run: () => {} }));

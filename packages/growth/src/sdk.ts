@@ -16,6 +16,8 @@ export type { Declaration, Need, Trait } from '@mokrew/trait';
 export type { Wiring } from './index.js';
 export type { GrowthModule, GrowthContext, ResourceContext, StorageContext } from './module.js';
 
+export type ViewSurface = 'panel' | 'editor' | 'sidebar' | 'bottom' | 'floating' | 'window' | 'message';
+
 export interface GrowthManifest extends Declaration {
   readonly toolDefinitions?: readonly {
     name: string;
@@ -29,6 +31,8 @@ export interface GrowthManifest extends Declaration {
     label: string;
     operation: string;
     module?: string;
+    /** Destination, independent of the launcher. Defaults to a dockable panel. */
+    surface?: ViewSurface;
     placement?: 'navigation' | 'settings' | 'status' | 'context';
     extensions?: readonly string[];
     shortcut?: string;
@@ -50,6 +54,10 @@ export interface ProcessModule {
 
 export interface ViewContext {
   readonly signal: AbortSignal;
+  /** Actual host, including the fallback when a native window is unavailable. */
+  readonly surface: ViewSurface;
+  /** Present only on a message card. Mounting a card never repeats the tool call. */
+  readonly result?: { readonly text: string; readonly value?: unknown };
   readonly language: string;
   readonly path?: string;
   readonly workspace?: string;

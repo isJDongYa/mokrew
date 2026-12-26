@@ -94,6 +94,8 @@ const bridge: DesktopBridge<DesktopTab> = {
   prepareFileWindow: notify('mokrew/file-window-prepare'),
   fileWindowReady: notify('mokrew/file-window-ready'),
   restartGrowth: notify('mokrew/growth-restart'),
+  reserveGrowthWindow: request<[], string>('mokrew/growth-window',
+    (value): value is string => text(value) && /^mokrew-growth-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value)),
   onLocalFiles: handler => { listen('mokrew/local-files-pending', () => handler()); },
   nextLocalFile: request('mokrew/next-local-file', optionalText),
   completeLocalFile: notify('mokrew/complete-local-file'),

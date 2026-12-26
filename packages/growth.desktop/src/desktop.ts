@@ -15,6 +15,7 @@ import { bindWordMenu } from './word-menu.js';
 import { windowsMenuLanguage } from './windows-menu.js';
 import {checkPictureExport,savePictureFiles} from './sheet-picture-export.js';
 import {installOfficeWindows} from './office-windows.js';
+import { installGrowthWindows } from './growth-windows.js';
 import { spawn } from 'node:child_process';
 import { installPresentationMenu } from './presentation-menu.js';
 import { wordPrintOptions } from './word-print.js';
@@ -654,6 +655,7 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
   });
   const configureWorkbench = (owner: BrowserWindow): void => {
     const contents = owner.webContents;
+    const growthWindows = installGrowthWindows(owner, event => !closing && !finished && authorize(event) === owner, headless);
     let openingAudience: { frameName: string; displayId: number } | undefined;
     contents.on('did-start-navigation', (_event, _url, inPage, mainFrame) => {
       if (mainFrame && !inPage) fileReady.delete(owner);
@@ -662,6 +664,7 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
       if (new URL(destination).origin !== origin) event.preventDefault();
     });
     contents.on('did-create-window', (child, details) => {
+      if (growthWindows.attach(child, details)) return;
       const view=wordWindows.get(details.frameName);
       if(view&&view.owner===owner&&!view.child&&details.url==='about:blank'){
         view.child=child;
@@ -691,7 +694,10 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
         if (process.platform === 'darwin') child.setSimpleFullScreen(true);
       }
     });
-    contents.setWindowOpenHandler(({ url, frameName }) => {
+    contents.setWindowOpenHandler(details => {
+      const growth = growthWindows.open(details);
+      if (growth) return growth;
+      const { url, frameName } = details;
       const view=wordWindows.get(frameName);
       if(url==='about:blank'&&view?.owner===owner&&!view.child&&view.expires>=Date.now()){
         view.expires=0;

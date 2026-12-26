@@ -240,6 +240,7 @@ export function createGrowthManager(app: Workbench, body: HTMLElement, dismiss: 
       info.append(details, element('div', 'muted environment-path-meta', mode(p) + ' · ' + state));
       const actions = element('div', 'environment-actions');
       if (p.live) for (const view of app.state?.extensions.entries.find(item => item.id === p.id)?.views ?? []) {
+        if (view.surface === 'message') continue;
         actions.append(action(view.label, () => { dismiss(); app.open({ type: 'growth', resource: p.id + '/' + view.id, name: view.label }) }, 'panel-right-open'));
       }
       if (!p.locked) {
