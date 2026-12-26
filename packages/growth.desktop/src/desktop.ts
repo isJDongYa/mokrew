@@ -191,7 +191,7 @@ async function launch(onboarding: ReturnType<typeof desktopOnboarding>): Promise
   window?.destroy();
   window = primary;
   if (process.platform === 'win32') {
-    const localize = windowsMenuLanguage(Menu.getApplicationMenu());
+    const localize = windowsMenuLanguage(Menu);
     ipcMain.handle('mokrew/window-appearance', (event, chinese: unknown, theme: unknown) => {
       if (primary.isDestroyed() || event.sender !== primary.webContents || !trustedFrame(event)) return;
       if (typeof chinese !== 'boolean' || (theme !== 'light' && theme !== 'dark' && theme !== 'system')) return;

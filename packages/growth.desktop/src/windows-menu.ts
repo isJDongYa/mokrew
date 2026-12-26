@@ -8,7 +8,7 @@
  * Third-party materials retain their own terms.
  * https://github.com/isJDongYa/mokrew/blob/main/LICENSE
  */
-import type { Menu, MenuItem } from 'electron';
+import type { Menu, MenuItem, MenuItemConstructorOptions } from 'electron';
 
 const labels = new Map([
   ['filemenu', '文件(&F)'], ['quit', '退出(&X)'],
@@ -17,23 +17,32 @@ const labels = new Map([
   ['viewmenu', '视图(&V)'], ['reload', '重新加载'], ['forcereload', '强制重新加载'],
   ['toggledevtools', '切换开发者工具'], ['resetzoom', '实际大小'], ['zoomin', '放大'],
   ['zoomout', '缩小'], ['togglefullscreen', '切换全屏'],
-  ['windowmenu', '窗口(&W)'], ['minimize', '最小化'], ['close', '关闭窗口'],
+  ['windowmenu', '窗口(&W)'], ['minimize', '最小化'], ['zoom', '缩放'], ['close', '关闭窗口'],
   ['help', '帮助(&H)'], ['about', '关于 Mokrew'],
 ]);
 
-// Electron normalizes roles to lower case. Change only the displayed text so
-// shortcuts, native commands and any platform-specific items remain intact.
-export function windowsMenuLanguage(menu: Menu | null) {
-  const items: { item: MenuItem; original: string; translated: string }[] = [];
-  function collect(menu: Menu) {
-    for (const item of menu.items) {
-      const translated = item.role && labels.get(item.role.toLowerCase());
-      if (translated) items.push({ item, original: item.label, translated });
-      if (item.submenu) collect(item.submenu);
-    }
+// Electron snapshots the native captions when it inserts items. Keep the
+// original menu for English and construct the translated one only once.
+export function windowsMenuLanguage(api: Pick<typeof Menu, 'getApplicationMenu' | 'buildFromTemplate' | 'setApplicationMenu'>) {
+  const original = api.getApplicationMenu();
+  let translated: Menu | undefined;
+  let chinese = false;
+  function translate(item: MenuItem): MenuItemConstructorOptions | MenuItem {
+    if (item.type === 'separator') return { type: 'separator' };
+    const role = item.role;
+    if (!role) return item;
+    const label = labels.get(role.toLowerCase());
+    return {
+      type: item.type, label: label ?? item.label, enabled: item.enabled, visible: item.visible,
+      registerAccelerator: item.registerAccelerator,
+      ...(item.accelerator && { accelerator: item.accelerator }),
+      ...(item.submenu ? { submenu: api.buildFromTemplate(item.submenu.items.map(translate)) } : { role }),
+    };
   }
-  if (menu) collect(menu);
-  return (chinese: boolean) => {
-    for (const { item, original, translated } of items) item.label = chinese ? translated : original;
+  return (next: boolean) => {
+    if (!original || next === chinese) return;
+    if (next) translated ??= api.buildFromTemplate(original.items.map(translate));
+    api.setApplicationMenu(next && translated ? translated : original);
+    chinese = next;
   };
 }

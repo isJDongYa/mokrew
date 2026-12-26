@@ -75,19 +75,38 @@ test('Windows uses the workbench language and explicit theme preference without 
   ]);
 });
 
-test('Windows localizes native menu items in place and retains their shortcuts and handlers', () => {
-  const click = () => {};
-  const copy = { role: 'copy', label: 'Copy', accelerator: 'Ctrl+C', click };
-  const edit = { role: 'editmenu', label: '&Edit', submenu: { items: [copy, { type: 'separator' }] } };
-  const quit = { role: 'quit', label: 'Exit' };
-  const localize = windowsMenuLanguage({ items: [edit, quit] });
-  localize(true);
-  assert.equal(edit.label, '编辑(&E)');
-  assert.equal(quit.label, '退出(&X)');
-  assert.equal(edit.submenu.items[0], copy);
-  assert.deepEqual(copy, { role: 'copy', label: '复制', accelerator: 'Ctrl+C', click });
+test('Windows installs translated native menu captions once and restores the original menu', () => {
+  const copy = Object.freeze({ role: 'copy', label: 'Copy', accelerator: 'Ctrl+C' });
+  const edit = Object.freeze({ role: 'editmenu', label: '&Edit', submenu: { items: [copy, { type: 'separator' }] } });
+  const quit = Object.freeze({ role: 'quit', label: 'Exit' });
+  let clicks = 0;
+  const original = { items: [edit, quit, { label: 'Custom', click() { clicks++ } }] };
+  const installed = [];
+  let builds = 0;
+  const localize = windowsMenuLanguage({
+    getApplicationMenu: () => original,
+    buildFromTemplate(items) { builds++; return { items } },
+    setApplicationMenu(menu) { installed.push(menu) },
+  });
   localize(false);
-  assert.deepEqual([edit.label, copy.label, quit.label], ['&Edit', 'Copy', 'Exit']);
+  localize(true);
+  localize(true);
+  assert.equal(installed.length, 1);
+  const [translated, exit, custom] = installed[0].items;
+  assert.equal(translated.label, '编辑(&E)');
+  assert.equal(translated.submenu.items[0].label, '复制');
+  assert.equal(translated.submenu.items[0].role, 'copy');
+  assert.equal(translated.submenu.items[0].accelerator, 'Ctrl+C');
+  assert.equal(translated.submenu.items[1].type, 'separator');
+  assert.equal(exit.label, '退出(&X)');
+  assert.equal(exit.role, 'quit');
+  custom.click();
+  assert.equal(clicks, 1);
+  localize(false);
+  assert.equal(installed[1], original);
+  localize(true);
+  assert.equal(installed[2], installed[0]);
+  assert.equal(builds, 2);
 });
 
 test('office windows check nested native replies and preserve the tab and scroll position', async () => {
