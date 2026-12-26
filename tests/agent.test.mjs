@@ -2921,6 +2921,56 @@ test('the runtime delegates a one-level subtask with a dedicated persisted promp
   assert.equal(sessions.length, 2);
 });
 
+test('session search ranks visible names, disambiguates duplicates and leaves selection to the caller', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const path = join(folder, 'Review');
+  mkdirSync(path);
+  const other = await runtime.dispatch('workspace.add', { path, name: 'Review' });
+  const name = '统计口径确认';
+  const create = (name, workspace) => runtime.dispatch('session.new', { name, workspace, permissionMode: 'read-only' });
+  const current = await create(name);
+  const first = await create(name, current.workspaceId);
+  const latest = await create(name, current.workspaceId);
+  const remote = await create(name, other.id);
+  const partial = await create('专项统计口径确认', current.workspaceId);
+  const hidden = await create(name, current.workspaceId);
+  await runtime.dispatch('session.archive.add', { id: hidden.id });
+  const english = await create('Mokrew Go · Login', current.workspaceId);
+  await create('统计口径确证', current.workspaceId);
+  runtime.store.write(next => {
+    const row = id => next.sessions.find(item => item.id === id);
+    row(first.id).updatedAt = '2026-02-01T00:00:00.000Z';
+    row(latest.id).updatedAt = '2026-02-02T00:00:00.000Z';
+    row(remote.id).updatedAt = '2026-02-03T00:00:00.000Z';
+    row(latest.id).systemPrompt = 'private instructions';
+    row(latest.id).goal = { id: randomUUID(), status: 'paused', revision: 1, objective: '核对\n年度报表' };
+  });
+  const invoke = (tool, input) => runtime.dispatch('tool.invoke', { name: tool, input, session: current.id });
+  const search = async (query, extra = {}) => (await invoke('session_search', { query, ...extra })).value;
+  const tools = await runtime.dispatch('tool.catalog', { session: current.id });
+  assert.ok(tools.some(tool => tool.name === 'session_search' && tool.readOnly));
+  const page = await search(name, { limit: 2 });
+  assert.equal(page.total, 5);
+  assert.deepEqual(page.sessions.map(s => s.id), [latest.id, first.id]);
+  assert.equal(page.sessions[0].summary, '核对 年度报表');
+  assert.doesNotMatch(JSON.stringify(page), /private instructions/);
+  assert.equal(page.nextStart, 3);
+  const more = await search(name, { start: page.nextStart });
+  assert.deepEqual(more.sessions.map(s => s.match), ['exact', 'partial', 'similar']);
+  assert.deepEqual(more.sessions.slice(0, 2).map(s => s.id), [remote.id, partial.id]);
+  assert.equal(more.sessions[0].workspaceName, other.name);
+  assert.equal(more.nextStart, undefined);
+  assert.deepEqual((await search('确认 统计', { workspace: other.name })).sessions.map(s => s.id), [remote.id]);
+  assert.equal((await search('ｍｏｋｒｅｗ  ＧＯ · login')).sessions[0].id, english.id);
+  assert.equal((await search('统径认')).sessions[0].match, 'similar');
+  assert.equal((await search('完全无关')).total, 0);
+  await assert.rejects(invoke('session_read_turns', { session: name }), /session_search/);
+  await assert.rejects(invoke('session_read_turns', { session: '统计口径' }), /session_search/);
+  assert.equal((await invoke('session_read_turns', { session: more.sessions[0].id })).value.sessionId, remote.id);
+  assert.match(current.systemPrompt, /session_search/);
+  assert.match((await runtime.dispatch('session.new', { language: 'en-US' })).systemPrompt, /session_search/);
+});
+
 test('peer collaboration sends across workspaces, reads by turn and creates independent chats', { timeout: 25_000 }, async t => {
   const { runtime, folder } = runtimeFixture(t);
   const directory = join(folder, 'Second workspace');
@@ -2963,7 +3013,12 @@ test('peer collaboration sends across workspaces, reads by turn and creates inde
       case 'wait':
         assert.equal(value.status, 'complete');
         assert.deepEqual(value.replies, ['peer deliverable']);
-        return called('session_read_turns', { session: peer.id, turnId: value.turnId }, 'read');
+        return called('session_search', { query: 'partn' }, 'lookup');
+      case 'lookup':
+        assert.equal(value.total, 1);
+        assert.equal(value.sessions[0].id, peer.id);
+        assert.equal(value.sessions[0].summary, '');
+        return called('session_read_turns', { session: value.sessions[0].id }, 'read');
       case 'read':
         assert.equal(value.turns[0].input.source.sessionId, parent.id);
         assert.equal(value.turns[0].input.requestId, sent);
@@ -4173,6 +4228,9 @@ test('stopping a parent cancels its delegated request while peer requests and in
   const tree = await invoke(peer.id, 'session_tree', {});
   assert.ok(tree.value.sessions.some(item => item.id === child.id && item.parentId === parent.sessionId && item.status === 'running'));
   await assert.rejects(invoke(peer.id, 'subtask_read_turns', { session: child.id }), /直属子会话/);
+  const found = await invoke(peer.id, 'session_search', { query: child.name });
+  assert.ok(found.value.sessions.some(item => item.id === child.id && item.parentId === parent.sessionId));
+  await assert.rejects(invoke(child.id, 'session_search', { query: peer.name }), /不可用/);
   const transcript = await invoke(peer.id, 'session_read_turns', { session: child.id });
   assert.equal(transcript.value.turns[0].input.text, 'owned child work');
   const prior = child.turns.at(-1).input.requestId;

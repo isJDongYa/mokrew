@@ -16,7 +16,7 @@ import { canvasSand, mobileFileReader } from '@mokrew/contracts/environment-trai
 import { accountEvents, browser, growthExports, skills, diagnosticReader, documentState, environment, extensions, fileChanges, mcp, modelSnapshot, peers, resources, session, settings, templates, terminals, toolkit, workspace } from '@mokrew/contracts/domain';
 import { record } from '@mokrew/contracts/schema';
 import { type Operation, operationAt } from '@mokrew/contracts/operations';
-import type { EntryName, EventCursor } from '@mokrew/contracts/entries';
+import type { ExecutionEntry, EventCursor } from '@mokrew/contracts/entries';
 import type { Peers } from '@mokrew/growth.peers/peers';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import type { Store } from '@mokrew/storage';
@@ -50,7 +50,7 @@ function project(state: Sources, version: string, data: Store, tree: Pick<Tree, 
   };
 }
 export interface Entry {
-  dispatch(action: string, params?: unknown, signal?: AbortSignal, source?: EntryName): Promise<unknown>;
+  dispatch(action: string, params?: unknown, signal?: AbortSignal, source?: ExecutionEntry): Promise<unknown>;
   snapshot(): ReturnType<typeof project> & { cursor: EventCursor };
   cursor(): EventCursor;
   subscribe(listener: (cursor: EventCursor) => void): () => void;
@@ -77,7 +77,8 @@ export function start(wiring: Wiring, { tree, store, version }: EntryContext): E
     owner.environment.subscribe(publish), owner.mcp.subscribe(publish), owner.diagnostics.subscribe(publish),
     owner.account.subscribe(publish), owner.files.subscribe(publish)];
   const actions = new Map<string, Operation>();
-  const clientBound = new Set(['message.send', 'message.retry', 'goal.set', 'draft.submit', 'tool.catalog', 'tool.invoke']);
+  const clientBound = new Set(['message.send', 'message.retry', 'message.queue', 'question.answer',
+    'goal.set', 'goal.edit', 'goal.resume', 'draft.submit', 'tool.catalog', 'tool.invoke']);
   const snapshot = (fileObserver?: unknown) => ({ ...project(owner, version, store, tree, [...actions.keys()], true, fileObserver), cursor: cursor() });
   for (const { trait: contract } of wiring.declaration.needs.filter(item => item.trait.id.endsWith('.operations'))) {
     const bound = wiring.use(contract);
@@ -104,7 +105,7 @@ export function start(wiring: Wiring, { tree, store, version }: EntryContext): E
       signal.throwIfAborted();
       const fn=actions.get(op);
       if (!fn) throw new Error('运行端不支持该操作');
-      return fn(clientBound.has(op) ? {...args,clientEntry:'web'} : args,signal);
+      return fn(clientBound.has(op) ? {...args,clientEntry:'peer'} : args,signal);
     },
   });
   actions.set('account.devices',(args,signal)=>devices.manage(args,signal));

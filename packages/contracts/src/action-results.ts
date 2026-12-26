@@ -185,7 +185,7 @@ export const isModelSelection = shape<ModelSelection>({
   providerId: text, modelId: text,
   thinking: optional(shape({ level: stringField, mode: optional(choice('on', 'off', 'auto')), budget: numberField })),
 });
-const isEntry = choice(...entryNames);
+const isEntry = choice(...entryNames, 'peer');
 export const inputFields = {
   pendingId: stringField, pendingVersion: numberField, recoveredAs: stringField, questionId: stringField,
   requestId: text, text, references: isConversationReferences, prompt: text,

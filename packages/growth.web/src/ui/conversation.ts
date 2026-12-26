@@ -101,23 +101,26 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
       const commands = (anchor: Anchor) => {
         const actions: MenuAction[] = session ? [
           { label: app.tr('open'), icon: 'message-square', run: () => app.openSession(session.id) },
+          { label: app.tr('copySessionName'), icon: 'copy', run: () => app.act(() => navigator.clipboard.writeText(session.name)) },
           { label: app.tr('rename'), icon: 'pencil-line', run: () => app.form(anchor, [{ id: 'name', label: app.tr('name'), value: session.name }],
             fields => app.api('session.rename', { id: session.id, name: fields.name })) },
           { label: app.tr('stop'), icon: 'square', disabled: !session.activeTurnId && !checkingGoal(session),
             run: () => app.act(() => app.api('session.stop', { id: session.id })) },
-          { label: app.tr('archive'), icon: 'archive', run: () => app.act(() => app.api('session.archive.add', { id: session.id })) },
         ] : [
           { label: app.tr('newSession'), icon: 'plus', run: create },
         ];
         if (session && canAssociateWorkspace(session)) {
           const items = workspaces.filter(workspace => workspace.id !== session.workspaceId);
-          if (items.length) actions.splice(3, 0, {
+          if (items.length) actions.push({
             label: app.tr('associateWorkspace'), icon: 'folder-open', run: () => {},
             children: items.map(workspace => ({ label: workspace.name, run: () => app.act(() => app.api('session.associate', {
               id: session.id, workspace: workspace.id,
             })) })),
           });
         }
+        if (session) actions.push(
+          { label: app.tr('archive'), icon: 'archive', run: () => app.act(() => app.api('session.archive.add', { id: session.id })) },
+        );
         if (workspace) actions.push(
           { label: app.tr('useToolWorkspace'), icon: 'folder-open', disabled: workspace.id === app.state?.selectedWorkspaceId,
             run: () => app.act(async () => { await app.api('workspace.select', { id: workspace.id }); await app.refresh() }) },

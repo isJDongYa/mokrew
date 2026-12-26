@@ -143,7 +143,7 @@ export async function changeQueue(owner: Sessions, args: Record<string, unknown>
       const requestId = randomUUID();
       input.recoveredAs = requestId;
       const pendingId = nextHandle(live);
-      live.queue.push({ ...prepared, requestId, pendingId, source: input.source, ...optionalField('entry', input.entry), at: now() });
+      live.queue.push({ ...prepared, requestId, pendingId, source: input.source, ...optionalField('entry', args.clientEntry === 'peer' ? 'peer' : input.entry), at: now() });
       next.receipts.push({ requestId, sessionId: live.id, pendingId, state: 'queued' });
       return { requestId, pendingId };
     }
@@ -158,6 +158,7 @@ export async function changeQueue(owner: Sessions, args: Record<string, unknown>
     const restored = action === 'edit' && args.destination === 'composer' ? finishEdit(next, live, input, args) : undefined;
     if (action === 'edit' && prepared) {
       remember(input, 'edit');
+      if (args.clientEntry === 'peer') input.entry = 'peer';
       Object.assign(input, prepared);
     } else if (action === 'move') {
       const ordered = queue().map(entry => entry.input);
@@ -171,6 +172,7 @@ export async function changeQueue(owner: Sessions, args: Record<string, unknown>
     } else if (action === 'steer') {
       if (!active || active.id !== args.turnId || active.status !== 'running' || live.replacement) throw new Error('目标轮次已变化或正在停止');
       live.queue = live.queue.filter(entry => entry.requestId !== input.requestId);
+      if (args.clientEntry === 'peer' || input.entry === 'peer') active.executionEntry = 'peer';
       active.supplements.push(input);
       const receipt = next.receipts.find(r => r.sessionId === live.id && r.requestId === input.requestId);
       if (!receipt || receipt.state !== 'queued') throw new Error('消息已不在队列');

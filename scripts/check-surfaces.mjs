@@ -540,6 +540,12 @@ try {
     } });
   })()`);
   await mockClipboard();
+  for (const [row, name] of [[longRow, longSession.name], [childRow, nested.name]]) {
+    await evaluate(`${row}.querySelector('.tree-more').click()`);
+    await evaluate(`document.querySelector('[role="menuitem"][aria-label="复制会话名称"]').click()`);
+    assert.equal(await evaluate('navigator.clipboard.readText()'), name, 'copy the full chat name without identifiers');
+    assert.equal(await evaluate(chatLabel), first.name, 'copying from the tree keeps the current chat open');
+  }
   await openFileTree();
   const fileScope = 'document.querySelector("[aria-label=文件工作区]")';
   const searchScope = 'document.querySelector("[aria-label=搜索工作区]")';

@@ -175,7 +175,7 @@ export interface Input {
   referenceText?: { resourceId: string; text: string }[];
   model?: ModelSelection;
   source: Source;
-  entry?: import('./entries.js').EntryName;
+  entry?: import('./entries.js').ExecutionEntry;
   directive?: 'goal';
   at: string;
 }
@@ -359,7 +359,7 @@ export interface Turn {
   goalId?: string;
   goalRevisionAtStart?: number;
   goalCheck?: GoalCheck;
-  executionEntry?: import('./entries.js').EntryName;
+  executionEntry?: import('./entries.js').ExecutionEntry;
   startedAt: string;
   endedAt?: string;
 }

@@ -11,11 +11,11 @@
 import { isList, isObject, strings } from './field-values.js';
 import { isAbsolute, relative, sep } from 'node:path';
 import type { ApprovalTarget, PermissionMode, Session, ToolAuthorization, ToolDescription, ToolResult } from './schema.js';
-import type { EntryName } from './entries.js';
+import type { ExecutionEntry } from './entries.js';
 
 export interface ToolContext {
   session: Session;
-  entry?: EntryName;
+  entry?: ExecutionEntry;
   homeWorkspaceId?: string;
   turnId: string;
   callId?: string;
@@ -59,7 +59,7 @@ export interface PreparedTool {
 }
 export interface ToolAvailability {
   session?: Pick<Session, 'id' | 'parentId' | 'workspaceId' | 'activeTurnId' | 'goalChecker'>;
-  entry?: EntryName;
+  entry?: ExecutionEntry;
   homeWorkspaceId?: string;
   mode?: PermissionMode;
   inputBudget?: number;

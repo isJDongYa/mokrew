@@ -335,16 +335,19 @@ function serviceOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult)
 function collaborationOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult, markdown: Markdown): HTMLElement | undefined {
   const { app } = display;
   const value = obj(result.value);
-  if (tool.name === 'session_tree' || tool.name === 'subtask_list') {
+  if (tool.name === 'session_tree' || tool.name === 'session_search' || tool.name === 'subtask_list') {
     return catalogue(display, array(value.sessions ?? result.value), row => {
       const label = str(row.name);
       const id = str(row.id ?? row.sessionId);
+      const updated = str(row.updatedAt);
+      const meta = tool.name === 'session_search' ? [str(row.workspaceName), updated && new Date(updated).toLocaleString(app.language)].filter(Boolean).join(' · ')
+        : statusText(display, row.status);
       if (id && label && app.state?.sessions.some(session => session.id === id && !session.archive)) {
-        const entry = catalogueItem(undefined, statusText(display, row.status));
+        const entry = catalogueItem(undefined, meta, str(row.summary));
         entry.prepend(button(label, () => app.act(() => app.openSession(id)), undefined, 'tool-file-link'));
         return entry;
       }
-      return catalogueItem(label, statusText(display, row.status));
+      return catalogueItem(label, meta, str(row.summary));
     });
   }
   if (tool.name.endsWith('_read_turns')) return itemsView(display, array(value.turns).map(obj), turn => {

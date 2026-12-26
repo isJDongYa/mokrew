@@ -21,7 +21,7 @@ import type { Store } from '@mokrew/storage';
 import { digest } from '@mokrew/trait';
 
 import type { PreparedTool, Tool, ToolAvailability, ToolContext, ToolSource } from '@mokrew/contracts/tool';
-import type { EntryName } from '@mokrew/contracts/entries';
+import type { ExecutionEntry } from '@mokrew/contracts/entries';
 import { inside, toolResultAccess, StaleToolError, takePptxSelectionReply, validateToolInput } from '@mokrew/contracts/tool';
 
 type Args = Record<string, unknown>;
@@ -129,7 +129,7 @@ export class ToolKit {
       bindings: new Map(visible.map(tool => [tool.name, tool.binding])),
     };
   }
-  available(mode: PermissionMode = 'full', session?: ToolAvailability['session'], entry?: EntryName): ToolDescription[] {
+  available(mode: PermissionMode = 'full', session?: ToolAvailability['session'], entry?: ExecutionEntry): ToolDescription[] {
     return this.visibleTools(omitUndefined({ session, entry, mode }))
       .map(({ name, description, parameters }) => ({ name, description, parameters }));
   }

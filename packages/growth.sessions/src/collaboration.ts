@@ -13,6 +13,7 @@ import type { AssistantStep, Session, Source, ToolResult, Turn } from '@mokrew/c
 import { optionalString, string, turnRequestId } from '@mokrew/contracts/schema';
 import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { StaleToolError, tool } from '@mokrew/contracts/tool';
+import { searchSessions } from './session-search.js';
 import type { Sessions } from './sessions.js';
 
 type Args = Record<string, unknown>;
@@ -68,7 +69,7 @@ export function installSessionTools(owner: Sessions): void {
     owner.toolkit.register({ ...tool(name, description, fields, required, (args, context) => {
       if (Object.keys(args).some(key => !Object.hasOwn(fields, key))) throw new Error('调用包含未定义的参数');
       return prepare(args, context);
-    }, readOnly), rootSessionOnly: true });
+    }, readOnly), rootSessionOnly: true, enabled: context => context?.entry !== 'peer' });
   };
   const register = (name: string, description: string, fields: Args, required: string[], action: Action, readOnly = false) => {
     add(name, description, fields, required, (args, context) => ({
@@ -76,7 +77,13 @@ export function installSessionTools(owner: Sessions): void {
       execute: () => { context.signal.throwIfAborted(); return action(args, context) },
     }), readOnly);
   };
-  const get = (reference: unknown) => owner.get(string(reference, '目标会话'));
+  const get = (reference: unknown) => {
+    const name = string(reference, '目标会话');
+    try { return owner.get(name) }
+    catch (cause) {
+      throw new Error('未找到唯一目标会话，请用 session_search 查询并核对候选后使用返回的 id，不要要求用户提供 ID', { cause });
+    }
+  };
   const peer: Target = (reference, context) => {
     const target = get(reference);
     if (target.parentId || target.id === context.session.id) throw new Error('平级操作需要指定另一个普通会话');
@@ -162,6 +169,9 @@ export function installSessionTools(owner: Sessions): void {
     };
   };
 
+  register('session_search', '按名称、片段或关键词查找其他未归档会话，可按工作区名称或 ID 筛选。核对工作区、更新时间和摘要后，用返回的 id 读取会话。重名不确定时请用户用名称或上下文区分。',
+    { query: text, workspace: text, start: integer, limit: { ...integer, maximum: 12 } }, ['query'],
+    (args, context) => result(searchSessions(owner.store.read(), context.session, args)), true);
   register('session_tree', '查看所有工作区中普通会话和子会话的状态、父会话 ID 和当前轮次。', {}, [], () => result({
     workspaces: owner.store.read().workspaces.map(({ id, name }) => ({ id, name })),
     sessions: owner.tree().map(overview),

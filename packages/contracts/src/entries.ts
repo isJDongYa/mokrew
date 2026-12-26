@@ -12,6 +12,12 @@ import { isObject } from './field-values.js';
 export const entryNames = ['cli', 'desktop', 'web', 'tui'] as const;
 export type EntryName = (typeof entryNames)[number];
 
+// Only a trusted host can mark a workspace-scoped turn. Never accept peer as a client header.
+export type ExecutionEntry = EntryName | 'peer';
+export function executionEntry(value: unknown): ExecutionEntry | undefined {
+  return value === 'peer' ? value : entryName(value);
+}
+
 export type EventCursor = { tree: string; boot: string; sequence: number };
 
 export function entryName(value: unknown): EntryName | undefined {

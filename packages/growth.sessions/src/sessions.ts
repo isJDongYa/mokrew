@@ -14,7 +14,7 @@ import { DiagnosticError, diagnosticMessage, rejectIfAborted } from '@mokrew/con
 import type { DiagnosticNotice, DiagnosticPublisher, DiagnosticReader } from '@mokrew/contracts/diagnostics';
 import type { Catalog } from '@mokrew/contracts/catalog';
 import type { Operations } from '@mokrew/contracts/operations';
-import { entryName } from '@mokrew/contracts/entries';
+import { executionEntry } from '@mokrew/contracts/entries';
 import type { Agent } from '@mokrew/growth.agent/agent';
 import { mimeOf } from '@mokrew/contracts/mime';
 import { reasoningFromContinuation } from '@mokrew/contracts/model-reasoning';
@@ -403,7 +403,7 @@ export class Sessions {
       id: 'workbench', name: '工作台', ...optionalField('workspaceId', workspace?.id ?? home?.id ?? this.catalog.selected()),
       systemPrompt: '', queue: [], turns: [], createdAt: now(), updatedAt: now(),
     };
-    return { session: target, ...optionalField('entry', entryName(args.clientEntry)), ...optionalField('homeWorkspaceId', home?.id), turnId: randomUUID(), signal };
+    return { session: target, ...optionalField('entry', executionEntry(args.clientEntry)), ...optionalField('homeWorkspaceId', home?.id), turnId: randomUUID(), signal };
   }
   modelForSession(id: string): ModelSelection | undefined { return this.get(id).model }
   setModelForSession(reference: string, selection: ModelSelection): ModelSelection {
@@ -461,12 +461,14 @@ export class Sessions {
       const english = session.promptLanguage === 'en-US';
       const text = (english ? 'Answers' : '回答') + ' · ' + answers.flatMap(a => a ? [answerText(a)] : []).join(' · ');
       const input: Input = { requestId, questionId: batchId, text, references: [], at: now(), source: { kind: 'user' },
-        ...optionalField('entry', entryName(args.clientEntry) ?? turnEntry(origin)),
+        ...optionalField('entry', turnEntry(origin) === 'peer' ? 'peer' : executionEntry(args.clientEntry) ?? turnEntry(origin)),
         prompt: '[USER ANSWERS]\n' + JSON.stringify({ requestId: batchId, answers: rows }) + '\n[/USER ANSWERS]' };
       const receipt: Receipt = { requestId, sessionId, state: active ? 'supplement' : 'queued', ...optionalField('turnId', active?.id) };
       next.receipts.push(receipt);
-      if (active) active.supplements.push(input);
-      else {
+      if (active) {
+        if (input.entry === 'peer') active.executionEntry = 'peer';
+        active.supplements.push(input);
+      } else {
         cancelGoalInputs(next, session);
         session.queue.push(input);
       }
@@ -740,7 +742,7 @@ export class Sessions {
         const titleSelection = nameFromFirstInput ? model ?? selectedModel(next, session.model) : undefined;
         const input: Input = { requestId, text, references, referenceText: contents, at: now(), source, ...optionalField('model', model ?? titleSelection),
           ...(directive !== undefined && { directive }),
-          ...optionalField('entry', source.kind === 'user' ? entryName(data.clientEntry) : originating && turnEntry(originating)),
+          ...optionalField('entry', source.kind === 'user' ? executionEntry(data.clientEntry) : originating && turnEntry(originating)),
           prompt: userPrompt({ text, references, referenceText: contents, source }) };
         const titleText = text.trim() || references.map(referenceLabel).join('\n');
         if (nameFromFirstInput) session.name = firstTitle(titleText);
@@ -760,6 +762,7 @@ export class Sessions {
           if (!turn || data.turnId !== turn.id || turn.status !== 'running' || session.replacement) {
             throw new Error('目标轮次已变化或正在停止');
           }
+          if (input.entry === 'peer') turn.executionEntry = 'peer';
           turn.supplements.push(input);
           queued.state = 'supplement';
           queued.turnId = turn.id;
@@ -850,7 +853,7 @@ export class Sessions {
       delete turn.failureCode;
       delete turn.interruptedText;
       turn.retryRequestId = requestId;
-      setOptionalField(turn, 'executionEntry', entryName(args.clientEntry) ?? turnEntry(turn));
+      setOptionalField(turn, 'executionEntry', turnEntry(turn) === 'peer' ? 'peer' : executionEntry(args.clientEntry) ?? turnEntry(turn));
       if (live.goal && live.goal.id === turn.goalId && (live.goal.blockedTurnId === turn.id ||
         live.goal.status === 'blocked' && live.goal.reason === mainTurnFailure(live))) activateGoal(live);
       delete turn.endedAt;
@@ -1132,10 +1135,13 @@ export class Sessions {
       if (goal.pendingRequestId) {
         const pending = session.queue.find(input => input.requestId === goal.pendingRequestId);
         if (!pending) throw new Error('待执行的目标消息不存在');
+        if (args.clientEntry === 'peer') pending.entry = 'peer';
         pending.text = objective;
         pending.prompt = userPrompt(pending);
         return;
       }
+      const last = session.turns.at(-1);
+      if (args.clientEntry === 'peer' && last) last.executionEntry = 'peer';
       const checking = detachGoalCheck(session);
       cancelGoalInputs(next, session);
       delete goal.skipped;
@@ -1143,7 +1149,6 @@ export class Sessions {
       delete goal.blockedTurnId;
       if (goal.status === 'paused') return;
       activateGoal(session);
-      const last = session.turns.at(-1);
       if (checking && last?.goalCheck === checking) {
         // Recheck the same turn. The detached checker can no longer publish a verdict.
         delete last.goalCheck;
@@ -1157,7 +1162,7 @@ export class Sessions {
     return this.view(this.get(id));
   }
 
-  async controlGoal(reference: string, action: 'pause' | 'resume' | 'clear', expectedId?: string, signal?: AbortSignal): Promise<Session> {
+  async controlGoal(reference: string, action: 'pause' | 'resume' | 'clear', expectedId?: string, signal?: AbortSignal, peer = false): Promise<Session> {
     const source = this.get(reference);
     const sessionId = source.id;
     if (expectedId && expectedId !== source.goal?.id) return this.view(source);
@@ -1165,10 +1170,10 @@ export class Sessions {
     if (action === 'resume' && stopping && source.goal) {
       // Another client can resume while pause is still stopping the main turn.
       await stopping;
-      return this.controlGoal(sessionId, action, source.goal.id, signal);
+      return this.controlGoal(sessionId, action, source.goal.id, signal, peer);
     }
     if (action === 'resume' && source.goal?.blockedTurnId && source.goal.blockedTurnId === resumableTurn(source)?.id) {
-      this.retry({ session: sessionId, turnId: source.goal.blockedTurnId, requestId: randomUUID() }, signal ?? new AbortController().signal);
+      this.retry({ session: sessionId, turnId: source.goal.blockedTurnId, requestId: randomUUID(), clientEntry: peer ? 'peer' : undefined }, signal ?? new AbortController().signal);
       return this.view(this.get(sessionId));
     }
     const stopped = this.store.write(next => {
@@ -1180,6 +1185,7 @@ export class Sessions {
         const blocked = goal.status === 'blocked';
         activateGoal(session);
         const last = session.turns.at(-1);
+        if (peer && last) last.executionEntry = 'peer';
         if (!session.queue.length && !session.replacement) {
           if (blocked && last?.goalId === goal.id && last.goalCheck?.result?.outcome === 'blocked') {
             this.queueGoal(next, session, [session.promptLanguage === 'en-US'
@@ -1851,7 +1857,7 @@ export const sessionOperations = {
   'goal.edit': (owner, args) => owner.editGoal(reference(args), args),
   'goal.show': (owner, args) => owner.get(reference(args)).goal ?? null,
   'goal.pause': (owner, args) => owner.controlGoal(reference(args), 'pause', optionalString(args.goalId, '目标 ID')),
-  'goal.resume': (owner, args, signal) => owner.controlGoal(reference(args), 'resume', optionalString(args.goalId, '目标 ID'), signal),
+  'goal.resume': (owner, args, signal) => owner.controlGoal(reference(args), 'resume', optionalString(args.goalId, '目标 ID'), signal, args.clientEntry === 'peer'),
   'goal.clear': (owner, args) => owner.controlGoal(reference(args), 'clear', optionalString(args.goalId, '目标 ID')),
   'session.archive.add': async (owner, args) => publicSession(await owner.archive(reference(args))),
   'session.archive.list': owner => owner.list(true),

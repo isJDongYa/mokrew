@@ -37,7 +37,7 @@ const toolLabels: Record<string, Label> = {
   external_browser_window: 'toolBrowserWindow', external_browser_tab: 'toolBrowserTab', external_browser_group: 'toolBrowserGroup',
   document_open: 'openDocument', document_read: 'readDocument', document_render: 'renderDocument',
   document_edit: 'editDocument', document_save: 'saveDocument', document_create: 'toolDocumentCreate',
-  session_create: 'createPeerSession', session_send: 'sendToSession', session_tree: 'readSessionTree',
+  session_create: 'createPeerSession', session_send: 'sendToSession', session_tree: 'readSessionTree', session_search: 'searchSessionNames',
   session_read_turns: 'readSessionTurns', session_wait: 'waitForSession', session_stop: 'stopSession',
   ask_user: 'askUser',
   growth_apply: 'toolGrowthApply', growth_status: 'toolGrowthStatus',
